@@ -1,0 +1,81 @@
+package config_test
+
+import (
+	"slices"
+	"testing"
+
+	acpconfig "github.com/nickheyer/icebath/internal/acp/config"
+	apiconfig "github.com/nickheyer/icebath/internal/api/config"
+	appconfig "github.com/nickheyer/icebath/internal/app/config"
+	"github.com/nickheyer/icebath/internal/config"
+	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
+	packagesconfig "github.com/nickheyer/icebath/internal/packages/config"
+	profileconfig "github.com/nickheyer/icebath/internal/profile/config"
+	serverconfig "github.com/nickheyer/icebath/internal/server/config"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+)
+
+// The style is the setting of Theme, an area of the settings menu of its own, kept once for every profile and listed among the areas of
+// this app right after General. Neither General nor a section folded into it holds the style, and what is folded in of this app is its
+// keyboard alone
+func TestTheStyleIsASettingOfTheTheme(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	t.Cleanup(func() { cfg.Close() })
+	appconfig.Register(cfg)
+	for _, register := range []func(*config.Config){serverconfig.Register, apiconfig.Register, acpconfig.Register, packagesconfig.Register,
+		launchconfig.Register} {
+		register(cfg)
+	}
+	profileconfig.Register(cfg, nil)
+	section, setting, ok := cfg.Setting(appconfig.Style)
+	if !ok || section.Key != appconfig.Theme {
+		t.Fatalf("the style is a setting of %q", section.Key)
+	}
+	if setting.Title != "Style" || setting.Picks != appconfig.PickStyle || setting.Slash != "style" ||
+		setting.Default != theme.DefaultName {
+		t.Fatalf("the style is %+v", setting)
+	}
+	if section.Title != "Theme" || section.Group != config.GroupApp || !section.Global || !section.Menu() || section.Parent != "" {
+		t.Fatalf("Theme is %+v", section)
+	}
+	// The areas of this app in the order the settings menu lists them
+	var areas []config.Section
+	for _, at := range config.Listed(cfg.Sections()) {
+		if at.Menu() && at.Group == config.GroupApp {
+			areas = append(areas, at)
+		}
+		held := slices.ContainsFunc(at.Settings, func(kept config.Setting) bool { return kept.Key == appconfig.Style })
+		if (at.Key == config.GeneralKey || at.Into == config.GeneralKey) && held {
+			t.Errorf("%s holds the style", at.Title)
+		}
+	}
+	general := slices.IndexFunc(areas, func(area config.Section) bool { return area.Key == config.GeneralKey })
+	if general < 0 || general+1 >= len(areas) || areas[general+1].Key != appconfig.Theme {
+		t.Fatalf("the areas of this app are listed as %v", titles(areas))
+	}
+	for i := 1; i < len(areas); i++ {
+		if areas[i].Order == areas[i-1].Order {
+			t.Errorf("%s and %s are both at %d", areas[i-1].Title, areas[i].Title, areas[i].Order)
+		}
+	}
+	keyboard, ok := cfg.Section(appconfig.Key)
+	if !ok || keyboard.Title != "Keyboard" || keyboard.Into != config.GeneralKey {
+		t.Fatalf("the keyboard is %+v", keyboard)
+	}
+	var keys []string
+	for _, setting := range keyboard.Settings {
+		keys = append(keys, setting.Key)
+	}
+	if !slices.Equal(keys, []string{appconfig.Option, appconfig.LeaderWait, appconfig.Keys}) {
+		t.Fatalf("the keyboard holds %v", keys)
+	}
+}
+
+// Titles of the sections, in their order
+func titles(sections []config.Section) []string {
+	out := make([]string, 0, len(sections))
+	for _, section := range sections {
+		out = append(out, section.Title)
+	}
+	return out
+}

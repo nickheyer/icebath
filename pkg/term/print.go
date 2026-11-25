@@ -284,8 +284,10 @@ func (e *Emulator) scrollRegionUp(n int) {
 	s := e.scr
 	left, right := e.hMargins()
 	if s.top == 0 && left == 0 && right == e.w-1 && s == e.main {
+		// Each row leaving goes to the scrollback as it is and its place takes cells handed back, which the scroll then blanks
 		for i := 0; i < min(n, s.bot-s.top+1); i++ {
-			e.pushBack(s.lines[s.top+i].clone())
+			l := &s.lines[s.top+i]
+			*l = Line{Cells: e.scrollOut(*l)}
 		}
 	}
 	s.scrollUp(s.top, s.bot, left, right, n, blank(s.cur.pen))

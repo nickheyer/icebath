@@ -1,143 +1,1502 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
 
-	"github.com/nickheyer/icebath/pkg/app"
-	"github.com/nickheyer/icebath/pkg/cliui"
-	"github.com/nickheyer/icebath/pkg/commands"
-	"github.com/nickheyer/icebath/pkg/home"
-	"github.com/nickheyer/icebath/pkg/pm"
-	"github.com/nickheyer/icebath/pkg/settings"
-	pathutil "github.com/nickheyer/icebath/pkg/utils/path"
-	"github.com/spf13/cobra"
+	"connectrpc.com/connect/v2"
+
+	"github.com/nickheyer/icebath/internal/acp"
+	acpserver "github.com/nickheyer/icebath/internal/acp/server"
+	acpstatus "github.com/nickheyer/icebath/internal/acp/status"
+	"github.com/nickheyer/icebath/internal/api"
+	apibackup "github.com/nickheyer/icebath/internal/api/backup"
+	apisecurity "github.com/nickheyer/icebath/internal/api/security"
+	apiserver "github.com/nickheyer/icebath/internal/api/server"
+	apistatus "github.com/nickheyer/icebath/internal/api/status"
+	"github.com/nickheyer/icebath/internal/app"
+	appapp "github.com/nickheyer/icebath/internal/app/app"
+	appbackup "github.com/nickheyer/icebath/internal/app/backup"
+	appdoctor "github.com/nickheyer/icebath/internal/app/doctor"
+	appserver "github.com/nickheyer/icebath/internal/app/server"
+	appstatus "github.com/nickheyer/icebath/internal/app/status"
+	"github.com/nickheyer/icebath/internal/approvals"
+	approvalsapp "github.com/nickheyer/icebath/internal/approvals/app"
+	approvalscli "github.com/nickheyer/icebath/internal/approvals/cli"
+	approvalsdoctor "github.com/nickheyer/icebath/internal/approvals/doctor"
+	approvalsmigrate "github.com/nickheyer/icebath/internal/approvals/migrate"
+	approvalsmonitoring "github.com/nickheyer/icebath/internal/approvals/monitoring"
+	approvalssecurity "github.com/nickheyer/icebath/internal/approvals/security"
+	approvalsserver "github.com/nickheyer/icebath/internal/approvals/server"
+	approvalsstatus "github.com/nickheyer/icebath/internal/approvals/status"
+	"github.com/nickheyer/icebath/internal/auxiliary"
+	auxiliarydoctor "github.com/nickheyer/icebath/internal/auxiliary/doctor"
+	auxiliaryextensions "github.com/nickheyer/icebath/internal/auxiliary/extensions"
+	auxiliarymonitoring "github.com/nickheyer/icebath/internal/auxiliary/monitoring"
+	auxiliarysetup "github.com/nickheyer/icebath/internal/auxiliary/setup"
+	auxiliarystatus "github.com/nickheyer/icebath/internal/auxiliary/status"
+	"github.com/nickheyer/icebath/internal/backup"
+	backupapp "github.com/nickheyer/icebath/internal/backup/app"
+	backupdoctor "github.com/nickheyer/icebath/internal/backup/doctor"
+	backupmonitoring "github.com/nickheyer/icebath/internal/backup/monitoring"
+	backuprunner "github.com/nickheyer/icebath/internal/backup/runner"
+	backupsecurity "github.com/nickheyer/icebath/internal/backup/security"
+	backupserver "github.com/nickheyer/icebath/internal/backup/server"
+	backupslash "github.com/nickheyer/icebath/internal/backup/slash"
+	backupstatus "github.com/nickheyer/icebath/internal/backup/status"
+	backupuninstall "github.com/nickheyer/icebath/internal/backup/uninstall"
+	"github.com/nickheyer/icebath/internal/botdesktop"
+	botdesktopapp "github.com/nickheyer/icebath/internal/botdesktop/app"
+	botdesktopbackup "github.com/nickheyer/icebath/internal/botdesktop/backup"
+	botdesktopdoctor "github.com/nickheyer/icebath/internal/botdesktop/doctor"
+	botdesktopmonitoring "github.com/nickheyer/icebath/internal/botdesktop/monitoring"
+	botdesktopserver "github.com/nickheyer/icebath/internal/botdesktop/server"
+	botdesktopstatus "github.com/nickheyer/icebath/internal/botdesktop/status"
+	botdesktopuninstall "github.com/nickheyer/icebath/internal/botdesktop/uninstall"
+	"github.com/nickheyer/icebath/internal/browser"
+	browserdoctor "github.com/nickheyer/icebath/internal/browser/doctor"
+	browsersecurity "github.com/nickheyer/icebath/internal/browser/security"
+	browserstatus "github.com/nickheyer/icebath/internal/browser/status"
+	checkpointsbackup "github.com/nickheyer/icebath/internal/checkpoints/backup"
+	checkpointsdoctor "github.com/nickheyer/icebath/internal/checkpoints/doctor"
+	checkpointssetup "github.com/nickheyer/icebath/internal/checkpoints/setup"
+	"github.com/nickheyer/icebath/internal/cli"
+	"github.com/nickheyer/icebath/internal/client"
+	"github.com/nickheyer/icebath/internal/config"
+	configapp "github.com/nickheyer/icebath/internal/config/app"
+	configbackup "github.com/nickheyer/icebath/internal/config/backup"
+	configcli "github.com/nickheyer/icebath/internal/config/cli"
+	configdoctor "github.com/nickheyer/icebath/internal/config/doctor"
+	configmigrate "github.com/nickheyer/icebath/internal/config/migrate"
+	configsecurity "github.com/nickheyer/icebath/internal/config/security"
+	configserver "github.com/nickheyer/icebath/internal/config/server"
+	configstatus "github.com/nickheyer/icebath/internal/config/status"
+	"github.com/nickheyer/icebath/internal/contexts"
+	contextsrunner "github.com/nickheyer/icebath/internal/contexts/runner"
+	contextssetup "github.com/nickheyer/icebath/internal/contexts/setup"
+	contextsstatus "github.com/nickheyer/icebath/internal/contexts/status"
+	"github.com/nickheyer/icebath/internal/credentials"
+	"github.com/nickheyer/icebath/internal/debug"
+	debugapp "github.com/nickheyer/icebath/internal/debug/app"
+	debugmonitoring "github.com/nickheyer/icebath/internal/debug/monitoring"
+	debugrunner "github.com/nickheyer/icebath/internal/debug/runner"
+	debugserver "github.com/nickheyer/icebath/internal/debug/server"
+	debugslash "github.com/nickheyer/icebath/internal/debug/slash"
+	debugstatus "github.com/nickheyer/icebath/internal/debug/status"
+	"github.com/nickheyer/icebath/internal/delegation"
+	delegationdoctor "github.com/nickheyer/icebath/internal/delegation/doctor"
+	delegationstatus "github.com/nickheyer/icebath/internal/delegation/status"
+	"github.com/nickheyer/icebath/internal/diagnostics"
+	diagnosticsbackup "github.com/nickheyer/icebath/internal/diagnostics/backup"
+	diagnosticsdoctor "github.com/nickheyer/icebath/internal/diagnostics/doctor"
+	diagnosticsslash "github.com/nickheyer/icebath/internal/diagnostics/slash"
+	diagnosticsstatus "github.com/nickheyer/icebath/internal/diagnostics/status"
+	diagnosticsuninstall "github.com/nickheyer/icebath/internal/diagnostics/uninstall"
+	"github.com/nickheyer/icebath/internal/doctor"
+	doctorapp "github.com/nickheyer/icebath/internal/doctor/app"
+	doctorserver "github.com/nickheyer/icebath/internal/doctor/server"
+	doctorslash "github.com/nickheyer/icebath/internal/doctor/slash"
+	"github.com/nickheyer/icebath/internal/extensions"
+	extensionsapp "github.com/nickheyer/icebath/internal/extensions/app"
+	extensionsbackup "github.com/nickheyer/icebath/internal/extensions/backup"
+	extensionscli "github.com/nickheyer/icebath/internal/extensions/cli"
+	extensionsdoctor "github.com/nickheyer/icebath/internal/extensions/doctor"
+	extensionsmonitoring "github.com/nickheyer/icebath/internal/extensions/monitoring"
+	extensionspause "github.com/nickheyer/icebath/internal/extensions/pause"
+	extensionssecurity "github.com/nickheyer/icebath/internal/extensions/security"
+	extensionsserver "github.com/nickheyer/icebath/internal/extensions/server"
+	extensionsslash "github.com/nickheyer/icebath/internal/extensions/slash"
+	extensionsstatus "github.com/nickheyer/icebath/internal/extensions/status"
+	"github.com/nickheyer/icebath/internal/gateway"
+	"github.com/nickheyer/icebath/internal/gateway/access"
+	accessapp "github.com/nickheyer/icebath/internal/gateway/access/app"
+	accessbackup "github.com/nickheyer/icebath/internal/gateway/access/backup"
+	accessmigrate "github.com/nickheyer/icebath/internal/gateway/access/migrate"
+	accesssecurity "github.com/nickheyer/icebath/internal/gateway/access/security"
+	accessserver "github.com/nickheyer/icebath/internal/gateway/access/server"
+	accessslash "github.com/nickheyer/icebath/internal/gateway/access/slash"
+	accessstatus "github.com/nickheyer/icebath/internal/gateway/access/status"
+	gatewayapp "github.com/nickheyer/icebath/internal/gateway/app"
+	gatewaybackup "github.com/nickheyer/icebath/internal/gateway/backup"
+	gatewaydoctor "github.com/nickheyer/icebath/internal/gateway/doctor"
+	gatewayextensions "github.com/nickheyer/icebath/internal/gateway/extensions"
+	gatewaymonitoring "github.com/nickheyer/icebath/internal/gateway/monitoring"
+	gatewaypause "github.com/nickheyer/icebath/internal/gateway/pause"
+	gatewaysecurity "github.com/nickheyer/icebath/internal/gateway/security"
+	gatewayserver "github.com/nickheyer/icebath/internal/gateway/server"
+	gatewaysetup "github.com/nickheyer/icebath/internal/gateway/setup"
+	gatewayslash "github.com/nickheyer/icebath/internal/gateway/slash"
+	gatewaystatus "github.com/nickheyer/icebath/internal/gateway/status"
+	"github.com/nickheyer/icebath/internal/generation"
+	generationbackup "github.com/nickheyer/icebath/internal/generation/backup"
+	generationdoctor "github.com/nickheyer/icebath/internal/generation/doctor"
+	generationstatus "github.com/nickheyer/icebath/internal/generation/status"
+	"github.com/nickheyer/icebath/internal/hooks"
+	hooksbackup "github.com/nickheyer/icebath/internal/hooks/backup"
+	hooksstatus "github.com/nickheyer/icebath/internal/hooks/status"
+	"github.com/nickheyer/icebath/internal/install"
+	installdoctor "github.com/nickheyer/icebath/internal/install/doctor"
+	installstatus "github.com/nickheyer/icebath/internal/install/status"
+	installuninstall "github.com/nickheyer/icebath/internal/install/uninstall"
+	"github.com/nickheyer/icebath/internal/languages"
+	languagesapp "github.com/nickheyer/icebath/internal/languages/app"
+	languagesbackup "github.com/nickheyer/icebath/internal/languages/backup"
+	languagesdoctor "github.com/nickheyer/icebath/internal/languages/doctor"
+	languagesprompt "github.com/nickheyer/icebath/internal/languages/prompt"
+	languagessecurity "github.com/nickheyer/icebath/internal/languages/security"
+	languagesserver "github.com/nickheyer/icebath/internal/languages/server"
+	languagessetup "github.com/nickheyer/icebath/internal/languages/setup"
+	languagesslash "github.com/nickheyer/icebath/internal/languages/slash"
+	languagesstatus "github.com/nickheyer/icebath/internal/languages/status"
+	"github.com/nickheyer/icebath/internal/launch"
+	"github.com/nickheyer/icebath/internal/logs"
+	logsapp "github.com/nickheyer/icebath/internal/logs/app"
+	logsbackup "github.com/nickheyer/icebath/internal/logs/backup"
+	logsdoctor "github.com/nickheyer/icebath/internal/logs/doctor"
+	logsmonitoring "github.com/nickheyer/icebath/internal/logs/monitoring"
+	logssecurity "github.com/nickheyer/icebath/internal/logs/security"
+	logsserver "github.com/nickheyer/icebath/internal/logs/server"
+	logsslash "github.com/nickheyer/icebath/internal/logs/slash"
+	logsstatus "github.com/nickheyer/icebath/internal/logs/status"
+	"github.com/nickheyer/icebath/internal/mcp"
+	mediacachebackup "github.com/nickheyer/icebath/internal/mediacache/backup"
+	mediacacheconfig "github.com/nickheyer/icebath/internal/mediacache/config"
+	"github.com/nickheyer/icebath/internal/memory"
+	memoryapp "github.com/nickheyer/icebath/internal/memory/app"
+	memoryauxiliary "github.com/nickheyer/icebath/internal/memory/auxiliary"
+	memorybackup "github.com/nickheyer/icebath/internal/memory/backup"
+	memorydoctor "github.com/nickheyer/icebath/internal/memory/doctor"
+	memorymigrate "github.com/nickheyer/icebath/internal/memory/migrate"
+	memorymonitoring "github.com/nickheyer/icebath/internal/memory/monitoring"
+	memoryserver "github.com/nickheyer/icebath/internal/memory/server"
+	memorysetup "github.com/nickheyer/icebath/internal/memory/setup"
+	memoryslash "github.com/nickheyer/icebath/internal/memory/slash"
+	memorystatus "github.com/nickheyer/icebath/internal/memory/status"
+	"github.com/nickheyer/icebath/internal/migrate"
+	migrateapp "github.com/nickheyer/icebath/internal/migrate/app"
+	migratebackup "github.com/nickheyer/icebath/internal/migrate/backup"
+	migratedoctor "github.com/nickheyer/icebath/internal/migrate/doctor"
+	migratesecurity "github.com/nickheyer/icebath/internal/migrate/security"
+	migrateserver "github.com/nickheyer/icebath/internal/migrate/server"
+	migratesetup "github.com/nickheyer/icebath/internal/migrate/setup"
+	migrateslash "github.com/nickheyer/icebath/internal/migrate/slash"
+	migratestatus "github.com/nickheyer/icebath/internal/migrate/status"
+	migrateuninstall "github.com/nickheyer/icebath/internal/migrate/uninstall"
+	"github.com/nickheyer/icebath/internal/models"
+	modelsdoctor "github.com/nickheyer/icebath/internal/models/doctor"
+	modelsmonitoring "github.com/nickheyer/icebath/internal/models/monitoring"
+	modelssecurity "github.com/nickheyer/icebath/internal/models/security"
+	modelsstatus "github.com/nickheyer/icebath/internal/models/status"
+	"github.com/nickheyer/icebath/internal/monitoring"
+	monitoringapp "github.com/nickheyer/icebath/internal/monitoring/app"
+	monitoringbackup "github.com/nickheyer/icebath/internal/monitoring/backup"
+	monitoringdoctor "github.com/nickheyer/icebath/internal/monitoring/doctor"
+	monitoringrunner "github.com/nickheyer/icebath/internal/monitoring/runner"
+	monitoringsecurity "github.com/nickheyer/icebath/internal/monitoring/security"
+	monitoringserver "github.com/nickheyer/icebath/internal/monitoring/server"
+	monitoringslash "github.com/nickheyer/icebath/internal/monitoring/slash"
+	monitoringstatus "github.com/nickheyer/icebath/internal/monitoring/status"
+	"github.com/nickheyer/icebath/internal/msgraph"
+	msgraphapi "github.com/nickheyer/icebath/internal/msgraph/api"
+	msgraphbackup "github.com/nickheyer/icebath/internal/msgraph/backup"
+	msgraphdoctor "github.com/nickheyer/icebath/internal/msgraph/doctor"
+	msgraphmonitoring "github.com/nickheyer/icebath/internal/msgraph/monitoring"
+	msgraphrunner "github.com/nickheyer/icebath/internal/msgraph/runner"
+	msgraphsecurity "github.com/nickheyer/icebath/internal/msgraph/security"
+	msgraphstatus "github.com/nickheyer/icebath/internal/msgraph/status"
+	msgraphuninstall "github.com/nickheyer/icebath/internal/msgraph/uninstall"
+	"github.com/nickheyer/icebath/internal/network"
+	networkdoctor "github.com/nickheyer/icebath/internal/network/doctor"
+	networkstatus "github.com/nickheyer/icebath/internal/network/status"
+	networkterminal "github.com/nickheyer/icebath/internal/network/terminal"
+	osvconfig "github.com/nickheyer/icebath/internal/osv/config"
+	"github.com/nickheyer/icebath/internal/packages"
+	packagesapp "github.com/nickheyer/icebath/internal/packages/app"
+	packagesbackup "github.com/nickheyer/icebath/internal/packages/backup"
+	packagescli "github.com/nickheyer/icebath/internal/packages/cli"
+	packagesdoctor "github.com/nickheyer/icebath/internal/packages/doctor"
+	packagesrunner "github.com/nickheyer/icebath/internal/packages/runner"
+	packagessecurity "github.com/nickheyer/icebath/internal/packages/security"
+	packagesserver "github.com/nickheyer/icebath/internal/packages/server"
+	packagesstatus "github.com/nickheyer/icebath/internal/packages/status"
+	packagesuninstall "github.com/nickheyer/icebath/internal/packages/uninstall"
+	"github.com/nickheyer/icebath/internal/pause"
+	pauseapp "github.com/nickheyer/icebath/internal/pause/app"
+	pausebackup "github.com/nickheyer/icebath/internal/pause/backup"
+	pausedoctor "github.com/nickheyer/icebath/internal/pause/doctor"
+	pausemonitoring "github.com/nickheyer/icebath/internal/pause/monitoring"
+	pauserunner "github.com/nickheyer/icebath/internal/pause/runner"
+	pausesecurity "github.com/nickheyer/icebath/internal/pause/security"
+	pauseserver "github.com/nickheyer/icebath/internal/pause/server"
+	pauseslash "github.com/nickheyer/icebath/internal/pause/slash"
+	pausestatus "github.com/nickheyer/icebath/internal/pause/status"
+	"github.com/nickheyer/icebath/internal/peers"
+	peersapp "github.com/nickheyer/icebath/internal/peers/app"
+	peersdoctor "github.com/nickheyer/icebath/internal/peers/doctor"
+	peersmonitoring "github.com/nickheyer/icebath/internal/peers/monitoring"
+	peerssecurity "github.com/nickheyer/icebath/internal/peers/security"
+	peersserver "github.com/nickheyer/icebath/internal/peers/server"
+	peersslash "github.com/nickheyer/icebath/internal/peers/slash"
+	peersstatus "github.com/nickheyer/icebath/internal/peers/status"
+	"github.com/nickheyer/icebath/internal/plugins"
+	"github.com/nickheyer/icebath/internal/plugins/defaults"
+	powerconfig "github.com/nickheyer/icebath/internal/power/config"
+	powerdoctor "github.com/nickheyer/icebath/internal/power/doctor"
+	powermonitoring "github.com/nickheyer/icebath/internal/power/monitoring"
+	powerstatus "github.com/nickheyer/icebath/internal/power/status"
+	"github.com/nickheyer/icebath/internal/profile"
+	profileapp "github.com/nickheyer/icebath/internal/profile/app"
+	profilebackup "github.com/nickheyer/icebath/internal/profile/backup"
+	profilecli "github.com/nickheyer/icebath/internal/profile/cli"
+	profiledoctor "github.com/nickheyer/icebath/internal/profile/doctor"
+	profilemonitoring "github.com/nickheyer/icebath/internal/profile/monitoring"
+	profileserver "github.com/nickheyer/icebath/internal/profile/server"
+	profileslash "github.com/nickheyer/icebath/internal/profile/slash"
+	profilestatus "github.com/nickheyer/icebath/internal/profile/status"
+	profileuninstall "github.com/nickheyer/icebath/internal/profile/uninstall"
+	"github.com/nickheyer/icebath/internal/projects"
+	projectsbackup "github.com/nickheyer/icebath/internal/projects/backup"
+	projectsdoctor "github.com/nickheyer/icebath/internal/projects/doctor"
+	projectshooks "github.com/nickheyer/icebath/internal/projects/hooks"
+	projectsstatus "github.com/nickheyer/icebath/internal/projects/status"
+	"github.com/nickheyer/icebath/internal/prompt"
+	promptapp "github.com/nickheyer/icebath/internal/prompt/app"
+	promptcli "github.com/nickheyer/icebath/internal/prompt/cli"
+	promptmonitoring "github.com/nickheyer/icebath/internal/prompt/monitoring"
+	promptserver "github.com/nickheyer/icebath/internal/prompt/server"
+	promptstatus "github.com/nickheyer/icebath/internal/prompt/status"
+	"github.com/nickheyer/icebath/internal/provider"
+	providerapp "github.com/nickheyer/icebath/internal/provider/app"
+	providercli "github.com/nickheyer/icebath/internal/provider/cli"
+	providerdoctor "github.com/nickheyer/icebath/internal/provider/doctor"
+	providermigrate "github.com/nickheyer/icebath/internal/provider/migrate"
+	providersecurity "github.com/nickheyer/icebath/internal/provider/security"
+	providerserver "github.com/nickheyer/icebath/internal/provider/server"
+	providerstatus "github.com/nickheyer/icebath/internal/provider/status"
+	"github.com/nickheyer/icebath/internal/references"
+	referencesdoctor "github.com/nickheyer/icebath/internal/references/doctor"
+	referencesmonitoring "github.com/nickheyer/icebath/internal/references/monitoring"
+	referencessecurity "github.com/nickheyer/icebath/internal/references/security"
+	referencesserver "github.com/nickheyer/icebath/internal/references/server"
+	referencesstatus "github.com/nickheyer/icebath/internal/references/status"
+	"github.com/nickheyer/icebath/internal/runner"
+	runnerapp "github.com/nickheyer/icebath/internal/runner/app"
+	runnerbackup "github.com/nickheyer/icebath/internal/runner/backup"
+	runnerdoctor "github.com/nickheyer/icebath/internal/runner/doctor"
+	runnermonitoring "github.com/nickheyer/icebath/internal/runner/monitoring"
+	runnerpause "github.com/nickheyer/icebath/internal/runner/pause"
+	runnersecurity "github.com/nickheyer/icebath/internal/runner/security"
+	runnerserver "github.com/nickheyer/icebath/internal/runner/server"
+	runnerslash "github.com/nickheyer/icebath/internal/runner/slash"
+	runnerstatus "github.com/nickheyer/icebath/internal/runner/status"
+	"github.com/nickheyer/icebath/internal/secrets"
+	secretsapp "github.com/nickheyer/icebath/internal/secrets/app"
+	secretscli "github.com/nickheyer/icebath/internal/secrets/cli"
+	secretsdoctor "github.com/nickheyer/icebath/internal/secrets/doctor"
+	secretsserver "github.com/nickheyer/icebath/internal/secrets/server"
+	secretsstatus "github.com/nickheyer/icebath/internal/secrets/status"
+	"github.com/nickheyer/icebath/internal/security"
+	securityapi "github.com/nickheyer/icebath/internal/security/api"
+	securityapp "github.com/nickheyer/icebath/internal/security/app"
+	securitydoctor "github.com/nickheyer/icebath/internal/security/doctor"
+	securitymonitoring "github.com/nickheyer/icebath/internal/security/monitoring"
+	securityserver "github.com/nickheyer/icebath/internal/security/server"
+	securityslash "github.com/nickheyer/icebath/internal/security/slash"
+	securitystatus "github.com/nickheyer/icebath/internal/security/status"
+	"github.com/nickheyer/icebath/internal/server"
+	serverdoctor "github.com/nickheyer/icebath/internal/server/doctor"
+	servermonitoring "github.com/nickheyer/icebath/internal/server/monitoring"
+	serversecurity "github.com/nickheyer/icebath/internal/server/security"
+	serverserver "github.com/nickheyer/icebath/internal/server/server"
+	serverstatus "github.com/nickheyer/icebath/internal/server/status"
+	"github.com/nickheyer/icebath/internal/sessions"
+	sessionsapp "github.com/nickheyer/icebath/internal/sessions/app"
+	sessionsbackup "github.com/nickheyer/icebath/internal/sessions/backup"
+	sessionscli "github.com/nickheyer/icebath/internal/sessions/cli"
+	sessionsdoctor "github.com/nickheyer/icebath/internal/sessions/doctor"
+	sessionsmigrate "github.com/nickheyer/icebath/internal/sessions/migrate"
+	sessionsmonitoring "github.com/nickheyer/icebath/internal/sessions/monitoring"
+	sessionsserver "github.com/nickheyer/icebath/internal/sessions/server"
+	sessionsslash "github.com/nickheyer/icebath/internal/sessions/slash"
+	sessionsstatus "github.com/nickheyer/icebath/internal/sessions/status"
+	"github.com/nickheyer/icebath/internal/setup"
+	setupapp "github.com/nickheyer/icebath/internal/setup/app"
+	setupbackup "github.com/nickheyer/icebath/internal/setup/backup"
+	setupdoctor "github.com/nickheyer/icebath/internal/setup/doctor"
+	setupserver "github.com/nickheyer/icebath/internal/setup/server"
+	setupstatus "github.com/nickheyer/icebath/internal/setup/status"
+	"github.com/nickheyer/icebath/internal/shellpath"
+	shellpathapp "github.com/nickheyer/icebath/internal/shellpath/app"
+	shellpathbackup "github.com/nickheyer/icebath/internal/shellpath/backup"
+	shellpathdoctor "github.com/nickheyer/icebath/internal/shellpath/doctor"
+	shellpathsecurity "github.com/nickheyer/icebath/internal/shellpath/security"
+	shellpathserver "github.com/nickheyer/icebath/internal/shellpath/server"
+	shellpathslash "github.com/nickheyer/icebath/internal/shellpath/slash"
+	shellpathstatus "github.com/nickheyer/icebath/internal/shellpath/status"
+	"github.com/nickheyer/icebath/internal/skills"
+	skillsbackup "github.com/nickheyer/icebath/internal/skills/backup"
+	skillsmonitoring "github.com/nickheyer/icebath/internal/skills/monitoring"
+	skillssecurity "github.com/nickheyer/icebath/internal/skills/security"
+	skillsstatus "github.com/nickheyer/icebath/internal/skills/status"
+	"github.com/nickheyer/icebath/internal/slash"
+	slashserver "github.com/nickheyer/icebath/internal/slash/server"
+	"github.com/nickheyer/icebath/internal/speech"
+	speechbackup "github.com/nickheyer/icebath/internal/speech/backup"
+	speechcli "github.com/nickheyer/icebath/internal/speech/cli"
+	speechdoctor "github.com/nickheyer/icebath/internal/speech/doctor"
+	speechmigrate "github.com/nickheyer/icebath/internal/speech/migrate"
+	speechserver "github.com/nickheyer/icebath/internal/speech/server"
+	speechsetup "github.com/nickheyer/icebath/internal/speech/setup"
+	speechstatus "github.com/nickheyer/icebath/internal/speech/status"
+	speechuninstall "github.com/nickheyer/icebath/internal/speech/uninstall"
+	"github.com/nickheyer/icebath/internal/state"
+	stateapp "github.com/nickheyer/icebath/internal/state/app"
+	statebackup "github.com/nickheyer/icebath/internal/state/backup"
+	statecli "github.com/nickheyer/icebath/internal/state/cli"
+	statedoctor "github.com/nickheyer/icebath/internal/state/doctor"
+	statesecurity "github.com/nickheyer/icebath/internal/state/security"
+	statestatus "github.com/nickheyer/icebath/internal/state/status"
+	"github.com/nickheyer/icebath/internal/status"
+	statusapp "github.com/nickheyer/icebath/internal/status/app"
+	statusserver "github.com/nickheyer/icebath/internal/status/server"
+	statusslash "github.com/nickheyer/icebath/internal/status/slash"
+	"github.com/nickheyer/icebath/internal/terminal"
+	terminalapp "github.com/nickheyer/icebath/internal/terminal/app"
+	terminalbackup "github.com/nickheyer/icebath/internal/terminal/backup"
+	terminalcli "github.com/nickheyer/icebath/internal/terminal/cli"
+	terminaldoctor "github.com/nickheyer/icebath/internal/terminal/doctor"
+	terminalmonitoring "github.com/nickheyer/icebath/internal/terminal/monitoring"
+	terminalsecurity "github.com/nickheyer/icebath/internal/terminal/security"
+	terminalserver "github.com/nickheyer/icebath/internal/terminal/server"
+	terminalsetup "github.com/nickheyer/icebath/internal/terminal/setup"
+	terminalstatus "github.com/nickheyer/icebath/internal/terminal/status"
+	terminaluninstall "github.com/nickheyer/icebath/internal/terminal/uninstall"
+	"github.com/nickheyer/icebath/internal/tokenizers"
+	tokenizersbackup "github.com/nickheyer/icebath/internal/tokenizers/backup"
+	tokenizersdoctor "github.com/nickheyer/icebath/internal/tokenizers/doctor"
+	tokenizerspackages "github.com/nickheyer/icebath/internal/tokenizers/packages"
+	tokenizersstatus "github.com/nickheyer/icebath/internal/tokenizers/status"
+	"github.com/nickheyer/icebath/internal/tools"
+	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
+	toolscli "github.com/nickheyer/icebath/internal/tools/cli"
+	toolsdoctor "github.com/nickheyer/icebath/internal/tools/doctor"
+	toolsmonitoring "github.com/nickheyer/icebath/internal/tools/monitoring"
+	"github.com/nickheyer/icebath/internal/tools/redact"
+	redactdoctor "github.com/nickheyer/icebath/internal/tools/redact/doctor"
+	redactstatus "github.com/nickheyer/icebath/internal/tools/redact/status"
+	toolssecurity "github.com/nickheyer/icebath/internal/tools/security"
+	toolsserver "github.com/nickheyer/icebath/internal/tools/server"
+	toolssetup "github.com/nickheyer/icebath/internal/tools/setup"
+	toolsslash "github.com/nickheyer/icebath/internal/tools/slash"
+	toolsstatus "github.com/nickheyer/icebath/internal/tools/status"
+	"github.com/nickheyer/icebath/internal/trajectories"
+	trajectoriesapp "github.com/nickheyer/icebath/internal/trajectories/app"
+	trajectoriesauxiliary "github.com/nickheyer/icebath/internal/trajectories/auxiliary"
+	trajectoriesbackup "github.com/nickheyer/icebath/internal/trajectories/backup"
+	trajectoriesdoctor "github.com/nickheyer/icebath/internal/trajectories/doctor"
+	trajectoriesmonitoring "github.com/nickheyer/icebath/internal/trajectories/monitoring"
+	trajectoriesrunner "github.com/nickheyer/icebath/internal/trajectories/runner"
+	trajectoriessecurity "github.com/nickheyer/icebath/internal/trajectories/security"
+	trajectoriesserver "github.com/nickheyer/icebath/internal/trajectories/server"
+	trajectoriesslash "github.com/nickheyer/icebath/internal/trajectories/slash"
+	trajectoriesstatus "github.com/nickheyer/icebath/internal/trajectories/status"
+	trajectoriesuninstall "github.com/nickheyer/icebath/internal/trajectories/uninstall"
+	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/internal/uninstall"
+	uninstallapp "github.com/nickheyer/icebath/internal/uninstall/app"
+	uninstallbackup "github.com/nickheyer/icebath/internal/uninstall/backup"
+	uninstalldoctor "github.com/nickheyer/icebath/internal/uninstall/doctor"
+	uninstallserver "github.com/nickheyer/icebath/internal/uninstall/server"
+	uninstallslash "github.com/nickheyer/icebath/internal/uninstall/slash"
+	uninstallstatus "github.com/nickheyer/icebath/internal/uninstall/status"
+	"github.com/nickheyer/icebath/internal/update"
+	updateapp "github.com/nickheyer/icebath/internal/update/app"
+	updatebackup "github.com/nickheyer/icebath/internal/update/backup"
+	updatedoctor "github.com/nickheyer/icebath/internal/update/doctor"
+	updatemonitoring "github.com/nickheyer/icebath/internal/update/monitoring"
+	updatesecurity "github.com/nickheyer/icebath/internal/update/security"
+	updateserver "github.com/nickheyer/icebath/internal/update/server"
+	updateslash "github.com/nickheyer/icebath/internal/update/slash"
+	updatestatus "github.com/nickheyer/icebath/internal/update/status"
+	updateuninstall "github.com/nickheyer/icebath/internal/update/uninstall"
+	"github.com/nickheyer/icebath/internal/vault"
+	vaultapp "github.com/nickheyer/icebath/internal/vault/app"
+	vaultbackup "github.com/nickheyer/icebath/internal/vault/backup"
+	vaultcli "github.com/nickheyer/icebath/internal/vault/cli"
+	vaultdoctor "github.com/nickheyer/icebath/internal/vault/doctor"
+	vaultsecurity "github.com/nickheyer/icebath/internal/vault/security"
+	vaultserver "github.com/nickheyer/icebath/internal/vault/server"
+	vaultstatus "github.com/nickheyer/icebath/internal/vault/status"
+	vaultuninstall "github.com/nickheyer/icebath/internal/vault/uninstall"
+	"github.com/nickheyer/icebath/internal/web"
+	webdoctor "github.com/nickheyer/icebath/internal/web/doctor"
+	webstatus "github.com/nickheyer/icebath/internal/web/status"
+	"github.com/nickheyer/icebath/internal/worktrees"
+	worktreesbackup "github.com/nickheyer/icebath/internal/worktrees/backup"
+	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/pkg/proc"
+	uilang "github.com/nickheyer/icebath/pkg/ui/lang"
 )
 
-// Mirrors the import time sequence of and then its main
 func main() {
-	defer refuseWithoutDataHome()
-	if code, ok := runTierArgvEntries(os.Args); ok {
-		os.Exit(code)
-	}
-	if code, ok := runNixModuleVerb(os.Args[1:], os.Stdout, os.Stderr); ok {
-		os.Exit(code)
-	}
-	if code, ok := runSQLiteRuntimeVerb(os.Args[1:], os.Stdout, os.Stderr); ok {
-		os.Exit(code)
-	}
-	runStartupPhase(phaseBeforeStart, os.Args)
-	startProcess(context.Background())
-	args, pinned := pm.LauncherStart(pm.RepoRoot(), os.Args)
-	runStartupPhase(phaseAfterLauncher, os.Args)
-	os.Args = args
-	pm.PinLauncherHome()
-	runStartupPhase(phaseAfterPinHome, os.Args)
-	if legacy, ok := app.LegacyAgentArgv(os.Args); ok {
-		exit(app.LegacyAgentMain(context.Background(), legacy, os.Stdout, os.Stderr, nil))
-	}
-	printLauncherRuntimeCommand(pinned)
-	normalizeHomeEnv()
-	bootLaunch()
-	argv := os.Args[1:]
-	if argvIsGatewayRun(argv) {
-		armStartupWatchdog()
-	}
-	suppressMouseResidueEarly(argv)
-	pm.EnsureProjectRootOnPath()
-	if tryFastVersion(argv) {
-		exit(0)
-	}
-	argv = applyProfileOverride(argv)
-	if first, _ := firstPositional(argv); first != "uninstall" {
-		home.ExportScratchTmpEnv(context.Background())
-	}
-	if len(argv) > 0 && argv[0] == "pm" {
-		exit(runCLI(argv))
-	}
-	runStartupPhase(phaseBeforeDotenv, os.Args)
-	loadDotenv()
-	if serverProcess(argv) {
-		applyMallocArenaMax()
-	}
-	setupLogging()
-	if settings.NetworkForceIpv4.Get(context.Background()) {
-		home.ApplyIPv4Preference(true)
-	}
-	exit(run(argv))
-}
-
-// The body of main.py main(), the exit status of the dispatched command
-func run(argv []string) int {
-	setProcessTitle()
-	warnIfUnsupervisedPID1(os.Getpid())
-	advertiseAgentEnv()
-	installTruststore()
-	runStartupPhase(phaseRun, argv)
-	for _, fast := range []func([]string) (bool, int){tryTermuxFastTUILaunch, tryTermuxFastCLILaunch, tryFastChatLaunch} {
-		if handled, code := fast(argv); handled {
-			return code
+	// The program runs off the first thread of the process, which takes up the processes orphaned below it: those of the container whose
+	// first process this is, or those of a server that made itself their reaper
+	proc.Main(func() {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		context.AfterFunc(ctx, stop) // a second signal kills
+		if err := run(ctx, os.Args[1:]); err != nil {
+			// A command that printed its own failure ends with the status it names and no line of its own
+			code := 1
+			if status, ok := errors.AsType[interface {
+				error
+				ExitCode() int
+			}](err); ok {
+				code = status.ExitCode()
+			}
+			for _, line := range worded(err) {
+				fmt.Fprintln(os.Stderr, line)
+			}
+			os.Exit(code)
 		}
-	}
-	if info := containerExecInfo(); info != nil {
-		execInContainer(info, os.Args[1:])
-		return 1
-	}
-	return runCLI(argv)
+	})
 }
 
-// Parses argv with the cobra tree and runs the bound handler, the pre run doing main()'s post parse steps
-func runCLI(argv []string) int {
-	cli := newCLI()
-	cli.Root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		return beforeDispatch(cli, cmd, args)
+// The lines a failure of the run is said in, one for each error it holds: a server's refusal without the name of its code, as the app
+// shows it, every other in its own words, and none for an error that says nothing
+func worded(err error) []string {
+	if failure, ok := err.(*connect.Error); ok && failure.Message() != "" {
+		return []string{failure.Message()}
 	}
-	code, msg := commands.ExitCode(cli.Execute(argv))
-	if msg != "" {
-		fmt.Fprintln(os.Stderr, msg)
+	if several, ok := err.(interface{ Unwrap() []error }); ok {
+		var lines []string
+		for _, each := range several.Unwrap() {
+			lines = append(lines, worded(each)...)
+		}
+		return lines
 	}
-	return code
-}
-
-// Version flag, yolo chokepoint, agent startup discovery, oneshot and the process surface before a handler runs
-func beforeDispatch(cli *commands.CLI, cmd *cobra.Command, args []string) error {
-	if v, _ := cli.Root.Flags().GetBool("version"); v {
-		printVersionInfo(true)
-		return &commands.ExitError{Code: 0}
-	}
-	a := parsedArgs(cli, cmd, args)
-	if a.Yolo {
-		os.Setenv("ICEBATH_YOLO_MODE", "1")
-	}
-	if code := adoptStdinQuery(a); code != 0 {
-		return &commands.ExitError{Code: code}
-	}
-	prepareAgentStartup(a)
-	if a.Oneshot != "" {
-		return &commands.ExitError{Code: runOneshotFromArgs(a)}
+	if text := err.Error(); text != "" {
+		return []string{text}
 	}
 	return nil
 }
 
-// Ends the process with the reason, not a stack trace, when it panicked because neither ICEBATH_HOME nor a user home names a folder for the data
-func refuseWithoutDataHome() {
-	r := recover()
-	if r == nil {
-		return
-	}
-	if err, ok := r.(error); ok && errors.Is(err, pathutil.ErrNoHome) {
-		cliui.RestoreTerminal()
-		fmt.Fprintln(os.Stderr, "icebath: "+err.Error())
-		os.Exit(1)
-	}
-	panic(r)
+// How this process was asked to run, settled before anything of icebath is made: the words of the command line with the profile taken
+// out of them, the folder of settings and profiles, whether it serves, what a start in the container image of icebath found, and the
+// profile picked with what picked it
+type asked struct {
+	args    []string
+	dir     string
+	serving bool
+	boot    profile.Boot
+	picked  string
+	by      string
 }
 
-// Runs the registered exit hooks and ends the process with code
-func exit(code int) {
-	runAtExit()
-	cliui.RestoreTerminal()
-	os.Exit(code)
+// icebath as one process makes it: every host made and every feature registered into them, and nothing started
+type program struct {
+	// Starts it as the process was asked to run and runs it until it ends, letting go of all the hosts hold through stop as it returns
+	start func(asked) error
+	// Lets go of what the hosts hold, as the start returns and for one made and never started
+	stop func() error
+	// The terminal app with the screens of every feature, and the server with their services, which a run's window or server runs on
+	app    *app.App
+	server *server.Server
+}
+
+func run(ctx context.Context, args []string) error {
+	// -p/--profile, ICEBATH_HOME or the variables of the program that started this one pick the profile of this run, else it opens with the
+	// one icebath opens with. The run has it to itself, and every process it starts carries it in the environment that process is given
+	flag, args, err := profilecli.Pick(args, os.Stderr)
+	if err != nil {
+		return err
+	}
+	// icebath server serves here, ahead of the command line; asked for help, it leaves that to the command line like every other command
+	serving := len(args) > 0 && args[0] == "server" && !cli.Helped(args[1:])
+	// In the container image of icebath, a process started as root works as the account of the image: the first process of the container
+	// and a server give it the ids ICEBATH_UID and ICEBATH_GID ask for first, and refuse to start as another user of the image
+	boot, err := profile.Booted(serving || os.Getpid() == 1)
+	if err != nil {
+		return err
+	}
+	// The folder of settings and profiles: ICEBATH_HOME, else the user's config folder's; a profile's folder named there picks that profile
+	dir, pinned, err := profile.Home()
+	if err != nil {
+		return err
+	}
+	picked, by := profile.Chosen(flag, pinned)
+	// Under sudo the profile may be one only the user who ran sudo has, whose folder the run then works in
+	if name := cmp.Or(picked, profile.Opening(dir)); name != "" {
+		if sudo := profile.SudoHome(dir, name); sudo != "" {
+			dir, picked = sudo, name
+		}
+	}
+	// -z PROMPT answers one prompt and prints the reply, as chat -z does
+	if len(args) > 0 && (args[0] == "-z" || args[0] == "--oneshot" || strings.HasPrefix(args[0], "--oneshot=") || strings.HasPrefix(args[0], "-z=")) {
+		args = append([]string{"chat"}, args...)
+	}
+	// --yolo runs every session of this process without asking, as ICEBATH_YOLO_MODE does
+	if i, end := slices.Index(args, "--yolo"), slices.Index(args, "--"); i >= 0 && (end < 0 || i < end) {
+		args = slices.Delete(slices.Clone(args), i, i+1)
+		os.Setenv("ICEBATH_YOLO_MODE", "1")
+	}
+
+	// What ends this process as a stop signal would end it, once an uninstall took the program or the data of every profile, or the memory
+	// watch reached its last level
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	return compose(ctx, end, config.New(dir)).start(asked{args: args, dir: dir, serving: serving, boot: boot, picked: picked, by: by})
+}
+
+// Makes icebath as one process runs it, over the settings of its folder: every host, each wired to those it counts on, and every feature
+// registered into them, in the order the process starts with, and nothing started, no store opened and no profile loaded. What a registry
+// refuses of a registration, such as a section whose key leaves the tree or a check registered twice, it refuses here. The end is what a
+// feature that ends the process calls
+func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *program {
+	// Every connection the process opens tries IPv4 first while Prefer IPv4 says so: read before anything dials, and again as it changes
+	nw := network.New(cfg)
+	// The malware check MCP servers and the skills hub share
+	osvconfig.Register(cfg)
+	// Which background work waits while the computer runs on its battery, which each feature asks of internal/power as it starts the work
+	powerconfig.Register(cfg)
+	// How long the media caches the chat apps and the API keep the files people send in hold each file
+	mediacacheconfig.Register(cfg)
+	// The log files every process writes its records to once the settings are read, each record to the logs of the profile it belongs to,
+	// its warnings and errors apart, every text masked
+	lg := logs.New(cfg)
+	// What shows why icebath is slow or large: the CPU profile each process writes while the settings name a file, the memory dumps, and the
+	// memory watch that lets caches go and dumps as the memory nears what the process may use, ending it cleanly at the last
+	di := diagnostics.New(cfg)
+	pr := profile.New(cfg)
+	// The log files of a profile are let go before its folder moves or goes, its records kept in the logs of no profile meanwhile
+	pr.Register(lg)
+	st := state.New(cfg)
+	pr.Register(st)
+	srv := server.New(cfg)
+	a := app.New(cfg)
+	c := cli.New()
+	p := provider.New(cfg)
+	// The .env writer refuses the variables that name the program a provider starts
+	cfg.Launching(p.Registry.LaunchEnv)
+	cn := providerapp.New()
+	si := providercli.New()
+	// A sign-in typed in this terminal reads the environment this computer keeps of the profile it is of
+	si.Env(cfg.EnvOf)
+	t := transport.New(cfg)
+	t.Describe(&p.Registry)
+	cr := credentials.New()
+	cr.Keep(cfg)
+	m := models.New(cfg, &p.Registry)
+	// The agent's lifecycle hook points, which plugins and the user's shell hooks set callbacks on
+	hk := hooks.New(cfg)
+	// The moments the core features fire hook points at, which the hooks screen and Doctor say of each point; plugins say their own
+	hk.Register(hooks.Sites(slices.Concat(tools.Fires, sessions.Fires, auxiliary.Fires, approvals.Fires, terminal.Fires, skills.Fires,
+		projectshooks.Fires, speech.Fires, credentials.Fires, gateway.Fires)))
+	// An account benched as it reached a limit or its sign-in was refused is told to the hooks of its profile
+	cr.Hooking(hk)
+	tl := tools.New(cfg, hk)
+	s := sessions.New(cfg, hk)
+	sl := slash.New()
+	pm := prompt.New()
+	tv := toolsapp.New()
+	w := web.New(cfg)
+	ax := auxiliary.New(cfg, &p.Registry, m, hk)
+	ax.Register(sessions.Titles{})
+	ax.Register(profileserver.Describer{})
+	// What the helper calls of a profile took moves with the profile as it is renamed and goes as it is deleted
+	pr.Register(ax)
+	ap := approvals.New(cfg, ax, hk)
+	tm := terminal.New(cfg, hk)
+	// Commands see the variables any provider reads its key or endpoint from only when the profile passes them through
+	tm.Managing(p.Registry.CredentialEnv)
+	// The programs the commands start that honour a variable for it try IPv4 first while the process does
+	networkterminal.Register(tm)
+	// A program run for a profile, such as git copying a distribution, gets the environment the terminal gives the profile's commands
+	pr.Spawning(tm.ChildEnv)
+	pk := packages.New(cfg)
+	// A program the package manager runs for a profile, such as uv or npm installing what a feature needs, gets the environment the
+	// terminal gives the profile's commands
+	pk.Spawning(tm.ChildEnv)
+	// A library a program of the package manager needs from the distribution, such as Node's libatomic, is installed through sudo as it
+	// runs here, its password asked at the windows
+	pk.Sudoing(tm.Sudo)
+	// What features add to the pages of their programs on Programs
+	pg := packagesapp.New()
+	sk := skills.New(cfg, &tl.Registry, pk, hk)
+	mc := mcp.New()
+	cx := contexts.New(cfg, &tl.Registry)
+	ln := launch.New(cfg)
+	wt := worktrees.New(cfg, s, tm)
+	// The record of trees follows a renamed profile's folder
+	pr.Register(worktrees.Profiles{Worktrees: wt})
+	// Named groups of folders of this computer sessions work in, kept once for every profile, and the one each profile works in
+	pj := projects.New(cfg, s, tm)
+	// A session made with no folder named, such as one of a chat app or a scheduled job, starts in the main folder of the project its
+	// profile works in
+	s.Placing(pj.Folder)
+	// A session moves only into a folder the tools of its profile may read, and the hook point on_session_move hears of every move
+	pj.Guarding(tl.Registry.Unreadable)
+	projectshooks.Register(pj, hk)
+	// The environment every profile reads its variables through: its .env and what its secret stores supply over this process's
+	sc := secrets.New(cfg)
+	scc := secretscli.New()
+	ss := secretsapp.New()
+	va := vault.New(cfg)
+	pr.Register(sc)
+	pr.Register(va)
+	pr.Register(tm)
+	pr.Register(s)
+	s.OnRelease(tm.Release)
+	s.OnRelease(sk.Release)
+	s.OnRelease(va.Release)
+	// What the approvals keep of a session, such as what was allowed for the rest of it, goes as the session is closed or deleted
+	s.OnRelease(ap.Release)
+	// The Chromium of this machine and the cloud browsers, and each profile's own screen that computer use and the browser drive
+	br := browser.New(cfg, pk)
+	bd := botdesktop.New(cfg, tm, br)
+	pr.Register(botdesktop.Profiles{Desktop: bd})
+	pr.Register(credentials.Profiles{Credentials: cr, Providers: &p.Registry, Config: cfg})
+	// Backends that decide where each subagent of delegate_task runs
+	dl := delegation.New(cfg)
+	// Services that make images and videos for image_generate and video_generate
+	gn := generation.New(cfg)
+	// Voices, recognizers and wake engines that text_to_speech, transcription and voice mode run on
+	sp := speech.New(cfg, pk, tm, &p.Registry, &cr.Registry, &t.Registry, ax, hk, &tl.Registry)
+	// A new profile takes the speech and voice settings of the profile it was made from
+	pr.Register(speech.Profiles{Config: cfg})
+	// The one way features start sessions nobody types into, such as scheduled jobs, webhooks, loops and background tasks: their runs, kept
+	// in each profile's folder, the limit of each profile across every icebath, their deliveries, and the claim on each profile's schedules,
+	// held by the window of icebath that uses the profile or else by icebath server
+	rn := runner.New(cfg, &tl.Registry, &s.Registry, tm)
+	pr.Register(rn)
+	// Every place runs come from, such as each chat app, scheduled jobs and the API, is one a person may set the tools of
+	tl.Placing(rn.Places)
+	// Insights name each place sessions come from as the Tools screen does, and count the skills of each profile the skill tools loaded and
+	// changed, with those of its skills nothing used
+	s.Naming(rn.Places)
+	s.Skilling(sk.Insights)
+	// A change to skills held for approval, as nobody could give it where it was made, is told once in the sessions of its profile
+	sk.Telling(s.Registry.TellIn)
+	// Who may write to the chat apps of each profile: the people its settings list, those it approved, and the pairing codes strangers get.
+	// The people let in go with the profile and follow a copy that takes its chat apps
+	ga := access.New(cfg)
+	pr.Register(ga)
+	// The chat apps people write to the agent on, such as Telegram and Slack: the connection each profile keeps to every app it set up,
+	// held by the icebath that runs the profile's schedules, the session each chat talks to, and how replies and results go back there.
+	// The files people send are kept in the profile's media caches, which its sandboxes are handed
+	gw := gateway.New(cfg, rn, &s.Registry, &tl.Registry, ga, tm, hk, &sl.Registry)
+	rn.Register(gw)
+	// A new profile leaves the chat apps of the one it is made from behind unless it is a copy made to take them, refused while they connect
+	pr.Register(gateway.Profiles{Gateway: gw})
+	// A file of this computer a feature sends on to a person, such as one a member of a room shares, is refused as a chat refuses it
+	rn.Screening(gw.Unsendable)
+	// Who may write is decided over the chat apps of each profile as their host lists them
+	ga.Listing(gw.Access)
+	// A stranger who writes to a chat app is told of in the sessions of the profile, and someone just approved hears so in the chat their
+	// pairing code was given in, through the connection this icebath holds there
+	ga.Telling(s.Registry.TellIn)
+	ga.Answering(gw.Tell)
+	// The HTTP API other programs reach the agent through, such as the requests of an OpenAI client: icebath server serves its routes
+	// beside the services, each profile under a key of its own, and every request the agent answers is a run, as a scheduled job is. It
+	// lists the tools and the skills of a profile, and hands the chat apps what they are posted at its address
+	ah := api.New(cfg, rn, &s.Registry, &p.Registry, tm, tl, &sk.Registry, gw)
+	rn.Register(ah)
+	// The agent as code editors reach it over the Agent Client Protocol: icebath server serves it beside the API, under the key of
+	// each profile, and an editor is a window on the sessions it follows, which the profile keeps like any other
+	eh := acp.New(cfg, &s.Registry, &tl.Registry, &sl.Registry, tm)
+	// The extensions each profile installs: their catalog, the code they run and what it registers into the registries below
+	ex := extensions.New(cfg, &tl.Registry, &sk.Registry, tm, pk, &s.Registry)
+	pr.Register(ex)
+	// A validation of an extension says which of its slash commands another command of the profile has taken already
+	ex.Commanding(sl.Commands)
+	// The questions extensions ask the profile's helper models run on helper tasks of their own, which answer their requests for one, their
+	// tokens priced by what is known of models and counted to the session a question names
+	auxiliaryextensions.Register(ex, ax, &p.Registry, &t.Registry, &cr.Registry, m, &s.Registry)
+	// What extensions do in the chats of the profile's apps, and the messages they put into chats' sessions, go through the chat apps' own
+	// connections, in the chats the person allows each extension
+	gatewayextensions.Register(ex, gw)
+	// What the agent remembers across sessions: the notes of each profile, the writes waiting for the user and the outside services that
+	// remember for it
+	mh := memory.New(cfg, s, sk)
+	pr.Register(mh)
+	// A compaction of a session hands the memory service of its profile what it is about to fold away first, and the summary what it keeps
+	cx.Remembering(mh.PreCompress, mh.Checkpoints)
+	// The helper model that turns a message into the question memory is searched with, a task among the helper models
+	memoryauxiliary.Register(ax)
+	// The memory the sessions let go of goes back to the system once nothing has run for a while, as the profiles say what runs, by a
+	// service of the runner while icebath runs
+	cx.Quieting(pr.Busy)
+	contextsrunner.Register(rn, cx)
+	// The other icebaths each profile reaches over their HTTP API, by the name it gives each and with the key its profile there takes, which
+	// the rooms seat members of and share rooms with
+	pe := peers.New(cfg)
+	// What every feature checks of this install and repairs, which /doctor and the Doctor page run
+	dr := doctor.New(cfg)
+	// What every feature says of itself in the report of this install, which /system and the System page show
+	su := status.New(cfg)
+	// What makes this install unsafe as each feature is set up and the known flaws of what it runs, which /security and the Security page
+	// show, audited as a long-lived server starts and every while after
+	au := security.New(cfg)
+	// Backups of the installation: the archives, the snapshots, those taken on a schedule in the icebath that runs the schedules and
+	// before an update, and their restore, each profile held from renames and deletes while its files are written over
+	bk := backup.New(cfg, pr, rn)
+	// The schedule of backups and the restores other icebaths made are taken care of by a service of the runner while icebath runs
+	backuprunner.Register(rn, bk)
+	// The commands of the programs the package manager installed are linked onto PATH, and in the image what it ships is pinned, by a service
+	// of the runner while icebath runs
+	packagesrunner.Register(rn, pk)
+	// The removal of icebath from this computer, or of the data of its profiles, every feature saying what it left outside the folders of
+	// the profiles. Once it took the program or every profile's data for a window of another process, this process ends as a stop signal
+	// would end it
+	un := uninstall.New(cfg, pr)
+	// Updates of icebath itself: the look for a newer version of the channel its install follows, the update and its records, the backup
+	// taken before it and the databases checked after it, and what the new program owes at its first start
+	up := update.New(cfg, pk, bk)
+	// A server the system's own service manager runs is started again through sudo as it runs here, its password asked at the windows
+	up.Sudoing(tm.Sudo)
+	// The shells of the person: the command icebath and the shell commands of the profiles on their PATH with the completions of icebath,
+	// and what an install script leaves the first start to finish, the completions and the programs the features use, told in the sessions
+	sh := shellpath.New(cfg, pk)
+	sh.Telling(s.Registry.TellIn)
+	// Bringing in the setups of other agent programs, such as Claude Code and OpenClaw: what of each can come into a profile, the import
+	// through the features that take each thing, a snapshot first, and the offer at a profile's first start, told in the sessions
+	mg := migrate.New(cfg, pr, bk)
+	mg.Telling(s.Registry.TellIn)
+	un.Ending(end)
+	// The memory watch ends this process as a stop signal ends it at its last level, after it told the sessions of the profile why; at its
+	// high level the cards of the window and the pictures the window laid out let go of what they drew
+	di.Ending(end)
+	di.Telling(s.Registry.TellIn)
+	di.Shedding(a.Shed)
+	// The debug report a person shares to ask for help: the setup summary and the ends of the logs, shown as it will leave, uploaded to the
+	// paste services the plugins bring, and the pastes deleted once their time is up by a service of the runner while icebath runs
+	dg := debug.New(cfg, su)
+	debugrunner.Register(rn, dg)
+	// The languages icebath speaks to people in: the catalogs it carries, each profile's own and the language packs of its extensions, and
+	// the one each request, window, chat and run speaks
+	lh := languages.New(cfg)
+	// Each request of a window speaks the language the window names, else what its profile speaks, and one of the HTTP API the languages it
+	// accepts; each chat of a chat app its own, else the profile's, else what the app says of the person
+	srv.Speaking(lh.Asked)
+	srv.Accepting(lh.Accepting)
+	gw.Speaking(lh.For)
+	// What every feature measures of itself and the events it tells of, sent to an OpenTelemetry collector once a person turns the export
+	// on, and served for Prometheus at /metrics where the settings let it, by a service of the runner while icebath runs
+	mo := monitoring.New(cfg)
+	monitoringrunner.Register(rn, mo)
+	// Every warning and error the log writes is told to monitoring as a diagnostic event, its text left in the log files
+	lg.Watching(mo.Logged)
+	// The tokens a text or a request takes for a model, counted with the model's own tokenizer as the provider plugins name it: the
+	// tokenizers fetched once through the package manager's checked downloads into icebath's folder, the provider's own counting and the
+	// estimate standing in where none is at hand
+	tk := tokenizers.New(cfg, pk, &t.Registry)
+	// The tokenizers kept listed with the programs, checked against the digests they were downloaded with, counted with their size in the
+	// report, and never held by a backup, as they are downloaded again
+	tokenizerspackages.Register(pk, tk)
+	tokenizersdoctor.Register(dr, tk)
+	tokenizersstatus.Register(su, tk)
+	tokenizersbackup.Register(bk)
+	// Sessions kept as the trajectories training tools read: saved as their replies end while the settings say so, the files every feature
+	// keeps, their upload to the person's Hugging Face dataset, and their compression to a token budget with summaries of a helper model, the
+	// compressions held by a service of the runner while icebath runs
+	tj := trajectories.New(cfg, ax, &p.Registry, &t.Registry, &cr.Registry, tk)
+	trajectoriesrunner.Register(rn, tj)
+	trajectoriesauxiliary.Register(ax)
+	// The @ references a person writes in a message, such as @file:main.go or @diff: the prefixes the plugins bring, the one expansion
+	// every message goes through before the model reads it, and the completion of what is typed after an @
+	rf := references.New(cfg)
+	// The emergency stop: a stop over everything or over a profile, kept on disk and watched by a service of the runner, so one put in force
+	// or lifted in any icebath of this computer holds here within seconds; while it holds, runs wait for their turn and their results to go,
+	// the runs going on stop, and a chat's message is answered with the notice
+	ps := pause.New(cfg)
+	pauserunner.Register(rn, ps)
+	runnerpause.Register(ps, rn)
+	gatewaypause.Register(ps, gw)
+	// A request of an extension that starts work, such as a message to a session or a subagent, is refused while a stop holds its profile
+	extensionspause.Register(ps, ex)
+	// Microsoft Graph for every feature: the app registration of each profile, else the sign-in of a chat app of the same organisation, the
+	// subscriptions the features ask for kept made and renewed by a service of the runner, and the one receiver of what Microsoft posts,
+	// served among the API's routes that take no key
+	gr := msgraph.New(cfg, gw)
+	msgraphrunner.Register(rn, gr)
+	msgraphapi.Register(ah, gr)
+	// The one redaction of logs, debug reports and what leaves this computer: the patterns it carries, and those the plugins and the
+	// extensions of the profiles add, put in force once they registered and again whenever what they add changes
+	rd := redact.New()
+	// The first run of each profile: the steps of setting icebath up every feature offers with what this computer and the profile have of
+	// each, how far the person got, the tries of the steps that prove themselves and the blank slate
+	fr := setup.New(cfg)
+	defaults.Register(plugins.New(cfg, srv, a, c, pr, p, cn, si, t, cr, m, tl, s, sl, pm, tv, w, ax, tm, sk, mc, ap, pk, cx, ln, wt, pj, sc, scc, ss, va, br, bd, dl, gn, hk, sp, rn, ex, mh, pg, gw, ah, eh, pe, dr, su, au, bk, un, dg, lh, mo, mg, tj, tk, rf, ps, gr, rd, fr))
+	rd.Refresh()
+	// Microsoft Graph checked by the doctor and from outside, reported, audited for the secrets it keeps, measured, its subscriptions and
+	// keys in backups as credentials, and its subscriptions deleted at Microsoft when the data of their profile goes
+	msgraphdoctor.Register(dr, gr)
+	msgraphstatus.Register(su, gr)
+	msgraphsecurity.Register(au, gr)
+	msgraphmonitoring.Register(mo, cfg, gr)
+	msgraphbackup.Register(bk)
+	msgraphuninstall.Register(un, cfg, gr)
+	// The emergency stop as /pause and /unpause, its screen and the dial on the bar of the app, the service windows and programs ask, what
+	// the health of icebath tells of it, the report of the install, the doctor's check that lifts it, what monitoring measures, what a backup
+	// keeps of it, and who may pause icebath from a chat
+	pauseslash.Register(sl, ps, cfg, &s.Registry)
+	pauseserver.Register(srv, cfg, ps)
+	pauseapp.Register(a)
+	pausestatus.Register(su, ps)
+	pausedoctor.Register(dr, ps)
+	pausemonitoring.Register(mo, ps)
+	pausebackup.Register(bk)
+	pausesecurity.Register(au, ga)
+	// The first run as /setup and the screen that opens by itself while it is due, the service windows ask, what icebath needs that is not
+	// set up in the doctor and the report of the install, and how far it got in every backup
+	setupserver.Register(srv, cfg, fr)
+	setupapp.Register(a)
+	setupdoctor.Register(dr, fr)
+	setupstatus.Register(su, fr)
+	setupbackup.Register(bk)
+	// The steps the core features offer the first run: the language first, the helper models, voice, where commands run, the tools, the chat
+	// apps and the setup of another agent; and what the blank slate turns off of memory, of long chats and of the file checkpoints
+	languagessetup.Register(fr, lh)
+	auxiliarysetup.Register(fr, ax)
+	speechsetup.Register(fr, sp)
+	terminalsetup.Register(fr, tm)
+	toolssetup.Register(fr, tl)
+	gatewaysetup.Register(fr, gw)
+	migratesetup.Register(fr, mg)
+	memorysetup.Register(fr)
+	contextssetup.Register(fr)
+	checkpointssetup.Register(fr)
+	// References as the app completes them, the prefixes no message reads checked, what they read beyond a session's folder audited,
+	// how they stand reported, and the messages and references expanded measured
+	referencesserver.Register(srv, cfg, rf, s)
+	referencesdoctor.Register(dr, rf)
+	referencesstatus.Register(su, rf)
+	referencessecurity.Register(au, gw)
+	referencesmonitoring.Register(mo, rf)
+	// Trajectories as the app, /trajectory in a chat and other programs reach them, their folder checked, audited and kept in backups, what
+	// lies outside the profiles' folders removed with their data, and the sessions saved and the compressions measured
+	trajectoriesslash.Register(sl, trajectoriesserver.Register(srv, cfg, tj))
+	trajectoriesapp.Register(a)
+	trajectoriesdoctor.Register(dr, tj)
+	trajectoriesstatus.Register(su, tj)
+	trajectoriessecurity.Register(au)
+	trajectoriesbackup.Register(bk)
+	trajectoriesuninstall.Register(un)
+	trajectoriesmonitoring.Register(mo, tj)
+	// The languages as the app, /language in a chat and other programs reach them, their catalogs checked and reported, the folder others
+	// could change audited, the profile's own catalogs in its backups, and the agent told the person's language
+	languagesserver.Register(srv, cfg, lh)
+	languagesapp.Register(a)
+	languagesslash.Register(sl, cfg, lh, s)
+	languagesdoctor.Register(dr, lh)
+	languagesstatus.Register(su, lh)
+	languagessecurity.Register(au, lh)
+	languagesbackup.Register(bk)
+	languagesprompt.Register(pm, lh)
+	// What the redaction masks listed in the report of the install with where each pattern comes from, and the patterns it refused in the
+	// doctor with why
+	redactdoctor.Register(dr, rd)
+	redactstatus.Register(su, rd)
+	// Monitoring as the app, /monitoring and other programs reach it with /metrics beside the services, what keeps the export from going in
+	// the doctor, where it sends in the report of the install, an export in clear and measures open to anyone in the audit, and its key never
+	// in a backup
+	monitoringslash.Register(sl, mo, srv)
+	monitoringserver.Register(srv, cfg, mo)
+	monitoringapp.Register(a)
+	monitoringdoctor.Register(dr, mo)
+	monitoringstatus.Register(su, mo)
+	monitoringsecurity.Register(au, mo)
+	monitoringbackup.Register(bk)
+	// What the core features measure of themselves and tell of: the server and whether icebath is well, the services, runs and deliveries
+	// of the runner, the connections of the chat apps, the log files, the updates, the backups, the security audit, the processes left in
+	// the background, the approvals waiting, the profiles, the peers, the extensions, the sessions kept, what the agent remembers, the agent
+	// desktops and the debug reports kept online
+	servermonitoring.Register(mo, srv)
+	runnermonitoring.Register(mo, rn)
+	gatewaymonitoring.Register(mo, cfg, gw)
+	logsmonitoring.Register(mo, lg)
+	updatemonitoring.Register(mo, up)
+	backupmonitoring.Register(mo, bk)
+	securitymonitoring.Register(mo, cfg, au)
+	terminalmonitoring.Register(mo, cfg, tm)
+	approvalsmonitoring.Register(mo, ap)
+	profilemonitoring.Register(mo, cfg)
+	peersmonitoring.Register(mo, cfg, pe)
+	extensionsmonitoring.Register(mo, cfg, ex)
+	sessionsmonitoring.Register(mo, cfg, s)
+	memorymonitoring.Register(mo, cfg, mh)
+	skillsmonitoring.Register(mo, cfg, sk)
+	botdesktopmonitoring.Register(mo, cfg, bd)
+	debugmonitoring.Register(mo, dg)
+	// The background work waiting for the wall, the computer going onto its battery and back, and its battery falling low; with what waits
+	// among the rows of this computer and in the doctor, which warns of work held a day
+	powermonitoring.Register(mo, cfg)
+	powerstatus.Register(su)
+	powerdoctor.Register(dr)
+	// The searches the agent runs for the tools of a large catalog and the calls it makes of what they find, as the tools host tells them
+	toolsmonitoring.Register(mo, tl)
+	// The calls of the helper models of every task, icebath's own and those extensions bring: calls, tokens and cost
+	auxiliarymonitoring.Register(mo, ax)
+	// The words of the doctor, which /doctor answers and the doctor of the extensions runs its checks through
+	dv := doctorserver.Register(srv, cfg, dr)
+	doctorslash.Register(sl, dv)
+	doctorapp.Register(a)
+	// What the doctor checks of the core of icebath: the config files and the keys they hold, the folder of the profile, the other profiles
+	// and the start in the container image, the server the apps run on, the store of the sessions, the tools that can't run, where commands
+	// run, the programs the features use, the chat apps, the runs, the helper models, the memory service, the secret stores, the vault,
+	// speech, the web services, the services that draw, the extensions, the folders of the projects, the checkpoints, the agent desktop and
+	// the subagents
+	configdoctor.Register(dr)
+	profiledoctor.Register(dr, pr)
+	statedoctor.Register(dr, st)
+	sessionsdoctor.Register(dr, s)
+	toolsdoctor.Register(dr, tl)
+	terminaldoctor.Register(dr, tm)
+	// The doctor asks whether the hosts icebath uses answer over IPv6, and offers Prefer IPv4 where only IPv4 does
+	networkdoctor.Register(dr, nw, &p.Registry)
+	packagesdoctor.Register(dr, pk)
+	gatewaydoctor.Register(dr, gw)
+	runnerdoctor.Register(dr, rn)
+	auxiliarydoctor.Register(dr, ax, &p.Registry)
+	memorydoctor.Register(dr, mh)
+	secretsdoctor.Register(dr, sc)
+	vaultdoctor.Register(dr, va)
+	speechdoctor.Register(dr, sp)
+	webdoctor.Register(dr, w)
+	generationdoctor.Register(dr, gn)
+	extensionsdoctor.Register(dr, ex)
+	projectsdoctor.Register(dr, pj)
+	checkpointsdoctor.Register(dr)
+	botdesktopdoctor.Register(dr, bd)
+	delegationdoctor.Register(dr, dl)
+	// Whether the channel approval prompts go through is there to ask the person
+	approvalsdoctor.Register(dr, ap)
+	// Whether the browser runs the Chromium the image of icebath pins
+	browserdoctor.Register(dr, br)
+	// Whether the processes that end in the container icebath runs in are reaped, and whether the system let it have the open files and
+	// memory arenas its settings ask
+	serverdoctor.Register(dr, srv)
+	// The security audit as the app, /security, other programs and the HTTP API reach it, run on every profile as a long-lived server starts,
+	// the person on each told of what is serious
+	securityserver.Register(srv, cfg, au)
+	securityapp.Register(a)
+	securityslash.Register(sl, cfg, au, ga, &s.Registry)
+	securityapi.Register(ah, au)
+	au.Telling(s.Registry.TellIn)
+	s.OnStart(au.Start)
+	// Doctor runs every check of the audit under Safety, and the report of the install says when the audit last ran and what stands
+	securitydoctor.Register(dr, au)
+	securitystatus.Register(su, au)
+	// What can make the core of icebath unsafe: the icebath folder and the files of keys, keys in plain settings, who reaches the server and
+	// the API, the server windows use, who may write on chat apps and how they connect, asking before commands, what commands are handed,
+	// what tools show the model, how providers are reached, and the programs the package manager installed with the packages they hold
+	configsecurity.Register(au)
+	serversecurity.Register(au)
+	statesecurity.Register(au, st)
+	apisecurity.Register(au)
+	accesssecurity.Register(au, ga)
+	gatewaysecurity.Register(au, gw)
+	approvalssecurity.Register(au, ap)
+	terminalsecurity.Register(au)
+	toolssecurity.Register(au, tl)
+	providersecurity.Register(au, &p.Registry)
+	packagessecurity.Register(au, pk)
+	// And of the rest of the core: the scripts automations run, the key of the vault, the browser the agent drives, and the code of the
+	// extensions and the skills from the hub, scanned again with the guard of installs
+	runnersecurity.Register(au)
+	vaultsecurity.Register(au, va)
+	browsersecurity.Register(au)
+	extensionssecurity.Register(au, ex, &sk.Registry)
+	skillssecurity.Register(au, &sk.Registry)
+	// Peers whose keys go over plain http, and a public address that would carry the grants of seats in clear
+	peerssecurity.Register(au, pe)
+	statusserver.Register(srv, cfg, su)
+	statusapp.Register(a)
+	statusslash.Register(sl, su)
+	// What the core features say of themselves in the report of the install: the profiles, the server and where windows run, the settings
+	// changed, the runs and schedules, the sessions, the chat apps, where commands run, the tools, web search, the programs, the skills,
+	// what the agent remembers, the helper models, subagents, images and video, approvals and the secret stores
+	profilestatus.Register(su, pr)
+	serverstatus.Register(su, srv, cfg)
+	statestatus.Register(su, st)
+	configstatus.Register(su)
+	runnerstatus.Register(su, rn)
+	sessionsstatus.Register(su, s)
+	gatewaystatus.Register(su, gw)
+	terminalstatus.Register(su, tm)
+	// The report of the install says which family of addresses connections try first
+	networkstatus.Register(su, nw)
+	toolsstatus.Register(su, tl)
+	webstatus.Register(su, w)
+	packagesstatus.Register(su, pk)
+	skillsstatus.Register(su, sk)
+	memorystatus.Register(su, mh)
+	auxiliarystatus.Register(su, ax)
+	delegationstatus.Register(su, dl)
+	generationstatus.Register(su, gn)
+	approvalsstatus.Register(su, ap)
+	secretsstatus.Register(su, sc)
+	// And those of the rest: the browser, the agent desktop, the vault, voice, extensions, hooks, projects, long conversations, the HTTP
+	// API, code editors and who may write to the chat apps
+	browserstatus.Register(su, br)
+	botdesktopstatus.Register(su, bd)
+	vaultstatus.Register(su, va)
+	speechstatus.Register(su, sp)
+	extensionsstatus.Register(su, ex)
+	hooksstatus.Register(su, hk)
+	projectsstatus.Register(su, pj)
+	contextsstatus.Register(su, cx)
+	apistatus.Register(su, ah)
+	acpstatus.Register(su)
+	accessstatus.Register(su, ga)
+	// The log files of the process, which the debug report carries
+	logsstatus.Register(su, lg)
+	// The logs every feature names in the report of the install are listed with those of icebath and kept within their size
+	lg.Naming(logsstatus.Named(su))
+	// Every record of a profile has the values the profile keeps as secrets masked wherever they stand
+	lg.Knowing(status.Secrets)
+	// The logs as the app, /logs and other programs read them, the words of /logs going through the verbs the service runs on
+	logsslash.Register(sl, logsserver.Register(srv, cfg, lg))
+	logsapp.Register(a)
+	// Logs that can't be written and processes that ended without stopping, in the doctor; logs others can read, in the audit; and the
+	// stamps of the processes running, never in a backup
+	logsdoctor.Register(dr, lg)
+	logssecurity.Register(au, lg)
+	logsbackup.Register(bk)
+	// The debug report as the app, /debug and other programs reach it, and the reports shared and kept online in the report of the install
+	debugserver.Register(srv, cfg, dg)
+	debugapp.Register(a)
+	debugslash.Register(sl, dg)
+	debugstatus.Register(su, dg)
+	// The memory dumps as /heapdump writes and lists them, the memory and the dumps in the report of the install and the doctor, the dumps
+	// never in a backup, and the dumps and the CPU profile written outside the settings folder going with the program
+	diagnosticsslash.Register(sl, di)
+	diagnosticsstatus.Register(su, di)
+	diagnosticsdoctor.Register(dr, di)
+	diagnosticsbackup.Register(bk)
+	diagnosticsuninstall.Register(un, di)
+	// Removing icebath from this computer as the app, /uninstall and other windows reach it, what the last one left behind checked and
+	// reported, and its record never in a backup
+	uninstallserver.Register(srv, un)
+	uninstallapp.Register(a)
+	uninstallslash.Register(sl, un)
+	uninstalldoctor.Register(dr, un)
+	uninstallstatus.Register(su, un)
+	uninstallbackup.Register(bk)
+	// What the core features leave on this computer outside the folders of the profiles: the install itself with the other windows and
+	// servers, the programs icebath started that still run, the shell commands of the profiles, the keys of the vaults in the keychain, the
+	// lock of the agent desktops, what the package manager fetched, and the recordings of voice mode
+	others := installuninstall.Register(un, tm)
+	terminaluninstall.Register(un, tm)
+	profileuninstall.Register(un)
+	vaultuninstall.Register(un, va)
+	botdesktopuninstall.Register(un)
+	packagesuninstall.Register(un, pk)
+	speechuninstall.Register(un)
+	// The folder of the archives of the backups when the settings put it outside the settings folder
+	backupuninstall.Register(un, bk)
+	// Updates of icebath as the app, /update, chat apps and other programs reach them, the app told what befalls them and what an update of
+	// another process asks of its own; what an update left or owes checked and reported, what updating can make unsafe, what of it every
+	// backup holds, and what it leaves outside the settings folder
+	updateslash.Register(sl, updateserver.Register(srv, cfg, up))
+	updateapp.Register(a, client.InProcess(srv.Services(), nil))
+	updatedoctor.Register(dr, up)
+	updatestatus.Register(su, up)
+	updatesecurity.Register(au)
+	updatebackup.Register(bk)
+	updateuninstall.Register(un)
+	// How this icebath came onto the computer in the report of the install, and the package a package manager keeps it in checked: that it
+	// still knows icebath, the version it records, and a program it put in place since that the windows and the server do not run yet
+	installstatus.Register(su)
+	installdoctor.Register(dr)
+	// The shells of the person as the app, /path and other programs reach them: how they find icebath, the commands of the profiles and the
+	// completions, and setting them up; the icebath command checked by the doctor and reported with the install, the folders put on PATH
+	// in the audit, and the record of what the first start after an install settled, which is never in a backup
+	shellpathslash.Register(sl, sh)
+	shellpathserver.Register(srv, sh)
+	shellpathapp.Register(a)
+	shellpathdoctor.Register(dr, sh)
+	shellpathstatus.Register(su, sh)
+	shellpathsecurity.Register(au, sh)
+	shellpathbackup.Register(bk)
+	// Bringing in other agents' setups as the app, /migrate and other programs reach it, the words of /migrate going through the verbs the
+	// service runs on; imports cut short and sources changed since in the doctor, what was brought in in the report of the install, kept
+	// files holding keys and sources others can change in the audit, the record in every backup, and the folders put aside an uninstall
+	// leaves
+	migrateslash.Register(sl, migrateserver.Register(srv, cfg, mg))
+	migrateapp.Register(a)
+	migratedoctor.Register(dr, mg)
+	migratestatus.Register(su, mg)
+	migratesecurity.Register(au)
+	migratebackup.Register(bk)
+	migrateuninstall.Register(un)
+	// What the core features take in of another agent's setup, each through its own door: settings and the variables of the .env with what
+	// a key changes, providers with their keys and sign-ins, memory, command rules, the people who may write on chat apps, and sessions; the
+	// keys the voices read named so a voice key comes under them
+	configmigrate.Register(mg, credentials.Lifecycle{Providers: &p.Registry})
+	providermigrate.Register(mg, &p.Registry, &cr.Registry)
+	memorymigrate.Register(mg)
+	approvalsmigrate.Register(mg, ap)
+	accessmigrate.Register(mg, ga)
+	sessionsmigrate.Register(mg, s)
+	speechmigrate.Register(mg, &sp.Registry)
+	memoryserver.Register(srv, cfg, mh)
+	memoryapp.Register(a)
+	// The changes to the agent's notes held for approval, as a chat app reviews and answers them with /memory
+	memoryslash.Register(sl, mh)
+	runnerserver.Register(srv, cfg, rn)
+	runnerapp.Register(a)
+	// The services icebath keeps going and whether it is well, as /services shows them and brings them up, down or back
+	runnerslash.Register(sl, cfg, rn, srv, ga, &s.Registry)
+	// Whether icebath is well, as the Services screen and other programs ask it
+	serverserver.Register(srv)
+	accessserver.Register(srv, cfg, ga)
+	accessapp.Register(a)
+	accessslash.Register(sl, cfg, ga, &s.Registry)
+	gatewayserver.Register(srv, cfg, gw)
+	gatewayapp.Register(a)
+	gatewayslash.Register(sl, gw)
+	apiserver.Register(srv, ah)
+	acpserver.Register(srv, eh)
+	// The peers as the app, /peers and other programs reach them, the words of /peers going through the verbs the service runs on
+	peersslash.Register(sl, peersserver.Register(srv, cfg, pe))
+	peersapp.Register(a)
+	// Whether each peer has its address and key and answers, and whether the public address is one other icebaths can use
+	peersdoctor.Register(dr, pe)
+	// The peers of the profile and the public address in the report of the install
+	peersstatus.Register(su, pe)
+	// Backups as the app, /backup, /snapshot and other programs reach them, the words of the commands going through the verbs the service
+	// runs on
+	backupslash.Register(sl, backupserver.Register(srv, cfg, bk))
+	backupapp.Register(a)
+	// What the core features keep on disk and what of it a backup holds: the settings, what every profile's folder holds, the runs, the
+	// vault, what the agent remembers, the projects, the worktrees, the file checkpoints, the programs chosen, the skills, the extensions,
+	// the chat apps, who may write to them and their media, the home of commands, the agent desktop, the HTTP API, the styles, the hooks,
+	// the images made, the server in use, the sessions exported and set aside, and voice mode
+	configbackup.Register(bk)
+	profilebackup.Register(bk)
+	runnerbackup.Register(bk)
+	vaultbackup.Register(bk)
+	memorybackup.Register(bk)
+	projectsbackup.Register(bk)
+	worktreesbackup.Register(bk)
+	checkpointsbackup.Register(bk)
+	packagesbackup.Register(bk)
+	skillsbackup.Register(bk)
+	extensionsbackup.Register(bk)
+	gatewaybackup.Register(bk, cfg, gw)
+	accessbackup.Register(bk)
+	mediacachebackup.Register(bk)
+	terminalbackup.Register(bk)
+	botdesktopbackup.Register(bk)
+	apibackup.Register(bk)
+	appbackup.Register(bk)
+	hooksbackup.Register(bk)
+	generationbackup.Register(bk)
+	statebackup.Register(bk)
+	sessionsbackup.Register(bk, s)
+	speechbackup.Register(bk)
+	// Whether every database the features keep is whole and the backups read, in the doctor; the backups kept and the schedule, in the
+	// report of the install; backups others can read, in the audit
+	backupdoctor.Register(dr, bk)
+	backupstatus.Register(su, bk)
+	backupsecurity.Register(au, bk)
+	statecli.Register(c, st)
+	stateapp.Register(a, st)
+	profileserver.Register(srv, pr, &ax.Registry, &p.Registry, &t.Registry, &cr.Registry)
+	// A slash line completes the @profile of a command's usage with the profiles of this icebath
+	profileslash.Register(sl)
+	profileapp.Register(a)
+	profilecli.Register(c)
+	appserver.Register(srv, cfg)
+	appapp.Register(a)
+	// The terminal app's own part of the doctor and of the report of the install: its shortcuts and the leader key
+	appdoctor.Register(dr)
+	appstatus.Register(su)
+	configserver.Register(srv, cfg, &p.Registry, credentials.Lifecycle{Providers: &p.Registry}, gw)
+	configapp.Register(a)
+	configcli.Register(c)
+	// The API tells programs of the providers and their models what the service of the providers tells the app
+	providers := providerserver.Register(srv, cfg, p, t, cr, m)
+	ah.Listing(providers)
+	// The report of the install says how each provider stands in the words of the service of the providers, with its accounts and keys
+	providerstatus.Register(su, providers, p, cr, m)
+	// The doctor judges each provider by how the service of the providers says it stands, and asks each that lists its models whether it
+	// takes its key
+	providerdoctor.Register(dr, providers, p, cr, m)
+	// The doctor asks every online list of models the profile reads whether it answers with one, and weighs the models the settings pick
+	// that the guards warn of
+	modelsdoctor.Register(dr, m)
+	// The report of the install says what the guards of picks ask before and what they said, the audit names the models the profile uses
+	// on a tier that trains on what is sent, and the guards' warnings and answers are measured
+	modelsstatus.Register(su, m)
+	modelssecurity.Register(au, m)
+	modelsmonitoring.Register(mo, m)
+	providerapp.Register(a, cn)
+	providercli.Register(c, si)
+	// The sessions service heads each trajectory it exports with the definitions of the tools the session was offered
+	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry)
+	// Flags of the launch the features add, taken out of a launch of the app and handed to what they do around it
+	var given launch.Given
+	// Connection to icebath's own server the app runs on when the server its profile is set to use can't be reached, nil when it can
+	var fallback *connect.Client
+	// The app, run in this process on its own store, keeps the store's upkeep going while it runs. One whose server can't be reached runs on
+	// icebath's own for this run and says why, so its window opens and /server can change it
+	launch := func(ctx context.Context, conn *connect.Client) error {
+		if fallback != nil {
+			conn = fallback
+			st.Leave()
+			sc.Serve(s)
+			s.Tell(st.Unreached() + " This window runs on icebath's own server until it starts again. Change the server in /server.")
+		}
+		if st.Running() == "" {
+			s.Start(ctx)
+		}
+		// What the app says as it quits tells whether its replies and background processes end with it, as they do on this process's server
+		a.Owns(st.Running() == "")
+		// The records of the process go to the log files alone while the app draws over the terminal
+		defer lg.Alone()()
+		return ln.Around(ctx, conn, given, func(ctx context.Context) error { return a.Run(ctx, conn) })
+	}
+	sessionscli.Register(c, launch)
+	sessionsslash.Register(sl, cfg, s)
+	slashserver.Register(srv, cfg, sl)
+	toolsserver.Register(srv, cfg, tl)
+	// A slash line of /tools completes the tools it turns on or off, the groups and the places with those of the profile
+	toolsslash.Register(sl, tl)
+	toolsapp.Register(a)
+	toolscli.Register(c)
+	promptserver.Register(srv, cfg, pm)
+	promptcli.Register(c)
+	promptapp.Register(a)
+	// What the scanner of injected instructions finds in what the agent reads, counted in the report of the install and told to monitoring
+	promptstatus.Register(su, pm)
+	promptmonitoring.Register(mo, pm)
+	terminalserver.Register(srv, cfg, tm)
+	terminalapp.Register(a)
+	terminalcli.Register(c)
+	approvalsserver.Register(srv, ap, cfg, s, tm, &tl.Registry)
+	approvalscli.Register(c)
+	approvalsapp.Register(a)
+	sessionsapp.Register(a)
+	packagesserver.Register(srv, cfg, pk)
+	packagescli.Register(c)
+	packagesapp.Register(a, pg)
+	secretsserver.Register(srv, cfg, sc)
+	secretscli.Register(c, scc)
+	secretsapp.Register(a, ss)
+	vaultserver.Register(srv, cfg, va)
+	vaultcli.Register(c)
+	vaultapp.Register(a)
+	botdesktopserver.Register(srv, cfg, bd)
+	botdesktopapp.Register(a)
+	speechserver.Register(srv, cfg, sp, pr)
+	speechcli.Register(c)
+	// The extensions as the app and /extensions manage them: installs, packs, validations, the doctor of those installed and the extensions
+	// of projects
+	extensionsslash.Register(sl, extensionsserver.Register(srv, cfg, ex, dr, dv))
+	extensionsapp.Register(a, tv)
+	extensionscli.Register(c)
+	// icebath as made here, the app and the server its start runs on, so one made and never started has the very parts a run has
+	made := &program{app: a, server: srv}
+	// The extensions close after the features their code serves, so a chat app's connection and a sandbox's cleanup still reach it
+	made.stop = func() error {
+		return errors.Join(up.Close(), sh.Close(), rn.Close(), mh.Close(), srv.Close(), pr.Close(), tl.Close(), tm.Close(), ex.Close(),
+			s.Close(), va.Close(), hk.Close(), srv.End(), nw.Close(), di.Close(), cfg.Close(), lg.Close())
+	}
+	// The start runs a window or a server on the program's own app and server, and lets go through the program's own stop as it returns
+	made.start = func(how asked) (err error) {
+		args, dir, serving, boot, picked, by := how.args, how.dir, how.serving, how.boot, how.picked, how.by
+		// A process wedged after a stop signal or in its cleanup is ended anyway, the commands it started killed first
+		kill := func() { tm.KillForeground(true) }
+		ln.Signaled(ctx, kill)
+		// The log of a server is the log of no profile, and its terminal shows what a server's shows, of a start that fails before the logs
+		// open too
+		if serving {
+			lg.Serves()
+		}
+		// This process's place in the record of the icebath processes, which goes last, once nothing of this process writes any more
+		var here *install.Presence
+		// What the run ended with stays the error it is while nothing fails as the hosts let go, so a server's refusal is said as one
+		defer func() {
+			ln.Cleaning(kill)
+			if left := errors.Join(made.stop(), here.Close()); left != nil {
+				err = errors.Join(err, left)
+			}
+		}()
+		// As root in the container image, the account of the image joins the groups of what the features reach, such as a mounted Docker
+		// socket, the data volume and the runtime folder are handed to it without going through a link, and this process becomes it for
+		// good, before anything of it opens a store
+		if err := made.server.Become(pr.Hand(boot)); err != nil {
+			return err
+		}
+		// The defaults the image carries go into the data volume as the account, each once and never over a file there, with the sign-ins
+		// ICEBATH_SIGNIN_BOOTSTRAP holds going into the default profile
+		if boot.Marked {
+			cfg.Seed(boot.Defaults, profile.Default)
+		}
+		if err := pr.Load(picked, by, os.Stderr); err != nil {
+			return err
+		}
+		// The process asks the system for the open files and the memory arenas the settings give it, before the features open their stores
+		made.server.Limit()
+		// The console of Windows takes UTF-8 text while the process runs, as Windows UTF-8 says, its code pages put back as it ends
+		defer made.app.Console()()
+		// The check that the server the profile is set to use answers waits as long as Server wait says
+		st.Waiting(made.app.StartupWait)
+		// The records of this process go to the log files from here, as the settings that say how are read: a record that names no profile
+		// to the logs of no profile in the server, which serves every profile, to those of the profile in use in a window
+		lg.Open()
+		// The CPU profile, the dump at start and the memory watch the settings ask for, once the logs take what they say
+		di.Start()
+		// This process among the icebath processes of this user, whatever its settings folder: an update or an uninstall of another asks it
+		// through its record to finish what is under way and end as a stop signal ends it, saying why as it closes
+		purpose := install.Window
+		if serving {
+			purpose = install.Server
+		}
+		// What monitoring sends says whether it comes from the server or a window
+		mo.As(purpose)
+		// What ps and top call this process: icebath server, or icebath and the profile a window works on, which the window says again as
+		// it switches profiles
+		proc.Retitle(proc.Title{Server: serving, Profile: cfg.Profile()})
+		// A shell asking for completions as the person presses tab is answered and gone, so it takes no place among the icebath processes
+		// and starts none of their work
+		if !cli.Completing(args) {
+			var unseen error
+			here, unseen = install.Present(install.Announce{Purpose: purpose, Settings: dir, Profile: cfg.Profile(), Started: terminal.StartTime},
+				pr.Busy, end)
+			if unseen != nil {
+				fmt.Fprintln(os.Stderr, "⚠ "+unseen.Error())
+			}
+			// The updates of this install settle what an earlier update left or owes, look for newer versions, and hand the other processes
+			// over through this process's place in the record
+			up.Attend(here)
+			// An uninstall here asks the other windows and servers to end through this process's place in the record
+			others.Presence(here)
+			// What an install script left the first start to finish: the completions of the person's shells and the programs the features
+			// use
+			sh.Start()
+			// The profile is told once of the setups of other agent programs found on this computer, which /migrate brings in
+			mg.Start()
+		}
+		// A process that serves its own profiles asks their secret stores, the windows and commands of each profile told what went wrong
+		owned := st.Running() == "" || serving
+		if owned {
+			sc.Serve(s)
+		}
+		serve := func(ctx context.Context) error {
+			// The server reaps the processes orphaned below it, and ends those left in its container once everything stopped
+			made.server.Adopt()
+			// Reached through the command line, as after flags of a launch, a process of a remote backend asks them only now
+			if !owned {
+				sc.Serve(s)
+			}
+			terminal.RegisterSelf(cfg, terminal.AsServer)
+			tm.Outlive()
+			ap.Serve()
+			rn.Serve()
+			s.Start(ctx)
+			return made.server.Serve(ctx)
+		}
+		if serving {
+			if len(args) > 1 {
+				return errors.New("icebath server takes no arguments.\nUsage: icebath server")
+			}
+			// What the server had to tell the person and no window showed is printed as it stops
+			defer sessionscli.Told(context.WithoutCancel(ctx), client.InProcess(made.server.Services(), nil), os.Stderr)
+			// No screen asks a server's profile what it lacks, so what icebath needs that is not set up is said in the log as it starts
+			fr.Unattended(ctx)
+			return serve(ctx)
+		}
+
+		terminal.RegisterSelf(cfg, terminal.AsCommand)
+		if warning := terminal.SharedProfile(cfg); warning != "" {
+			fmt.Fprintln(os.Stderr, "⚠ "+warning)
+		}
+		// Server the profile of this run is set to use, empty for icebath's own
+		backend := st.Running()
+		// The profile this window works on, which its requests carry, so a server other windows reach too answers it on its own profile and
+		// switching it moves no other window
+		window := client.NewWindow(cfg.Profile())
+		// A stream of the window that went quiet has its server asked whether it is well, the way the server facet asks it
+		window.Pings(serverserver.Ping)
+		made.app.Window(window)
+		// The window speaks the language its profile chose, else this computer's, from its first frame and in its requests; the Language
+		// screen follows the setting from then on, and the command line's help and answers are said in it
+		spoken := lh.For(cfg)
+		window.Speak(spoken.ID())
+		uilang.Use(spoken)
+		conn := client.InProcess(made.server.Services(), window)
+		if backend != "" {
+			conn = client.Remote(backend, window, cfg.Getenv)
+		}
+
+		args, given = ln.Take(args)
+		// A launch of the app whose server does not answer or refuses its password runs on icebath's own server for this run
+		launching := conn
+		if st.Reach(ctx) != nil {
+			fallback = client.InProcess(made.server.Services(), window)
+			launching = fallback
+		} else if backend != "" {
+			// A window started from a window of that server works on the profile that one works on there. A server on another computer may
+			// keep no profile of this one's name, and then the window works on the profile that server has in use
+			if carried := os.Getenv(config.WindowVariable); carried != "" && (by == config.PinnedVariable || by == config.ProfileVariable) {
+				window.Use(carried)
+			}
+			if err := window.Settle(ctx, conn); err != nil {
+				return reached(err, backend)
+			}
+		}
+		if launched, err := sessionscli.Launch(ctx, launching, dir, args, launch); launched {
+			// A launch that failed on icebath's own server before the app opened, such as resuming a session only the other server keeps,
+			// says why it looked there
+			if err != nil && fallback != nil && st.Running() != "" {
+				said := err.Error()
+				if failure, ok := errors.AsType[*connect.Error](err); ok {
+					said = failure.Message()
+				}
+				return errors.New(st.Unreached() + " " + said)
+			}
+			return reached(err, st.Running())
+		}
+		c.Launch(ln.Flags(), given)
+		c.Serve(serve)
+		// A command names the profile its window works on in its requests. One told that its server is this process's own knows that what
+		// it leaves in the server's memory ends with it
+		command := lang.With(profile.WithPicked(ctx, window.Profile()), spoken)
+		if backend == "" {
+			command = cli.WithOwnServer(command)
+		}
+		err = c.Run(command, conn, args)
+		// What the command's store had to tell the person, such as a session database set aside, is printed after the command
+		sessionscli.Told(context.WithoutCancel(ctx), conn, os.Stderr)
+		return reached(err, backend)
+	}
+	return made
+}
+
+// Failure of a command run against the server the profile is set to use, said in words when that server could not be reached or refused its
+// password. The app opens on icebath's own server meanwhile, so /server is the way out
+func reached(err error, backend string) error {
+	if err == nil || backend == "" {
+		return err
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return fmt.Errorf("icebath can't reach the server at %s. Start icebath server on that computer, or open icebath and change the "+
+			"server in /server.", state.Address(backend))
+	}
+	if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeUnauthenticated &&
+		strings.HasPrefix(failure.Message(), "HTTP status 401") {
+		return fmt.Errorf("The server at %s refused the password. Open icebath and type the password from the Server page of that computer "+
+			"in /server.", state.Address(backend))
+	}
+	return err
 }

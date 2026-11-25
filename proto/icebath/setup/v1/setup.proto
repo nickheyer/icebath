@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package icebath.setup.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The first run of icebath: the steps of setting it up that the features offer, what this computer and profile have of each, and how far
+// the person got
+service SetupService {
+  // Every step the features offer with what was found of it, and what the person did of the first run
+  rpc Plan(PlanRequest) returns (PlanResponse);
+  // Records what the person did of the first run, and gives the steps and the progress as they stand after it
+  rpc Mark(MarkRequest) returns (PlanResponse);
+  // Tries a step that proves itself, such as the model of new chats asked for one word, once the person asked
+  rpc Prove(ProveRequest) returns (ProveResponse);
+  // What the blank slate turns off, and turns it off when asked
+  rpc Blank(BlankRequest) returns (BlankResponse);
+}
+
+// One step of setting icebath up, as a feature offers it
+message Step {
+  string id = 1;
+  string title = 2;
+  // What it is for, a sentence
+  string about = 3;
+  int32 order = 4;
+  // The agent does not work without it
+  bool needed = 5;
+  // Asked before every other step
+  bool first = 6;
+  // Ways through the first run that show it besides the full one
+  repeated string ways = 7;
+  // What opens its page: the key of a setting changed with its own control, else a section of the settings menu, else a slash line
+  string setting = 8;
+  string area = 9;
+  string slash = 10;
+  // Of the computer the window runs on, read by the window
+  bool here = 11;
+  // It can be tried
+  bool proves = 12;
+  Found found = 13;
+}
+
+// What a feature found of its step on this computer and profile, read without sending anything anywhere
+message Found {
+  // Set up here already
+  bool done = 1;
+  // On, and lacking something to work
+  bool lacks = 2;
+  // It does not apply here
+  bool absent = 3;
+  // What was found, one line a person reads
+  string said = 4;
+  // What was found that the step can take, each a phrase
+  repeated string offers = 5;
+}
+
+// What the person did of the first run of the profile
+message Progress {
+  // Way chosen: quick, full, blank or import; quick when empty
+  string way = 1;
+  // Step in view when the person last moved
+  string at = 2;
+  repeated string skipped = 3;
+  // Steps whose page the person went through
+  repeated string gone = 4;
+  // Steps whose try worked since they were set up
+  repeated string proved = 5;
+  // Absent for not yet
+  google.protobuf.Timestamp started = 6;
+  google.protobuf.Timestamp finished = 7;
+}
+
+message PlanRequest {
+  // Profile asked about, the one in use when empty
+  string profile = 1;
+}
+
+message PlanResponse {
+  repeated Step steps = 1;
+  Progress progress = 2;
+}
+
+message MarkRequest {
+  string profile = 1;
+  // What the person did: view, skip, unskip, gone, way, finish or again
+  string mark = 2;
+  // Id of the step it is about, or the way chosen
+  string about = 3;
+}
+
+message ProveRequest {
+  string profile = 1;
+  // Id of the step tried
+  string step = 2;
+}
+
+message ProveResponse {
+  bool worked = 1;
+  // What the try found, a sentence or two a person reads
+  string said = 2;
+}
+
+message BlankRequest {
+  string profile = 1;
+  // Turn off what the blank slate turns off; else only say what it would
+  bool apply = 2;
+}
+
+message BlankResponse {
+  // Everything the blank slate turns off, each with whether it is off already
+  repeated Blanked blanks = 1;
+  // What was done, when asked to apply
+  string said = 2;
+}
+
+// One thing the blank slate turns off
+message Blanked {
+  // Setting it writes
+  string key = 1;
+  // What it is, such as Memory
+  string title = 2;
+  // What becomes of it, a phrase such as off
+  string said = 3;
+  // It holds that value already
+  bool already = 4;
+}

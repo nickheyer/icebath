@@ -1,0 +1,322 @@
+syntax = "proto3";
+
+package icebath.plugins.pet.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service PetService {
+  // The installed pets, the one the profile shows and whether it shows it
+  rpc List(ListRequest) returns (ListResponse);
+  // Pets of the index the profile names, each marked when it is installed
+  rpc Index(IndexRequest) returns (IndexResponse);
+  // Installs a pet: one of the index by its name, one at an address, or one of a file the window hands over
+  rpc Install(InstallRequest) returns (PetResponse);
+  // Shows the pet in the profile, installing it from the index first when no pet of the name is installed
+  rpc Choose(NameRequest) returns (PetResponse);
+  // Shows the pet the profile chose, or puts it away
+  rpc Show(ShowRequest) returns (ShowResponse);
+  // Removes an installed pet, the profile showing none of it any more
+  rpc Remove(NameRequest) returns (RemoveResponse);
+  // Gives an installed pet another title, and the name of that title when no other pet has it
+  rpc Rename(RenameRequest) returns (PetResponse);
+  // An installed pet as a zip of its folder
+  rpc Export(NameRequest) returns (ExportResponse);
+  // The sheet a pet is drawn from, its bytes left out when the window holds that revision already
+  rpc Sheet(SheetRequest) returns (SheetResponse);
+  // How a window draws the pet, which the doctor and the report of the installation say
+  rpc Drawn(DrawnRequest) returns (DrawnResponse);
+  // Downloads again the pets that were downloaded once and whose files are gone, such as after a restore
+  rpc Refetch(RefetchRequest) returns (RefetchResponse);
+  // What a hatch costs with the profile's settings: the service and model it draws with, the price of a picture, how many it draws, or
+  // why it can't draw
+  rpc Quote(QuoteRequest) returns (QuoteResponse);
+  // Starts a hatch of a pet the words describe, its first looks drawn on the server
+  rpc Hatch(HatchRequest) returns (HatchResponse);
+  // The hatches of the profile, newest first
+  rpc Hatches(HatchesRequest) returns (HatchesResponse);
+  // A hatch as it stands, then again every time it changes, until it ended
+  rpc Follow(HatchIdRequest) returns (stream HatchResponse);
+  // A first look of a hatch as PNG, or the sheet of the pet it made as WebP
+  rpc Look(LookRequest) returns (LookResponse);
+  // Draws the moves of the look picked
+  rpc Pick(PickRequest) returns (HatchResponse);
+  // Draws one more first look to pick from
+  rpc Another(HatchIdRequest) returns (HatchResponse);
+  // Keeps the pet a hatch made among the person's own, and shows it when asked
+  rpc Keep(KeepRequest) returns (KeepResponse);
+  // Lets go of the pet a hatch made, or stops a hatch being drawn
+  rpc Discard(HatchIdRequest) returns (HatchResponse);
+  // Goes on with a hatch that stopped or failed, from what it saved
+  rpc Resume(HatchIdRequest) returns (HatchResponse);
+}
+
+message QuoteRequest {
+  string profile = 1;
+  // First looks to draw, the setting's when zero
+  int32 looks = 2;
+  // Draw the ways the pet looks too, the setting's when not given
+  optional bool looking = 3;
+}
+
+message QuoteResponse {
+  // Name and title of the image service, the model it draws with, and the price of a picture as it lists it, empty when it lists none
+  string service = 1;
+  string title = 2;
+  string model = 3;
+  string price = 4;
+  // Pictures the hatch draws at least and at most
+  int32 least = 5;
+  int32 most = 6;
+  // Why it can't draw with the settings, empty when it can
+  string problem = 7;
+}
+
+// One hatch of a pet as it stands
+message Hatching {
+  string id = 1;
+  // The words that describe the pet, the style, the first looks asked for and the title the pet gets
+  string concept = 2;
+  string style = 3;
+  int32 looks = 4;
+  string title = 5;
+  // Image service and model it draws with, and the price of a picture as the service lists it
+  string service = 6;
+  string model = 7;
+  string price = 8;
+  // drawing, picking, hatching, ready, stopped, failed, cancelled, kept or discarded
+  string state = 9;
+  // First looks drawn, by their place, and the one picked, -1 before one is
+  repeated int32 drawn = 10;
+  int32 picked = 11;
+  // Rows drawn and how far the rows went
+  repeated string rows = 12;
+  int32 done = 13;
+  int32 total = 14;
+  // What goes on now, in words, and why it failed
+  string step = 15;
+  string error = 16;
+  // What the check of the sheet found worth knowing
+  repeated string warnings = 17;
+  // Pictures drawn so far, which the service charges for
+  int32 images = 18;
+  // Name of the pet once it is kept
+  string pet = 19;
+  google.protobuf.Timestamp created = 20;
+  google.protobuf.Timestamp updated = 21;
+  // It draws the ways the pet looks too, so the pet it makes looks around
+  bool looking = 22;
+}
+
+message HatchRequest {
+  string profile = 1;
+  string concept = 2;
+  // Style and first looks, the settings' when empty or zero, and the title of the pet, made of the words when empty
+  string style = 3;
+  int32 looks = 4;
+  string title = 5;
+  // Draw the ways the pet looks too, the setting's when not given
+  optional bool looking = 6;
+}
+
+message HatchResponse {
+  Hatching hatch = 1;
+}
+
+message HatchesRequest {
+  string profile = 1;
+}
+
+message HatchesResponse {
+  repeated Hatching hatches = 1;
+}
+
+message HatchIdRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message LookRequest {
+  string profile = 1;
+  string id = 2;
+  // Place of the look, ignored for the sheet
+  int32 look = 3;
+  bool sheet = 4;
+}
+
+message LookResponse {
+  bytes data = 1;
+}
+
+message PickRequest {
+  string profile = 1;
+  string id = 2;
+  int32 look = 3;
+}
+
+message KeepRequest {
+  string profile = 1;
+  string id = 2;
+  // Title of the pet, the hatch's own when empty
+  string title = 3;
+  // Show the pet once it is kept
+  bool choose = 4;
+}
+
+message KeepResponse {
+  Hatching hatch = 1;
+  Pet pet = 2;
+}
+
+// One installed pet
+message Pet {
+  // Name of its folder, which names it everywhere
+  string name = 1;
+  string title = 2;
+  string description = 3;
+  // Hatched with /hatch
+  bool hatched = 4;
+  // Downloaded, from the index or from an address, which can be had again; false for the person's own
+  bool downloaded = 5;
+  // Address it came from, and its name in the index for a pet of the index
+  string from = 6;
+  string entry = 7;
+  // Mark that changes whenever its sheet changes
+  string revision = 8;
+  // Frames of each row of its sheet, by the row's name, and the rows of its sheet in their order
+  map<string, int32> frames = 9;
+  repeated string rows = 10;
+  // Its sheet holds the sixteen ways it looks, so it can look around
+  bool looks = 11;
+}
+
+message ListRequest {
+  // Profile whose choice of pet is told, the window's when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Pet pets = 1;
+  // Name of the pet the profile shows, empty for none installed, and whether it shows it
+  string chosen = 2;
+  bool shown = 3;
+  // Pet folders that hold no pet that can be used, each with why
+  repeated Broken broken = 4;
+  // Folder the pets are kept in, on the computer of the server
+  string folder = 5;
+}
+
+message Broken {
+  string name = 1;
+  string why = 2;
+}
+
+message IndexRequest {
+  string profile = 1;
+  // Read the index again rather than as it was read last, within five minutes
+  bool fresh = 2;
+}
+
+// One pet of the index
+message Entry {
+  string name = 1;
+  string title = 2;
+  // Kind of thing it is and who sent it in
+  string kind = 3;
+  string by = 4;
+  // Picked by petdex itself
+  bool curated = 5;
+  bool installed = 6;
+}
+
+message IndexResponse {
+  repeated Entry entries = 1;
+  // Address of the index read
+  string index = 2;
+}
+
+message InstallRequest {
+  string profile = 1;
+  // One of: the name of a pet of the index, an address to download a pet from (a zip, a pet.json or a sheet), the bytes of a file
+  string entry = 2;
+  string address = 3;
+  bytes data = 4;
+  // Name of the file the bytes are of, whose extension says what it holds
+  string file = 5;
+  // Install again a pet of the index that is installed already
+  bool force = 6;
+  // Show the pet once it is installed
+  bool choose = 7;
+}
+
+message PetResponse {
+  Pet pet = 1;
+}
+
+message NameRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message ShowRequest {
+  string profile = 1;
+  bool shown = 2;
+}
+
+message ShowResponse {
+  // The pet shown now, empty when it was put away or none is installed
+  string name = 1;
+}
+
+message RemoveResponse {
+  // A pet of the name was installed and is gone
+  bool removed = 1;
+}
+
+message RenameRequest {
+  string profile = 1;
+  string name = 2;
+  string title = 3;
+}
+
+message ExportResponse {
+  // Name the zip is saved under, and its bytes
+  string file = 1;
+  bytes data = 2;
+}
+
+message SheetRequest {
+  string profile = 1;
+  // Pet of the sheet, the one the profile shows when empty
+  string name = 2;
+  // Revision of the sheet the window holds, empty for none
+  string known = 3;
+}
+
+message SheetResponse {
+  Pet pet = 1;
+  // Bytes of the sheet, empty when the window holds its revision already
+  bytes data = 2;
+}
+
+message DrawnRequest {
+  string profile = 1;
+  // Pet drawn, how the settings ask for it to be drawn, how the window draws it, and what the window's terminal is found to draw
+  string name = 2;
+  string asked = 3;
+  string drawn = 4;
+  repeated string draws = 5;
+  // Terminal the window runs in, as it is named
+  string terminal = 6;
+}
+
+message DrawnResponse {}
+
+message RefetchRequest {
+  string profile = 1;
+}
+
+message RefetchResponse {
+  // Pets downloaded again, and those that could not be, each with why
+  repeated string fetched = 1;
+  repeated Broken failed = 2;
+}

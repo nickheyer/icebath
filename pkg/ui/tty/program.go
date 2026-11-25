@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -15,10 +16,16 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/term"
+
+	"github.com/nickheyer/icebath/pkg/ui/wheel"
 )
 
 // Bubble Tea's default frame rate, the pace frames are written at
 const frameRate = 60
+
+// Least time between two compositions of the view: the terminal takes at most one frame in this time, so a view composed sooner would only
+// be replaced by the next one before it is written
+const frameInterval = time.Second / frameRate
 
 // Longest a model may take to end the program after a stop request or the loss of the terminal before the program is ended for it
 const endGrace = 5 * time.Second
@@ -52,7 +59,10 @@ type Program struct {
 	ready   chan struct{}
 	onFrame func(FrameStat)
 	onPanic func(any)
+	line    func() string
 	lost    sync.Once
+	// The answers of a color reach the model whole from the input read (tap.go), so Bubble Tea's reading of them is held back
+	colors bool
 }
 
 // Program for the model, run on the process's terminal until it quits or ctx ends
@@ -67,6 +77,27 @@ func (p *Program) OnFrame(fn func(FrameStat)) { p.onFrame = fn }
 // Has fn told the value of a panic in the model before the program reports it and ends, set before Run
 func (p *Program) OnPanic(fn func(any)) { p.onPanic = fn }
 
+// Has fn say the line written to the terminal given back as a stop signal of the operating system suspends the program, as Suspend's line
+// is for a suspend the model asks for; called on the event loop, set before Run, none when nil
+func (p *Program) SuspendLine(fn func() string) { p.line = fn }
+
+// Writes bytes to the terminal ahead of the next frame, in the order they are written, as the text of a raw command is: what pictures hand
+// the terminal goes this way, so what hands an image over never follows what lets it go. Nothing is written before the program runs or
+// once it ended
+func (p *Program) Write(b []byte) (int, error) {
+	select {
+	case <-p.ready:
+	default:
+		return len(b), nil
+	}
+	select {
+	case <-p.done:
+		return len(b), nil
+	default:
+	}
+	return p.r.Write(b)
+}
+
 // Sends a message to the model, waiting until the program runs and dropping it once the program ended
 func (p *Program) Send(msg tea.Msg) {
 	select {
@@ -79,11 +110,21 @@ func (p *Program) Send(msg tea.Msg) {
 	p.tea.Send(msg)
 }
 
-// Model wrapper that hands each view to the renderer and runs exec requests on the event loop
+// Model wrapper that hands each view to the renderer and runs exec requests on the event loop. Bubble Tea asks for the view after every
+// message, so a burst of messages, such as the events of a session read back, would compose the whole screen once each; the host composes
+// it at most once a frame instead, the last state of a burst always composed at the next frame
 type host struct {
 	inner tea.Model
 	p     *Program
+	// A message reached the model since its view was last composed
+	stale bool
+	// When the view was last composed, and whether a message is on its way to have it composed at the next frame
+	composed time.Time
+	pending  bool
 }
+
+// Asks the event loop for the view again once a frame passed since the last composition, never reaching the model
+type composeMsg struct{}
 
 func (h *host) Init() tea.Cmd {
 	defer h.p.caught()
@@ -104,28 +145,60 @@ func (p *Program) caught() {
 
 func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	defer h.p.caught()
+	if _, own := msg.(composeMsg); own {
+		h.pending = false
+		return h, nil
+	}
+	h.stale = true
 	switch req := msg.(type) {
 	case execRequest:
 		h.p.runExec(req)
 		return h, nil
 	case suspendRequest:
-		if h.p.suspend(req.line) {
-			return h, nil
-		}
+		// The model hears that the window came back from the shell, as it hears a continue nobody in tty asked for
 		msg = SuspendRefusedMsg{}
+		if h.p.suspend(req.line) {
+			msg = tea.ResumeMsg{}
+		}
 	}
 	in, cmd := h.inner.Update(msg)
 	h.inner = in
 	return h, cmd
 }
 
+// Composes the view when a message reached the model since the last one and a frame has passed, or the renderer waits for a view of a new
+// size; sooner, a message is sent to have it composed at the next frame
 func (h *host) View() tea.View {
+	if !h.stale {
+		return tea.View{}
+	}
+	if wait := frameInterval - time.Since(h.composed); wait > 0 && !h.p.r.awaiting() {
+		if !h.pending {
+			h.pending = true
+			time.AfterFunc(wait, func() { h.p.Send(composeMsg{}) })
+		}
+		return tea.View{}
+	}
+	h.compose()
+	return tea.View{}
+}
+
+// Composes the view of the model and hands it to the renderer
+func (h *host) compose() {
 	defer h.p.caught()
 	began := time.Now()
 	v := h.inner.View()
+	h.stale, h.composed = false, began
 	h.p.last.Store(&v)
 	h.p.r.render(v, time.Since(began))
-	return tea.View{}
+}
+
+// Composes the view once more when a message reached the model since the last composition, so the screen left at the end shows the state
+// the model ended in. Called once the event loop is over, on the goroutine that ran it
+func (h *host) settle() {
+	if h.stale {
+		h.compose()
+	}
 }
 
 // Runs the program until it quits, the terminal restored before anything it wrote to stderr is shown
@@ -134,22 +207,25 @@ func (p *Program) Run() (model tea.Model, err error) {
 		close(p.done)
 		return p.model, err
 	}
-	h := &host{inner: p.model, p: p}
+	h := &host{inner: p.model, p: p, stale: true}
 	w, hgt := p.size()
 	profile := colorprofile.Detect(p.out, os.Environ())
 	p.r = NewRenderer(p.out, w, hgt)
 	p.r.SetProfile(profile)
 	p.r.onRestore = p.guard.restore
 	p.r.onFrame, p.r.onDead = p.onFrame, p.gone
-	// The stop signals are tty's own, so the model always hears of one and ends the session itself
-	p.tea = tea.NewProgram(h, tea.WithContext(p.ctx), tea.WithInput(p.in), tea.WithOutput(p.r), tea.WithoutRenderer(), tea.WithoutSignalHandler(),
-		tea.WithFilter(p.filter), tea.WithColorProfile(profile), tea.WithWindowSize(w, hgt))
+	// The stop signals are tty's own, so the model always hears of one and ends the session itself; the answers of a color the terminal
+	// sends reach the model whole as well (tap.go), each handed over beside the reading so the reading never waits on the model
+	input, colors := tapped(p.in, func(msg tea.Msg) { go p.Send(msg) })
+	p.colors = colors
+	p.tea = tea.NewProgram(h, tea.WithContext(p.ctx), tea.WithInput(input), tea.WithOutput(p.r), tea.WithoutRenderer(),
+		tea.WithoutSignalHandler(), tea.WithFilter(p.filter), tea.WithColorProfile(profile), tea.WithWindowSize(w, hgt))
 	close(p.ready)
 	stopSignals := p.signals()
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
-		p.r.Loop(time.Second/frameRate, p.done)
+		p.r.Loop(frameInterval, p.done)
 	}()
 	go p.watch()
 	final, err := p.tea.Run()
@@ -158,6 +234,7 @@ func (p *Program) Run() (model tea.Model, err error) {
 		model = hm.inner
 	}
 	if err == nil {
+		h.settle()
 		p.r.Flush(time.Now())
 	}
 	close(p.done)
@@ -255,11 +332,25 @@ func (p *Program) filter(_ tea.Model, msg tea.Msg) tea.Msg {
 		}
 	case tea.WindowSizeMsg:
 		p.r.Resize(m.Width, m.Height)
+	case tea.BackgroundColorMsg, tea.ForegroundColorMsg:
+		// The model has these answers whole from the input read, where it is read as bytes
+		if p.colors {
+			return nil
+		}
 	case tea.ColorProfileMsg:
 		p.r.SetProfile(m.Profile)
+	case tea.TerminalVersionMsg:
+		// A terminal built on xterm.js sends the steps of the mouse wheel at a pace of its own, which every wheel follows from its next step
+		if strings.HasPrefix(strings.ToLower(m.Name), "xterm.js") {
+			wheel.Xterm()
+		}
 	case tea.SuspendMsg:
-		if p.suspend("") {
-			return nil
+		line := ""
+		if p.line != nil {
+			line = p.line()
+		}
+		if p.suspend(line) {
+			return tea.ResumeMsg{}
 		}
 		return SuspendRefusedMsg{}
 	case tea.ResumeMsg:

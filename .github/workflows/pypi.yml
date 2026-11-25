@@ -1,0 +1,167 @@
+name: pypi
+
+# Publishes a stable release to PyPI as icebath-cli: a wheel for every program of the full tier the release holds and the sdist that builds
+# the program from the release's source with Go, written by packaging/pypi/internal/wheels from the release's own files once they are
+# checked, installed on Linux, macOS and Windows runners to see they work, then published
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable release tag to publish
+        type: string
+        required: true
+    secrets:
+      PYPI_API_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to publish, the latest release when empty
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pypi-${{ inputs.tag || 'latest' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve the release
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag=${INPUT_TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to PyPI"; exit 1; }
+          facts=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,publishedAt \
+            -q '"\(.isDraft) \(.isPrerelease) \(.publishedAt)"')
+          read -r draft prerelease published <<< "$facts"
+          [ "$draft" = false ] && [ "$prerelease" = false ] \
+            || { echo "::error::$tag is a draft or a prerelease, and only published stable releases go to PyPI"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "PUBLISHED=$published" >> "$GITHUB_ENV"
+      - name: Require a release run of the tag that succeeded
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          green=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -b "$TAG" --json conclusion \
+            -q '[.[] | select(.conclusion == "success")] | length')
+          [ "$green" -ge 1 ] || { echo "::error::no release run of $TAG succeeded; run its failed jobs again first"; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Download and check the release's archives and source
+        run: |
+          version=${TAG#v}
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist/release --clobber \
+            -p checksums.txt -p "icebath_${version}_*.tar.gz" -p "icebath_${version}_*.zip" -p "icebath-${version}.tar.gz"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist/release --clobber -p checksums.txt.sig \
+            || echo "The release $TAG carries no checksums.txt.sig."
+          RELEASE_TAG=$TAG RELEASE_PUBLISHED=$PUBLISHED RELEASE_DIR=dist/release go run ./packaging/internal/checksums
+      - name: Write the wheels and the sdist
+        run: RELEASE_TAG=$TAG RELEASE_DIR=dist/release WHEELS_DIR=dist/wheels go run ./packaging/pypi/internal/wheels
+      - name: Check the distributions as PyPI reads them
+        run: pipx run twine check --strict dist/wheels/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pypi-${{ env.TAG }}
+          path: dist/wheels
+          if-no-files-found: error
+
+  check:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-${{ env.TAG }}
+          path: wheels
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Install the wheel of this computer, check the program it puts on PATH, and remove it
+        run: |
+          python -m venv venv
+          if [ -d venv/Scripts ]; then bin=venv/Scripts; program=$bin/icebath.exe; else bin=venv/bin; program=$bin/icebath; fi
+          "$bin/python" -m pip install --disable-pip-version-check --no-index --find-links wheels --only-binary :all: "icebath-cli==${TAG#v}"
+          [ -f "$program" ] || { echo "::error::the wheel put no $program"; exit 1; }
+          [ -x "$program" ] || { echo "::error::$program can't be run"; exit 1; }
+          go version -m "$program" | grep -Eq "^[[:space:]]*mod[[:space:]]+github.com/nickheyer/icebath[[:space:]]+$TAG([[:space:]]|$)" \
+            || { echo "::error::$program is no build of $TAG"; go version -m "$program"; exit 1; }
+          "$bin/python" -m pip uninstall --disable-pip-version-check -y icebath-cli
+          [ ! -e "$program" ] || { echo "::error::pip uninstall left $program"; exit 1; }
+
+  sdist:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-${{ env.TAG }}
+          path: wheels
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+      - name: Build a wheel from the sdist with Go, install it, and check the program it builds
+        run: |
+          python -m venv venv
+          venv/bin/python -m pip wheel --disable-pip-version-check --no-deps -w built "wheels/icebath_cli-${TAG#v}.tar.gz"
+          venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links built "icebath-cli==${TAG#v}"
+          go version -m venv/bin/icebath | grep -q "internal/install.tagged=$TAG" \
+            || { echo "::error::the program the sdist built does not name $TAG"; go version -m venv/bin/icebath; exit 1; }
+
+  # PyPI's Trusted Publishing takes no reusable workflow as the publisher, so a release publishes from release.yml's own job pypi-publish,
+  # and this job publishes only when a person runs this workflow
+  publish:
+    needs: [build, check, sdist]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/icebath-cli/
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pypi-${{ env.TAG }}
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true

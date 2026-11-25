@@ -1,0 +1,127 @@
+name: termux
+
+# Proposes a stable release to the Termux package repository: the recipe rendered for the tag, built first for every architecture Termux
+# runs on with Termux's own builder, then proposed to termux/termux-packages from the fork nickheyer/termux-packages
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable release tag to propose
+        type: string
+        required: true
+    secrets:
+      TERMUX_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to propose, the latest release when empty
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: termux-${{ inputs.tag || 'latest' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve the release
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag=${INPUT_TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to Termux"; exit 1; }
+          facts=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"')
+          [ "$facts" = "false false" ] || { echo "::error::$tag is a draft or a prerelease, and only published stable releases go to Termux"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Require a release run of the tag that succeeded
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          green=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -b "$TAG" --json conclusion \
+            -q '[.[] | select(.conclusion == "success")] | length')
+          [ "$green" -ge 1 ] || { echo "::error::no release run of $TAG succeeded; run its failed jobs again first"; exit 1; }
+
+  build:
+    needs: release
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            machine: ARM aarch64
+          - arch: arm
+            machine: ARM, EABI5
+          - arch: i686
+            machine: Intel (80386|i386)
+          - arch: x86_64
+            machine: x86-64
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          path: icebath
+      - uses: actions/checkout@v7
+        with:
+          repository: termux/termux-packages
+          path: termux-packages
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: icebath/go.mod
+      - name: Render the recipe into termux-packages
+        run: sh icebath/packaging/termux/render.sh "$TAG" termux-packages/packages/icebath
+      - name: Build the package for ${{ matrix.arch }} with Termux's builder
+        working-directory: termux-packages
+        run: ./scripts/run-docker.sh ./build-package.sh -i -a "${{ matrix.arch }}" icebath
+      - name: Check what the package holds
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          deb=$(ls termux-packages/output/icebath_*_"${{ matrix.arch }}".deb)
+          dpkg-deb -c "$deb" | grep -q '\./data/data/com\.termux/files/usr/bin/icebath$' \
+            || { echo "::error::$deb holds no bin/icebath under Termux's prefix"; exit 1; }
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
+          program=$RUNNER_TEMP/deb/data/data/com.termux/files/usr/bin/icebath
+          file -b "$program" | grep -Eq "ELF .*($MACHINE)" || { echo "::error::$program is $(file -b "$program")"; exit 1; }
+          go version -m "$program" | grep -q "internal/install.tagged=$TAG" \
+            || { echo "::error::$program does not name $TAG"; go version -m "$program"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: termux-${{ env.TAG }}-${{ matrix.arch }}
+          path: termux-packages/output/icebath_*.deb
+          if-no-files-found: error
+
+  submit:
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Render the recipe
+        run: sh packaging/termux/render.sh "$TAG" "$RUNNER_TEMP/termux"
+      - name: Propose the recipe to termux/termux-packages
+        env:
+          TERMUX_TOKEN: ${{ secrets.TERMUX_TOKEN }}
+        run: sh packaging/termux/submit.sh "$RUNNER_TEMP/termux"

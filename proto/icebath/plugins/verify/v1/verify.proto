@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package icebath.plugins.verify.v1;
+
+// Checks that a project builds, passes its tests and starts, on the machine the server runs on
+service VerifyService {
+  // Works out how the project in a folder is set up, or reads its saved recipe, then runs its steps: what it does now as it goes, then the
+  // recipe and how each step went
+  rpc Run(RunRequest) returns (stream RunEvent);
+}
+
+message RunRequest {
+  // Profile whose settings apply, the one in use when empty
+  string profile = 1;
+  string folder = 2;
+  // Steps to run, every one when empty: bootstrap, build, test or start
+  repeated string phases = 3;
+  // Runs the steps without starting the app
+  bool skip_start = 4;
+  // Saves the recipe in the project as .icebath/environment.json
+  bool save = 5;
+  // Only works out the recipe, running nothing
+  bool detect_only = 6;
+  // Session the run is evidence for, none when empty
+  string session_id = 7;
+  // Port the started app is asked on in place of the one the recipe names, 0 for that one
+  int32 port = 8;
+  // Longest one command of a step may take, and the longest wait for the started app to answer, in seconds; 0 for the usual
+  double timeout = 9;
+  double ready_timeout = 10;
+}
+
+// How a project is verified
+message Recipe {
+  string name = 1;
+  // Kind of project, such as node or go
+  string kind = 2;
+  // Commands of each step, run in the project's folder as shell lines
+  repeated string bootstrap = 3;
+  repeated string build = 4;
+  repeated string test = 5;
+  // Command that starts the app in the foreground, empty when it starts none, and the port and path it is asked on
+  string start = 6;
+  int32 port = 7;
+  string readiness_path = 8;
+  // What the detection found, line by line
+  repeated string evidence = 9;
+  // Read from the project's .icebath/environment.json rather than worked out from its files
+  bool manifest = 10;
+  // File this run saved it to, empty when it saved none
+  string saved = 11;
+}
+
+// One command of a step as it ran
+message Phase {
+  string phase = 1;
+  string command = 2;
+  bool ok = 3;
+  bool timed_out = 4;
+  // Exit status, none when it timed out
+  optional int32 exit_code = 5;
+  double seconds = 6;
+  // End of what it printed
+  string tail = 7;
+}
+
+// How the started app answered
+message Readiness {
+  string url = 1;
+  bool ready = 2;
+  // Status of the answer, none when it never answered
+  optional int32 status = 3;
+  double seconds = 4;
+  // Last failure to reach it, empty when it answered or ran out of time
+  string error = 5;
+  // End of what it printed
+  string tail = 6;
+}
+
+// How a run went
+message Report {
+  Recipe recipe = 1;
+  repeated Phase phases = 2;
+  // How the app answered, none when it was not started
+  Readiness readiness = 3;
+  // Every step passed and the app, when it was started, answered
+  bool ok = 4;
+  // Folder of the project
+  string root = 5;
+}
+
+message RunEvent {
+  oneof kind {
+    // What the run does now, such as the command a step runs
+    string status = 1;
+    // How the run went, its last event: the recipe alone for a run that only works it out
+    Report report = 2;
+  }
+}

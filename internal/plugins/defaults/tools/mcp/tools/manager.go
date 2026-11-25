@@ -1,0 +1,754 @@
+package tools
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/internal/auxiliary"
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/credentials"
+	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/internal/logs"
+	"github.com/nickheyer/icebath/internal/mcp"
+	"github.com/nickheyer/icebath/internal/osv"
+	"github.com/nickheyer/icebath/internal/packages"
+	mcpconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// What sampling needs to reach the helper models of a profile when no session is calling
+type Helpers struct {
+	Tasks       *auxiliary.Registry
+	Providers   *provider.Registry
+	Transports  *transport.Registry
+	Credentials *credentials.Registry
+	// Package manager whose Node, npm and uv run the npx, npm, node, uv and uvx servers
+	Packages *packages.Packages
+	// Hook points the consents servers ask for are told to, as approvals
+	Hooks *hooks.Hooks
+	// Terminal host whose environment of a profile's commands the clone and setup of a server installed from source run in
+	Terminal *terminal.Terminal
+	// Runner host, whose routes servers deliver the events subscribed to and whose runs follow each
+	Runner *runner.Runner
+}
+
+// Engine of the MCP plugin: the servers each profile connects, their tools, sign ins and connection operations
+type Manager struct {
+	config  *config.Config
+	catalog *mcp.Registry
+	helpers Helpers
+	learned *auxiliary.State
+	owner   mcp.Owner
+	// Sign ins in progress, by id
+	logins sync.Map
+	// Connection operations of manage_connections
+	ops *operations
+	// Pools of lent servers being stopped apart from what let go of them, which Close waits for
+	retiring sync.WaitGroup
+	// Refresh loops of event subscriptions running, which a new subscription wakes
+	wakers wakers
+
+	mu    sync.Mutex
+	pools map[string]*pool
+	// Pools of the servers programs lent sessions, each by the profile, the folder and the servers it is of
+	lent   map[string]*pool
+	closed bool
+}
+
+func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
+	m := &Manager{config: cfg, catalog: catalog, helpers: helpers, learned: auxiliary.NewState(), owner: owner, pools: map[string]*pool{},
+		lent: map[string]*pool{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}}}
+	m.ops = newOperations(m)
+	return m
+}
+
+// Servers of one profile
+type pool struct {
+	m       *Manager
+	profile string
+	cfg     *config.Config
+
+	mu      sync.Mutex
+	servers map[string]*server
+	// Servers connecting now, and why the last connect of each failed
+	connecting map[string]bool
+	failures   map[string]string
+	// When a server that failed to connect may be tried again, and how many times it failed in a row
+	cooldown map[string]time.Time
+	strikes  map[string]int
+	run      *discovery
+	// Folder ${workspaceFolder} and stdio servers without a cwd start in, the one of the session that first asked
+	workspace string
+	providers map[string]*mcp.Provider
+	warned    map[string]bool
+	stderr    *logx.File
+	tallies   tallies
+	// Servers of the catalog extensions ship, as the servers were last read
+	bundled []mcp.Entry
+	// What a pool of lent servers is of, nil for the pool of a profile's own servers
+	loan *loan
+
+	// Tools of every server, built again once something changed, and how many tools each server offered before a name two servers map to
+	// went to the first
+	defsMu  sync.Mutex
+	defs    []tools.Def
+	counts  map[*server]int
+	version atomic.Int64
+	built   int64
+}
+
+// One discovery pass of a profile
+type discovery struct {
+	done chan struct{}
+}
+
+func (d *discovery) alive() bool {
+	select {
+	case <-d.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Pool of the profile the settings are of
+func (m *Manager) pool(cfg *config.Config) *pool {
+	profile := cfg.Profile()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.pools[profile]
+	if p == nil {
+		p = &pool{m: m, profile: profile, cfg: m.config.In(profile), servers: map[string]*server{}, connecting: map[string]bool{}, failures: map[string]string{},
+			cooldown: map[string]time.Time{}, strikes: map[string]int{}, providers: map[string]*mcp.Provider{}, warned: map[string]bool{},
+			tallies: tallies{spent: map[[2]string]float64{}, asks: map[[2]string]*sync.Mutex{}}}
+		m.pools[profile] = p
+	}
+	return p
+}
+
+// Pool of a profile when it exists, nil before anything asked for it
+func (m *Manager) existing(profile string) *pool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pools[profile]
+}
+
+// Marks the tools to be built again
+func (p *pool) touch() { p.version.Add(1) }
+
+// Folder of the profile
+func (p *pool) dir() string { return p.cfg.ProfileDir(p.profile) }
+
+// Folder the profile's servers work in: that of the first session that connected them, else the profile's own, never the folder the server
+// process started in, which no window of a shared server works in
+func (p *pool) workspaceDir() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.workspace != "" {
+		return p.workspace
+	}
+	return p.dir()
+}
+
+// Every server the profile sets up, those extensions ship included, by name: suspicious ones and ones with broken cost tables left out,
+// none at all in safe mode
+func (p *pool) specs() map[string]*spec {
+	if safe(p.cfg) {
+		return map[string]*spec{}
+	}
+	if p.loan != nil {
+		return p.lentSpecs()
+	}
+	return p.configured(table(p.cfg.Written(mcpconfig.Servers)), keptValues(p.cfg), p.workspaceDir())
+}
+
+// Values the profile keeps for its servers to read, read from the settings the first time they are asked for
+func keptValues(cfg *config.Config) func() map[string]any {
+	var values map[string]any
+	read := false
+	return func() map[string]any {
+		if !read {
+			values, read = table(cfg.Get(mcpconfig.Values)), true
+		}
+		return values
+	}
+}
+
+// Servers of the servers table and those extensions ship, by name, rendered with the values the profile keeps and started in the
+// workspace: suspicious ones and ones with broken cost tables left out
+func (p *pool) configured(raw map[string]any, values func() map[string]any, workspace string) map[string]*spec {
+	out := map[string]*spec{}
+	rejected := map[string]bool{}
+	for name, value := range raw {
+		entry := table(value)
+		if entry == nil {
+			continue
+		}
+		// The server is read once, then judged as written and as it reads once every ${NAME} in it is put in, so no reference hides what it
+		// stands for, and what is said of it names its references as written
+		s := parsed(renderWith(p.cfg, workspace, values(), nil), name, entry)
+		issues := validate(name, entry)
+		if len(issues) == 0 {
+			for _, issue := range validate(name, s.rendered) {
+				issues = append(issues, s.unrendered(issue))
+			}
+		}
+		if len(issues) > 0 {
+			log.Warn().Str("server", name).Str("issues", strings.Join(issues, " ")).Msg("Skipping suspicious MCP server")
+			rejected[name] = true
+			continue
+		}
+		if s.CostErr != nil {
+			log.Error().Str("server", name).Err(s.CostErr).Msg("Skipping MCP server: fix its tool_costs, spend_limit or cost_unit")
+			rejected[name] = true
+			continue
+		}
+		p.mu.Lock()
+		s.warnWhitespace(p.warned)
+		p.mu.Unlock()
+		out[name] = s
+	}
+	bundled := p.m.catalog.Bundled(p.cfg)
+	p.mu.Lock()
+	p.bundled = bundled
+	p.mu.Unlock()
+	for _, entry := range bundled {
+		switch _, native := out[entry.Name]; {
+		case rejected[entry.Name]:
+			log.Warn().Str("server", entry.Name).Str("extension", entry.Extension).
+				Msg("An MCP server an extension ships was skipped, as the profile's own entry of that name was rejected")
+		case native:
+			// The profile's own settings win over what the extension ships
+		default:
+			s := parsed(renderWith(p.cfg, workspace, values(), nil), entry.Name, entryConfig(entry, ""))
+			s.Extension = entry.Extension
+			out[entry.Name] = s
+		}
+	}
+	return out
+}
+
+// Settings of one server the profile has, false when it has none of that name
+func (p *pool) spec(name string) (*spec, bool) {
+	s, ok := p.specs()[name]
+	return s, ok
+}
+
+// Starts a discovery pass of every enabled server not yet connected, unless one runs; the pass that runs or ran last
+func (p *pool) discover(workspace string) *discovery {
+	p.mu.Lock()
+	if p.workspace == "" && workspace != "" {
+		p.workspace = workspace
+	}
+	if p.run != nil && p.run.alive() {
+		run := p.run
+		p.mu.Unlock()
+		return run
+	}
+	p.mu.Unlock()
+	awaiting := p.awaiting()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.run != nil && p.run.alive() {
+		return p.run
+	}
+	run := &discovery{done: make(chan struct{})}
+	if len(awaiting) == 0 {
+		close(run.done)
+		if p.run == nil {
+			p.run = run
+		}
+		return p.run
+	}
+	p.run = run
+	go func() {
+		defer close(run.done)
+		p.connectAll(context.Background(), awaiting)
+	}()
+	return run
+}
+
+// Enabled servers of the settings with no server running, none connecting and no cooldown waiting
+func (p *pool) awaiting() map[string]*spec {
+	specs := p.specs()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string]*spec{}
+	for name, s := range specs {
+		_, live := p.servers[name]
+		if s.Enabled && !live && !p.connecting[name] && time.Now().After(p.cooldown[name]) {
+			out[name] = s
+		}
+	}
+	return out
+}
+
+// Connects the servers at most discovery_concurrency at a time, a lazy one with a fresh schema cache registered from it without a process
+func (p *pool) connectAll(ctx context.Context, specs map[string]*spec) {
+	limit := p.cfg.GetInt(mcpconfig.DiscoveryConcurrency)
+	if limit <= 0 {
+		limit = len(specs)
+	}
+	slots := make(chan struct{}, max(limit, 1))
+	var wg sync.WaitGroup
+	lazy := 0
+	for _, name := range slices.Sorted(maps.Keys(specs)) {
+		s := specs[name]
+		if s.Lazy && p.registerCached(s) {
+			lazy++
+			continue
+		}
+		p.mu.Lock()
+		p.connecting[name] = true
+		p.mu.Unlock()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			p.connect(ctx, s)
+		}()
+	}
+	wg.Wait()
+	if lazy > 0 {
+		log.Info().Str("profile", p.profile).Int("servers", lazy).
+			Msg("MCP servers registered from their schema cache without starting them")
+	}
+}
+
+// Connects one server within its connect timeout, keeping a task that parked by itself so it comes back when it can
+func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
+	srv := newServer(p, s)
+	p.mu.Lock()
+	if p.m.closed {
+		p.mu.Unlock()
+		return nil, errors.New("The server was not started, as icebath is shutting down.")
+	}
+	if p.loan != nil && p.loan.gone {
+		p.mu.Unlock()
+		return nil, errors.New("The server was not started, as the sessions it was lent to let it go.")
+	}
+	old := p.servers[s.Name]
+	p.servers[s.Name] = srv
+	p.connecting[s.Name] = true
+	delete(p.failures, s.Name)
+	p.mu.Unlock()
+	if old != nil {
+		old.shutdown()
+	}
+	connectCtx, cancel := context.WithTimeout(ctx, s.ConnectTimeout+30*time.Second)
+	err := srv.start(connectCtx)
+	timedOut := errors.Is(connectCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	cancel()
+	p.mu.Lock()
+	delete(p.connecting, s.Name)
+	if err == nil {
+		delete(p.cooldown, s.Name)
+		delete(p.strikes, s.Name)
+		p.mu.Unlock()
+		p.touch()
+		return srv, nil
+	}
+	if timedOut {
+		err = fmt.Errorf("The server did not answer within %s.", strs.Span(s.ConnectTimeout+30*time.Second))
+	}
+	p.failures[s.Name] = s.unrendered(describe(err))
+	p.strikes[s.Name]++
+	p.cooldown[s.Name] = time.Now().Add(min(30*time.Second<<(p.strikes[s.Name]-1), 600*time.Second))
+	keep := !timedOut && srv.alive()
+	if !keep && p.servers[s.Name] == srv {
+		delete(p.servers, s.Name)
+	}
+	p.mu.Unlock()
+	if !keep {
+		srv.shutdown()
+	}
+	note := ""
+	if tail := tailLog(logPath(p.dir()), s.Name, 8192, 8); tail != "" {
+		note = "\n  child stderr tail (full log: mcp-stderr.log):\n    " + strings.ReplaceAll(tail, "\n", "\n    ")
+	}
+	log.Warn().Str("server", s.Name).Str("profile", p.profile).Str("error", describe(err)).Msg("MCP server failed to connect" + note)
+	p.touch()
+	return nil, err
+}
+
+// Whether the run goroutine still runs
+func (s *server) alive() bool {
+	select {
+	case <-s.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Registers a lazy server from its schema cache without starting it, false when the cache holds nothing current for it
+func (p *pool) registerCached(s *spec) bool {
+	cached, utility, ok := p.cached(s)
+	if !ok {
+		return false
+	}
+	srv := newServer(p, s)
+	srv.state, srv.cached, srv.cachedUtility = stateLazy, cached, utility
+	p.mu.Lock()
+	p.servers[s.Name] = srv
+	p.mu.Unlock()
+	p.touch()
+	log.Info().Str("server", s.Name).Int("tools", len(cached)).Msg("MCP server registered lazily from its schema cache")
+	return true
+}
+
+// A server's tools changed: built again, and the schema cache written for its next lazy start
+func (p *pool) connected(s *server) {
+	p.touch()
+	p.writeCache(s)
+}
+
+// Server of the name the profile runs, a lazy one started and a dormant stdio one woken first
+func (p *pool) live(ctx context.Context, name string, wait time.Duration) (*server, error) {
+	p.mu.Lock()
+	srv := p.servers[name]
+	p.mu.Unlock()
+	if srv == nil {
+		return nil, fmt.Errorf("MCP server '%s' is not connected", name)
+	}
+	state, session, _ := srv.snapshot()
+	switch {
+	case session != nil:
+		return srv, nil
+	case state == stateLazy:
+		log.Info().Str("server", name).Msg("MCP server lazy start on first use")
+		s := srv.currentSpec()
+		started, err := p.connect(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		p.dropPhantoms(srv, started)
+		return started, nil
+	case state == stateRecycled:
+		srv.signal()
+		wait = max(wait, 15*time.Second)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	if err := srv.wait(waitCtx); err != nil {
+		return srv, err
+	}
+	return srv, nil
+}
+
+// Logs the cached tools a lazily started server no longer serves, dropped from its tools now it lists its own
+func (p *pool) dropPhantoms(lazy, live *server) {
+	phantom := difference(names(lazy.cached), names(live.offered()))
+	if len(phantom) > 0 {
+		log.Info().Str("server", lazy.name).Str("tools", strings.Join(phantom, ", ")).
+			Msg("MCP server no longer serves tools its schema cache listed, so they were dropped")
+	}
+}
+
+// Stops every server of the profile and forgets them
+func (p *pool) close() {
+	p.mu.Lock()
+	if p.loan != nil {
+		p.loan.gone = true
+	}
+	servers := slices.Collect(maps.Values(p.servers))
+	p.servers = map[string]*server{}
+	stderr := p.stderr
+	p.stderr = nil
+	p.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			srv.shutdown()
+		}()
+	}
+	wg.Wait()
+	if stderr != nil {
+		stderr.Close()
+	}
+	p.touch()
+}
+
+// Stops the named servers and forgets them
+func (p *pool) drop(names ...string) {
+	var wg sync.WaitGroup
+	for _, name := range names {
+		p.mu.Lock()
+		srv := p.servers[name]
+		delete(p.servers, name)
+		delete(p.failures, name)
+		delete(p.cooldown, name)
+		delete(p.strikes, name)
+		p.mu.Unlock()
+		if srv != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				srv.shutdown()
+			}()
+		}
+	}
+	wg.Wait()
+	p.touch()
+}
+
+// Shared stderr log of the profile's stdio servers, written as every log of icebath is: turned over past the size the settings give,
+// several processes writing it safely, its folder made with the first line
+func (p *pool) stderrLog() io.Writer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stderr == nil {
+		p.stderr = logs.File(p.cfg, logPath(p.dir()))
+	}
+	return p.stderr
+}
+
+// Variables of the profile's commands every stdio child gets: those that carry no secret
+var safeEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "SHELL", "TMPDIR"}
+
+// Windows variables launchers need, matched in any casing
+var safeWindowsEnv = map[string]bool{"ALLUSERSPROFILE": true, "APPDATA": true, "COMMONPROGRAMFILES": true, "COMMONPROGRAMFILES(X86)": true,
+	"COMMONPROGRAMW6432": true, "COMPUTERNAME": true, "COMSPEC": true, "HOMEDRIVE": true, "HOMEPATH": true, "LOCALAPPDATA": true, "NUMBER_OF_PROCESSORS": true,
+	"OS": true, "PATHEXT": true, "PROCESSOR_ARCHITECTURE": true, "PROGRAMDATA": true, "PROGRAMFILES": true, "PROGRAMFILES(X86)": true, "PROGRAMW6432": true,
+	"PUBLIC": true, "SYSTEMDRIVE": true, "SYSTEMROOT": true, "TEMP": true, "TMP": true, "USERDOMAIN": true, "USERNAME": true, "USERPROFILE": true, "WINDIR": true}
+
+// Environment and command of a stdio child: the safe variables of the environment the profile's commands get, exported shell functions left
+// out, with the server's own over them, a reference that rendered to nothing left out; npx, npm, node, uv and uvx the package manager's own,
+// installed when missing and allowed, their folders first on PATH; any other bare command found on the child's PATH, whose folder goes first
+// on it
+func (p *pool) launchEnv(ctx context.Context, s *spec) (map[string]string, string, error) {
+	env := map[string]string{}
+	for name, value := range p.m.helpers.Terminal.ChildEnv(p.cfg, nil) {
+		safe := slices.Contains(safeEnv, name) || strings.HasPrefix(name, "XDG_") || runtime.GOOS == "windows" && safeWindowsEnv[strings.ToUpper(name)]
+		if safe && !strings.HasPrefix(value, "()") {
+			env[name] = value
+		}
+	}
+	for name, value := range s.Env {
+		if !s.Unset[name] {
+			env[name] = value
+		}
+	}
+	command := fsx.ExpandHome(s.Command)
+	launcher := windowsLauncher.ReplaceAllString(command, "")
+	if _, family := managedLaunchers[launcher]; family {
+		executable, dirs, ok, err := p.managedLauncher(ctx, launcher)
+		if err != nil {
+			return nil, "", err
+		}
+		if ok {
+			key, found := terminal.PathKey(env)
+			if !found {
+				key = "PATH"
+			}
+			env[key] = terminal.PrependMissing(env[key], dirs...)
+			return env, executable, nil
+		}
+	}
+	if !strings.ContainsAny(command, `/\`) {
+		if found := lookPath(command, env); found != "" {
+			command = found
+		}
+	}
+	if dir := filepath.Dir(command); strings.ContainsRune(command, '/') || runtime.GOOS == "windows" && strings.ContainsRune(command, '\\') {
+		key, ok := terminal.PathKey(env)
+		if !ok {
+			key = "PATH"
+		}
+		env[key] = terminal.PrependMissing(env[key], dir)
+	}
+	return env, command, nil
+}
+
+// Bare MCP launchers the package manager ships, by the package providing them
+var managedLaunchers = map[string]string{"npx": packages.NPM, "npm": packages.NPM, "node": packages.NPM, "uv": packages.UV, "uvx": packages.UV}
+
+var windowsLauncher = regexp.MustCompile(`(?i)\.(cmd|exe)$`)
+
+// The package manager's executable of a launcher and the folders its children need first on PATH, installed under the profile's lazy install
+// setting; false where the package manager has no build of it for this machine
+func (p *pool) managedLauncher(ctx context.Context, command string) (string, []string, bool, error) {
+	pm := p.m.helpers.Packages
+	name := managedLaunchers[command]
+	if missing, err := pm.Missing(name); err != nil || missing != "" {
+		return "", nil, false, err
+	}
+	if _, err := pm.Ensure(ctx, p.cfg, name, packages.Ensuring{}); err != nil {
+		return "", nil, false, err
+	}
+	var dirs []string
+	if name == packages.UV {
+		launcher, err := pm.UVLauncher(command)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if launcher != "" {
+			dirs = []string{filepath.Dir(launcher)}
+		}
+	} else {
+		dirs = filepath.SplitList(pm.EnvFor([]string{packages.NPM}, map[string]string{"PATH": ""})["PATH"])
+	}
+	dirs = slices.DeleteFunc(dirs, func(dir string) bool { return dir == "" })
+	executable := packages.Which(command, strings.Join(dirs, string(os.PathListSeparator)))
+	if executable == "" {
+		return "", nil, false, fmt.Errorf("The %s that icebath installs is missing from %s. Choose Check in /programs, which installs it again.", command,
+			name)
+	}
+	return executable, dirs, true, nil
+}
+
+// Executable a bare command resolves to on the PATH of the child's environment, with the endings its PATHEXT names on Windows; empty when
+// none
+func lookPath(command string, env map[string]string) string {
+	key, _ := terminal.PathKey(env)
+	exts := []string{""}
+	if runtime.GOOS == "windows" {
+		pathext := ""
+		for name, value := range env {
+			if strings.EqualFold(name, "PATHEXT") {
+				pathext = value
+			}
+		}
+		exts = append(exts, strings.Split(strings.ToLower(cmp.Or(pathext, ".COM;.EXE;.BAT;.CMD")), ";")...)
+	}
+	for _, dir := range filepath.SplitList(env[key]) {
+		if dir == "" {
+			dir = "."
+		}
+		for _, ext := range exts {
+			candidate := filepath.Join(dir, command+ext)
+			if fsx.Executable(candidate) {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+// Longest the malware check may hold a stdio launch
+const osvBound = 12 * time.Second
+
+// Malware check of the package an npx, uvx or pipx launch runs, then the copy npx already cached, in the cache of the child's environment,
+// in place of a resident npm exec
+func (p *pool) preflight(ctx context.Context, server, command string, args []string, env map[string]string) (string, []string, error) {
+	verdict := make(chan string, 1)
+	go func() { verdict <- osv.Launch(ctx, p.cfg, command, args) }()
+	select {
+	case message := <-verdict:
+		if message != "" {
+			return "", nil, fmt.Errorf("The MCP server %s was not started. %s", server, message)
+		}
+	case <-time.After(osvBound):
+		log.Warn().Str("server", server).Msg("MCP malware check timed out (network slow or unreachable), so the server starts without it")
+	case <-ctx.Done():
+		return "", nil, ctx.Err()
+	}
+	if strings.HasPrefix(strings.ToLower(filepath.Base(command)), "npx") {
+		if bin, rest, ok := npxCached(env, args); ok {
+			log.Debug().Str("server", server).Str("binary", bin).Msg("MCP server runs its npx cached binary directly")
+			return bin, rest, nil
+		}
+	}
+	return command, args, nil
+}
+
+// Signs requests to a remote server with OAuth, one provider per server and address
+func (p *pool) provider(s *spec, opts mcp.HTTPOptions) (*mcp.Provider, error) {
+	if s.OAuthErr != nil {
+		return nil, s.OAuthErr
+	}
+	key := s.Name + "\x00" + s.URL
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if known := p.providers[key]; known != nil {
+		return known, nil
+	}
+	made, err := mcp.NewProvider(s.Name, s.URL, s.OAuth, p.store(s.Name), opts)
+	if err != nil {
+		return nil, err
+	}
+	p.providers[key] = made
+	return made, nil
+}
+
+// OAuth state of a server on disk
+func (p *pool) store(name string) *mcp.Store {
+	return mcp.NewStore(filepath.Join(p.dir(), "mcp-tokens"), name)
+}
+
+// Forgets the providers of a server, after its sign in state changed on disk
+func (p *pool) forgetProvider(name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key := range p.providers {
+		if strings.HasPrefix(key, name+"\x00") {
+			delete(p.providers, key)
+		}
+	}
+}
+
+// Stops every server of every profile, those lent to sessions among them
+func (m *Manager) Close() error {
+	m.mu.Lock()
+	m.closed = true
+	pools := slices.AppendSeq(slices.Collect(maps.Values(m.pools)), maps.Values(m.lent))
+	m.lent = map[string]*pool{}
+	m.mu.Unlock()
+	for _, p := range pools {
+		p.close()
+	}
+	m.retiring.Wait()
+	return nil
+}
+
+// Stops the servers of a profile being deleted
+func (m *Manager) Delete(profile string) error {
+	m.mu.Lock()
+	p := m.pools[profile]
+	delete(m.pools, profile)
+	var lent []*pool
+	for key, held := range m.lent {
+		if held.profile == profile {
+			lent = append(lent, held)
+			delete(m.lent, key)
+		}
+	}
+	m.mu.Unlock()
+	if p != nil {
+		p.close()
+	}
+	for _, held := range lent {
+		held.close()
+	}
+	return nil
+}
+
+// Stops the servers of a profile before its folder moves to a new name, where they start again as they are next used
+func (m *Manager) Stop(profile string) error {
+	return m.Delete(profile)
+}

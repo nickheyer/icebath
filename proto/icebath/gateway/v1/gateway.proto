@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package icebath.gateway.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// How the chat apps of a profile stand: which are connected, what keeps the others from it, and connecting one again
+service GatewayService {
+  // Every chat app of the profile with how its connection stands
+  rpc List(ListRequest) returns (ListResponse);
+  // Makes the profile's connection to an app again now, such as after what was wrong with it was put right
+  rpc Reconnect(ReconnectRequest) returns (ReconnectResponse);
+  // Turns an app on or off for the profile, keeping what was set up for it
+  rpc Turn(TurnRequest) returns (TurnResponse);
+  // The chats of an app that a setting can name, as far as this icebath knows them: the home chat, the chats the app is talked to in and
+  // those its connection lists
+  rpc Chats(ChatsRequest) returns (ChatsResponse);
+}
+
+// How the connection to a chat app stands
+enum State {
+  STATE_UNSPECIFIED = 0;
+  // The profile has it turned off
+  STATE_OFF = 1;
+  // It is turned on and lacks what it needs to connect, such as the token of its bot
+  STATE_INCOMPLETE = 2;
+  // It is being connected
+  STATE_CONNECTING = 3;
+  STATE_CONNECTED = 4;
+  // The last try failed, and another follows
+  STATE_FAILED = 5;
+  // It is set up, and the icebath asked keeps no connection of it: another icebath of the computer does
+  STATE_ELSEWHERE = 6;
+}
+
+// A chat app of the profile
+message App {
+  // Name its settings sit under, such as telegram, what a person calls it, and what it is in a phrase
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  State state = 4;
+  // Why the last try to connect failed
+  string problem = 5;
+  // What the connection waits on the person for, such as a code to enter on their phone
+  string note = 6;
+  // Since when it stands so, and when a failed one is tried again
+  google.protobuf.Timestamp since = 7;
+  google.protobuf.Timestamp next = 8;
+  // The account it is connected as, as far as the app told
+  string account = 9;
+  // Key of the section its settings sit in
+  string section = 10;
+}
+
+message ListRequest {
+  // Profile whose chat apps are listed, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated App apps = 1;
+}
+
+message ReconnectRequest {
+  string profile = 1;
+  // Name of the app
+  string app = 2;
+}
+
+message ReconnectResponse {}
+
+message TurnRequest {
+  string profile = 1;
+  // Name of the app, and whether it is turned on
+  string app = 2;
+  bool on = 3;
+}
+
+message TurnResponse {}
+
+// A chat of an app that a setting can name
+message Chat {
+  // What names it in a setting of the app: its id, with the thread after a colon for a thread or a topic of it
+  string address = 1;
+  // What the app calls it, empty where the app tells nothing
+  string title = 2;
+  // dm, group or channel
+  string kind = 3;
+  // It is the home chat of the app now
+  bool home = 4;
+}
+
+message ChatsRequest {
+  string profile = 1;
+  // Name of the app
+  string app = 2;
+}
+
+message ChatsResponse {
+  repeated Chat chats = 1;
+}

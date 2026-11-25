@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package icebath.plugins.teamspipeline.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service TeamsPipelineService {
+  // How the summaries of the profile's Teams meetings stand, and what keeps them from working
+  rpc Status(ProfileRequest) returns (StatusResponse);
+  // The meetings of the profile, the most recently changed first
+  rpc Jobs(JobsRequest) returns (JobsResponse);
+  // One meeting, with its summary and where it went
+  rpc Job(JobRequest) returns (JobResponse);
+  // Tries a meeting again now
+  rpc Run(JobRequest) returns (JobResponse);
+  // Turns the summaries on or off
+  rpc Switch(SwitchRequest) returns (StatusResponse);
+  // Renews the subscriptions that end soon and makes those missing
+  rpc Maintain(ProfileRequest) returns (SaidResponse);
+  // Runs the words typed after /teams-pipeline at this computer
+  rpc Command(CommandRequest) returns (SaidResponse);
+}
+
+message ProfileRequest {
+  // Profile of the meetings, the one in use when empty
+  string profile = 1;
+}
+
+message JobsRequest {
+  string profile = 1;
+  // Status of the meetings listed, every one when empty
+  string status = 2;
+  int32 limit = 3;
+}
+
+message JobRequest {
+  string profile = 1;
+  // Id of the job, or of its meeting
+  string id = 2;
+  // Sends the summary again to places that took it
+  bool force = 3;
+}
+
+message SwitchRequest {
+  string profile = 1;
+  bool on = 2;
+}
+
+message CommandRequest {
+  string profile = 1;
+  string line = 2;
+}
+
+message SaidResponse {
+  string said = 1;
+}
+
+// A subscription Microsoft tells of the meetings through
+message Subscription {
+  string id = 1;
+  string resource = 2;
+  string change = 3;
+  // active, expired or missing_remote
+  string status = 4;
+  google.protobuf.Timestamp expires = 5;
+  google.protobuf.Timestamp renewed = 6;
+  google.protobuf.Timestamp last_notice = 7;
+}
+
+// One meeting's way through the pipeline
+message Job {
+  string id = 1;
+  // received, resolving_meeting, fetching_transcript, downloading_recording, transcribing_audio, summarizing, delivering, completed,
+  // failed or retry_scheduled
+  string status = 2;
+  string meeting_id = 3;
+  string title = 4;
+  string join_url = 5;
+  int32 tries = 6;
+  google.protobuf.Timestamp next = 7;
+  google.protobuf.Timestamp created = 8;
+  google.protobuf.Timestamp updated = 9;
+  // transcript_first or recording_stt_fallback
+  string strategy = 10;
+  string error = 11;
+  // The summary in Markdown, empty before one was made
+  string summary = 12;
+  // What each place said, as place: what it said
+  repeated string delivered = 13;
+  google.protobuf.Timestamp start = 14;
+  google.protobuf.Timestamp end = 15;
+  repeated string participants = 16;
+}
+
+// How the summaries of a profile stand
+message Standing {
+  bool enabled = 1;
+  // Whose app registration reaches Microsoft Graph, its organisation and client id, and what is missing of it
+  string from = 2;
+  string tenant = 3;
+  string client = 4;
+  string missing = 5;
+  // Where Microsoft posts, and whether the secret its posts carry is set
+  string notify = 6;
+  bool secret = 7;
+  repeated string resources = 8;
+  string deliver = 9;
+  repeated Subscription subscriptions = 10;
+  // Meetings by status, as status: count
+  map<string, int32> jobs = 11;
+  repeated string problems = 12;
+  repeated string warnings = 13;
+  bool running = 14;
+}
+
+message StatusResponse {
+  Standing standing = 1;
+  string said = 2;
+}
+
+message JobsResponse {
+  repeated Job jobs = 1;
+}
+
+message JobResponse {
+  Job job = 1;
+  string said = 2;
+}

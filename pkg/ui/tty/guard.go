@@ -1,37 +1,27 @@
 package tty
 
 import (
-	"bytes"
-	"crypto/rand"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/pkg/strs"
 )
 
-// Environment variable that turns a process started from the program's own binary into its guard
-const guardEnv = "ICEBATH_TTY_GUARD"
+// Environment variable naming the marker the program writes to stderr at a clean end, after which the guard holds nothing back
+const guardMarkerEnv = "ICEBATH_TTY_GUARD_MARKER"
 
-// Kinds of message the program sends its guard
-const (
-	guardModes   = 'T'
-	guardRestore = 'R'
-	guardDone    = 'D'
-)
+// Longest the end of a session waits for the guard's answer, above the two seconds the guard waits for the marker
+const answerWait = 3 * time.Second
 
-// Runs the guard instead of the program when the binary was started as one
-func init() {
-	if os.Getenv(guardEnv) != "" {
-		os.Exit(runGuard())
-	}
-}
-
-// Program side of the guard process that restores the terminal and shows stderr however the program dies
+// Program side of the guard, a process of another program that holds what the program writes to stderr while it owns the terminal, so
+// a program that dies without ending the session still has the terminal put back and that stderr shown. The guard reads lines: m and the
+// modes the terminal had, u and the bytes that undo the session as printf %b reads them back, d at a clean end, q once it was lost
 type guard struct {
 	cmd    *exec.Cmd
 	ctrl   *os.File
@@ -43,18 +33,21 @@ type guard struct {
 	err    error
 }
 
-// Writes one framed message to the guard, taking stderr back from a guard that can no longer read it
-func (g *guard) send(kind byte, payload []byte) {
+// Writes one line to the guard, taking stderr back from a guard that can no longer read it. The write holds no lock, so one the guard
+// does not read leaves the rest of the program free
+func (g *guard) send(line string) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.over {
+	over := g.over
+	g.mu.Unlock()
+	if over {
 		return
 	}
-	var head [5]byte
-	head[0] = kind
-	binary.BigEndian.PutUint32(head[1:], uint32(len(payload)))
-	if _, err := g.ctrl.Write(append(head[:], payload...)); err != nil {
-		g.lostLocked(fmt.Errorf("tty: guard control: %w", err))
+	if _, err := g.ctrl.WriteString(line + "\n"); err != nil {
+		g.mu.Lock()
+		if !g.over {
+			g.lostLocked(fmt.Errorf("tty: guard control: %w", err))
+		}
+		g.mu.Unlock()
 	}
 }
 
@@ -65,7 +58,20 @@ func (g *guard) lostLocked(err error) {
 }
 
 // Tells the guard the bytes that undo the session as it stands
-func (g *guard) restore(b []byte) { g.send(guardRestore, b) }
+func (g *guard) restore(b []byte) { g.send("u" + escaped(b)) }
+
+// Bytes as printf %b reads them back: printable ASCII as it is, the backslash and every other byte as \0 and three octal digits
+func escaped(b []byte) string {
+	var s strings.Builder
+	for _, c := range b {
+		if c >= ' ' && c <= '~' && c != '\\' {
+			s.WriteByte(c)
+		} else {
+			fmt.Fprintf(&s, `\0%03o`, c)
+		}
+	}
+	return s.String()
+}
 
 // Stderr as it was before the program captured it, where children write
 func (g *guard) stderr() *os.File {
@@ -77,21 +83,39 @@ func (g *guard) stderr() *os.File {
 	return g.real
 }
 
-// Ends the session cleanly, the guard showing captured stderr and the real stderr put back before it returns
+// Ends the session once the terminal is back: the marker on stderr and d to the guard, which shows what stderr held and answers, and the
+// real stderr in place again before it returns. Both go and the answer comes back off this goroutine, so a guard that is stopped or
+// wedged holds the end back for answerWait at the most
 func (g *guard) finish() error {
 	g.mu.Lock()
 	over := g.over
 	g.mu.Unlock()
 	var err error
-	if !over {
-		if _, werr := os.Stderr.WriteString(g.marker); werr != nil {
-			err = fmt.Errorf("tty: guard end marker: %w", werr)
-		}
-		g.send(guardDone, nil)
-		var b [1]byte
-		if _, rerr := g.ack.Read(b[:]); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("tty: guard acknowledgement: %w", rerr))
-		}
+	done := make(chan error, 1)
+	if over {
+		// What may still run of a guard that was lost hears that the session ended without it, so it leaves the terminal as it is
+		go func() {
+			g.ctrl.WriteString("q\n")
+			done <- nil
+		}()
+	} else {
+		stderr := os.Stderr
+		go func() {
+			var errs error
+			if _, werr := stderr.WriteString(g.marker + "e\n"); werr != nil {
+				errs = fmt.Errorf("tty: guard end marker: %w", werr)
+			}
+			g.send("d")
+			var b [1]byte
+			if _, rerr := g.ack.Read(b[:]); rerr != nil {
+				errs = errors.Join(errs, fmt.Errorf("tty: guard acknowledgement: %w", rerr))
+			}
+			done <- errs
+		}()
+	}
+	select {
+	case err = <-done:
+	case <-time.After(answerWait):
 	}
 	g.mu.Lock()
 	if !g.over {
@@ -118,15 +142,7 @@ func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 			err = errors.Join(err, started.Wait())
 		}
 	}()
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	var mark [16]byte
-	if _, err := rand.Read(mark[:]); err != nil {
-		return nil, err
-	}
-	g := &guard{marker: "\x00icebath-tty-" + hex.EncodeToString(mark[:]) + "\x00"}
+	g := &guard{marker: "icebath-tty-" + strs.Random(16)}
 	pipe := func() (*os.File, *os.File, error) {
 		r, w, err := os.Pipe()
 		if err == nil {
@@ -152,8 +168,11 @@ func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 	}
 	opened = append(opened, real)
 	g.ctrl, g.ack, g.real = ctrlW, ackR, real
-	g.cmd = exec.Command(exe)
-	g.cmd.Env = append(os.Environ(), guardEnv+"="+g.marker[1:len(g.marker)-1])
+	g.cmd = guardCommand()
+	// The guard reads nothing of the program's environment but its marker, so it starts with this machine's variables alone
+	vars := proc.Machine()
+	vars[guardMarkerEnv] = g.marker
+	g.cmd.Env = proc.Environ(vars)
 	if err := spawnGuard(g.cmd, []*os.File{ctrlR, ackW, capR, real, in, out}); err != nil {
 		return nil, err
 	}
@@ -167,7 +186,7 @@ func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 		return nil, errors.Join(err, restoreStderr(real))
 	}
 	go g.watch()
-	g.send(guardModes, saveModes(st))
+	g.send("m" + st.orig)
 	return g, nil
 }
 
@@ -183,140 +202,6 @@ func (g *guard) watch() {
 		g.lostLocked(fmt.Errorf("tty: guard ended early: %w", err))
 	}
 }
-
-// Read side of the stderr capture, holding everything until the terminal is back and passing writes on after that
-type spool struct {
-	mu     sync.Mutex
-	buf    bytes.Buffer
-	live   bool
-	out    io.Writer
-	marker []byte
-	seen   chan struct{}
-	once   sync.Once
-	err    error
-}
-
-// Copies the capture pipe into the spool until every writer closed it
-func (s *spool) pump(r io.Reader) {
-	chunk := make([]byte, 32<<10)
-	for {
-		n, err := r.Read(chunk)
-		if n > 0 {
-			s.take(chunk[:n])
-		}
-		if err != nil {
-			s.once.Do(func() { close(s.seen) })
-			return
-		}
-	}
-}
-
-// Takes captured bytes, cutting the end marker out and noting that it arrived
-func (s *spool) take(b []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.live {
-		s.write(b)
-		return
-	}
-	s.buf.Write(b)
-	if i := bytes.Index(s.buf.Bytes(), s.marker); i >= 0 {
-		rest := append([]byte(nil), s.buf.Bytes()[i+len(s.marker):]...)
-		s.buf.Truncate(i)
-		s.buf.Write(rest)
-		s.once.Do(func() { close(s.seen) })
-	}
-}
-
-// Writes what the spool held and passes everything after it straight through
-func (s *spool) release() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.write(s.buf.Bytes())
-	s.buf.Reset()
-	s.live = true
-}
-
-// Writes to the real stderr, keeping the first failure
-func (s *spool) write(b []byte) {
-	if _, err := s.out.Write(b); err != nil && s.err == nil {
-		s.err = err
-	}
-}
-
-// Guard process body, exit status zero once it restored or was told nothing needs restoring and showed every byte
-func runGuard() int {
-	ignoreSignals()
-	ctrl, ack, capture, real, in, out, err := guardFiles()
-	if err != nil {
-		return 2
-	}
-	sp := &spool{out: real, marker: []byte("\x00" + os.Getenv(guardEnv) + "\x00"), seen: make(chan struct{})}
-	pumped := make(chan struct{})
-	go func() {
-		defer close(pumped)
-		sp.pump(capture)
-	}()
-	var modes, undo []byte
-	clean := false
-	for !clean {
-		var head [5]byte
-		if _, err := io.ReadFull(ctrl, head[:]); err != nil {
-			break
-		}
-		payload := make([]byte, binary.BigEndian.Uint32(head[1:]))
-		if _, err := io.ReadFull(ctrl, payload); err != nil {
-			break
-		}
-		switch head[0] {
-		case guardModes:
-			modes = payload
-		case guardRestore:
-			undo = payload
-		case guardDone:
-			clean = true
-		}
-	}
-	var fails []error
-	if clean {
-		select {
-		case <-sp.seen:
-		case <-time.After(2 * time.Second):
-		}
-		sp.release()
-		if _, err := ack.Write([]byte{1}); err != nil {
-			fails = append(fails, fmt.Errorf("acknowledging the end: %w", err))
-		}
-	} else {
-		if _, err := out.Write(undo); err != nil {
-			fails = append(fails, fmt.Errorf("writing the terminal undo: %w", err))
-		}
-		if modes != nil {
-			if err := loadModes(in, out, modes); err != nil {
-				fails = append(fails, fmt.Errorf("restoring the terminal modes: %w", err))
-			}
-		}
-		select {
-		case <-pumped:
-		case <-time.After(300 * time.Millisecond):
-		}
-		sp.release()
-	}
-	<-pumped
-	sp.mu.Lock()
-	if sp.err != nil {
-		fails = append(fails, fmt.Errorf("showing captured stderr: %w", sp.err))
-	}
-	sp.mu.Unlock()
-	if len(fails) == 0 {
-		return 0
-	}
-	fmt.Fprintln(real, "icebath: terminal guard:", errors.Join(fails...))
-	return 1
-}
-
-// Error for a guard message that does not decode
-var errGuardModes = errors.New("tty: guard modes do not decode")
 
 // Error for a guard that exited before the session ended
 var errGuardExited = errors.New("exited")

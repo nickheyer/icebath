@@ -1,0 +1,10 @@
+# Italian words of the example plugin, the template every feature's translation follows
+"Example plugin": "Plugin di esempio"
+"Asking the example plugin for its greeting…": "Si chiede il saluto al plugin di esempio…"
+"The example plugin did not answer. %s": "Il plugin di esempio non ha risposto. %s"
+"Greeting": "Saluto"
+"Shows how a plugin adds settings of its own": "Mostra come un plugin aggiunge impostazioni proprie"
+"The text the example plugin shows.": "Il testo che mostra il plugin di esempio."
+"Show the example plugin's greeting": "Mostra il saluto del plugin di esempio"
+"Print the example plugin's greeting": "Stampa il saluto del plugin di esempio"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "Stampa il saluto del plugin di esempio. Il plugin di esempio mostra come un plugin aggiunge a icebath un comando, una schermata e impostazioni."

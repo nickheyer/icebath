@@ -88,30 +88,77 @@ const (
 	vLead
 )
 
-// Shift regions that make the terminal rows cheapest to bring to the target, found by a DP over rows
+// Hash of target row y, kept until target forgets it
+func (pl *planner) targetHash(y int, row []want) uint64 {
+	if len(pl.thashed) != len(pl.thashes) {
+		return wantHash(row, pl.scratchRow(len(row)))
+	}
+	if !pl.thashed[y] {
+		pl.thashes[y], pl.thashed[y] = wantHash(row, pl.scratchRow(len(row))), true
+	}
+	return pl.thashes[y]
+}
+
+// Sizes the kept target row hashes to h rows, every one forgotten when the height changed
+func (pl *planner) sizeHashes(h int) {
+	if len(pl.thashes) != h {
+		pl.thashes, pl.thashed = make([]uint64, h), make([]bool, h)
+	}
+}
+
+// Forgets the hash of target row y, whose cells were built again
+func (pl *planner) forgetRow(y int) {
+	if y < len(pl.thashed) {
+		pl.thashed[y] = false
+	}
+}
+
+// Scratch row of w cells a target row is hashed through
+func (pl *planner) scratchRow(w int) []Cell {
+	if cap(pl.scratch) < w {
+		pl.scratch = make([]Cell, w)
+	}
+	return pl.scratch[:w]
+}
+
+// Shift regions that make the terminal rows cheapest to bring to the target, found by a DP over rows. Only rows the terminal does not show
+// as the target wants them need a source, so a frame changing no row plans nothing, and the hash of a row is taken once until it changes
 func (pl *planner) scrollPlan(s *screen, tgt []want) []region {
 	h, w := s.h, s.w
 	if h < 3 {
 		return nil
 	}
-	scratch := make([]Cell, w)
-	byHash := map[uint64][]int{}
+	pl.differ = slices.Grow(pl.differ[:0], h)
 	for y := 0; y < h; y++ {
-		if hv := rowHash(s.row(y), s.rowKnown(y)); hv != 0 {
+		if !s.holds(y, tgt[y*w:(y+1)*w]) {
+			pl.differ = append(pl.differ, y)
+		}
+	}
+	if len(pl.differ) == 0 {
+		return nil
+	}
+	if pl.byHash == nil {
+		pl.byHash = map[uint64][]int{}
+	}
+	byHash := pl.byHash
+	for hv, rows := range byHash {
+		byHash[hv] = rows[:0]
+	}
+	for y := 0; y < h; y++ {
+		if hv := s.hashOf(y); hv != 0 {
 			byHash[hv] = append(byHash[hv], y)
 		}
 	}
 	support := map[int]int{}
-	for y := 0; y < h; y++ {
-		hv := wantHash(tgt[y*w:(y+1)*w], scratch)
-		if rowHash(s.row(y), s.rowKnown(y)) == hv {
-			continue
-		}
-		for _, src := range byHash[hv] {
+	for _, y := range pl.differ {
+		for _, src := range byHash[pl.targetHash(y, tgt[y*w:(y+1)*w])] {
 			if k := src - y; k != 0 {
 				support[k]++
 			}
 		}
+	}
+	if len(byHash) > 4*h {
+		clear(byHash)
 	}
 	if len(support) == 0 {
 		return nil

@@ -1,18 +1,13 @@
-// Keybinds every legend, palette and menu derives its keys from, bound per context and kept in one host file
+// Keybinds every legend, palette and menu derives its keys from, bound per context
 package keys
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"time"
+	"sync"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,29 +27,49 @@ type Action struct {
 	Overlay bool
 	// Stays out of the palette, for editing and movement keys
 	Quiet bool
-	// Line of the leader strip the key is listed on, empty for the last line
+	// Why the action may not take a chord of the map, empty when it may, such as a key the terminal keeps for itself or another action holds
+	// where the action is pressed. Asked each time its keys are set, so the refusal is said where the key is recorded
+	Refuse func(m *Map, chord string) string
+	// Line of the sheet of the keys after the leader a key of the Leader context is listed on, the last line for none
 	Group string
 }
 
-// LabelText is the legend word of the action in the language of the application, the registered word when the application has none
-func (a Action) LabelText() string { return lang.OfID("keys.", a.ID, ".label", a.Label) }
+// Legend word of the action in the window's language, the registered word where the language has none
+func (a Action) LabelText() string { return lang.Copy("key", a.ID, "label", a.Label) }
 
-// DocText is the one line description of the action in the language of the application, the registered line when the application has none
-func (a Action) DocText() string { return lang.OfID("keys.", a.ID, ".doc", a.Doc) }
+// One line description of the action in the window's language, the registered line where the language has none
+func (a Action) DocText() string { return lang.Copy("key", a.ID, "doc", a.Doc) }
 
-// Keybinds in force, with the registry they are drawn from and the file they are kept in
+// Keybinds in force, with the registry they are drawn from
 type Map struct {
-	actions []Action
-	index   map[string]int
-	binds   map[string][]string
-	byChord map[string]map[string][]string
-	path    string
-	stamp   time.Time
-	// Text of the file as last read or written, so a rewrite of the same text by another program never reads as an edit
-	last     []byte
+	actions  []Action
+	index    map[string]int
+	binds    map[string][]string
+	byChord  map[string]map[string][]string
 	contexts []string
 	// Terminal reports ctrl and shift on a letter apart from ctrl alone, as the kitty keyboard protocol does
 	shiftApart bool
+	// Chords of actions taken out of the registry while they held keys of their own, given back should the action come again
+	parked map[string][]string
+	// Count of the changes to the actions and their keys, which legends painted from the map are kept by
+	version uint64
+	// Legend of each action as last spelled, kept until an action or a key changes; read from any goroutine through lang
+	shown struct {
+		sync.Mutex
+		display map[string]string
+	}
+}
+
+// Count of the changes to the actions and their keys so far, so a legend drawn from the map is drawn again only once it moved
+func (m *Map) Version() uint64 { return m.version }
+
+// Notes a change to the actions or their keys: the chord index is built again when next asked, and every legend spelled again
+func (m *Map) changed() {
+	m.byChord = nil
+	m.version++
+	m.shown.Lock()
+	clear(m.shown.display)
+	m.shown.Unlock()
 }
 
 // Sent to every card once a bind changed, so inputs rebuild the bindings they hold
@@ -104,8 +119,53 @@ func (m *Map) Register(a Action) {
 		m.index[a.ID] = len(m.actions)
 		m.actions = append(m.actions, a)
 	}
-	m.binds[a.ID] = slices.Clone(chords)
-	m.byChord = nil
+	bound := slices.Clone(chords)
+	if held, ok := m.parked[a.ID]; ok {
+		bound = held
+		delete(m.parked, a.ID)
+	}
+	m.bind(a.ID, bound)
+	m.changed()
+}
+
+// Puts the chords of an action in place under the lock a legend is spelled under, since legends are spelled from any goroutine through lang
+func (m *Map) bind(id string, chords []string) {
+	m.shown.Lock()
+	m.binds[id] = chords
+	m.shown.Unlock()
+}
+
+// Takes an action out of the registry, such as one of a screen that is gone, keeping the keys it held in place of its defaults for when
+// it comes back
+func (m *Map) Remove(id string) {
+	i, ok := m.index[id]
+	if !ok {
+		return
+	}
+	if !m.AtDefault(id) {
+		if m.parked == nil {
+			m.parked = map[string][]string{}
+		}
+		m.parked[id] = slices.Clone(m.binds[id])
+	}
+	m.actions = slices.Delete(m.actions, i, i+1)
+	m.shown.Lock()
+	delete(m.binds, id)
+	m.shown.Unlock()
+	delete(m.index, id)
+	for at := i; at < len(m.actions); at++ {
+		m.index[m.actions[at].ID] = at
+	}
+	m.changed()
+}
+
+// Keys of the actions taken out of the registry that held keys of their own, by action
+func (m *Map) Parked() map[string][]string {
+	out := map[string][]string{}
+	for id, chords := range m.parked {
+		out[id] = slices.Clone(chords)
+	}
+	return out
 }
 
 // Every action in registry order
@@ -134,12 +194,24 @@ func (m *Map) First(id string) string {
 	return ""
 }
 
-// First chord of the action the terminal can send, formatted for a legend, empty when there is none
+// First chord of the action the terminal can send, formatted for a legend, empty when there is none; spelled once until the keys change.
+// Spelled under the lock the chords are put in place under, so a legend asked for from another goroutine reads them whole and is never
+// kept from before a change
 func (m *Map) Display(id string) string {
-	if c := m.Sendable(id); len(c) > 0 {
-		return Format(c[0])
+	m.shown.Lock()
+	defer m.shown.Unlock()
+	if text, known := m.shown.display[id]; known {
+		return text
 	}
-	return ""
+	text := ""
+	if c := m.Sendable(id); len(c) > 0 {
+		text = Format(c[0])
+	}
+	if m.shown.display == nil {
+		m.shown.display = map[string]string{}
+	}
+	m.shown.display[id] = text
+	return text
 }
 
 // Every chord of the action the terminal can send, formatted and space separated
@@ -152,7 +224,14 @@ func (m *Map) DisplayAll(id string) string {
 }
 
 // Records whether the terminal reports ctrl and shift on a letter apart from ctrl alone
-func (m *Map) SetShiftApart(on bool) { m.shiftApart = on }
+func (m *Map) SetShiftApart(on bool) {
+	if on != m.shiftApart {
+		m.shown.Lock()
+		m.shiftApart = on
+		m.shown.Unlock()
+		m.changed()
+	}
+}
 
 // Whether the terminal reports modified keys apart, as the kitty keyboard protocol does
 func (m *Map) ShiftApart() bool { return m.shiftApart }
@@ -188,21 +267,6 @@ func (m *Map) Sendable(id string) []string {
 	return out
 }
 
-// Keys to press for the action as text names them, the leader first for a key of the leader strip, empty while it is unbound
-func (m *Map) Chord(id string) string {
-	key := m.Display(id)
-	if key == "" {
-		return ""
-	}
-	if a, ok := m.Action(id); ok && a.Context == Leader {
-		if lead := m.Display("leader"); lead != "" {
-			return lead + " " + key
-		}
-		return ""
-	}
-	return key
-}
-
 // Changes the keys the action starts with, keeping the keys a person bound in its place and taking the new ones only while it holds the old
 // default; a chord another action of the same context holds is left out
 func (m *Map) SetDefault(id string, chords []string) error {
@@ -218,6 +282,7 @@ func (m *Map) SetDefault(id string, chords []string) error {
 	a.Default = next
 	m.actions[m.index[id]] = a
 	if !following {
+		m.changed()
 		return nil
 	}
 	var free []string
@@ -229,8 +294,8 @@ func (m *Map) SetDefault(id string, chords []string) error {
 		}
 		free = append(free, c)
 	}
-	m.binds[id] = free
-	m.byChord = nil
+	m.bind(id, free)
+	m.changed()
 	return taken
 }
 
@@ -248,9 +313,10 @@ func (m *Map) Holder(id, chord string) string {
 	return ""
 }
 
-// Replaces every chord of the action with the given ones
+// Replaces every chord of the action with the given ones, refused when one is held by another action of its context or the action refuses it
 func (m *Map) Set(id string, chords []string) error {
-	if _, ok := m.Action(id); !ok {
+	a, ok := m.Action(id)
+	if !ok {
 		return fmt.Errorf("keys: unknown action %q", id)
 	}
 	out := make([]string, 0, len(chords))
@@ -262,12 +328,17 @@ func (m *Map) Set(id string, chords []string) error {
 		if h := m.Holder(id, c); h != "" {
 			return fmt.Errorf("keys: %s is bound to %s", Format(c), h)
 		}
+		if a.Refuse != nil {
+			if why := a.Refuse(m, c); why != "" {
+				return errors.New(why)
+			}
+		}
 		if !slices.Contains(out, c) {
 			out = append(out, c)
 		}
 	}
-	m.binds[id] = out
-	m.byChord = nil
+	m.bind(id, out)
+	m.changed()
 	return nil
 }
 
@@ -292,14 +363,11 @@ func (m *Map) Reset(id string) error {
 }
 
 // Returns every action to its default keys
-// Entry of the keybind file holding the options of the keys rather than a context, such as reading Option typed characters as alt chords
-const optionsSection = "options"
-
 func (m *Map) defaults() {
 	for _, a := range m.actions {
-		m.binds[a.ID] = slices.Clone(a.Default)
+		m.bind(a.ID, slices.Clone(a.Default))
 	}
-	m.byChord = nil
+	m.changed()
 }
 
 // Reports whether the action holds its default keys
@@ -341,12 +409,15 @@ func (m *Map) lookup(contexts []string, chords []string) []string {
 		return nil
 	}
 	var out []string
-	seen := map[string]bool{}
-	for _, ctx := range append(slices.Clone(contexts), Global) {
-		if seen[ctx] {
+	// The contexts in their order and the global one after them, each once
+	for i := 0; i <= len(contexts); i++ {
+		ctx := Global
+		if i < len(contexts) {
+			ctx = contexts[i]
+		}
+		if slices.Contains(contexts[:i], ctx) {
 			continue
 		}
-		seen[ctx] = true
 		for _, c := range chords {
 			for _, id := range m.byChord[ctx][c] {
 				if !slices.Contains(out, id) {
@@ -646,167 +717,9 @@ func Pair(a, b string) string {
 	return fa + "/" + fb
 }
 
-// Name of the keybind file inside the configuration directory
-const FileName = "keybinds.json"
-
-// Binds the map to the keybind file at path and applies it over the defaults when it exists, a missing file leaving the defaults in force
-// until the first save writes one
-func (m *Map) Load(path string) error {
-	m.path = path
-	if path == "" {
-		return nil
-	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return m.Reload()
-}
-
 // Puts every action back on its default keys
 func (m *Map) ResetAll() {
 	m.defaults()
-}
-
-// Reads the file again over the default keys without writing it, keeping the keys in force when it does not parse
-func (m *Map) Reload() error {
-	if m.path == "" {
-		return nil
-	}
-	data, err := os.ReadFile(m.path)
-	if err != nil {
-		return err
-	}
-	m.mark(data)
-	var probe map[string]json.RawMessage
-	if err := json.Unmarshal(data, &probe); err != nil {
-		return fmt.Errorf("%s: keys: %w", m.path, err)
-	}
-	m.defaults()
-	if err := m.Read(data); err != nil {
-		return fmt.Errorf("%s: %w", m.path, err)
-	}
-	return nil
-}
-
-// Entry of the file naming a context or action the registry no longer has
-type unknownError string
-
-func (e unknownError) Error() string { return string(e) }
-
-// Reports whether the text of the file changed since it was last read or written, a rewrite of the same text passing silently
-func (m *Map) Stale() bool {
-	if m.path == "" {
-		return false
-	}
-	st, err := os.Stat(m.path)
-	if err != nil || st.ModTime().Equal(m.stamp) {
-		return false
-	}
-	data, err := os.ReadFile(m.path)
-	if err != nil {
-		return false
-	}
-	if bytes.Equal(data, m.last) {
-		m.mark(data)
-		return false
-	}
-	return true
-}
-
-// Remembers the text and the moment the file was last touched so only outside edits read as stale
-func (m *Map) mark(data []byte) {
-	m.last = data
-	if st, err := os.Stat(m.path); err == nil {
-		m.stamp = st.ModTime()
-	}
-}
-
-// File the map is written to
-func (m *Map) Path() string { return m.path }
-
-// Applies the file text as one swap so actions that trade keys both bind
-func (m *Map) Read(data []byte) error {
-	var contexts map[string]json.RawMessage
-	if err := json.Unmarshal(data, &contexts); err != nil {
-		return fmt.Errorf("keys: %w", err)
-	}
-	var errs []error
-	wanted := map[string][]string{}
-	SetOption(false)
-	for _, ctx := range slices.Sorted(maps.Keys(contexts)) {
-		if ctx == optionsSection {
-			var opts struct {
-				OptionAsAlt bool `json:"option_as_alt"`
-			}
-			if err := json.Unmarshal(contexts[ctx], &opts); err != nil {
-				errs = append(errs, fmt.Errorf("keys: %s: %w", optionsSection, err))
-			}
-			SetOption(opts.OptionAsAlt)
-			continue
-		}
-		if ContextDocs[ctx] == "" {
-			errs = append(errs, unknownError(fmt.Sprintf("keys: unknown context %q", ctx)))
-			continue
-		}
-		var actions map[string]json.RawMessage
-		if err := json.Unmarshal(contexts[ctx], &actions); err != nil {
-			errs = append(errs, fmt.Errorf("keys: context %q: %w", ctx, err))
-			continue
-		}
-		for _, id := range slices.Sorted(maps.Keys(actions)) {
-			a, ok := m.Action(id)
-			switch {
-			case !ok:
-				errs = append(errs, unknownError(fmt.Sprintf("keys: unknown action %q in %s", id, ctx)))
-				continue
-			case a.Context != ctx:
-				errs = append(errs, fmt.Errorf("keys: %s belongs to %s, not %s", id, a.Context, ctx))
-				continue
-			}
-			chords, err := chordList(actions[id])
-			if err == nil {
-				chords, err = parseAll(chords)
-			}
-			if err != nil {
-				errs = append(errs, fmt.Errorf("keys: %s: %w", id, err))
-				continue
-			}
-			wanted[id] = chords
-		}
-	}
-	m.yield(wanted)
-	previous := map[string][]string{}
-	for id := range wanted {
-		previous[id] = m.binds[id]
-		m.binds[id] = nil
-	}
-	for _, a := range m.actions {
-		chords, ok := wanted[a.ID]
-		if !ok {
-			continue
-		}
-		if err := m.Set(a.ID, chords); err != nil {
-			errs = append(errs, fmt.Errorf("keys: %s: %w", a.ID, err))
-			if m.Set(a.ID, previous[a.ID]) != nil {
-				m.binds[a.ID] = nil
-			}
-		}
-	}
-	m.byChord = nil
-	return errors.Join(errs...)
-}
-
-// Takes the chords the file names away from actions it leaves unnamed, so new actions never keep a key it gave another
-func (m *Map) yield(wanted map[string][]string) {
-	for id, chords := range wanted {
-		a, _ := m.Action(id)
-		for _, other := range m.actions {
-			if _, named := wanted[other.ID]; named || other.ID == id || other.Context != a.Context {
-				continue
-			}
-			m.binds[other.ID] = slices.DeleteFunc(m.binds[other.ID], func(c string) bool { return slices.Contains(chords, c) })
-		}
-	}
 }
 
 // Canonical forms of chords written by a person, failing on the first that does not parse
@@ -820,80 +733,4 @@ func parseAll(chords []string) ([]string, error) {
 		out = append(out, p)
 	}
 	return out, nil
-}
-
-// Chords of one file value, a string, a list of strings or null for none
-func chordList(raw json.RawMessage) ([]string, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, nil
-	}
-	var one string
-	if json.Unmarshal(trimmed, &one) == nil {
-		if strings.TrimSpace(one) == "" {
-			return nil, nil
-		}
-		return []string{one}, nil
-	}
-	var many []string
-	if err := json.Unmarshal(trimmed, &many); err != nil {
-		return nil, fmt.Errorf("expected a chord or a list of chords, got %s", trimmed)
-	}
-	return many, nil
-}
-
-// File text, contexts in registry order each holding its actions and their chords
-func (m *Map) Text() []byte {
-	var sb bytes.Buffer
-	sb.WriteString("{\n")
-	fmt.Fprintf(&sb, "  %s: {%s: %t},\n", quote(optionsSection), quote("option_as_alt"), OptionOn())
-	for ci, ctx := range m.contexts {
-		fmt.Fprintf(&sb, "  %s: {\n", quote(ctx))
-		var ids []string
-		for _, a := range m.actions {
-			if a.Context == ctx {
-				ids = append(ids, a.ID)
-			}
-		}
-		for i, id := range ids {
-			chords := m.binds[id]
-			parts := make([]string, 0, len(chords))
-			for _, c := range chords {
-				parts = append(parts, quote(c))
-			}
-			sep := ","
-			if i == len(ids)-1 {
-				sep = ""
-			}
-			fmt.Fprintf(&sb, "    %s: [%s]%s\n", quote(id), strings.Join(parts, ", "), sep)
-		}
-		sep := ","
-		if ci == len(m.contexts)-1 {
-			sep = ""
-		}
-		fmt.Fprintf(&sb, "  }%s\n", sep)
-	}
-	sb.WriteString("}\n")
-	return sb.Bytes()
-}
-
-func quote(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
-}
-
-// Writes the file
-func (m *Map) Save() error {
-	if m.path == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(m.path), 0o755); err != nil {
-		return err
-	}
-	text := m.Text()
-	if err := os.WriteFile(m.path, text, 0o644); err != nil {
-		return err
-	}
-	m.mark(text)
-	return nil
 }

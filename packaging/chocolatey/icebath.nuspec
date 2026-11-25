@@ -3,20 +3,38 @@
   <metadata>
     <id>icebath</id>
     <version>@VERSION@</version>
-    <title>icebath</title>
-    <authors>Nicholas W. Heyer</authors>
+    <packageSourceUrl>https://github.com/nickheyer/icebath/tree/@TAG@/packaging/chocolatey</packageSourceUrl>
     <owners>nickheyer</owners>
+    <title>icebath (Portable)</title>
+    <authors>Nicholas W. Heyer</authors>
     <projectUrl>https://icebath.app</projectUrl>
-    <projectSourceUrl>https://github.com/nickheyer/icebath</projectSourceUrl>
-    <packageSourceUrl>https://github.com/nickheyer/icebath/tree/main/packaging/chocolatey</packageSourceUrl>
-    <bugTrackerUrl>https://github.com/nickheyer/icebath/issues</bugTrackerUrl>
-    <licenseUrl>https://github.com/nickheyer/icebath/blob/main/LICENSE</licenseUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/nickheyer/icebath@@TAG@/assets/ICE_BATH_SQUARE_LOGO.png</iconUrl>
+    <copyright>@COPYRIGHT@</copyright>
+    <licenseUrl>https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <iconUrl>https://icebath.app/icon.png</iconUrl>
-    <tags>icebath cli tui agent ai llm terminal</tags>
-    <summary>Tiling agentic harness and netrunner toolkit</summary>
-    <description>A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.</description>
-    <releaseNotes>https://github.com/nickheyer/icebath/releases/tag/v@VERSION@</releaseNotes>
+    <projectSourceUrl>https://github.com/nickheyer/icebath</projectSourceUrl>
+    <docsUrl>https://icebath.app</docsUrl>
+    <bugTrackerUrl>https://github.com/nickheyer/icebath/issues</bugTrackerUrl>
+    <tags>agent ai cli coding-agent llm terminal tui foss cross-platform</tags>
+    <summary>A tiling agentic harness and netrunner toolkit</summary>
+    <description><![CDATA[A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
+
+icebath runs coding and research agents in a terminal app of tiled windows, serves them to chat apps and other programs, and keeps
+their sessions, schedules and memory on this computer.
+
+## What the package does
+
+- Downloads the release archive of icebath for the architecture of this Windows (x64 or ARM64) from the GitHub release of this version
+  and checks it against its SHA-256 before it is unpacked.
+- Puts `icebath` on the PATH through the shim Chocolatey makes.
+- Run `icebath` in a new terminal: its first start sets up a model.
+
+## Updating and removing
+
+Close every icebath window and stop its server before an upgrade or an uninstall: Windows keeps a running program from being replaced.
+What icebath keeps (settings, sessions, keys) stays when Chocolatey removes the program; `/uninstall` in icebath removes it too.
+]]></description>
+    <releaseNotes>https://github.com/nickheyer/icebath/releases/tag/@TAG@</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />

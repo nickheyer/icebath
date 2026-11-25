@@ -1,0 +1,89 @@
+// Skills the extensions of a profile ship, served under each extension's name: the folders its manifest names, and those its code registered
+package skills
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/extensions"
+	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+)
+
+type sources struct {
+	host *extensions.Extensions
+}
+
+func Register(registry *skills.Registry, kinds *extensions.Registry) {
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "skill folder", Spec: &protocolv1.Skills{}}}})
+	registry.Register(sources{host: kinds.Host()})
+}
+
+// Skills folders of the extensions of the profile that are on, each inside its extension's folder; those an extension's code registered
+// while it runs, none started for them
+func (s sources) Sources(cfg *config.Config) []skills.Source {
+	var out []skills.Source
+	for _, e := range s.host.Active(cfg) {
+		dirs := slices.Clone([]string(e.Manifest.Skills))
+		if guest, ok := s.host.Runs(cfg.Profile(), e.Name); ok {
+			for _, item := range extensions.Specs[protocolv1.Skills](guest) {
+				dirs = append(dirs, item.Spec.GetDir())
+			}
+		}
+		seen := map[string]bool{}
+		for _, dir := range dirs {
+			root := filepath.Join(e.Dir, filepath.FromSlash(strings.Trim(dir, "/")))
+			if seen[root] || !fsx.Below(root, e.Dir) || !fsx.IsDir(root) {
+				continue
+			}
+			seen[root] = true
+			out = append(out, skills.Source{Name: e.Name, Kind: skills.Namespaced, Files: categories(root), Dir: root})
+		}
+	}
+	return out
+}
+
+// Files of a skills folder as a source reads them, category folders over skill folders: a folder whose skills sit right in it is its own
+// one category, the folder holding it showing nothing else
+func categories(root string) fs.FS {
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if entry.IsDir() && fsx.IsFile(filepath.Join(root, entry.Name(), "SKILL.md")) {
+			return only{inner: os.DirFS(filepath.Dir(root)), name: filepath.Base(root)}
+		}
+	}
+	return os.DirFS(root)
+}
+
+// Files of a folder showing one of its folders alone
+type only struct {
+	inner fs.FS
+	name  string
+}
+
+func (o only) allowed(name string) bool {
+	return name == "." || name == o.name || strings.HasPrefix(name, o.name+"/")
+}
+
+func (o only) Open(name string) (fs.File, error) {
+	if !o.allowed(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return o.inner.Open(name)
+}
+
+func (o only) ReadDir(name string) ([]fs.DirEntry, error) {
+	if !o.allowed(name) {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrNotExist}
+	}
+	entries, err := fs.ReadDir(o.inner, name)
+	if name == "." {
+		entries = slices.DeleteFunc(entries, func(e fs.DirEntry) bool { return e.Name() != o.name })
+	}
+	return entries, err
+}

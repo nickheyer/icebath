@@ -1,0 +1,29 @@
+package slash
+
+import (
+	"context"
+	"strings"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/words"
+	"github.com/nickheyer/icebath/internal/slash"
+)
+
+type commands struct {
+	config *config.Config
+	teams  *pipeline.Pipeline
+}
+
+func Register(registry *slash.Registry, cfg *config.Config, teams *pipeline.Pipeline) {
+	registry.Register(commands{config: cfg, teams: teams})
+}
+
+func (c commands) Commands(*config.Config) []slash.Command {
+	return []slash.Command{{Name: "teams-pipeline", Usage: strings.TrimPrefix(words.Usage, "/teams-pipeline "),
+		Help: "See and run the summaries of your Microsoft Teams meetings and the subscriptions that bring them", Run: c.run}}
+}
+
+func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
+	return words.Run(ctx, c.teams, c.config.In(call.Config.Profile()), call.Argument, call.Platform)
+}

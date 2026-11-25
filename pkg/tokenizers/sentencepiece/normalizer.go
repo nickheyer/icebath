@@ -7,23 +7,22 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	maxTrieResultsSize = 32
-	spaceSymbol        = "\xe2\x96\x81"
-)
+const maxTrieResultsSize = 32
 
-// Text normalizer over the precompiled character map of a model
+// Text normalizer over a precompiled character map
 type normalizer struct {
-	proto      *modelProto
+	spec       Spec
 	trie       []uint32
 	normalized []byte
-	table      *pieceTable
+	// User defined symbols pass through whole; nil for a denormalizer
+	table *pieceTable
+	// Applies the map alone, as the denormalizer does, without the spaces of the spec
+	bare bool
 }
 
 // Splits the precompiled map into its double array trie and its block of normalized strings
-func newNormalizer(proto *modelProto, table *pieceTable) (*normalizer, error) {
-	n := &normalizer{proto: proto, table: table}
-	blob := proto.precompiledCharsmap
+func newNormalizer(spec Spec, blob []byte, table *pieceTable) (*normalizer, error) {
+	n := &normalizer{spec: spec, table: table}
 	if len(blob) == 0 {
 		return n, nil
 	}
@@ -91,8 +90,10 @@ func (n *normalizer) normalizePrefix(input string) (string, int) {
 	if len(input) == 0 {
 		return "", 0
 	}
-	if mblen, found := n.table.prefixMatch(input); found {
-		return input[:mblen], mblen
+	if n.table != nil {
+		if mblen, found := n.table.prefixMatch(input); found {
+			return input[:mblen], mblen
+		}
 	}
 	length, value := n.longestPrefix(input)
 	if length == 0 || length > len(input) || int(value) >= len(n.normalized) {
@@ -106,61 +107,90 @@ func (n *normalizer) normalizePrefix(input string) (string, int) {
 	return string(rest[:bytes.IndexByte(rest, 0)]), length
 }
 
-// Applies the character map, collapses whitespace per the spec and marks word starts with the space symbol
-func (n *normalizer) normalize(input string) string {
+// The normalized text and, for each of its bytes and one past its end, the byte of the input it came from: the character map applied,
+// white space collapsed as the spec asks and word starts marked with the space symbol
+func (n *normalizer) normalize(input string) (string, []int) {
 	if len(input) == 0 {
-		return ""
+		return "", []int{0}
 	}
-	spec := n.proto
-	if spec.removeExtraWhitespaces {
+	spec := n.spec
+	if n.bare {
+		var out strings.Builder
+		var orig []int
+		consumed := 0
 		for len(input) > 0 {
-			sp, consumed := n.normalizePrefix(input)
+			sp, used := n.normalizePrefix(input)
+			out.WriteString(sp)
+			for range len(sp) {
+				orig = append(orig, consumed)
+			}
+			consumed += used
+			input = input[used:]
+		}
+		return out.String(), append(orig, consumed)
+	}
+	consumed := 0
+	if spec.RemoveExtraWhitespaces {
+		for len(input) > 0 {
+			sp, used := n.normalizePrefix(input)
 			if sp != " " {
 				break
 			}
-			input = input[consumed:]
+			input = input[used:]
+			consumed += used
 		}
 	}
 	if len(input) == 0 {
-		return ""
+		return "", []int{consumed}
 	}
 	ws := " "
-	if spec.escapeWhitespaces {
+	if spec.EscapeWhitespaces {
 		ws = spaceSymbol
 	}
-	var out strings.Builder
-	if !spec.treatWhitespaceAsSuffix && spec.addDummyPrefix {
-		out.WriteString(ws)
+	var out []byte
+	var orig []int
+	addWS := func() {
+		out = append(out, ws...)
+		for range len(ws) {
+			orig = append(orig, consumed)
+		}
 	}
-	isPrevSpace := spec.removeExtraWhitespaces
+	if !spec.TreatWhitespaceAsSuffix && spec.AddDummyPrefix {
+		addWS()
+	}
+	isPrevSpace := spec.RemoveExtraWhitespaces
 	for len(input) > 0 {
-		sp, consumed := n.normalizePrefix(input)
+		sp, used := n.normalizePrefix(input)
 		for isPrevSpace && strings.HasPrefix(sp, " ") {
 			sp = sp[1:]
 		}
 		if sp != "" {
 			for i := 0; i < len(sp); i++ {
 				if sp[i] == ' ' {
-					out.WriteString(ws)
+					addWS()
 				} else {
-					out.WriteByte(sp[i])
+					out = append(out, sp[i])
+					orig = append(orig, consumed)
 				}
 			}
 			isPrevSpace = strings.HasSuffix(sp, " ")
 		}
-		input = input[consumed:]
-		if !spec.removeExtraWhitespaces {
+		consumed += used
+		input = input[used:]
+		if !spec.RemoveExtraWhitespaces {
 			isPrevSpace = false
 		}
 	}
-	normalized := out.String()
-	if spec.removeExtraWhitespaces {
-		for strings.HasSuffix(normalized, ws) {
-			normalized = normalized[:len(normalized)-len(ws)]
+	if spec.RemoveExtraWhitespaces {
+		for bytes.HasSuffix(out, []byte(ws)) {
+			length := len(out) - len(ws)
+			out = out[:length]
+			consumed = orig[length]
+			orig = orig[:length]
 		}
 	}
-	if spec.treatWhitespaceAsSuffix && spec.addDummyPrefix {
-		normalized += ws
+	if spec.TreatWhitespaceAsSuffix && spec.AddDummyPrefix {
+		addWS()
 	}
-	return normalized
+	return string(out), append(orig, consumed)
 }

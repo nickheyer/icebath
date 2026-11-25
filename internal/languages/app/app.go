@@ -1,0 +1,374 @@
+package app
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"go.yaml.in/yaml/v3"
+	"golang.org/x/text/feature/plural"
+
+	"github.com/nickheyer/icebath/internal/app"
+	"github.com/nickheyer/icebath/internal/languages"
+	languagesconfig "github.com/nickheyer/icebath/internal/languages/config"
+	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	languagesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/languages/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/languages/v1/languagesv1connect"
+	base "github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/pkg/ui/lang"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Screen of the languages
+const Screen = "language"
+
+// Keymap context of the rows of the languages
+const languageContext = "language"
+
+var languageKeys = []keys.Action{
+	{ID: "language.use", Context: languageContext, Label: "use", Doc: "Speak the language in hand in every window of the profile",
+		Default: []string{"enter"}},
+	{ID: "language.here", Context: languageContext, Label: "here", Doc: "Speak the language in hand in this window alone",
+		Default: []string{"w"}},
+	{ID: "language.export", Context: languageContext, Label: "export",
+		Doc: "Write the texts the language lacks into the profile's own catalogs, for a translator", Default: []string{"e"}},
+}
+
+type screens struct {
+	host *app.App
+}
+
+func Register(host *app.App) {
+	host.Register(screens{host: host})
+}
+
+func (s screens) Screens(conn *connect.Client) []tui.Screen {
+	w := &window{host: s.host, service: languagesv1connect.NewLanguageServiceClient(conn),
+		settings: configv1connect.NewConfigServiceClient(conn)}
+	return []tui.Screen{{
+		ID:      Screen,
+		Group:   tui.GroupApp,
+		Order:   16,
+		Title:   "Language",
+		Short:   "Choose the language icebath speaks to you in",
+		Slash:   []string{"language"},
+		Usage:   "[language|auto] [here]",
+		Actions: languageKeys,
+		Where:   map[string]string{languageContext: "the languages"},
+		Open:    w.open,
+		Follows: map[string]func(*tui.Kit, string) tea.Cmd{languagesconfig.Use: w.follow},
+		Pickers: map[string]tui.Picker{languagesconfig.PickLanguage: {Open: w.pick, Shown: w.shown}},
+	}}
+}
+
+// The language of this window: what it chose of its own, what its profile chose, and how it speaks it
+type window struct {
+	host     *app.App
+	service  languagesv1connect.LanguageServiceClient
+	settings configv1connect.ConfigServiceClient
+	mu       sync.Mutex
+	// Language the window chose of its own for its life, empty while it follows the profile's; the profile's as last followed
+	own, profile string
+	// Count of the languages asked for, so the words of one a later choice replaced are dropped
+	asked int
+}
+
+// The profile's choice changed, or the app started: the window speaks its own choice, else the profile's, else this computer's language
+func (w *window) follow(kit *tui.Kit, value string) tea.Cmd {
+	var chosen string
+	yaml.Unmarshal([]byte(value), &chosen)
+	w.mu.Lock()
+	w.profile = strings.TrimSpace(chosen)
+	w.mu.Unlock()
+	return w.speak(kit)
+}
+
+// The language the window speaks now: its own choice, the profile's, this computer's, English
+func (w *window) wanted() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, value := range []string{w.own, w.profile, languages.Computer()} {
+		if id, ok := base.Resolve(value, languages.Carries); ok {
+			return id
+		}
+		if value != "" && base.Valid(value) && (value == w.own || value == w.profile) {
+			return base.Normalize(value)
+		}
+	}
+	return "en"
+}
+
+// Has the window speak the language it wants: at once as icebath carries it, then with every layer the server has of it for the profile,
+// its requests answered in it from then on
+func (w *window) speak(kit *tui.Kit) tea.Cmd {
+	id := w.wanted()
+	w.mu.Lock()
+	w.asked++
+	at := w.asked
+	w.mu.Unlock()
+	w.host.Speak(id)
+	return tea.Batch(tui.Language(languages.Carried(id)), tui.Async(func() func() tea.Cmd {
+		response, err := w.service.Catalog(kit.Env.Ctx, &languagesv1.CatalogRequest{Language: id})
+		if err != nil {
+			return nil
+		}
+		spoken := languageOf(response)
+		return func() tea.Cmd {
+			w.mu.Lock()
+			current := at == w.asked
+			w.mu.Unlock()
+			if !current {
+				return nil
+			}
+			return tui.Language(spoken)
+		}
+	}))
+}
+
+// The language a window speaks with the entries the server sent of it
+func languageOf(response *languagesv1.CatalogResponse) *base.Language {
+	described := response.GetLanguage()
+	catalog := base.Catalog{}
+	for _, entry := range response.GetEntries() {
+		if len(entry.GetForms()) == 0 {
+			catalog[entry.GetKey()] = base.Entry{Text: entry.GetText()}
+			continue
+		}
+		made := base.Entry{Forms: map[plural.Form]string{}}
+		for name, words := range entry.GetForms() {
+			if form, ok := base.FormOf(name); ok {
+				made.Forms[form] = words
+			}
+		}
+		catalog[entry.GetKey()] = made
+	}
+	known := base.Known{ID: described.GetId(), Endonym: described.GetEndonym(), English: described.GetEnglish(), RTL: described.GetRtl()}
+	return base.New(known, catalog)
+}
+
+// /language: alone, the list of the languages; with a language, every window of the profile speaks it, auto following this computer
+// again; with here after it, this window alone speaks it, auto here having it follow the profile again
+func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
+	words := strings.Fields(argument)
+	if len(words) == 0 {
+		return w.list(kit)
+	}
+	here := len(words) > 1 && strings.EqualFold(words[len(words)-1], "here")
+	value := words[0]
+	if strings.EqualFold(value, "auto") || strings.EqualFold(value, "automatic") {
+		if here {
+			return w.choose(kit, "", true)
+		}
+		return w.choose(kit, "", false)
+	}
+	return tui.Async(func() func() tea.Cmd {
+		response, err := w.service.Resolve(kit.Env.Ctx, &languagesv1.ResolveRequest{Value: value})
+		return func() tea.Cmd {
+			switch {
+			case err != nil:
+				return kit.WM.Toast(lang.Error(err), wm.Error, wm.DefaultToastTTL)
+			case response.GetId() == "":
+				return kit.WM.Toast(lang.T("icebath has no language %s. /language lists those it has.", value), wm.Warn,
+					wm.DefaultToastTTL)
+			}
+			return w.choose(kit, response.GetId(), here)
+		}
+	})
+}
+
+// Has the window alone, or every window of the profile, speak the language of the id; empty for this computer's, or the profile's again
+func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
+	if here {
+		w.mu.Lock()
+		w.own = id
+		w.mu.Unlock()
+		said := lang.T("This window follows the language of the profile again.")
+		if id != "" {
+			said = lang.T("This window speaks %s until it closes.", languages.Carried(id).Endonym())
+		}
+		return tea.Batch(w.speak(kit), kit.WM.Toast(said, wm.Success, wm.DefaultToastTTL))
+	}
+	return tui.Async(func() func() tea.Cmd {
+		_, err := w.settings.Set(kit.Env.Ctx, &configv1.SetRequest{Key: languagesconfig.Use, Value: strconv.Quote(id)})
+		return func() tea.Cmd {
+			if err != nil {
+				return kit.WM.Toast(lang.Error(err), wm.Error, wm.DefaultToastTTL)
+			}
+			if id == "" {
+				return kit.WM.Toast(lang.T("icebath speaks the language of this computer from now on."), wm.Success, wm.DefaultToastTTL)
+			}
+			known, _ := base.Describe(id)
+			return kit.WM.Toast(lang.T("icebath speaks %s from now on.", known.Endonym), wm.Success, wm.DefaultToastTTL)
+		}
+	})
+}
+
+// The list of the languages of the profile: each with what it calls itself, what English calls it, how much of icebath it says and where
+// its words come from, the one the window speaks marked
+func (w *window) list(kit *tui.Kit) tea.Cmd {
+	var listed []*languagesv1.Language
+	var chosen string
+	var failure error
+	loaded := false
+	var page *cards.List
+	page = cards.NewList(kit.Env, cards.ListSpec{
+		Title:   "Language",
+		Glyph:   kit.Env.Theme.Glyphs.Settings,
+		Key:     Screen,
+		Context: cards.HubContext,
+		Shared:  []string{languageContext},
+		Primary: "language.use",
+		Columns: []render.Column{{}, {Title: lang.T("Language")}, {Title: lang.T("In English")}, {Title: lang.T("Said")},
+			{Title: lang.T("From"), Flex: 1}},
+		Rows: func() [][]string {
+			rows := make([][]string, len(listed))
+			for i, language := range listed {
+				mark := ""
+				if language.GetId() == lang.Window().ID() {
+					mark = kit.Env.Theme.Glyphs.Active
+				}
+				rows[i] = []string{mark, language.GetEndonym(), language.GetEnglish(), share(language), strings.Join(language.GetSources(), ", ")}
+			}
+			return rows
+		},
+		Intro: func() []string {
+			if chosen == "" {
+				return []string{lang.T("The profile speaks the language of this computer, or the one a chat app says the person uses.")}
+			}
+			return []string{lang.T("The profile speaks %s.", endonym(listed, chosen))}
+		},
+		Empty: func() string {
+			switch {
+			case failure != nil:
+				return lang.Error(failure)
+			case !loaded:
+				return cards.Loading
+			}
+			return ""
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"language.use": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(listed) {
+					return nil
+				}
+				return w.choose(kit, listed[i].GetId(), false)
+			},
+			"language.here": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(listed) {
+					return nil
+				}
+				return w.choose(kit, listed[i].GetId(), true)
+			},
+			"language.export": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(listed) {
+					return nil
+				}
+				return w.export(kit, listed[i])
+			},
+		},
+	})
+	_, cmd := kit.Show(Screen, page)
+	return tea.Batch(cmd, tui.AsyncTo(page, func() func() tea.Cmd {
+		response, err := w.service.List(kit.Env.Ctx, &languagesv1.ListRequest{})
+		return func() tea.Cmd {
+			listed, chosen, failure, loaded = response.GetLanguages(), response.GetChosen(), err, true
+			return nil
+		}
+	}))
+}
+
+// How much of icebath a language says in its own words, as a share
+func share(language *languagesv1.Language) string {
+	if language.GetTexts() == 0 {
+		return ""
+	}
+	return lang.T("%s%%", lang.Window().Number(100*float64(language.GetSaid())/float64(language.GetTexts())))
+}
+
+// What the language of the id calls itself, among those listed
+func endonym(listed []*languagesv1.Language, id string) string {
+	for _, language := range listed {
+		if language.GetId() == id {
+			return language.GetEndonym()
+		}
+	}
+	return id
+}
+
+// Writes the texts the language lacks into the profile's own catalogs, saying where
+func (w *window) export(kit *tui.Kit, language *languagesv1.Language) tea.Cmd {
+	return tui.Async(func() func() tea.Cmd {
+		response, err := w.service.Export(kit.Env.Ctx, &languagesv1.ExportRequest{Language: language.GetId()})
+		return func() tea.Cmd {
+			if err != nil {
+				return kit.WM.Toast(lang.Error(err), wm.Error, wm.DefaultToastTTL)
+			}
+			said := lang.N(response.GetTexts(), "The text %[2]s lacks is in %[3]s, to translate.",
+				"The %[1]d texts %[2]s lacks are in %[3]s, to translate.", response.GetTexts(), language.GetEndonym(), response.GetPath())
+			return kit.WM.Toast(said, wm.Success, wm.DefaultToastTTL)
+		}
+	})
+}
+
+// Picker of the language setting: the languages of the profile, Automatic first
+func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
+	var listed []*languagesv1.Language
+	var list *cards.List
+	choose := func(id string) tea.Cmd {
+		return tea.Batch(hub.Close(list), ask.Done(map[string]string{ask.Key: strconv.Quote(id)}))
+	}
+	list = cards.NewList(kit.Env, cards.ListSpec{
+		Title:   ask.Title,
+		Glyph:   kit.Env.Theme.Glyphs.Settings,
+		Key:     "pick:language:" + ask.Key,
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Pick:    true,
+		Intro:   func() []string { return ask.Intro },
+		Columns: []render.Column{{}, {Flex: 1}},
+		Rows: func() [][]string {
+			rows := [][]string{{"", lang.T("Automatic")}}
+			for _, language := range listed {
+				rows = append(rows, []string{language.GetEndonym(), language.GetEnglish()})
+			}
+			return rows
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				if i <= 0 || i > len(listed) {
+					return choose("")
+				}
+				return choose(listed[i-1].GetId())
+			},
+		},
+	})
+	return tea.Batch(hub.Push(list), tui.AsyncTo(list, func() func() tea.Cmd {
+		response, err := w.service.List(context.WithoutCancel(kit.Env.Ctx), &languagesv1.ListRequest{Profile: ask.Profile})
+		if err != nil {
+			return nil
+		}
+		return func() tea.Cmd {
+			listed = response.GetLanguages()
+			return nil
+		}
+	}))
+}
+
+// What the row of the language setting shows: Automatic, or what the language calls itself
+func (w *window) shown(ask tui.Ask) string {
+	var id string
+	yaml.Unmarshal([]byte(ask.Values[ask.Key]), &id)
+	if id = strings.TrimSpace(id); id == "" {
+		return lang.T("Automatic")
+	}
+	known, _ := base.Describe(id)
+	return known.Endonym
+}

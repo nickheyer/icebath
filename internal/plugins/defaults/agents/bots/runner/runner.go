@@ -1,0 +1,13 @@
+package runner
+
+import (
+	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/relay"
+	"github.com/nickheyer/icebath/internal/runner"
+)
+
+// The relay has the messages into Bot Chats answered as runs of the source of the bots while the server runs, takes up those an icebath
+// that went away left, delivers results to Bot Chats, and lets go of the messages of a profile before its folder moves or goes and of
+// every one as icebath stops
+func Register(registry *runner.Registry, messages *relay.Relay) {
+	registry.Register(messages)
+}

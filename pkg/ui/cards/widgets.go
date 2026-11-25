@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,202 +14,18 @@ import (
 	"github.com/nickheyer/icebath/pkg/ui/theme"
 )
 
-// Scrollbar beside scrolling content, its caps showing the paging keys and its track a timeline of turns and matches
-type gutter struct {
-	h       int
-	total   int
-	offset  int
-	visible int
-	// Lines that start a turn, ticked along the track
-	marks []int
-	// Lines holding a search match
-	hits []int
-	// Chords that page up and down
-	up   string
-	down string
-}
+// Scrollbar beside content that scrolls, the one render draws for every card, in the last of ScrollbarWidth columns or more
+type Scrollbar = render.Scrollbar
 
-// What a click on the gutter asks for
-type gutterHit int
+// What a click on a scrollbar asks for
+type ScrollHit = render.ScrollHit
 
 const (
-	hitNone gutterHit = iota
-	hitPageUp
-	hitPageDown
-	hitJump
+	ScrollNone     = render.ScrollNone
+	ScrollPageUp   = render.ScrollPageUp
+	ScrollPageDown = render.ScrollPageDown
+	ScrollJump     = render.ScrollJump
 )
-
-// First row of the track and its length, between the two caps
-func (g gutter) track() (start, length int) {
-	return 1, max(g.h-2, 0)
-}
-
-// Reports whether the content runs past the rows in view
-func (g gutter) scrolls() bool { return g.total > g.visible && g.total > 0 }
-
-// Rows the thumb covers within the track, none while nothing scrolls
-func (g gutter) thumb() (start, length int) {
-	ts, tl := g.track()
-	if tl <= 0 || !g.scrolls() {
-		return ts, 0
-	}
-	length = min(max(g.visible*tl/g.total, 1), tl)
-	start = ts + g.offset*(tl-length)/max(g.total-g.visible, 1)
-	return start, length
-}
-
-// Reports whether row y lies on the track between the caps while the content scrolls
-func (g gutter) onTrack(y int) bool {
-	ts, tl := g.track()
-	return g.scrolls() && y >= ts && y < ts+tl
-}
-
-// Row of the thumb a press on row y took hold of, its middle for a press on the track beside it
-func (g gutter) grab(y int) int {
-	th, thl := g.thumb()
-	if y >= th && y < th+thl {
-		return y - th
-	}
-	return thl / 2
-}
-
-// Offset that puts the held row of the thumb under row y of the track
-func (g gutter) dragTo(y, held int) int {
-	ts, tl := g.track()
-	_, thl := g.thumb()
-	room := tl - thl
-	if room <= 0 || !g.scrolls() {
-		return g.offset
-	}
-	start := min(max(y-held-ts, 0), room)
-	return start * (g.total - g.visible) / room
-}
-
-// Track row a content line falls on, beside the line itself while nothing scrolls
-func (g gutter) rowOf(line int) int {
-	ts, tl := g.track()
-	if !g.scrolls() {
-		return min(max(line, ts), ts+tl-1)
-	}
-	return ts + line*tl/g.total
-}
-
-// Cap of a paging chord, the theme symbol of its key or an arrow with the chord spelled beside it
-func capOf(chord, arrow string, t theme.Theme) (glyph, label string) {
-	if sym, ok := t.Glyphs.Chords[chord]; ok {
-		return sym, ""
-	}
-	return arrow, keys.Format(chord)
-}
-
-// Column of h cells, one per row, blank while everything fits in view
-func (g gutter) column(t theme.Theme) []string {
-	if g.h <= 0 {
-		return nil
-	}
-	if !g.scrolls() {
-		out := make([]string, g.h)
-		for i := range out {
-			out[i] = " "
-		}
-		return out
-	}
-	gl := t.Glyphs
-	upArrow, downArrow, line, heavy, tick, heavyTick, hit := gl.Up, gl.Down, gl.Track, gl.Heavy, gl.Tick, gl.HeavyTick, gl.Hit
-	capStyle := lipgloss.NewStyle().Foreground(t.Ice).Bold(true)
-	out := make([]string, g.h)
-	up, _ := capOf(g.up, upArrow, t)
-	down, _ := capOf(g.down, downArrow, t)
-	out[0] = capStyle.Render(up)
-	if g.h == 1 {
-		return out
-	}
-	out[g.h-1] = capStyle.Render(down)
-	ts, tl := g.track()
-	th, thl := g.thumb()
-	kinds := make([]int, g.h)
-	if tl > 0 && g.total > 0 {
-		for _, l := range g.marks {
-			if row := g.rowOf(l); row >= ts && row < ts+tl {
-				kinds[row] = max(kinds[row], 1)
-			}
-		}
-		for _, l := range g.hits {
-			if row := g.rowOf(l); row >= ts && row < ts+tl {
-				kinds[row] = 2
-			}
-		}
-	}
-	for row := ts; row < ts+tl; row++ {
-		onThumb := row >= th && row < th+thl
-		st, glyph := lipgloss.NewStyle().Foreground(t.Steel), line
-		if onThumb {
-			st, glyph = lipgloss.NewStyle().Foreground(t.Ice), heavy
-		}
-		switch kinds[row] {
-		case 1:
-			glyph = tick
-			if onThumb {
-				glyph = heavyTick
-			} else {
-				st = st.Foreground(t.SteelBright)
-			}
-		case 2:
-			st, glyph = lipgloss.NewStyle().Foreground(t.Accent).Bold(true), hit
-		}
-		out[row] = st.Render(glyph)
-	}
-	return out
-}
-
-// Meaning of a click on row y, the line to show first for a jump
-func (g gutter) hit(y int) (gutterHit, int) {
-	if y < 0 || y >= g.h || !g.scrolls() {
-		return hitNone, 0
-	}
-	ts, tl := g.track()
-	switch {
-	case y == 0:
-		return hitPageUp, 0
-	case y == g.h-1:
-		return hitPageDown, 0
-	case tl <= 0:
-		return hitNone, 0
-	}
-	line := (y - ts) * g.total / tl
-	return hitJump, min(max(line-g.visible/2, 0), max(g.total-g.visible, 0))
-}
-
-// Body fitted to two columns short of w with the gutter in the last column, a chord without a symbol set beside its cap
-func (g gutter) beside(body string, w int, t theme.Theme) string {
-	col := g.column(t)
-	rows := strings.Split(body, "\n")
-	for len(rows) < g.h {
-		rows = append(rows, "")
-	}
-	upLabel, downLabel := "", ""
-	if g.scrolls() {
-		_, upLabel = capOf(g.up, "", t)
-		_, downLabel = capOf(g.down, "", t)
-	}
-	label := lipgloss.NewStyle().Foreground(t.TextDim)
-	for i := range rows[:g.h] {
-		text := ""
-		switch {
-		case i == 0:
-			text = upLabel
-		case i == g.h-1:
-			text = downLabel
-		}
-		if text == "" || ansi.StringWidth(text)+4 > w {
-			rows[i] = render.Fit(rows[i], w-2, t) + " " + col[i]
-			continue
-		}
-		lw := ansi.StringWidth(text)
-		rows[i] = render.Fit(rows[i], w-3-lw, t) + " " + label.Render(text) + " " + col[i]
-	}
-	return strings.Join(rows[:g.h], "\n")
-}
 
 // Wrapped lines under a table that scroll on their own beside a scrollbar capped with the detail keys
 type detailPane struct {
@@ -219,6 +36,13 @@ type detailPane struct {
 	total  int
 	// One past the row of the thumb held through a drag, zero between drags
 	held int
+	// Detail last shown and the width it was wrapped at, with the lines it wrapped to, kept while the detail and the width stay the same
+	saidOK bool
+	said   []string
+	saidW  int
+	body   []string
+	// Rows of the pane as last laid beside its scrollbar
+	side render.Scrolled
 }
 
 // Moves the pane by n lines, kept inside its lines
@@ -233,17 +57,15 @@ func (d *detailPane) hide() { d.rows, d.total = 0, 0 }
 func (d *detailPane) overflows() bool { return d.total > d.rows }
 
 // Scrollbar of the pane capped with the keys that page it
-func (d *detailPane) gutter(env *Env) gutter {
-	return gutter{h: d.rows, total: d.total, offset: d.scroll, visible: d.rows, up: env.Keys.First("detail.scroll.up"), down: env.Keys.First("detail.scroll.down")}
+func (d *detailPane) gutter(env *Env) Scrollbar {
+	return Scrollbar{Height: d.rows, Total: d.total, Offset: d.scroll, Visible: d.rows, Up: env.Keys.First("detail.scroll.up"),
+		Down: env.Keys.First("detail.scroll.down")}
 }
 
-// Lines of the pane for row owner placed top rows down and rows tall, wrapped to fit beside the scrollbar
-func (d *detailPane) view(lines []string, owner, top, rows, w int, env *Env) string {
-	if owner != d.owner {
-		d.scroll, d.owner = 0, owner
-	}
+// Lines of a detail wrapped to fit the pane at width w beside its scrollbar
+func (d *detailPane) wrap(lines []string, w int) []string {
 	bw := w
-	if w >= minGutterWidth {
+	if w >= ScrollbarWidth {
 		bw = w - 2
 	}
 	var body []string
@@ -252,15 +74,30 @@ func (d *detailPane) view(lines []string, owner, top, rows, w int, env *Env) str
 			body = append(body, "  "+part)
 		}
 	}
+	return body
+}
+
+// Lines of the pane for row owner placed top rows down and rows tall, wrapped to fit beside the scrollbar
+func (d *detailPane) view(lines []string, owner, top, rows, w int, env *Env) string {
+	if owner != d.owner {
+		d.scroll, d.owner = 0, owner
+	}
+	bw := w
+	if w >= ScrollbarWidth {
+		bw = w - 2
+	}
+	if !d.saidOK || w != d.saidW || !slices.Equal(lines, d.said) {
+		d.saidOK, d.said, d.saidW, d.body = true, slices.Clone(lines), w, d.wrap(lines, w)
+	}
+	body := d.body
 	d.top, d.rows, d.total = top, max(rows, 0), len(body)
 	d.by(0)
 	shown := body[min(d.scroll, len(body)):]
 	shown = shown[:min(len(shown), d.rows)]
-	text := strings.Join(shown, "\n")
 	if bw < w && d.rows > 0 {
-		text = d.gutter(env).beside(text, w, env.Theme)
+		return strings.Join(d.side.Lay(d.gutter(env), shown, w, env.Theme), "\n")
 	}
-	return text
+	return strings.Join(shown, "\n")
 }
 
 // Carries out a detail scroll action, reporting whether it was one
@@ -279,30 +116,30 @@ func (d *detailPane) act(id string) bool {
 // Reports whether the cell lies on the scrollbar of the pane
 func (d *detailPane) onBar(x, y, w int) bool {
 	row := y - d.top
-	return d.rows > 0 && row >= 0 && row < d.rows && w >= minGutterWidth && x >= w-2
+	return d.rows > 0 && row >= 0 && row < d.rows && w >= ScrollbarWidth && x >= w-2
 }
 
 // Reports whether a press at the cell takes hold of the scrollbar
 func (d *detailPane) grabs(x, y, w int, env *Env) bool {
-	return d.onBar(x, y, w) && d.gutter(env).onTrack(y-d.top)
+	return d.onBar(x, y, w) && d.gutter(env).OnTrack(y-d.top)
 }
 
 // Pages for a click on a cap, takes hold of the thumb for one on the track, reporting whether the click landed in the pane
 func (d *detailPane) click(x, y, w int, env *Env) bool {
-	row := y - d.top
-	if d.rows <= 0 || row < 0 || row >= d.rows {
+	if !d.covers(y) {
 		return false
 	}
+	row := y - d.top
 	if d.onBar(x, y, w) {
 		g := d.gutter(env)
-		switch hit, _ := g.hit(row); hit {
-		case hitPageUp:
+		switch hit, _ := g.Hit(row); hit {
+		case ScrollPageUp:
 			d.by(-max(d.rows-1, 1))
-		case hitPageDown:
+		case ScrollPageDown:
 			d.by(max(d.rows-1, 1))
-		case hitJump:
-			d.held = g.grab(row) + 1
-			d.scroll = g.dragTo(row, d.held-1)
+		case ScrollJump:
+			d.held = g.Grab(row) + 1
+			d.scroll = g.DragTo(row, d.held-1)
 		}
 	}
 	return true
@@ -313,7 +150,7 @@ func (d *detailPane) drag(y int, env *Env) bool {
 	if d.held <= 0 {
 		return false
 	}
-	d.scroll = d.gutter(env).dragTo(y-d.top, d.held-1)
+	d.scroll = d.gutter(env).DragTo(y-d.top, d.held-1)
 	return true
 }
 
@@ -322,17 +159,24 @@ func (d *detailPane) release() { d.held = 0 }
 
 // Scrolls by n for a wheel at row y, reporting whether the wheel was over the pane
 func (d *detailPane) wheel(y, n int) bool {
-	if d.rows <= 0 || y < d.top || y >= d.top+d.rows {
+	if !d.covers(y) {
 		return false
 	}
 	d.by(n)
 	return true
 }
 
+// Reports whether row y of the list falls on the pane as last painted
+func (d *detailPane) covers(y int) bool {
+	return d.rows > 0 && y >= d.top && y < d.top+d.rows
+}
+
 // Filter row with a glyph, the query edited with the keys every field shares, a cursor while it takes typing and a count at the right
 type searchBar struct {
 	in     *field.Field
 	active bool
+	// Always takes typing once opened, as the bar of a list to pick from does
+	pinned bool
 	// Columns the query had in the last view, where its caret was placed
 	room int
 }
@@ -348,12 +192,12 @@ func (b *searchBar) input() *field.Field {
 // Takes typing, keeping any query it already holds
 func (b *searchBar) Open() { b.active = true }
 
-// Keeps the query and stops taking typing
-func (b *searchBar) Accept() { b.active = false }
+// Keeps the query and stops taking typing, a pinned bar going on taking it
+func (b *searchBar) Accept() { b.active = b.active && b.pinned }
 
-// Drops the query and stops taking typing
+// Drops the query and stops taking typing, a pinned bar going on taking it
 func (b *searchBar) Close() {
-	b.active = false
+	b.active = b.active && b.pinned
 	b.in = nil
 }
 
@@ -374,7 +218,7 @@ func (b *searchBar) Toggle() {
 
 // Keymap contexts while the bar takes typing, the toggle key closing it again until the first character, the field keys last
 func (b *searchBar) Contexts() []string {
-	if b.Query() == "" {
+	if b.Query() == "" && !b.pinned {
 		return []string{keys.Search, keys.Filter, keys.Text}
 	}
 	return []string{keys.Search, keys.Text}
@@ -404,11 +248,12 @@ func (b *searchBar) CursorX() int {
 	return 3 + caret
 }
 
-// Row at width with the count at the right, lit as a field while it takes typing
-func (b *searchBar) View(w int, count string, placeholder string, t theme.Theme) string {
+// Row at width with the count at the right, lit as a field while it takes typing and its list has the keys
+func (b *searchBar) View(w int, count string, placeholder string, keyed bool, t theme.Theme) string {
 	glyph := t.Glyphs.Search
 	base := lipgloss.NewStyle()
-	if b.active {
+	lit := b.active && keyed
+	if lit {
 		base = base.Background(t.Ghost)
 	}
 	right := ""
@@ -422,7 +267,7 @@ func (b *searchBar) View(w int, count string, placeholder string, t theme.Theme)
 		text = base.Foreground(t.TextDim).Render(placeholder)
 	}
 	mark := t.TextDim
-	if b.active || b.Query() != "" {
+	if lit || b.Query() != "" {
 		mark = t.Accent
 	}
 	left := base.Foreground(mark).Render(" "+glyph+" ") + text

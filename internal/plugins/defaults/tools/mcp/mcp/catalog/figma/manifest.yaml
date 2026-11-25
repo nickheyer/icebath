@@ -1,0 +1,31 @@
+# Icebath MCP catalog entry.
+# Presence in this directory = approval. Merged via PR review.
+manifest_version: 1
+
+name: figma
+connector_slug: figma
+description: >-
+  Design context, Code Connect, and edits on the canvas from Figma.
+source: https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/
+
+# Figma's hosted endpoint requires OAuth 2.1 + DCR. Their registration
+# endpoint allowlists *exact* client_name strings (not arbitrary clients):
+# "Claude Code" and "Codex" succeed; "icebath-agent" 403s. icebath's MCP
+# OAuth layer auto-sets client_name to "Claude Code" for this host (see
+# tools/mcp_oauth.apply_oauth_provider_defaults) so the browser flow can
+# start. Users can override via oauth.client_name if they want Codex
+# instead. Scope defaults to mcp:connect.
+transport:
+  type: http
+  url: https://mcp.figma.com/mcp
+
+auth:
+  type: oauth
+
+post_install: >-
+  Ask with a link to a frame or file, such as: implement this design
+  https://www.figma.com/design/<fileKey>/...
+
+  To use the Figma desktop app with no sign-in, press Shift+D in it, then
+  Inspect, then Enable desktop MCP server. Then on its page in /mcp, set
+  Connection to An address and Address to http://127.0.0.1:3845/mcp.

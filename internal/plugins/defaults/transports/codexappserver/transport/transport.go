@@ -1,0 +1,256 @@
+package transport
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect/v2"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/models"
+	"github.com/nickheyer/icebath/internal/packages"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/appserver"
+	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/internal/server"
+	"github.com/nickheyer/icebath/internal/sessions"
+	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// How often the app servers are looked at for one that served nothing for too long, and how long icebath waits on its way out for the
+// programs it ended to be gone
+const (
+	sweepEvery = time.Minute
+	goneWait   = 5 * time.Second
+)
+
+// The Codex app: the Codex program's app server doing the agent's work for the sessions whose provider's request format names it, one
+// app server and one Codex thread for each session, kept while the session works and ended once it served nothing for a while or icebath
+// goes
+type Codex struct {
+	config     *config.Config
+	providers  *provider.Registry
+	transports *transport.Registry
+	sessions   *sessions.Registry
+	tools      *tools.Registry
+	packages   *packages.Registry
+	terminal   *terminal.Registry
+
+	mu sync.Mutex
+	// The Codex app of each session that used one, by its profile and session
+	threads map[string]*thread
+	// Whether icebath is on its way out, so no app server starts from now on
+	closed bool
+	// Releases of the programs looked at, by path, with when each was looked at
+	versions map[string]checked
+	// Told of what happens to the app servers, for the measures of the install; nil until they are wired
+	tell func(event Event)
+	// Sign-ins of Codex's own running, one for each profile
+	signing signings
+	// The threads the sessions of each profile were bound to, kept in its folder
+	index threadIndex
+	// The models Codex offered each profile's own sign-in, read a while ago
+	lists modelLists
+	// Starts the look at idle app servers once the first one starts, and ends it as icebath goes
+	sweeping sync.Once
+	stop     chan struct{}
+}
+
+// What happened to an app server or a turn of one, as the measures of the install count it
+type Event struct {
+	// Turned or Exited
+	Kind    string
+	Profile string
+	// How a turn ended: completed, interrupted, failed, tools (it waits on tools of icebath's)
+	Outcome string
+	// Seconds a turn that ended took from its start, the waits on icebath's tools within it; zero for one handed to them
+	Seconds float64
+	// What went wrong, in words, for a failure
+	Failure string
+}
+
+// Kinds of events
+const (
+	Turned = "turn"
+	Exited = "exited"
+)
+
+// Release of a program as it was looked at, with the program's modification time it was read for
+type checked struct {
+	version appserver.Version
+	failure error
+	at      time.Time
+	stamp   time.Time
+}
+
+// Makes the Codex app and registers it as the transport of its request format, the keeper of its sessions' conversations, and a
+// registrant of the server, which closes it as icebath goes so no app server outlives icebath. A session closed or deleted ends its app
+// server, and the threads of sessions deleted go from Codex's folder, those deleted while icebath was not running once it starts
+func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry,
+	pk *packages.Registry, tm *terminal.Registry, served *server.Registry, listing *models.Registry) *Codex {
+	c := &Codex{config: cfg, providers: providers, transports: registry, sessions: stores, tools: toolset, packages: pk, terminal: tm,
+		threads: map[string]*thread{}, versions: map[string]checked{}, stop: make(chan struct{})}
+	registry.Register(c)
+	served.Register(c)
+	listing.Register(c)
+	stores.OnRelease(c.released)
+	stores.OnStart(func(ctx context.Context) { go c.tidy(context.WithoutCancel(ctx), c.config) })
+	return c
+}
+
+// Has what happens to the app servers told to the measures of the install
+func (c *Codex) Telling(tell func(event Event)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tell = tell
+}
+
+// Tells the measures what happened, when they listen
+func (c *Codex) told(event Event) {
+	c.mu.Lock()
+	tell := c.tell
+	c.mu.Unlock()
+	if tell != nil {
+		tell(event)
+	}
+}
+
+func (c *Codex) Factories() map[provider.APIMode]provider.Factory {
+	return map[provider.APIMode]provider.Factory{
+		provider.ModeCodexAppServer: func(route provider.Route) (provider.Client, error) { return &client{c: c, route: route}, nil },
+	}
+}
+
+// A route of the Codex app keeps the conversation of its sessions in its Codex thread
+func (c *Codex) Holds(route provider.Route) bool {
+	return route.Mode == provider.ModeCodexAppServer
+}
+
+// Serves nothing: the Codex app is registered with the server to be closed with it
+func (c *Codex) Mount(*connect.Server) {}
+
+// Ends every app server as icebath goes, waiting a moment for them to be gone
+func (c *Codex) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil
+	}
+	c.closed = true
+	close(c.stop)
+	threads := slices.Collect(maps.Values(c.threads))
+	c.mu.Unlock()
+	var running []*appserver.Program
+	for _, t := range threads {
+		if prog := t.retire(""); prog != nil {
+			running = append(running, prog)
+		}
+	}
+	gone := time.After(goneWait)
+	for _, prog := range running {
+		select {
+		case <-prog.Done():
+		case <-gone:
+			return fmt.Errorf("%s of the Codex app still ran %s after they were ended", strs.Count(len(running), "app server"), goneWait)
+		}
+	}
+	return nil
+}
+
+// The Codex app of the session of the profile, made the first time it is asked for
+func (c *Codex) thread(profile, session string) (*thread, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, fmt.Errorf("icebath is on its way out, so the Codex app takes no more work.")
+	}
+	key := profile + "\x00" + session
+	t := c.threads[key]
+	if t == nil {
+		t = &thread{c: c, profile: profile, session: session, asking: map[string]context.CancelFunc{}}
+		c.threads[key] = t
+	}
+	c.sweeping.Do(func() { go c.sweep() })
+	return t, nil
+}
+
+// The Codex apps of the sessions of the profile, and of every profile when empty, in no order
+func (c *Codex) threadsOf(profile string) []*thread {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []*thread
+	for _, t := range c.threads {
+		if profile == "" || t.profile == profile {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// Ends the app servers that served nothing for longer than the settings of their profile allow, until icebath goes
+func (c *Codex) sweep() {
+	ticker := time.NewTicker(sweepEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.stop:
+			return
+		case <-ticker.C:
+		}
+		for _, t := range c.threadsOf("") {
+			idle := c.config.In(t.profile).GetDuration(codexappconfig.Idle)
+			if idle > 0 && t.idleFor() > idle {
+				t.retire("")
+			}
+		}
+	}
+}
+
+// Settings a request is read with: its own, else those of the profile in use
+func (c *Codex) settings(request *provider.Request) *config.Config {
+	return cmp.Or(request.Config, c.config)
+}
+
+type client struct {
+	c     *Codex
+	route provider.Route
+}
+
+func (cl *client) Route() provider.Route { return cl.route }
+
+// Runs the request: a request of a session's turn on the session's Codex app, anything else, such as a helper's request that runs on the
+// session's model, over the provider's Responses API, as a request of no turn has nothing for Codex to do
+func (cl *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
+	if request.Session == nil || request.SessionID == "" {
+		return cl.responses(ctx, request, fn)
+	}
+	cfg := cl.c.settings(request)
+	t, err := cl.c.thread(cfg.Profile(), request.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	return t.stream(ctx, cfg, cl.route, request, fn)
+}
+
+// Sends the request over the provider's Responses API, the wire its requests take when the Codex app does not run them
+func (cl *client) responses(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
+	factory, ok := cl.c.transports.Factories()[provider.ModeCodexResponses]
+	if !ok {
+		return nil, fmt.Errorf("%s needs the OpenAI responses wire for requests of no session, and this build has none.", cl.route.Provider)
+	}
+	route := cl.route
+	route.Mode = provider.ModeCodexResponses
+	made, err := factory(route)
+	if err != nil {
+		return nil, err
+	}
+	return made.Stream(ctx, request, fn)
+}

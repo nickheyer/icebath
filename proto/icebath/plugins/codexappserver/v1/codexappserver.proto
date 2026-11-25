@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package icebath.plugins.codexappserver.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service CodexAppService {
+  // How the Codex app stands for the profile: the program and its release, the providers of the profile and which run on it, the app
+  // servers running for its sessions; the program is looked at only when asked
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Has a provider of the profile run on the Codex app, or on its own request format again, for the profile or for one session
+  rpc Use(UseRequest) returns (UseResponse);
+  // Installs Codex with the package manager, or updates it to the release pinned
+  rpc Install(InstallRequest) returns (InstallResponse);
+  // What Codex's own sign-in signs in, read from Codex
+  rpc Account(AccountRequest) returns (AccountResponse);
+  // Starts a sign-in of Codex's own, which the person finishes where the answer says
+  rpc SignIn(SignInRequest) returns (SignInResponse);
+  // Signs Codex's own sign-in out
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  // Codex's own plugins and MCP servers, as Codex lists them
+  rpc Extras(ExtrasRequest) returns (ExtrasResponse);
+}
+
+message StatusRequest {
+  string profile = 1;
+  // Look at the program and its release, which runs it
+  bool look = 2;
+}
+
+message StatusResponse {
+  // Path of the program and its release, empty when not looked at or there is none
+  string program = 1;
+  string version = 2;
+  // Why the Codex app can't run, in words, empty when it can
+  string problem = 3;
+  // The program is the one the package manager installed
+  bool managed = 4;
+  // Every provider of the profile, those on the Codex app marked
+  repeated Provider providers = 5;
+  // Folder Codex keeps its threads and settings in
+  string folder = 6;
+  // Whose sign-in Codex uses: icebath (the provider's account) or codex (its own)
+  string sign_in = 7;
+  // App servers running for the sessions of the profile
+  repeated Live live = 8;
+  // Oldest release of Codex the Codex app takes
+  string least = 9;
+}
+
+// A provider of the profile
+message Provider {
+  // Name in the profile, and the title a person knows it by
+  string name = 1;
+  string title = 2;
+  // Its request format is the Codex app
+  bool on = 3;
+}
+
+// An app server running for a session
+message Live {
+  string session = 1;
+  // Codex thread of the session, and the model it runs on
+  string thread = 2;
+  string model = 3;
+  int32 pid = 4;
+  // It works on a turn now, or waits on tools of icebath's
+  bool working = 5;
+  // When it last served a request
+  google.protobuf.Timestamp served = 6;
+  // Times Codex shortened the thread here, the tokens its last request held and the model's window
+  int32 compactions = 7;
+  int64 tokens = 8;
+  int64 window = 9;
+}
+
+message UseRequest {
+  string profile = 1;
+  // Provider of the profile, by its name
+  string provider = 2;
+  // Session the choice is for alone, empty for the profile
+  string session = 3;
+  // On the Codex app, or on the provider's own request format
+  bool on = 4;
+}
+
+message UseResponse {
+  // What the change means, in a sentence
+  string note = 1;
+}
+
+message InstallRequest {
+  string profile = 1;
+}
+
+message InstallResponse {
+  string program = 1;
+  string version = 2;
+}
+
+message AccountRequest {
+  string profile = 1;
+}
+
+message AccountResponse {
+  bool signed = 1;
+  // chatgpt or apiKey, empty when not signed in
+  string kind = 2;
+  string email = 3;
+  string plan = 4;
+  // Limits of a ChatGPT plan as Codex read them
+  repeated Limit limits = 5;
+}
+
+// One window of a plan's limits
+message Limit {
+  // Share of it used, in percent
+  int32 used = 1;
+  // Its length in minutes, 0 when not known
+  int64 minutes = 2;
+  // When it starts again, unset when not known
+  google.protobuf.Timestamp resets = 3;
+}
+
+message SignInRequest {
+  string profile = 1;
+  // By a code typed on another device, rather than in a browser on this computer
+  bool device = 2;
+}
+
+message SignInResponse {
+  // Where the person signs in, and the code they type there for a sign-in by code
+  string url = 1;
+  string code = 2;
+}
+
+message SignOutRequest {
+  string profile = 1;
+}
+
+message SignOutResponse {}
+
+message ExtrasRequest {
+  string profile = 1;
+}
+
+message ExtrasResponse {
+  repeated Plugin plugins = 1;
+  repeated Server servers = 2;
+  // What could not be read, in words, empty when everything was
+  string problem = 3;
+}
+
+// A plugin of Codex's own, installed
+message Plugin {
+  string name = 1;
+  string marketplace = 2;
+  bool enabled = 3;
+}
+
+// An MCP server of Codex's own
+message Server {
+  string name = 1;
+  // Tools it offers
+  int32 tools = 2;
+  // How its sign-in stands and how it runs, as Codex says them
+  string auth = 3;
+  string state = 4;
+  string failure = 5;
+}

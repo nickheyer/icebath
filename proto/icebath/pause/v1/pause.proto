@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package icebath.pause.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The emergency stop of icebath: a stop over everything or over one profile, under which nothing starts on its own
+service PauseService {
+  // The stops in force, whether one holds the profile asked about, and what each feature holds while one does
+  rpc Get(GetRequest) returns (GetResponse);
+  // Puts a stop in force over everything or over one profile
+  rpc Pause(PauseRequest) returns (PauseResponse);
+  // Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
+  rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
+}
+
+// A stop in force
+message Stop {
+  // Profile it holds, empty for a stop of every profile
+  string profile = 1;
+  // Who put it in force, as a person reads it, such as "you in the app" or "Alice on Telegram"
+  string by = 2;
+  google.protobuf.Timestamp at = 3;
+  // Why, as the person gave it
+  string reason = 4;
+  // What it holds, as a person reads it: icebath, or the profile of the name
+  string scope = 5;
+  // What a person who writes to icebath while it holds is told
+  string notice = 6;
+}
+
+// One kind of work a feature holds while a stop is in force
+message Hold {
+  string title = 1;
+  // What becomes of it while it is held and once the stop is lifted, a sentence
+  string resume = 2;
+  // How many of it wait now, -1 when they are not counted
+  int32 waiting = 3;
+}
+
+message GetRequest {
+  // Profile asked about, the one in use when empty
+  string profile = 1;
+}
+
+message GetResponse {
+  // Every stop in force: the one of everything, then those of profiles by name
+  repeated Stop stops = 1;
+  // The stop that holds the profile asked about, absent when none does
+  Stop holding = 2;
+  repeated Hold holds = 3;
+}
+
+message PauseRequest {
+  string profile = 1;
+  // The stop holds every profile; else the profile asked about alone
+  bool everything = 2;
+  string reason = 3;
+}
+
+message PauseResponse {
+  Stop stop = 1;
+  // A stop of that scope was in force already
+  bool already = 2;
+  // What to tell the person
+  string said = 3;
+}
+
+message UnpauseRequest {
+  string profile = 1;
+  // Lift the stop of everything alone, or the stop of the profile alone; with neither, every stop that holds the profile
+  bool everything = 2;
+  bool only_profile = 3;
+}
+
+message UnpauseResponse {
+  repeated Stop lifted = 1;
+  string said = 2;
+}

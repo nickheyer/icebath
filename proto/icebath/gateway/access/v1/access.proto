@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package icebath.gateway.access.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Who may write to the chat apps of a profile: the pairing codes strangers were given, the people let in and the people shut out
+service AccessService {
+  // Every chat app of the profile with who may write to it, the pairing codes that wait, the people let in and those shut out
+  rpc List(ListRequest) returns (ListResponse);
+  // Approves a pairing request: the one listed under the id on the app, or the one the code proves on whichever app it was given
+  rpc Approve(ApproveRequest) returns (PersonResponse);
+  // Takes a pairing request out of those that wait, and shuts its sender out for good when asked to
+  rpc Deny(DenyRequest) returns (DenyResponse);
+  // Lets a person in on an app by their id there, without a pairing code
+  rpc Add(PersonRequest) returns (PersonResponse);
+  // Takes a person's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+  rpc Revoke(PersonRequest) returns (RevokeResponse);
+  // Shuts a person out on an app, whatever else lets them in
+  rpc Block(PersonRequest) returns (PersonResponse);
+  // Takes a person out of those shut out on an app
+  rpc Unblock(PersonRequest) returns (PersonResponse);
+  // Lets the pairing codes that wait go, those of one app or of every app
+  rpc Clear(ClearRequest) returns (ClearResponse);
+}
+
+// A chat app as the list of people groups them
+message App {
+  // Name its settings sit under, such as telegram, and what a person calls it
+  string name = 1;
+  string title = 2;
+  // Who may write to it directly, as one sentence
+  string summary = 3;
+  // The profile has it turned on and set up, so people can write to it
+  bool on = 4;
+}
+
+// A stranger who was given a pairing code and waits to be approved; the code itself is never shown
+message Pairing {
+  // Id the request is approved or denied by
+  string id = 1;
+  string platform = 2;
+  // Id of the sender on the app, what they are called there and the other things the app knows them by
+  string user = 3;
+  string name = 4;
+  repeated string aliases = 5;
+  // When the code was given, and when it runs out
+  google.protobuf.Timestamp asked = 6;
+  google.protobuf.Timestamp expires = 7;
+}
+
+// How a person came to be let in
+enum Origin {
+  ORIGIN_UNSPECIFIED = 0;
+  // Approved with a pairing code or added by hand
+  ORIGIN_APPROVED = 1;
+  // Named by the app's own list of people in the settings
+  ORIGIN_LISTED = 2;
+  // Named by the list of people every chat app shares
+  ORIGIN_SHARED = 3;
+}
+
+// Someone let in or shut out on a chat app
+message Person {
+  // App they are on, empty for someone the list every app shares names
+  string platform = 1;
+  // Id of theirs on the app, or the entry of a list of the settings as it is written
+  string user = 2;
+  string name = 3;
+  repeated string aliases = 4;
+  // When they were approved or shut out, none for an entry of the settings
+  google.protobuf.Timestamp at = 5;
+  Origin origin = 6;
+}
+
+message ListRequest {
+  // Profile whose chat apps are listed, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated App apps = 1;
+  repeated Pairing pending = 2;
+  // The people let in: those approved, then those the settings list
+  repeated Person approved = 3;
+  repeated Person blocked = 4;
+  // How long a pairing code is good for, in seconds
+  int64 lifetime = 5;
+}
+
+message ApproveRequest {
+  string profile = 1;
+  // App and id of the request as the list shows them, both empty when a code is given
+  string platform = 2;
+  string id = 3;
+  // Code the sender was given, however it is typed
+  string code = 4;
+}
+
+message PersonResponse {
+  Person person = 1;
+}
+
+message DenyRequest {
+  string profile = 1;
+  string platform = 2;
+  string id = 3;
+  // The sender is shut out for good
+  bool block = 4;
+}
+
+message DenyResponse {
+  Pairing pairing = 1;
+}
+
+message PersonRequest {
+  string profile = 1;
+  string platform = 2;
+  // Id of the person on the app
+  string user = 3;
+  // What to call them, for a person added or shut out by hand
+  string name = 4;
+}
+
+message RevokeResponse {
+  Person person = 1;
+  // Titles of the settings the person was taken out of
+  repeated string settings = 2;
+  // Why the person is still let in after all, as a sentence, empty when nothing names them any more
+  string still = 3;
+}
+
+message ClearRequest {
+  string profile = 1;
+  // App whose codes go, every app when empty
+  string platform = 2;
+}
+
+message ClearResponse {
+  int32 cleared = 1;
+}

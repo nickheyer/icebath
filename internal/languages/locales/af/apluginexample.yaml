@@ -1,0 +1,10 @@
+# Afrikaans words of the example plugin, the template every feature's translation follows
+"Example plugin": "Voorbeeldinprop"
+"Asking the example plugin for its greeting…": "Die voorbeeldinprop word om sy groet gevra…"
+"The example plugin did not answer. %s": "Die voorbeeldinprop het nie geantwoord nie. %s"
+"Greeting": "Groet"
+"Shows how a plugin adds settings of its own": "Wys hoe 'n inprop sy eie instellings byvoeg"
+"The text the example plugin shows.": "Die teks wat die voorbeeldinprop wys."
+"Show the example plugin's greeting": "Wys die voorbeeldinprop se groet"
+"Print the example plugin's greeting": "Druk die voorbeeldinprop se groet"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "Druk die groet van die voorbeeldinprop. Die voorbeeldinprop wys hoe 'n inprop 'n opdrag, 'n skerm en instellings by icebath voeg."

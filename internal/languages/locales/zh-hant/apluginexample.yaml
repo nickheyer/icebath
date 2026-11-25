@@ -1,0 +1,10 @@
+# Traditional Chinese words of the example plugin, the template every feature's translation follows
+"Example plugin": "範例外掛程式"
+"Asking the example plugin for its greeting…": "正在向範例外掛程式要求問候語…"
+"The example plugin did not answer. %s": "範例外掛程式沒有回應。%s"
+"Greeting": "問候語"
+"Shows how a plugin adds settings of its own": "示範外掛程式如何加入自己的設定"
+"The text the example plugin shows.": "範例外掛程式顯示的文字。"
+"Show the example plugin's greeting": "顯示範例外掛程式的問候語"
+"Print the example plugin's greeting": "列印範例外掛程式的問候語"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "列印範例外掛程式的問候語。範例外掛程式示範外掛程式如何為 icebath 加入指令、畫面和設定。"

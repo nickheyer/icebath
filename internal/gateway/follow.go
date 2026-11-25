@@ -1,0 +1,641 @@
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/internal/sessions"
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+)
+
+// How often a chat is told that the agent is writing while a reply runs, which apps stop showing after a few seconds
+const typingEvery = 4 * time.Second
+
+// Least and most a chat waits to be brought up to its session again after a send to it failed
+const (
+	firstBehind = 10 * time.Second
+	lastBehind  = 10 * time.Minute
+)
+
+// A session followed for its chat: what the agent tells of it goes to the chat as it happens
+type follow struct {
+	link   *Link
+	route  *route
+	cancel context.CancelFunc
+	// Ends the telling that the agent is writing, nil while no reply runs
+	typing context.CancelFunc
+	// The reply being written as the chat sees it grow, nil while none shows (stream.go)
+	stream *stream
+	// The reply being read aloud while it is written, nil while none is (voice.go)
+	reading *reading
+	// The connection was told that the bot works on a reply the chat hears, and that the reply takes more than writing
+	labouring, long bool
+	// A reply runs, the session having said it began one, and the card of tasks its tool calls show on, nil before its first call
+	// (tasks.go)
+	replying bool
+	card     *card
+	// The lines the tool calls of the reply under way show as, nil before its first call (trail.go)
+	trail *trail
+	// What the reply under way does, nil while none runs, the last thinking of the model it told, and how the session stands as it last
+	// said (display.go)
+	work     *work
+	thought  string
+	standing Standing
+}
+
+// Follows the session of the chat when nothing follows it yet. Asked to hold, the agent takes the session up for it, which a message about
+// to be sent wants; otherwise only a session the agent holds already is followed
+func (g *Gateway) followed(link *Link, r *route, hold bool) {
+	agent, ok := g.agent()
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	session := r.Session
+	r.mu.Unlock()
+	g.mu.Lock()
+	if _, following := g.follows[session]; following || link.ctx.Err() != nil {
+		g.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(link.ctx)
+	f := &follow{link: link, route: r, cancel: cancel}
+	g.follows[session] = f
+	g.mu.Unlock()
+	events, err := agent.Follow(ctx, session, hold)
+	if err != nil || events == nil {
+		cancel()
+		g.mu.Lock()
+		if g.follows[session] == f {
+			delete(g.follows, session)
+		}
+		g.mu.Unlock()
+		if err != nil && !errors.Is(err, sessions.ErrNotFound) {
+			link.Log().Warn().Str("session", session).Err(err).Msg("A chat's session could not be followed")
+		}
+		return
+	}
+	g.background(func() {
+		for event := range events {
+			g.heard(ctx, f, event)
+		}
+		cancel()
+		// A session no more followed tells no reply ending
+		f.route.mu.Lock()
+		f.route.busy = false
+		f.route.mu.Unlock()
+		g.quiet(f)
+		g.labour(link.ctx, f, WorkEnded)
+		g.untask(link.ctx, f)
+		g.untrail(link.ctx, f, false)
+		g.unwork(link.ctx, f, false)
+		g.readEnd(f, true)
+		// A reply the chat watched grow is posted from the session's transcript once the chat is brought up to it
+		g.unshow(link.ctx, f, true)
+		g.mu.Lock()
+		// A compression moves the chat on to another session, under whose id the chat is followed by then
+		for id, following := range g.follows {
+			if following == f {
+				delete(g.follows, id)
+			}
+		}
+		g.mu.Unlock()
+		// What the session wrote that the listener missed, having fallen behind or been let go, is read from its transcript
+		if link.ctx.Err() == nil {
+			g.catchUp(link.ctx, link, r)
+		}
+	})
+}
+
+// Follows the session of a chat of the profile in this icebath when nothing follows it yet, so what the agent asks there outside a reply,
+// such as the questions an extension puts to the person, reaches the chat; false for a session no chat talks to here
+func (g *Gateway) Attend(profile, session string) bool {
+	link, r, ok := g.chatting(profile, session)
+	if !ok {
+		return false
+	}
+	g.followed(link, r, true)
+	return true
+}
+
+// Stops following the session
+func (g *Gateway) unfollowSession(session string) {
+	g.mu.Lock()
+	f := g.follows[session]
+	delete(g.follows, session)
+	g.mu.Unlock()
+	if f != nil {
+		f.cancel()
+	}
+}
+
+// Stops following the sessions of the connection's chats
+func (g *Gateway) unfollow(link *Link) {
+	g.mu.Lock()
+	var gone []*follow
+	for id, f := range g.follows {
+		if f.link == link {
+			gone = append(gone, f)
+			delete(g.follows, id)
+		}
+	}
+	g.mu.Unlock()
+	for _, f := range gone {
+		f.cancel()
+	}
+}
+
+// One thing the session did, told to its chat. What lands in the chat, a message of the reply, a notice or a prompt, lands below the
+// lines of tool progress shown so far, and the lines after it go below it
+func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
+	// How far the reply got comes with what it did. The thinking that came with the message is kept for the answer, and shows above the
+	// message among the lines where the app asks so
+	g.paced(f, event)
+	if event.Reasoning != "" {
+		g.thinks(ctx, f, event.Reasoning)
+	}
+	unshown := f.stream == nil || len(f.stream.ids) == 0
+	switch {
+	case event.Message != 0 && event.Interim && unshown && !f.link.shows(gatewayconfig.LeafInterim, true):
+		// What the agent wrote on the way to its answer is left out where the app's setting says so, but for what the chat watched grow
+		f.stream = nil
+		g.passed(ctx, f, event.Message)
+	case event.Message != 0:
+		g.parted(ctx, f)
+		// Where the chat is spoken to aloud, what is left of the message is read out
+		g.readOut(ctx, f, event.Text, event.Interim)
+		// A message the chat watched grow takes its last form in place, any other is posted; an answer with the model's thinking above it
+		// and the line that says what answered below it, as the app's settings say
+		above, below := g.dressed(ctx, f, event)
+		if !g.finish(ctx, f, event.Message, event.Text, event.Interim) {
+			g.deliver(ctx, f.link, f.route, event.Message, event.Text, event.Interim, above, below)
+		} else if below != "" {
+			g.footnote(ctx, f, below)
+		}
+	case event.Delta != "" || event.Restart:
+		g.read(ctx, f, event)
+		g.grow(ctx, f, event)
+	case event.Notice != "":
+		// What is still read aloud of a reply that was stopped stops with it
+		if event.Cut {
+			g.readEnd(f, true)
+		}
+		// The message a reply that failed answered is marked so
+		if event.Failed {
+			g.failed(ctx, f.link, f.route)
+		}
+		// A reply that was stopped shows no more lines of tool progress, and the lines of one that failed are never taken away
+		g.halted(f, event.Cut, event.Failed)
+		// A warning of the agent is kept out of the chat where the app's setting says so
+		if event.Warning && f.link.shows(gatewayconfig.LeafQuietWarnings, false) {
+			break
+		}
+		g.parted(ctx, f)
+		// A short notice, such as what a command did, goes once Notice lifetime passed
+		if event.Short {
+			g.brief(ctx, f.link, f.route, event.Notice)
+		} else {
+			g.tell(ctx, f.link, f.route, event.Notice)
+		}
+	case event.Taken != "":
+		g.parted(ctx, f)
+		g.acked(ctx, f, event.Taken, event.Tip)
+	case event.Standing != nil:
+		f.standing = *event.Standing
+	case event.Busy:
+		// A reply begins, whose tool calls show on a card and in lines of their own, and which may send again what an earlier one sent
+		g.untask(ctx, f)
+		g.untrail(ctx, f, false)
+		g.unwork(ctx, f, false)
+		g.afresh(ctx, f.link, f.route)
+		f.replying, f.thought = true, ""
+		f.route.mu.Lock()
+		f.route.busy = true
+		f.route.mu.Unlock()
+		g.began(f)
+		g.writing(ctx, f)
+		g.labour(ctx, f, WorkBegan)
+	case event.Activity != "":
+		g.busied(f, event.Activity)
+		g.labour(ctx, f, WorkLong)
+	case event.Idle:
+		f.route.mu.Lock()
+		f.route.busy = false
+		f.route.mu.Unlock()
+		g.labour(ctx, f, WorkEnded)
+		g.readEnd(f, false)
+		g.parted(ctx, f)
+		g.unshow(ctx, f, false)
+		g.quiet(f)
+		g.untask(ctx, f)
+		g.untrail(ctx, f, true)
+		g.unwork(ctx, f, true)
+		g.finished(ctx, f.link, f.route)
+		// The line that closes the reply is told where the app's setting shows it
+		if event.Summary != "" && f.link.shows(gatewayconfig.LeafSummary, false) {
+			g.tell(ctx, f.link, f.route, event.Summary)
+		}
+	case event.Continued != "":
+		g.moved(ctx, f, event.Continued)
+	case event.Prompted:
+		if len(event.Approvals) > 0 {
+			g.parted(ctx, f)
+		}
+		g.prompt(ctx, f, event.Approvals)
+	case event.Asked:
+		if event.Questions != nil {
+			g.parted(ctx, f)
+		}
+		g.ask(ctx, f, event.Questions)
+	}
+	// The tool calls the event tells of show on the card of tasks of the reply under way, or as lines of tool progress where no card
+	// takes their place, below the message they came with
+	if len(event.Calls) > 0 {
+		g.tasked(ctx, f, event.Calls)
+		g.trailed(ctx, f, event.Calls)
+		g.doing(ctx, f, event.Calls)
+	}
+}
+
+// Tells the chat something its session's transcript does not hold, such as what a command did, as notice does for the person who last
+// wrote there
+func (g *Gateway) tell(ctx context.Context, link *Link, r *route, text string) {
+	r.mu.Lock()
+	user := r.User
+	r.mu.Unlock()
+	g.notice(ctx, link, r, text, user, false)
+}
+
+// Tells the chat a short notice, such as what a command did or why a reaction answers nothing, as tell does, taken back once Notice
+// lifetime passed
+func (g *Gateway) brief(ctx context.Context, link *Link, r *route, text string) {
+	r.mu.Lock()
+	user := r.User
+	r.mu.Unlock()
+	g.notice(ctx, link, r, text, user, true)
+}
+
+// Tells the chat something its session's transcript does not hold, after whatever is being posted there: to the person it concerns alone
+// where the profile has notices go so. The answer to a command that came the way of the app that answers the one who wrote alone goes
+// back that way. A short notice, as fades says, is taken back once Notice lifetime passed
+func (g *Gateway) notice(ctx context.Context, link *Link, r *route, text string, about Person, fades bool) {
+	r.posting.Lock()
+	defer r.posting.Unlock()
+	r.mu.Lock()
+	private, chat := r.private, r.Chat
+	r.private = ""
+	r.mu.Unlock()
+	how := sending{reply: private, private: private != ""}
+	if !how.private {
+		how.to = privy(link, chat, about)
+		how.private = how.to.ID != ""
+	}
+	sent, _, err := g.posts(ctx, link, chat, text, how)
+	if err != nil {
+		link.Log().Warn().Err(err).Msg("A chat was not told what its session said")
+		return
+	}
+	if fades {
+		g.fade(link, chat, sent)
+	}
+}
+
+// Takes a short notice back from the chat once Notice lifetime passed, on an app that takes messages back; one kept for good while the
+// lifetime is zero
+func (g *Gateway) fade(link *Link, chat Chat, sent Sent) {
+	life := link.Config.GetDuration(gatewayconfig.NoticeLife)
+	if life <= 0 || len(sent.IDs) == 0 {
+		return
+	}
+	conn, err := link.connection()
+	if err != nil {
+		return
+	}
+	deleter, ok := conn.(Deleter)
+	if !ok {
+		return
+	}
+	g.background(func() {
+		timer := time.NewTimer(life)
+		defer timer.Stop()
+		select {
+		case <-link.ctx.Done():
+			return
+		case <-timer.C:
+		}
+		for _, id := range sent.IDs {
+			if id == "" {
+				continue
+			}
+			if err := deleter.Delete(link.ctx, chat, id); err != nil {
+				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("A short notice could not be taken back")
+			}
+		}
+	})
+}
+
+// Posts a notice that answers the person's message, such as why it was not let in or not handled: to them alone where it came the way of
+// the app that answers the one who wrote alone, or where the profile has notices go to the person they concern. A short one, as fades
+// says, such as the answer to a command, is taken back once Notice lifetime passed
+func (g *Gateway) reply(ctx context.Context, link *Link, message Message, text string, fades bool) error {
+	how := sending{reply: message.ID, private: message.Private}
+	if !how.private {
+		how.to = privy(link, message.Chat, message.From)
+		how.private = how.to.ID != ""
+	}
+	sent, _, err := g.posts(ctx, link, message.Chat, text, how)
+	if err == nil && fades {
+		g.fade(link, message.Chat, sent)
+	}
+	return err
+}
+
+// Who a notice in the chat is shown to alone: the person it concerns, in a chat of several people where the profile has notices go to the
+// one they concern; nobody where it is posted for everyone there
+func privy(link *Link, chat Chat, person Person) Person {
+	if person.ID == "" || cmp.Or(chat.Kind, Direct) == Direct ||
+		link.Config.GetString(gatewayconfig.NoticeDelivery(link.Platform.Name)) != gatewayconfig.NoticePrivate {
+		return Person{}
+	}
+	return person
+}
+
+// Where the chat is now
+func (r *route) chat() Chat {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Chat
+}
+
+// Tells the chat the agent is writing, again every few seconds until the reply ends
+func (g *Gateway) writing(ctx context.Context, f *follow) {
+	conn, err := f.link.connection()
+	// The app's writing sign may be off
+	if err != nil || !f.link.shows(gatewayconfig.LeafTyping, true) {
+		return
+	}
+	typer, ok := conn.(Typer)
+	if !ok || f.typing != nil {
+		return
+	}
+	typing, stop := context.WithCancel(ctx)
+	f.typing = stop
+	chat := f.route.chat()
+	go func() {
+		tick := time.NewTicker(typingEvery)
+		defer tick.Stop()
+		for {
+			typer.Typing(typing, chat)
+			select {
+			case <-typing.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+// Ends the telling that the agent is writing
+func (g *Gateway) quiet(f *follow) {
+	if f.typing != nil {
+		f.typing()
+		f.typing = nil
+	}
+}
+
+// Has the chat go on in the session a compression continued it in
+func (g *Gateway) moved(ctx context.Context, f *follow, session string) {
+	r := f.route
+	r.mu.Lock()
+	old := r.Session
+	r.Session = session
+	r.mu.Unlock()
+	g.mu.Lock()
+	if g.follows[old] == f {
+		delete(g.follows, old)
+	}
+	g.follows[session] = f
+	g.mu.Unlock()
+	if err := g.save(ctx, f.link.Config, r); err != nil {
+		f.link.Log().Warn().Str("session", session).Err(err).Msg("A chat's session could not be kept")
+	}
+}
+
+// Sends the chat a message its session wrote, once: one the chat was sent already is left out, and one the app could not take now is
+// sent when the chat is next brought up to its session. What the agent wrote on the way to its answer makes no sound where the profile
+// keeps the sounds for what matters, and a message that is the word for staying silent posts nothing where the chat may be left so. Above
+// and below are what an answer is posted with beside its text, such as the model's thinking, which is never read aloud; a post that goes
+// on where it stopped keeps those it began with
+func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, text string, interim bool, above, below string) {
+	r.posting.Lock()
+	defer r.posting.Unlock()
+	r.mu.Lock()
+	if id <= r.Sent {
+		r.mu.Unlock()
+		return
+	}
+	chat, asked, session := r.Chat, r.Asked, r.Session
+	// A post that failed partway goes on where it stopped
+	from := progress{Message: id}
+	if r.Partly != nil && r.Partly.Message == id {
+		from = *r.Partly
+		above, below = cmp.Or(above, from.Above), cmp.Or(below, from.Below)
+	}
+	from.Above, from.Below = above, below
+	r.mu.Unlock()
+	if text = r.voiced(text, interim); strings.TrimSpace(text) != "" {
+		// The files the reply names are had from the sandbox the session's commands run in, where they run in one, and an answer sends
+		// those it names bare in its text too
+		text = g.fetched(ctx, link.Config, session, text)
+		if !interim {
+			text = g.bare(ctx, link, r, session, text)
+		}
+		quiet := interim && link.Config.GetString(gatewayconfig.Notifications(link.Platform.Name)) == gatewayconfig.NotifyImportant
+		// A chat that has the reply read aloud gets it as a voice message too
+		spoken := g.aloud(ctx, link, r, chat, text, interim)
+		defer discard(spoken)
+		role := Answer
+		if interim {
+			role = Interim
+		}
+		how := sending{reply: asked, quiet: quiet, role: role, from: from}
+		sent, made, err := g.posts(ctx, link, chat, above+text+below, how, spoken...)
+		if err != nil {
+			var refused *Refusal
+			if !errors.As(err, &refused) {
+				r.mu.Lock()
+				r.Partly = &made
+				r.mu.Unlock()
+				r.late()
+				if err := g.save(ctx, link.Config, r); err != nil {
+					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a reply reached its chat could not be kept")
+				}
+				link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply did not reach its chat and the rest of it is sent again later")
+				return
+			}
+			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply was refused by the chat app for good")
+		} else {
+			// The other sessions of a chat of several people are shown what the bot said there
+			shown, _ := g.media(link.Config, text)
+			g.posted(ctx, link, r, chat, sent.IDs, shown)
+			// A reaction a person puts on the reply later is known as one on a reply
+			r.mu.Lock()
+			for _, id := range sent.IDs {
+				if id != "" {
+					r.Replied = append(r.Replied, id)
+				}
+			}
+			if over := len(r.Replied) - takenKept; over > 0 {
+				r.Replied = r.Replied[over:]
+			}
+			r.mu.Unlock()
+		}
+	}
+	// The bot takes part in a thread it answered into, so what is written there next needs it named no more
+	if chat.Thread != "" && chat.Kind != Direct {
+		g.access.Engage(ctx, link.Config, link.Platform.Name, chat.ID, chat.Thread)
+	}
+	r.mu.Lock()
+	if id > r.Sent {
+		r.Sent = id
+	}
+	// Only the first message of a reply answers the person's
+	r.Asked, r.behind, r.waited, r.Partly = "", time.Time{}, 0, nil
+	r.mu.Unlock()
+	if err := g.save(ctx, link.Config, r); err != nil {
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a chat was sent could not be kept")
+	}
+}
+
+// Has the chat brought up to its session again once a wait is over, as a send to it failed: each wait twice the one before
+func (r *route) late() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.waited = min(max(2*r.waited, firstBehind), lastBehind)
+	r.behind = time.Now().Add(r.waited)
+}
+
+// Brings the chat up to its session: every message the agent wrote there that the chat was not sent yet goes to it, oldest first
+func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
+	store, err := g.store(link.Config)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	session, sent := r.Session, r.Sent
+	r.mu.Unlock()
+	// The chat goes on wherever a compression continued its session
+	if tip, err := store.Tip(ctx, session); err == nil && tip != "" && tip != session {
+		r.mu.Lock()
+		r.Session, session = tip, tip
+		r.mu.Unlock()
+		if err := g.save(ctx, link.Config, r); err != nil {
+			link.Log().Warn().Str("session", tip).Err(err).Msg("A chat's session could not be kept")
+		}
+	}
+	messages, err := store.Messages(ctx, session, sessions.Display)
+	if err != nil {
+		return
+	}
+	for _, message := range messages {
+		if message.GetId() <= sent || message.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || message.GetRemoved() {
+			continue
+		}
+		if strings.TrimSpace(message.GetText()) == "" {
+			continue
+		}
+		g.deliver(ctx, link, r, message.GetId(), message.GetText(), len(message.GetToolCalls()) > 0, "", "")
+		r.mu.Lock()
+		failed := !r.behind.IsZero()
+		r.mu.Unlock()
+		if failed {
+			return
+		}
+	}
+}
+
+// Once the connection is made, reads the chats the profile has on the app, brings each up to its session and follows those the agent
+// works in; then does so again whenever the profile's sessions change, so what was written with no connection, or by another icebath,
+// still reaches its chat
+func (g *Gateway) resume(link *Link) {
+	routes, err := g.load(link.ctx, link)
+	if err != nil {
+		link.Log().Warn().Err(err).Msg("The chats of a chat app could not be read")
+	}
+	for _, r := range routes {
+		g.catchUp(link.ctx, link, r)
+		g.followed(link, r, false)
+	}
+	store, err := g.store(link.Config)
+	if err != nil {
+		return
+	}
+	changes, stop := store.Subscribe()
+	g.background(func() {
+		defer stop()
+		retry := time.NewTicker(firstBehind)
+		defer retry.Stop()
+		for {
+			select {
+			case <-link.ctx.Done():
+				return
+			case ids, ok := <-changes:
+				if !ok {
+					return
+				}
+				g.changed(link, store, ids)
+			case <-retry.C:
+				for _, r := range g.known(link) {
+					r.mu.Lock()
+					due := !r.behind.IsZero() && !r.behind.After(time.Now())
+					r.mu.Unlock()
+					if due {
+						g.catchUp(link.ctx, link, r)
+					}
+				}
+			}
+		}
+	})
+}
+
+// Brings the chats whose sessions changed up to them, every chat's when the store does not say which did
+func (g *Gateway) changed(link *Link, store sessions.Store, ids []string) {
+	if _, err := link.connection(); err != nil {
+		return
+	}
+	for _, r := range g.known(link) {
+		r.mu.Lock()
+		session, stamp := r.Session, r.stamp
+		r.mu.Unlock()
+		if len(ids) > 0 {
+			named := false
+			for _, id := range ids {
+				named = named || id == session
+			}
+			if !named {
+				continue
+			}
+		}
+		found, err := store.Get(link.ctx, session)
+		if err != nil {
+			continue
+		}
+		g.retitle(link.ctx, link, r, found)
+		// A session that ended in a compression goes on elsewhere, which the chat follows
+		active := found.GetUpdated().AsTime()
+		if active.Equal(stamp) && found.GetEndReason() != sessions.EndCompression {
+			continue
+		}
+		g.followed(link, r, false)
+		g.catchUp(link.ctx, link, r)
+		r.mu.Lock()
+		if r.behind.IsZero() {
+			r.stamp = active
+		}
+		r.mu.Unlock()
+	}
+}

@@ -1,0 +1,8 @@
+# The domain file each folder's texts are kept in: under each language, locales/<language>/<domain>.yaml holds every text the packages
+# of the folder say, the longest folder that holds a package deciding. whole: every text a person reads in the folder is a message or
+# registry copy, and its registry copy is in every language too; TestNoTextLeftOutside guards it
+pkg/lang: {domain: lang, whole: true}
+pkg/ui: {domain: kit}
+pkg/tui: {domain: kit}
+internal/languages: {domain: languages, whole: true}
+internal/plugins/defaults/examples/apluginexample: {domain: apluginexample, whole: true}

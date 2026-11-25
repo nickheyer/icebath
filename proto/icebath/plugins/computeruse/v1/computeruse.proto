@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package icebath.plugins.computeruse.v1;
+
+// The computer use driver of the machine the server runs on, which Programs installs: its state, its health and on macOS its privacy grants.
+// Each command streams what it says, line by line in its tone, and ends with its exit code
+service ComputerUseService {
+  // The selected driver and its runtime contract
+  rpc Status(StatusRequest) returns (stream Event);
+  // The driver's health report with the checks icebath adds
+  rpc Doctor(DoctorRequest) returns (stream Event);
+  // Accessibility and Screen Recording grant state, read only
+  rpc Permissions(PermissionsRequest) returns (stream Event);
+  // Requests the grants, the macOS dialog attributed to CuaDriver
+  rpc Grant(GrantRequest) returns (stream Event);
+}
+
+message StatusRequest {
+  string profile = 1;
+}
+
+message DoctorRequest {
+  string profile = 1;
+  // Checks of the health report to run, and those to leave out
+  repeated string include = 2;
+  repeated string skip = 3;
+  // The report as JSON in out, in place of its lines
+  bool json = 4;
+  reserved 5;
+}
+
+message PermissionsRequest {
+  string profile = 1;
+  // The grants as JSON in out, in place of their lines
+  bool json = 2;
+}
+
+message GrantRequest {
+  string profile = 1;
+}
+
+// How a line of what a command says reads
+enum Tone {
+  TONE_UNSPECIFIED = 0;
+  // The heading of a part, such as the verdict of a health report
+  TONE_STEP = 1;
+  TONE_GOOD = 2;
+  TONE_WARN = 3;
+  TONE_BAD = 4;
+  // Said by the way, such as a hint or where a program is
+  TONE_DIM = 5;
+}
+
+message Line {
+  string text = 1;
+  Tone tone = 2;
+}
+
+// A line of what a command says, text it prints as it is, or how it ended
+message Event {
+  oneof kind {
+    // Text for standard output as it is, such as a report as JSON or what the driver itself prints
+    string out = 1;
+    // Text for standard error as it is
+    string err = 2;
+    int32 exit_code = 3;
+    Line line = 4;
+  }
+}

@@ -15,6 +15,9 @@ import (
 // Most edits the undo trail of a field keeps
 const undoLimit = 100
 
+// Most runes the undo trail of a field keeps over all its edits, so a long text edited many times holds a few copies of itself at most
+const undoRunes = 1 << 20
+
 // Text and caret an undo or redo returns to
 type state struct {
 	value  []rune
@@ -35,6 +38,24 @@ type Field struct {
 	Multiline bool
 	// Whether the text shows as dots
 	Masked bool
+	// Revision of the text, moving with every change of it, and the text as a string and as one row, kept for the revision they were
+	// made at
+	rev  uint64
+	text string
+	said uint64
+	told bool
+	shot row
+}
+
+// One row of the text as last made for a caret and a width
+type row struct {
+	ok     bool
+	rev    uint64
+	cursor int
+	width  int
+	masked bool
+	text   string
+	caret  int
 }
 
 // Field holding text with the caret at its end
@@ -46,7 +67,12 @@ func New(text string) *Field {
 }
 
 // Text typed so far
-func (f *Field) Value() string { return string(f.value) }
+func (f *Field) Value() string {
+	if !f.told || f.said != f.rev {
+		f.text, f.said, f.told = string(f.value), f.rev, true
+	}
+	return f.text
+}
 
 // Whether the field holds no text
 func (f *Field) Empty() bool { return len(f.value) == 0 }
@@ -69,6 +95,7 @@ func (f *Field) SetValue(text string) {
 	}
 	f.record()
 	f.value, f.cursor, f.whole = next, len(next), false
+	f.rev++
 }
 
 // Moves the caret to a rune offset of the text
@@ -86,11 +113,19 @@ func (f *Field) clean(text string) []rune {
 
 // Keeps the text before an edit on the undo trail and drops the redo trail
 func (f *Field) record() {
-	f.undo = append(f.undo, state{value: slices.Clone(f.value), cursor: f.cursor})
-	if len(f.undo) > undoLimit {
-		f.undo = f.undo[len(f.undo)-undoLimit:]
-	}
+	f.undo = kept(append(f.undo, state{value: slices.Clone(f.value), cursor: f.cursor}))
 	f.redo = nil
+}
+
+// Newest edits of a trail within the most edits and runes it keeps, the newest one always, those let go of cleared so their text is freed
+func kept(trail []state) []state {
+	from, runes := len(trail)-1, len(trail[len(trail)-1].value)
+	for from > 0 && len(trail)-from < undoLimit && runes+len(trail[from-1].value) <= undoRunes {
+		from--
+		runes += len(trail[from].value)
+	}
+	clear(trail[:from])
+	return trail[from:]
 }
 
 // Puts text in at the caret as typed, a selected whole text replaced, reporting whether anything went in
@@ -107,6 +142,7 @@ func (f *Field) Insert(text string) bool {
 	f.cursor = min(max(f.cursor, 0), len(f.value))
 	f.value = slices.Insert(f.value, f.cursor, runes...)
 	f.cursor += len(runes)
+	f.rev++
 	return true
 }
 
@@ -171,6 +207,7 @@ func (f *Field) cut(from, to int) bool {
 	f.record()
 	f.value = slices.Delete(f.value, from, to)
 	f.cursor = from
+	f.rev++
 	return true
 }
 
@@ -184,6 +221,7 @@ func (f *Field) swap(from, to *[]state) bool {
 	*from = (*from)[:n-1]
 	*to = append(*to, state{value: slices.Clone(f.value), cursor: f.cursor})
 	f.value, f.cursor = s.value, min(s.cursor, len(s.value))
+	f.rev++
 	return true
 }
 
@@ -245,6 +283,7 @@ func (f *Field) Action(id string) (tea.Cmd, bool) {
 		f.record()
 		f.value = slices.Insert(f.value, f.cursor, '\n')
 		f.cursor++
+		f.rev++
 	case "text.select.all":
 		f.whole = true
 	case "text.copy":
@@ -293,25 +332,42 @@ func (f *Field) cell(r rune) string {
 	return string(r)
 }
 
-// One row of the text in width cells scrolled to keep the caret in view, the caret column in it
+// One row of the text in width cells scrolled to keep the caret in view, the caret column in it: the row starts at the first cell from
+// which the text up to the caret is narrower than the width. That text only narrows as cells leave its left, so the cell is found by
+// halving, and the row is made once for each text, caret and width
 func (f *Field) Line(width int) (string, int) {
 	if width <= 0 {
 		return "", 0
 	}
-	shown := make([]string, len(f.value))
+	cursor := min(f.cursor, len(f.value))
+	if s := &f.shot; s.ok && s.rev == f.rev && s.cursor == cursor && s.width == width && s.masked == f.Masked {
+		return s.text, s.caret
+	}
+	var all strings.Builder
+	at := make([]int, len(f.value)+1)
 	for i, r := range f.value {
-		shown[i] = f.cell(r)
-		if r == '\n' {
-			shown[i] = "⏎"
+		at[i] = all.Len()
+		switch {
+		case r == '\n':
+			all.WriteString("⏎")
+		default:
+			all.WriteString(f.cell(r))
 		}
 	}
-	cursor := min(f.cursor, len(shown))
-	from := 0
-	for from < cursor && ansi.StringWidth(strings.Join(shown[from:cursor], "")) >= width {
-		from++
+	at[len(f.value)] = all.Len()
+	shown := all.String()
+	wide := func(from int) int { return ansi.StringWidth(shown[at[from]:at[cursor]]) }
+	lo, hi := 0, cursor
+	for lo < hi {
+		if mid := (lo + hi) / 2; wide(mid) >= width {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
 	}
-	caret := ansi.StringWidth(strings.Join(shown[from:cursor], ""))
-	return ansi.Truncate(strings.Join(shown[from:], ""), width, ""), caret
+	text, caret := ansi.Truncate(shown[at[lo]:], width, ""), wide(lo)
+	f.shot = row{ok: true, rev: f.rev, cursor: cursor, width: width, masked: f.Masked, text: text, caret: caret}
+	return text, caret
 }
 
 // Text as rows of at most room cells, broken at line breaks and wrapped, with the column and row of the caret

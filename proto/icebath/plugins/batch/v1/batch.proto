@@ -1,0 +1,220 @@
+syntax = "proto3";
+
+package icebath.plugins.batch.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service BatchService {
+  // Batches of the profile, newest first, the toolset distributions a batch samples from, and what a new batch takes when it names nothing
+  rpc List(ListRequest) returns (ListResponse);
+  // One batch: how it stands, its statistics and the end of its log
+  rpc Get(NameRequest) returns (GetResponse);
+  // Rows of a batch as they came out, those of one state when given
+  rpc Rows(RowsRequest) returns (RowsResponse);
+  // Starts a batch over a dataset, each row a run of the agent
+  rpc Start(StartRequest) returns (BatchResponse);
+  // Stops a batch going on, the rows it finished kept
+  rpc Stop(NameRequest) returns (ChangeResponse);
+  // Goes on with a batch that stopped or failed, the rows it finished not run again and those that failed tried again
+  rpc Continue(NameRequest) returns (BatchResponse);
+  // Removes a batch, its files and the sessions of its rows
+  rpc Remove(NameRequest) returns (ChangeResponse);
+}
+
+// What a batch runs and how
+message Options {
+  // Name of the batch and of its folder
+  string name = 1;
+  // JSONL file of the rows, each an object with a prompt
+  string dataset = 2;
+  // Rows of one batch of the dataset, which one worker runs in turn, and the batches run at the same time
+  int32 batch_size = 3;
+  int32 workers = 4;
+  // Distribution the toolsets of each row are sampled from
+  string distribution = 5;
+  // Toolsets every row is held to when restricted, the distribution unused
+  repeated string toolsets = 6;
+  bool restricted = 7;
+  // Most model calls of a row, zero for the profile's own limit
+  int32 max_turns = 8;
+  // Provider and model the rows run on, and how hard the model thinks; the profile's own when empty
+  string provider = 9;
+  string model = 10;
+  string effort = 11;
+  // What the agent is told on top of what every session is told, kept out of the trajectories
+  string instructions = 12;
+  // JSON file of messages every model call sends ahead of a row's conversation
+  string prefill = 13;
+  // First rows of the dataset run, zero for all of them
+  int32 max_samples = 14;
+  // Longest a row may take in seconds, zero for no limit
+  int32 row_timeout = 15;
+  // Times a row that failed is tried again before the batch goes on
+  int32 retries = 16;
+  // A row none of whose replies holds reasoning is discarded
+  bool require_reasoning = 17;
+  // The trajectories are compressed to the token budget once the batch ends
+  bool compress = 18;
+  // How fast the provider serves the rows: normal, slow, fast or ultrafast; empty for Speed of the batch settings
+  string speed = 19;
+}
+
+// Tokens and money a batch or a row took
+message Usage {
+  int64 input = 1;
+  int64 output = 2;
+  int64 cache_read = 3;
+  int64 cache_write = 4;
+  int64 reasoning = 5;
+  int64 api_calls = 6;
+  double cost = 7;
+}
+
+message Batch {
+  Options options = 1;
+  // running, stopped, done, failed, or cut when the icebath that ran it ended first
+  string state = 2;
+  google.protobuf.Timestamp started = 3;
+  google.protobuf.Timestamp ended = 4;
+  // Why it stopped or failed
+  string reason = 5;
+  // Rows of the dataset, and how many ended each way
+  int32 total = 6;
+  int32 done = 7;
+  int32 discarded = 8;
+  int32 failed = 9;
+  int32 running = 10;
+  // Rows done before this run of it, which it did not run again
+  int32 skipped = 11;
+  // Batches of this run of it, and how many ended
+  int32 batches = 12;
+  int32 batches_done = 13;
+  Usage usage = 14;
+  // Folder of its files
+  string folder = 15;
+  // It runs in this icebath
+  bool here = 16;
+  // File of every trajectory combined, and the compressed one, once written
+  string trajectories = 17;
+  string compressed = 18;
+  // Id of the compression of its trajectories, which the Trajectories screen and /trajectory show follow
+  string compression = 19;
+}
+
+// One row of a batch as it came out
+message Row {
+  // Place of the row in the dataset, from 0
+  int32 index = 1;
+  // running, done, discarded, failed or stopped
+  string state = 2;
+  // Session the row ran in, and its run
+  string session = 3;
+  string run = 4;
+  int32 attempts = 5;
+  // Why it failed or was discarded
+  string error = 6;
+  google.protobuf.Timestamp started = 7;
+  google.protobuf.Timestamp ended = 8;
+  Usage usage = 9;
+  // Toolsets it was given
+  repeated string toolsets = 10;
+  // Its last reply ended in an answer, or used every model call it may make
+  bool completed = 11;
+  bool partial = 12;
+  int32 tool_calls = 13;
+  // Start of its prompt
+  string prompt = 14;
+}
+
+// Calls of one tool across the rows
+message ToolStat {
+  string name = 1;
+  int32 count = 2;
+  int32 success = 3;
+  int32 failure = 4;
+  // Percent of the calls judged that succeeded and failed
+  double success_rate = 5;
+  double failure_rate = 6;
+}
+
+message Statistics {
+  // Busiest first
+  repeated ToolStat tools = 1;
+  // Replies of the agent, and how many held reasoning
+  int32 assistant_turns = 2;
+  int32 with_reasoning = 3;
+  int32 without_reasoning = 4;
+  int32 discarded = 5;
+  double duration_seconds = 6;
+  Usage usage = 7;
+}
+
+// A toolset distribution: the chance each toolset is given to a row
+message Distribution {
+  string name = 1;
+  string description = 2;
+  repeated Chance chances = 3;
+  // One of the person's own rather than built in
+  bool own = 4;
+}
+
+message Chance {
+  // Toolsets or tools given together, joined by +
+  string toolsets = 1;
+  int32 percent = 2;
+}
+
+message ListRequest {
+  // Profile of the batches, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Batch batches = 1;
+  repeated Distribution distributions = 2;
+  // What a batch takes when it names nothing, as the settings say
+  Options defaults = 3;
+}
+
+message NameRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message GetResponse {
+  Batch batch = 1;
+  Statistics statistics = 2;
+  // Last lines of its log, oldest first
+  repeated string log = 3;
+}
+
+message RowsRequest {
+  string profile = 1;
+  string name = 2;
+  // One state alone, every row when empty
+  string state = 3;
+  int32 offset = 4;
+  // Rows at most, 200 when zero
+  int32 limit = 5;
+}
+
+message RowsResponse {
+  repeated Row rows = 1;
+  // Rows that match in all
+  int32 total = 2;
+}
+
+message StartRequest {
+  string profile = 1;
+  // What the batch runs; what it leaves empty the settings give
+  Options options = 2;
+}
+
+message BatchResponse {
+  Batch batch = 1;
+}
+
+message ChangeResponse {
+  // What a person is told of it
+  string message = 1;
+}

@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package icebath.languages.v1;
+
+// The languages icebath speaks to people in: those of a profile and how complete each is, every text of one a window speaks it with, the
+// language a value stands for, and the texts a language lacks written out for a translator
+service LanguageService {
+  // The languages of a profile, English first
+  rpc List(ListRequest) returns (ListResponse);
+  // Every text a language of the profile says in its own words, from all its layers, which a window speaks the language with
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
+  // The language of the profile a value stands for: an id, a name, a tag or a locale
+  rpc Resolve(ResolveRequest) returns (ResolveResponse);
+  // Writes the texts a language lacks into the profile's own folder of catalogs, each with no words, for a translator to fill in
+  rpc Export(ExportRequest) returns (ExportResponse);
+}
+
+// A language of a profile
+message Language {
+  string id = 1;
+  // What the language calls itself
+  string endonym = 2;
+  // What English calls it
+  string english = 3;
+  // Written right to left
+  bool rtl = 4;
+  // Where its words come from, as a person reads each: the catalogs icebath carries, the profile's own, a pack of an extension
+  repeated string sources = 5;
+  // Texts it says in its own words, of all those icebath says that the profile knows of
+  int32 said = 6;
+  int32 texts = 7;
+}
+
+message ListRequest {
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Language languages = 1;
+  // Language the profile chose, empty for Automatic
+  string chosen = 2;
+  // Language the request was answered in
+  string speaking = 3;
+}
+
+// The words of one text: its key, and its words or the words of each form of a plural by the form's name
+message Entry {
+  string key = 1;
+  string text = 2;
+  map<string, string> forms = 3;
+}
+
+message CatalogRequest {
+  string profile = 1;
+  string language = 2;
+}
+
+message CatalogResponse {
+  Language language = 1;
+  // Entries of every layer, the first layer's first, a key given once
+  repeated Entry entries = 2;
+}
+
+message ResolveRequest {
+  string profile = 1;
+  string value = 2;
+}
+
+message ResolveResponse {
+  // Id of the language, empty when the value stands for none of the profile's
+  string id = 1;
+}
+
+message ExportRequest {
+  string profile = 1;
+  string language = 2;
+}
+
+message ExportResponse {
+  // File the texts were written to, and how many it holds
+  string path = 1;
+  int32 texts = 2;
+}

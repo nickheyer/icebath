@@ -1,0 +1,13 @@
+{
+  "packages": {
+    "brv": {
+      "artifacts": {
+        "any": {
+          "sha256": "14039b1ff40820e699484c4db994ee837be66d3919971ce0bc3026287b42dd00",
+          "url": "https://registry.npmjs.org/byterover-cli/-/byterover-cli-3.16.1.tgz"
+        }
+      },
+      "version": "3.16.1"
+    }
+  }
+}

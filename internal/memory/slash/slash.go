@@ -1,0 +1,212 @@
+package slash
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/memory"
+	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
+	"github.com/nickheyer/icebath/internal/slash"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+)
+
+// What /memory takes in a chat app
+const usage = "[pending|approve <id|all>|reject <id|all>|approval on|off]"
+
+// What /memory says when asked what it takes
+const guide = "/memory lists the changes to the agent's notes that wait for your approval: where nobody could approve a change as it was " +
+	"made, such as in a scheduled job or a review, it waits rather than being lost or made unasked.\n" +
+	"/memory approve <id> makes one, /memory reject <id> drops one, all for every one, and /memory approval on or off asks before the " +
+	"agent changes its notes, or not."
+
+type commands struct {
+	memory *memory.Memory
+}
+
+func Register(registry *slash.Slash, m *memory.Memory) {
+	registry.Register(commands{memory: m})
+}
+
+func (c commands) Commands(*config.Config) []slash.Command {
+	return []slash.Command{{Name: "memory", Usage: usage, Help: "Review the changes to the agent's notes that wait for your approval",
+		Run: c.pending}}
+}
+
+// /memory in a chat app: the changes to the notes held for approval, and their answers
+func (c commands) pending(ctx context.Context, call *slash.Call) (string, error) {
+	return slash.Answered(c.answer(ctx, call))
+}
+
+func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) {
+	words, err := strs.Chat(call.Argument)
+	if err != nil {
+		return "", err
+	}
+	if len(words) > 0 && slash.Helping(words[0].Text) || slash.Asked(words, 0) {
+		return guide, nil
+	}
+	if call.Config == nil {
+		return "", errors.New("/memory runs in a session, and this one has none.")
+	}
+	cfg := call.Config
+	verb := ""
+	if len(words) > 0 {
+		verb, words = strings.ToLower(words[0].Text), words[1:]
+	}
+	given, err := slash.Parse("memory", verb, usage, slash.Options{}, call.Argument, words)
+	if err != nil {
+		return "", err
+	}
+	switch verb {
+	case "", "pending":
+		return listed(cfg)
+	case "approve", "apply":
+		id, err := given.One("Name the change by its id, or all.")
+		if err != nil {
+			return "", err
+		}
+		return c.approved(ctx, cfg, id)
+	case "reject", "deny", "drop":
+		id, err := given.One("Name the change by its id, or all.")
+		if err != nil {
+			return "", err
+		}
+		return c.refused(ctx, cfg, id)
+	case "approval", "mode":
+		return approval(cfg, given)
+	}
+	return "", slash.Wrong("memory", usage, fmt.Sprintf("/memory has no %s. ", strs.Typed(verb))+guide)
+}
+
+// Whether changes to the notes ask first, as a line
+func state(cfg *config.Config) string {
+	if cfg.GetBool(memoryconfig.WriteApproval) {
+		return "Changes to the agent's notes ask for your approval first (memory.write_approval is on)."
+	}
+	return "Changes to the agent's notes are made without asking (memory.write_approval is off). Changes held before stay until you " +
+		"answer them."
+}
+
+// Who asked for a held change, as a person reads it
+func origin(name string) string {
+	if name == memory.OriginReview {
+		return "a review"
+	}
+	return "the agent"
+}
+
+// The changes held, oldest first, each with its id, what it does, who asked and when
+func listed(cfg *config.Config) (string, error) {
+	queue := memory.PendingOf(cfg)
+	writes, err := queue.List()
+	if err != nil {
+		return "", err
+	}
+	if err := queue.Look(); err != nil {
+		log.Debug().Err(err).Msg("memory: a look at the writes held for approval was not noted")
+	}
+	lines := []string{state(cfg), ""}
+	if len(writes) == 0 {
+		return strings.Join(append(lines, "No change to the agent's notes waits for your approval."), "\n"), nil
+	}
+	lines = append(lines, fmt.Sprintf("**%s waiting:**", strs.Count(len(writes), "change")))
+	for _, w := range writes {
+		lines = append(lines, fmt.Sprintf("- `%s` %s (%s, %s)", w.ID, w.Summary(), origin(w.Origin), render.Relative(w.Created)))
+	}
+	return strings.Join(append(lines, "", "/memory approve <id> makes one, /memory reject <id> drops it."), "\n"), nil
+}
+
+// Applies the change of the id, or every change held in the order they were made; one that can't be applied still waits, its reason said
+func (c commands) approved(ctx context.Context, cfg *config.Config, id string) (string, error) {
+	ids := []string{id}
+	if strings.EqualFold(id, "all") {
+		writes, err := memory.PendingOf(cfg).List()
+		if err != nil {
+			return "", err
+		}
+		if len(writes) == 0 {
+			return "No change to the agent's notes waits for your approval.", nil
+		}
+		ids = ids[:0]
+		for _, w := range writes {
+			ids = append(ids, w.ID)
+		}
+	}
+	var said []string
+	for _, one := range ids {
+		result, err := c.memory.Approve(ctx, cfg, one)
+		switch {
+		case errors.Is(err, memory.ErrOff):
+			said = append(said, one+": writes to that file are off, so the change still waits. Turn them on first.")
+		case err != nil && len(ids) == 1:
+			return "", err
+		case err != nil:
+			said = append(said, one+": "+strs.Full(err.Error()))
+		case !result.OK():
+			said = append(said, one+": "+waits(result))
+		default:
+			said = append(said, "Applied "+one+".")
+		}
+	}
+	return strings.Join(said, "\n"), nil
+}
+
+// Why a change could not be applied, as the person reads it; it still waits
+func waits(result memory.Result) string {
+	switch result.Problem {
+	case memory.Full:
+		return "Applying it would put the file at " + strs.Thousands(result.Used) + " of " + strs.Thousands(result.Limit) +
+			" characters. Make room first, then approve it again."
+	case memory.Flagged:
+		return "Its text looks like it could steer the agent (" + result.Detail + "), so it still waits."
+	case memory.Unreadable:
+		return "The file could not be read, so it still waits. Check that it is plain text icebath may read."
+	}
+	return "The entry it changes is no longer as it was, so it still waits. Drop it, or ask the agent again."
+}
+
+// Drops the change of the id, or every change held
+func (c commands) refused(ctx context.Context, cfg *config.Config, id string) (string, error) {
+	if !strings.EqualFold(id, "all") {
+		if err := c.memory.Reject(ctx, cfg, id); err != nil {
+			return "", err
+		}
+		return "Dropped " + id + ". Nothing was written.", nil
+	}
+	writes, err := memory.PendingOf(cfg).List()
+	if err != nil {
+		return "", err
+	}
+	n := 0
+	for _, w := range writes {
+		if c.memory.Reject(ctx, cfg, w.ID) == nil {
+			n++
+		}
+	}
+	return "Dropped " + strs.Count(n, "change") + " to the agent's notes. Nothing was written.", nil
+}
+
+// Turns the asking before changes to the notes on or off, or says how it stands
+func approval(cfg *config.Config, given slash.Given) (string, error) {
+	if len(given.Words) == 0 {
+		return state(cfg) + "\nSet it with /memory approval on or off.", nil
+	}
+	word, err := given.One("Say on or off.")
+	if err != nil {
+		return "", err
+	}
+	on, known := map[string]bool{"on": true, "true": true, "yes": true, "off": false, "false": false, "no": false}[strings.ToLower(word)]
+	if !known {
+		return "", given.Wrong("Say on or off.")
+	}
+	if err := cfg.Change(memoryconfig.WriteApproval, on); err != nil {
+		return "", fmt.Errorf("Approval of changes to the notes was not changed. The error was: %s", strs.Sentence(err.Error()))
+	}
+	return state(cfg), nil
+}

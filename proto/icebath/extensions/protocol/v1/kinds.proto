@@ -1,0 +1,3369 @@
+syntax = "proto3";
+
+package icebath.extensions.protocol.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "icebath/sessions/v1/sessions.proto";
+
+// Tool the model can call. Asked ToolRun, answered Text, and ToolCheck when check is set, answered Ready
+message Tool {
+  string name = 1;
+  string toolset = 2;
+  // Name the app shows, and what it lets the agent do for a person
+  string title = 3;
+  string about = 4;
+  // What the model reads of it, and the JSON schema of its arguments
+  string description = 5;
+  google.protobuf.Struct parameters = 6;
+  // Variables that must be set for it to be offered
+  repeated string needs = 7;
+  bool check = 8;
+  // Only reads, so a call stopped or run again changes nothing
+  bool read_only = 9;
+  // What it returns comes from outside, such as a web page
+  bool untrusted = 10;
+  // Longest a call may take, the extension's call limit when unset
+  google.protobuf.Duration timeout = 11;
+  // It runs commands or code the model writes, such as a script: offered only while the session is offered the terminal
+  bool runs_code = 12;
+}
+
+message ToolRun {
+  google.protobuf.Struct args = 1;
+  string call = 2;
+  string session = 3;
+  // Working folder of the session
+  string cwd = 4;
+}
+
+message ToolCheck {}
+
+message Ready {
+  bool ok = 1;
+}
+
+// Callback on a hook point. Asked HookRun, answered HookResult
+message Hook {
+  string point = 1;
+  // On transform_llm_output the reply is held back from the screen while it streams
+  bool hold = 2;
+}
+
+message HookRun {
+  string point = 1;
+  string session = 2;
+  // The event of the point as its observers read it
+  google.protobuf.Struct event = 3;
+}
+
+// What a hook answers, nothing set for no directive
+message HookResult {
+  // block, modify, approve or continue
+  string action = 1;
+  string message = 2;
+  google.protobuf.Struct args = 3;
+  string rule = 4;
+  string context = 5;
+  optional string replace = 6;
+  map<string, string> set = 7;
+}
+
+// Slash command of a session. Asked CommandRun, answered Text
+message Command {
+  string name = 1;
+  repeated string aliases = 2;
+  string usage = 3;
+  string help = 4;
+}
+
+message CommandRun {
+  string argument = 1;
+  string session = 2;
+  // Working folder of the session
+  string cwd = 3;
+}
+
+// Section of the agent's system prompt. Asked SectionBuild when it has no text of its own, answered Text
+message Section {
+  string id = 1;
+  Tier tier = 2;
+  // Text of a section that never changes
+  string text = 3;
+  // Longest the text may be, no bound when zero
+  int32 max_chars = 4;
+}
+
+// Part of the system prompt a section goes in
+enum Tier {
+  TIER_UNSPECIFIED = 0;
+  TIER_STABLE = 1;
+  TIER_PROJECT = 2;
+  TIER_KEPT = 3;
+  TIER_TURN = 4;
+}
+
+message SectionBuild {
+  string session = 1;
+  string cwd = 2;
+  string provider = 3;
+  string model = 4;
+  string platform = 5;
+}
+
+// Folder of skills inside the extension's folder
+message Skills {
+  string dir = 1;
+}
+
+// Event the extension hears, named <extension>:<event>. Asked Delivery, answered with nothing
+message Subscription {
+  string event = 1;
+}
+
+message Delivery {
+  string event = 1;
+  // What the event carries, as the extension that emitted it encoded it
+  bytes payload = 2;
+}
+
+// View the terminal app shows by its slash command. Asked WidgetOpen, WidgetInput, WidgetTick and WidgetRender
+message Widget {
+  // Name of its slash command
+  string id = 1;
+  string help = 2;
+  string usage = 3;
+  Mode mode = 4;
+  // Where an ambient widget sits
+  Zone zone = 5;
+  // Columns of its box, the app's choice when zero
+  int32 width = 6;
+  // How often the app refreshes it, never when unset
+  google.protobuf.Duration refresh = 7;
+  // It answers WidgetTick, and WidgetInput
+  bool tick = 8;
+  bool input = 9;
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  // Beside the chat
+  MODE_AMBIENT = 1;
+  // Over the windows, taking every key
+  MODE_MODAL = 2;
+}
+
+enum Zone {
+  ZONE_UNSPECIFIED = 0;
+  ZONE_TOP_LEFT = 1;
+  ZONE_TOP_RIGHT = 2;
+  ZONE_BOTTOM_LEFT = 3;
+  ZONE_BOTTOM_RIGHT = 4;
+  ZONE_DOCK_TOP = 5;
+  ZONE_DOCK_BOTTOM = 6;
+}
+
+// Opens the widget with what followed its command, answered with WidgetState: open false prints its usage
+message WidgetOpen {
+  string argument = 1;
+}
+
+// A key pressed in a modal widget, answered with WidgetState: open false closes it
+message WidgetInput {
+  bytes state = 1;
+  Key key = 2;
+}
+
+message Key {
+  // Text it typed, and its name such as esc, enter or up without its modifiers
+  string text = 1;
+  string name = 2;
+  bool ctrl = 3;
+  bool alt = 4;
+  bool shift = 5;
+}
+
+// One refresh of a widget that ticks, answered with WidgetState
+message WidgetTick {
+  bytes state = 1;
+}
+
+// Lines of the widget at a size, answered with WidgetView
+message WidgetRender {
+  bytes state = 1;
+  int32 cols = 2;
+  int32 rows = 3;
+}
+
+// State of a widget the app keeps between calls, as the extension encodes it, and whether it stays open
+message WidgetState {
+  bytes state = 1;
+  bool open = 2;
+}
+
+message WidgetView {
+  repeated WidgetLine lines = 1;
+}
+
+message WidgetLine {
+  repeated Span spans = 1;
+  // A picture in place of the spans: the bytes of a PNG, JPEG, GIF, WebP, BMP, TIFF or ICO image, which the app draws from this line on in
+  // as many rows of the box as it needs, as its terminal draws pictures
+  bytes picture = 2;
+}
+
+// Run of text in one role of the theme and one style
+message Span {
+  string text = 1;
+  Role role = 2;
+  bool bold = 3;
+  bool dim = 4;
+  bool italic = 5;
+  bool underline = 6;
+  bool inverse = 7;
+}
+
+// Role of the theme a span takes its color from, text when unset
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_PRIMARY = 1;
+  ROLE_ACCENT = 2;
+  ROLE_TEXT = 3;
+  ROLE_MUTED = 4;
+  ROLE_LABEL = 5;
+  ROLE_OK = 6;
+  ROLE_ERROR = 7;
+  ROLE_WARN = 8;
+}
+
+// Service that answers web searches, reads pages, or both. Asked Search, answered Hits, and Extract, answered Pages
+message WebBackend {
+  // As the web search setting names it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  bool search = 4;
+  bool extract = 5;
+  // Variables it needs set before it counts as set up
+  repeated string needs = 6;
+}
+
+message Search {
+  string query = 1;
+  int32 limit = 2;
+}
+
+message Hits {
+  repeated Hit hits = 1;
+}
+
+message Hit {
+  string title = 1;
+  string url = 2;
+  string description = 3;
+}
+
+message Extract {
+  repeated string urls = 1;
+  string format = 2;
+}
+
+message Pages {
+  repeated Page pages = 1;
+}
+
+message Page {
+  string url = 1;
+  string title = 2;
+  string content = 3;
+  string error = 4;
+}
+
+// Store the variables of a profile can come from. Asked SecretFetch, answered Secrets
+message SecretStore {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+}
+
+message SecretFetch {
+  // Variables the profile asks for, every one the store has when empty
+  repeated string names = 1;
+}
+
+message Secrets {
+  map<string, string> values = 1;
+}
+
+// Service that draws pictures. Asked Draw, answered Picture. With factors, UpscaleStart, answered UpscaleProgress with the handle of the job;
+// then UpscalePoll of the handle, answered UpscaleProgress, until it is done; and UpscaleCancel of the handle, answered with nothing
+message ImageService {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Variables it needs set before it can draw
+  repeated string needs = 4;
+  // It changes the pictures it is handed besides drawing from text, and takes this many pictures at most, the main one and its references
+  bool edits = 5;
+  int32 references = 6;
+  // Models a person can pick, and the one it draws with when none is picked
+  repeated ImageModel models = 7;
+  string default_model = 8;
+  // It takes the high resolution pass of image_generate's upscale, and these of icebath's creative controls: creativity, thinking,
+  // resolution, intensity, complexity, movement
+  bool pass = 9;
+  repeated string controls = 10;
+  // The pictures it is handed give the look only, they are not edited
+  bool style = 11;
+  // Lines its page and image_generate say of it
+  repeated string notes = 12;
+  // Arguments of its own beyond those every service shares, such as steps, guidance or a style: a JSON schema of an object, whose properties
+  // image_generate offers the model and its page offers a person, a call checked against it before it is asked. A property of a name every
+  // service shares, prompt, aspect_ratio, image_url, reference_image_urls, upscale, model or a creative control, is left out
+  google.protobuf.Struct arguments = 13;
+  // Factors it enlarges a picture by, which image_upscale offers, the first taken when a call names none; none for a service that upscales
+  // nothing
+  repeated int32 factors = 14;
+}
+
+message ImageModel {
+  string id = 1;
+  string title = 2;
+  // What it is good at
+  string about = 3;
+}
+
+// One picture to draw. Each picture it is handed is an address, a data URL of a picture of this computer, or for one larger than 20 MB a
+// path of the extension's data folder icebath copied it to, which the extension reads with ReadFile and icebath removes once it answered
+message Draw {
+  string prompt = 1;
+  // landscape, square or portrait
+  string aspect = 2;
+  // Picture to change, empty for a new one, and the pictures after it that guide it
+  string image = 3;
+  string model = 4;
+  repeated string references = 5;
+  // The high resolution pass asked for, unset for its own default
+  optional bool upscale = 6;
+  // Creative controls the call gave of those it takes, by name
+  google.protobuf.Struct controls = 7;
+  // Its own arguments, the call's over those the person set, checked against its schema
+  google.protobuf.Struct arguments = 8;
+}
+
+// Picture made: a URL, a data URL or a path of this machine such as a file of the extension's data folder; the model that made it, the
+// dollars it cost when known, and fields the agent reads, such as the prompt as the service revised it
+message Picture {
+  string image = 1;
+  string model = 2;
+  optional double cost = 3;
+  google.protobuf.Struct extra = 4;
+}
+
+// One picture to enlarge by a factor the service takes, handed as Draw hands pictures; what it shows, which some upscalers sharpen by, and
+// the model the person picked
+message UpscaleStart {
+  string image = 1;
+  int32 factor = 2;
+  string prompt = 3;
+  string model = 4;
+}
+
+message UpscalePoll {
+  string handle = 1;
+}
+
+message UpscaleCancel {
+  string handle = 1;
+}
+
+// How an upscale stands
+message UpscaleProgress {
+  string handle = 1;
+  // It ended, with the picture made or why it failed
+  bool done = 2;
+  // How far it got, from 0 to 100, unset when not known, and what it does now in words
+  optional double percent = 3;
+  string status = 4;
+  // How long to wait before asking again, a second or two when unset
+  google.protobuf.Duration wait = 5;
+  Picture picture = 6;
+  // Why it failed, and the kind of failure, such as auth_required, invalid_request or provider_error
+  string failure = 7;
+  string kind = 8;
+}
+
+// Service that makes videos, the sibling of the image service. Asked VideoStart, answered VideoProgress with the handle of the job; then
+// VideoPoll of the handle, answered VideoProgress, until it is done; and VideoCancel of the handle, answered with nothing
+message VideoService {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Variables it needs set before it can make videos
+  repeated string needs = 4;
+  // What its models take when a model says nothing of its own
+  VideoTakes takes = 5;
+  // Models a person can pick, and the one it makes videos with when none is picked
+  repeated VideoModel models = 6;
+  string default_model = 7;
+}
+
+// What a video model takes, which shapes the arguments video_generate offers the model
+message VideoTakes {
+  // What it makes videos from: text, image, reference
+  repeated string modalities = 1;
+  // Aspect ratios such as 16:9 and resolutions such as 720p it makes, those of video_generate when none
+  repeated string aspects = 2;
+  repeated string resolutions = 3;
+  // Shortest and longest video in seconds, not known when zero
+  int32 min_duration = 4;
+  int32 max_duration = 5;
+  // It takes the audio switch, makes audio with every video whatever is asked, takes a negative prompt, a seed and the upscale pass
+  bool audio = 6;
+  bool audio_always = 7;
+  bool negative = 8;
+  bool seed = 9;
+  bool upscale = 10;
+  // Most reference pictures it takes
+  int32 references = 11;
+  // Lines the description of video_generate and the pickers add for it
+  repeated string notes = 12;
+}
+
+message VideoModel {
+  string id = 1;
+  string title = 2;
+  // What it is good at, how fast it is and what it costs, in words
+  string about = 3;
+  string speed = 4;
+  string price = 5;
+  // What it takes, the service's own when unset
+  VideoTakes takes = 6;
+}
+
+// One video to make: the prompt, the model picked (the default when empty), a still to animate and reference pictures, each an address or
+// a data URL of a picture of this computer, and what the call asked of its length, shape and sound
+message VideoStart {
+  string prompt = 1;
+  string model = 2;
+  string image = 3;
+  repeated string references = 4;
+  // Seconds, the model's own when unset
+  optional int32 duration = 5;
+  // Aspect ratio such as 16:9 and resolution such as 720p
+  string aspect = 6;
+  string resolution = 7;
+  // What the video must not show
+  string negative = 8;
+  optional bool audio = 9;
+  optional int64 seed = 10;
+  optional bool upscale = 11;
+}
+
+message VideoPoll {
+  string handle = 1;
+}
+
+message VideoCancel {
+  string handle = 1;
+}
+
+// How a video job stands
+message VideoProgress {
+  string handle = 1;
+  // It ended, with the video made or why it failed
+  bool done = 2;
+  // How far it got, from 0 to 100, unset when not known, and what it does now in words
+  optional double percent = 3;
+  string status = 4;
+  // How long to wait before asking again, a few seconds when unset
+  google.protobuf.Duration wait = 5;
+  VideoMade video = 6;
+  // Why it failed, and the kind of failure, such as auth_required, invalid_request or provider_error
+  string failure = 7;
+  string kind = 8;
+}
+
+// The video made: at an address, at a path of this computer or as its bytes, with what made it
+message VideoMade {
+  string url = 1;
+  string path = 2;
+  bytes data = 3;
+  // Type of its bytes, such as video/mp4
+  string mime = 4;
+  string model = 5;
+  string aspect = 6;
+  // Seconds
+  int32 duration = 7;
+  // Dollars it cost, unset when not known
+  optional double cost = 8;
+  // Fields the service adds that the model reads, such as the prompt as the service revised it
+  google.protobuf.Struct extra = 9;
+}
+
+// Voice that reads text aloud. Asked Speak, answered Audio. With streams, SpeechStart, answered SpeechOpened, then SpeechPoll of the handle,
+// answered SpeechPieces, until the last piece, and SpeechCancel of the handle, answered with nothing. With lists, VoiceFind, answered
+// VoiceFound. With warms, VoiceWarm as speech turns on and VoiceRelease once nothing holds it, each answered with nothing
+message Voice {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  repeated string needs = 4;
+  // Most characters one request takes, which longer text is split under; 4000 when unset
+  int32 limit = 5;
+  // Formats of the files it writes, such as mp3, ogg, opus or wav, the first the one it writes when asked for one it does not; any format
+  // it is asked for when none
+  repeated string formats = 6;
+  // It speaks a sentence as 16 bit little endian mono PCM handed over in pieces as it makes them, at this rate when its stream names none,
+  // so speech starts before the whole sentence is made
+  bool streams = 7;
+  int32 rate = 8;
+  // It lists the voices it speaks with, which a person picks from on its page, and the model may pick one for each call
+  bool lists = 9;
+  bool picks = 10;
+  // Models a person can pick, and the one it speaks with when none is picked
+  repeated SpeechModel models = 11;
+  string default_model = 12;
+  // It keeps a model loaded between requests, readied as speech turns on and let go of once nothing holds speech
+  bool warms = 13;
+}
+
+// Model of a voice or a recognizer: its id, the name a person knows it by, and what it is good at
+message SpeechModel {
+  string id = 1;
+  string title = 2;
+  string about = 3;
+}
+
+message Speak {
+  string text = 1;
+  // Format asked for by its extension, such as mp3, ogg or wav
+  string format = 2;
+  // From 0.25 to 4, the voice's own when zero
+  double speed = 3;
+  // How to speak, for a voice that takes directions; the voice the call picked, else the one the person picked, the voice's own when empty
+  string instructions = 4;
+  string voice = 5;
+  // Model the person picked, the voice's own when empty
+  string model = 6;
+}
+
+// Speech made, in the format it names
+message Audio {
+  bytes audio = 1;
+  string format = 2;
+}
+
+// One sentence to speak as a stream, as Speak asks it
+message SpeechStart {
+  string text = 1;
+  double speed = 2;
+  string instructions = 3;
+  string voice = 4;
+  string model = 5;
+}
+
+// Stream begun: the handle it is polled and cancelled by, and the rate of its PCM, the voice's own when unset
+message SpeechOpened {
+  string handle = 1;
+  int32 rate = 2;
+}
+
+// Asks for the pieces of a stream from the number after, the count of those icebath has, which lets go of those before it. The extension
+// answers once it has a piece from there or the stream ended, or after a hold of a second or two with none
+message SpeechPoll {
+  string handle = 1;
+  int64 after = 2;
+}
+
+// Pieces of a stream in their order, and whether the last of them was made, with why the stream failed when it did
+message SpeechPieces {
+  repeated SpeechPiece pieces = 1;
+  bool done = 2;
+  string failure = 3;
+}
+
+// One piece of PCM by its number, from 0
+message SpeechPiece {
+  int64 number = 1;
+  bytes pcm = 2;
+}
+
+// The person cut the speech, or icebath stopped listening: the stream is let go of
+message SpeechCancel {
+  string handle = 1;
+}
+
+// A search of the voices a voice speaks with: words of a voice's name or description, a language as a BCP 47 code, a gender, the cursor
+// of the page asked for, empty for the first, and the most voices the page holds
+message VoiceFind {
+  string query = 1;
+  string language = 2;
+  string gender = 3;
+  string cursor = 4;
+  int32 size = 5;
+}
+
+// One page of voices, the cursor of the next page, empty after the last, and how many voices the search finds in all, 0 when not known
+message VoiceFound {
+  repeated VoiceEntry voices = 1;
+  string next = 2;
+  int32 total = 3;
+}
+
+// One voice: the id Speak names it by, the name a person knows it by, the languages it speaks, its gender, the styles it speaks in, the
+// samples a second of its audio, what it is, and the address of a sample of it
+message VoiceEntry {
+  string id = 1;
+  string name = 2;
+  repeated string languages = 3;
+  string gender = 4;
+  repeated string styles = 5;
+  int32 rate = 6;
+  string about = 7;
+  string preview = 8;
+}
+
+message VoiceWarm {}
+
+message VoiceRelease {}
+
+// Service that turns speech into text. Asked Transcribe, answered Transcript. With live, ListenStart, answered ListenOpened, then ListenFeed
+// of the handle in order with the audio spoken since and the end of it, each answered ListenHeard with what it heard since, until one says
+// it is done; and ListenCancel of the handle, answered with nothing
+message Recognizer {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  repeated string needs = 4;
+  // It hears 16 kHz 16 bit little endian mono PCM as it is spoken, its words coming as they are heard
+  bool live = 5;
+  // It hears where the speaker stopped and says so, which ends the recording there rather than at the silence the microphone hears
+  bool endpoints = 6;
+  // Languages it hears as BCP 47 codes, any when none, which a person picks from on its page
+  repeated string languages = 7;
+  // Models a person can pick, and the one it hears with when none is picked
+  repeated SpeechModel models = 8;
+  string default_model = 9;
+  // It runs elsewhere, so silence is trimmed from a recording before it is sent
+  bool cloud = 10;
+  // Most bytes and seconds of audio one file it is sent may hold, a longer recording cut at its pauses; 25 MB and no length when unset, and
+  // never more than one frame carries
+  int64 max_bytes = 11;
+  double max_seconds = 12;
+}
+
+// Bytes of an audio file in the format its extension names, and what the transcription is told
+message Transcribe {
+  bytes audio = 1;
+  string format = 2;
+  string model = 3;
+  string language = 4;
+  string prompt = 5;
+}
+
+message Transcript {
+  string text = 1;
+  // Nothing was said
+  bool no_speech = 2;
+}
+
+// One live transcription to begin: the language, hint text and model it hears with, and the samples a second of the audio fed, 16000
+message ListenStart {
+  string language = 1;
+  string prompt = 2;
+  string model = 3;
+  int32 rate = 4;
+}
+
+// Live transcription begun, and the handle it is fed by
+message ListenOpened {
+  string handle = 1;
+}
+
+// Audio spoken since the last feed, numbered in order from 0, and whether the audio ended. A feed of no audio after the end asks for what
+// is left, which the extension answers once it heard more or finished, or after a hold of a second or two
+message ListenFeed {
+  string handle = 1;
+  int64 number = 2;
+  bytes pcm = 3;
+  bool end = 4;
+}
+
+// What the recognizer heard since the last feed: its words, interim ones replacing the interim words before them and final ones kept;
+// whether it heard the speaker stop; and once it is done, the whole transcript, empty to take its final words, whether nothing was said,
+// or why it failed
+message ListenHeard {
+  repeated ListenWords words = 1;
+  bool ended = 2;
+  bool done = 3;
+  string text = 4;
+  bool no_speech = 5;
+  string failure = 6;
+}
+
+message ListenWords {
+  string text = 1;
+  bool final = 2;
+}
+
+// icebath stopped listening: the live transcription is let go of
+message ListenCancel {
+  string handle = 1;
+}
+
+// Engine that hears a wake word in 16 kHz mono speech. Asked WakeOpen, answered Detector, then WakeFrame, answered WakeHeard, and
+// WakeReset and WakeClose of the detector, answered with nothing
+message WakeEngine {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Hears any phrase it is given, rather than those of its own model files
+  bool open = 4;
+  repeated string needs = 5;
+}
+
+// A detector of a phrase: how readily it fires from 0 to 1, the frames over threshold in a row that fire, and the phrases of the other
+// profiles that are heard too
+message WakeOpen {
+  string phrase = 1;
+  double sensitivity = 2;
+  int32 frames = 3;
+  repeated WakePhrase profiles = 4;
+}
+
+message WakePhrase {
+  string profile = 1;
+  string phrase = 2;
+}
+
+// Detector made, and the samples of each frame it hears
+message Detector {
+  string handle = 1;
+  int32 frame_length = 2;
+}
+
+// One frame of 16 bit little endian samples
+message WakeFrame {
+  string handle = 1;
+  bytes pcm = 2;
+}
+
+// Whether the frame completed the wake word, and the phrase and profile heard when it did
+message WakeHeard {
+  bool fired = 1;
+  string phrase = 2;
+  string profile = 3;
+}
+
+message WakeReset {
+  string handle = 1;
+}
+
+message WakeClose {
+  string handle = 1;
+}
+
+// Chat app people write to the agent on. Asked ChatConnect, answered ChatConnected. ChatPoll, answered ChatEvents. ChatSend, answered
+// ChatSent. ChatFetch, answered ChatBytes. ChatTalk, answered ChatTalking. ChatJoin and ChatRoomAsk, answered ChatRoom. ChatLeave,
+// answered ChatLeft. ChatThread, ChatTopic and ChatDescribe, answered ChatPlace. ChatList, answered ChatPlaces. ChatHistory, answered
+// ChatWritten. ChatCommand, answered ChatCommanded. ChatSpeech, answered ChatSpoken. ChatTasks, answered ChatTasksShown. ChatRich and
+// ChatRichDraft, answered ChatRichShown. ChatPost, answered ChatPosted. And ChatEdit, ChatDelete, ChatTyping, ChatReact, ChatFinished,
+// ChatWorking, ChatRename, ChatAcknowledge, ChatSettle, ChatMenu, ChatTasksDone, ChatDraft, ChatStatus and ChatClose, each answered with
+// nothing. What the app asks of icebath goes with the answer to a ChatPoll, and what icebath answers with the next ChatPoll
+message ChatApp {
+  // Name its sessions record as their source and its settings sit under, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Most a message holds, 0 for no limit
+  int32 limit = 4;
+  // How it shows text
+  ChatFormat format = 5;
+  // People can press choices under its messages
+  bool buttons = 6;
+  // What the agent is told of writing there
+  string hint = 7;
+  // Variables it needs set before it connects
+  repeated string needs = 8;
+  // What of access it has: group chats, names people call the bot by, other bots, what an id of a person looks like, and that whoever
+  // may write there at all is let in
+  bool groups = 9;
+  bool mentions = 10;
+  bool bots = 11;
+  string id = 12;
+  bool trusted = 13;
+  // What it can do with a message it posted: change it, and take it back
+  bool edits = 14;
+  bool deletes = 15;
+  // It plays speech aloud to a chat, such as in a room people talk in, and takes a reply as speech while the reply is written
+  bool talks = 16;
+  // It has rooms people talk in aloud, which the bot joins and leaves when asked to
+  bool rooms = 17;
+  // Nobody hears a recording there, so no reply is read aloud into a file for it
+  bool soundless = 18;
+  // How the name of a file it plays as a voice message ends: ogg for Opus in Ogg, m4a or amr. A voice message of another kind is made
+  // into one of this kind before it is sent. Empty for an app that plays sound of any kind as one, or has no voice messages
+  string voice_format = 19;
+  // The longest voice message it plays, none when unset: a longer recording is sent as the kind it is
+  google.protobuf.Duration voice_longest = 20;
+  // It marks messages with an emoji and takes the marks off, so a message can show that the agent works on it
+  bool reacts = 21;
+  // It shows that an answer is being written
+  bool typing = 22;
+  // It reads the bytes of a file a person sent that is named by an id
+  bool fetches = 23;
+  // It waits for a whole reply, so it hears once the agent has nothing more to write in a chat
+  bool finishes = 24;
+  // A message there can be posted without a sound
+  bool silent = 25;
+  // It starts threads in chats of several people, under a message or on their own, and names them; with direct_threads a talk that
+  // begins in a chat of one person goes into a thread made for it too
+  bool threads = 26;
+  bool direct_threads = 27;
+  // Its threads are known by name: a name stands for the thread of that name in the chat, made when the chat has none
+  bool topics = 28;
+  // It tells what it knows of a chat, and lists the chats the account is in
+  bool describes = 29;
+  bool lists = 30;
+  // It reads the messages written in a chat before
+  bool history = 31;
+  // It shows a message as still being written until it is told the message took its last form
+  bool settles = 32;
+  // It answers commands of its own, which are then no message to the agent
+  bool commands = 33;
+  // How it counts the characters of a message toward its limit
+  ChatCount count = 34;
+  // Its chats have colons in their ids, so an address names a chat whole, with no thread
+  bool colons = 35;
+  // The marks of reacts are set unless the person turns them off, as the app's people are used to
+  bool reactions_on = 36;
+  // A message there can quote the message it answers, which a setting of the person's says for which messages of a reply
+  bool quotes = 37;
+  // A message of a chat of several people can be shown to one person there alone, such as the notices of the host to whom they concern
+  bool private = 38;
+  // The tools a reply runs can show as a card of tasks, each marked as it ends, where the person asks for task cards
+  bool tasks = 39;
+  // It has a menu of commands of its own, handed the commands a person may run in its chats
+  bool menu = 40;
+  // Most buttons one message carries, no limit when zero; with choice_lists, more choices are a list a person picks one of, such as a
+  // select menu
+  int32 most_buttons = 41;
+  bool choice_lists = 42;
+  // Most images one message carries, which the app shows together, such as an album; every file alone when zero or one
+  int32 most_files = 43;
+  // In a chat of one person, the person's sessions are the chat's whatever thread of it, or none, they were written in
+  bool shared_threads = 44;
+  // Variable of the profile that sets the most a message holds, which the profile's value of takes the place of limit where it is set
+  string limit_variable = 45;
+  // Tier of the defaults of how its chats show the work on a reply: high, medium, low or minimal, the defaults every app has when empty
+  string tier = 46;
+  // The only emoji it takes as marks, such as the tapbacks of iMessage; any emoji when none
+  repeated string marks = 47;
+  // It shows the person a draft of the reply being written, which goes once the reply is posted
+  bool drafts = 48;
+  // Its own defaults of how its chats show the work on a reply over its tier's, each by the leaf of the setting's key, such as
+  // streaming: false or tool_progress: off
+  google.protobuf.Struct display = 49;
+  // It has a line of its own that says what the bot does, such as the status of a thread, which ChatStatus sets
+  bool status_line = 50;
+  // Variable of the profile that, set, lets people press the choices and pick from the lists of buttons and choice_lists there, such as
+  // the address the app posts presses to; without it set they answer in words. Buttons and lists for every profile when empty
+  string choices_variable = 51;
+  // It shows words of its own while the agent thinks, such as the status of a thread, which the person may set and ChatTyping carries
+  bool words = 52;
+  // It draws the Markdown of a whole reply itself where its markup would lose some of it, such as a table, and of a reply being written in
+  // its draft
+  bool rich = 53;
+  bool rich_drafts = 54;
+  // It takes what its app posts over HTTP, which the HTTP API of icebath hands it from /api/platforms/<name>/events as it arrived
+  bool webhook = 55;
+  // Its own sign-in at its provider, which another feature of the same organisation shares; none for an app without one
+  ChatSignIn sign_in = 56;
+  // Key of a setting of the extension holding an address icebath listens at for what the app posts, beside the HTTP API's own, such as
+  // 0.0.0.0:8645; none when empty or the setting holds none
+  string listen = 57;
+}
+
+// Sign-in of a chat app at its provider, such as the app registration of Teams that Microsoft Graph takes: the provider, such as
+// microsoft, the variables of the profile holding the organisation it is registered in, its client id and its secret, each one the
+// manifest names, and the address it signs in at
+message ChatSignIn {
+  string provider = 1;
+  string tenant_variable = 2;
+  string client_variable = 3;
+  string secret_variable = 4;
+  string login = 5;
+}
+
+// How a chat app shows text
+enum ChatFormat {
+  // Markdown as it is written
+  CHAT_FORMAT_UNSPECIFIED = 0;
+  // Text without marks
+  CHAT_FORMAT_PLAIN = 1;
+  // The marks of a page
+  CHAT_FORMAT_HTML = 2;
+  // Stars for bold, underscores for italic and tildes for struck text
+  CHAT_FORMAT_STARS = 3;
+  // Markdown as it is written, but for tables, which go in blocks of code as the app draws none
+  CHAT_FORMAT_TABLELESS = 4;
+  // Slack's marks: stars for bold, underscores for italic, tildes for struck text, and links in angle brackets
+  CHAT_FORMAT_SLACK = 5;
+  // Markdown as Discord shows it: tables in blocks of code, and a line of small type after -#
+  CHAT_FORMAT_DISCORD = 6;
+}
+
+// How a chat app counts the characters of a message
+enum ChatCount {
+  // Each character as one
+  CHAT_COUNT_UNSPECIFIED = 0;
+  // In UTF-16 units, as Telegram does
+  CHAT_COUNT_UTF16 = 1;
+  // In bytes of UTF-8
+  CHAT_COUNT_BYTES = 2;
+}
+
+// Connects the profile's account
+message ChatConnect {}
+
+message ChatConnected {
+  // Who the account is
+  ChatPerson identity = 1;
+  // The app would not connect the account: why, and how long no try mends it, such as an account it banned for a while; the usual wait
+  // before the next try when unset
+  string refused = 2;
+  google.protobuf.Duration retry = 3;
+}
+
+// Asks what arrived since the last ask, with the answers to what the app asked of icebath with it
+message ChatPoll {
+  repeated ChatAnswer answers = 1;
+}
+
+message ChatEvents {
+  repeated ChatMessage messages = 1;
+  // How long to wait before asking again, none for at once, as after an ask that itself waited for something to arrive
+  google.protobuf.Duration wait = 2;
+  // The connection fell and does not come back on its own: why
+  string lost = 3;
+  // What the connection needs of the person, such as a code to type on their phone; set when it changed, and a space alone for nothing more
+  string tell = 4;
+  // Chats whose room closed by itself since the last ask, such as after nobody spoke there for long
+  repeated ChatPlace hung = 5;
+  // With lost, how long no try mends it, such as an account the app banned for a while; the usual wait before the next try when unset
+  google.protobuf.Duration retry = 6;
+  // Chats a person opened without writing, whose session is readied for what they write next
+  repeated ChatOpened opened = 7;
+  // What the app asks of icebath, answered with the next ChatPoll
+  repeated ChatQuery queries = 8;
+}
+
+// A chat a person opened without writing
+message ChatOpened {
+  ChatPlace chat = 1;
+  ChatPerson person = 2;
+}
+
+// What an app asks of icebath while it is connected: whether the profile lets the person in the chat, or, with resumable, the sessions
+// the person may take up in the chat, as /resume would list them there
+message ChatQuery {
+  // What the answer names it by
+  string id = 1;
+  ChatPlace chat = 2;
+  ChatPerson person = 3;
+  bool resumable = 4;
+}
+
+// What icebath answers a query with
+message ChatAnswer {
+  string id = 1;
+  bool lets = 2;
+  repeated ChatResumable sessions = 3;
+  // Why it could not be answered, empty when it was
+  string error = 4;
+}
+
+// A session a person may take up in a chat, the one written in last first
+message ChatResumable {
+  string id = 1;
+  string title = 2;
+  // How many messages it holds, and the start of the last thing said, on one line
+  int32 messages = 3;
+  string last = 4;
+  // The chat talks to it now, or another chat does
+  bool current = 5;
+  bool held = 6;
+}
+
+// A chat people write in
+message ChatPlace {
+  string id = 1;
+  // dm, group or channel
+  string kind = 2;
+  string title = 3;
+  string thread = 4;
+  string scope = 5;
+  // What the app calls the thread, where it has a name
+  string topic = 6;
+}
+
+message ChatPerson {
+  string id = 1;
+  string name = 2;
+  repeated string aliases = 3;
+  bool bot = 4;
+  repeated string roles = 5;
+  // Language the app says the person uses, as it names it, such as de or pt-BR; empty where it says none
+  string language = 6;
+}
+
+// A file of a message: one a person sent names where its bytes are, by an address, an id ChatFetch is asked with, or a path of this
+// computer; one icebath sends comes by its path, with its bytes beside it when they are few
+message ChatFile {
+  // image, audio, video, document, voice, animation or sticker
+  string kind = 1;
+  string name = 2;
+  string mime = 3;
+  int64 size = 4;
+  double seconds = 5;
+  string url = 6;
+  string id = 7;
+  string path = 8;
+  string caption = 9;
+  bytes data = 10;
+}
+
+message ChatQuote {
+  string id = 1;
+  ChatPerson from = 2;
+  string text = 3;
+  // The bot wrote the message answered
+  bool own = 4;
+}
+
+// A choice a person picked under a message of the bot
+message ChatPress {
+  string data = 1;
+  string message = 2;
+  string token = 3;
+}
+
+// What arrived: a message a person wrote, or a choice they pressed
+message ChatMessage {
+  string id = 1;
+  ChatPlace chat = 2;
+  ChatPerson from = 3;
+  string text = 4;
+  repeated ChatFile files = 5;
+  ChatQuote reply = 6;
+  bool mentioned = 7;
+  bool others = 8;
+  bool joined = 9;
+  ChatPress press = 10;
+  bool edited = 11;
+  // When it was written, in milliseconds since 1970, 0 for now
+  int64 time = 12;
+  // The person took back the message of this id, which carries nothing else
+  bool withdrawn = 13;
+  // The person pressed what the app shows to stop the reply being written, which carries nothing else
+  bool stop = 14;
+  // The person said it aloud in a room the bot is in: its files are recordings of what was said, which icebath turns into its text
+  bool spoken = 15;
+  // The person said it over a reply the bot was reading aloud, which the app stopped for it
+  bool cut = 16;
+  // An emoji the person set on a message or took off it, which carries nothing else
+  ChatReaction reaction = 17;
+  // It came the way of the app that shows an answer to the one who wrote alone, such as a slash command: the answer goes back so, as a
+  // private ChatOutgoing that answers its id
+  bool private = 18;
+  // It can wait: where the session is at work it is taken up once that work ended, such as a hint that something waits elsewhere
+  bool waits = 19;
+}
+
+// An emoji a person set on a message, or took off it
+message ChatReaction {
+  // Id of the message it is on
+  string message = 1;
+  string emoji = 2;
+  bool removed = 3;
+}
+
+message ChatButton {
+  string label = 1;
+  string data = 2;
+  string url = 3;
+  // How it looks where the app colours its buttons: go, main or stop, plain when empty
+  string style = 4;
+}
+
+// A person a text calls by name, and the words of the text that call them
+message ChatMention {
+  ChatPerson person = 1;
+  string text = 2;
+}
+
+message ChatRow {
+  repeated ChatButton buttons = 1;
+}
+
+// What icebath posts: text as the app shows it, already within its limit, the message it answers, files and rows of choices
+message ChatOutgoing {
+  string text = 1;
+  string reply = 2;
+  repeated ChatFile files = 3;
+  repeated ChatRow buttons = 4;
+  bool silent = 5;
+  // It is still being written and is changed as it grows: a reply, or the lines of the tools at work, as role tells
+  bool growing = 6;
+  // What it is of the session's doing: answer for the agent's answer, from the first post of a reply that grows, interim for what it
+  // wrote on the way to one, progress for the lines of the tools at work and a card of tasks shown as text, and empty for something
+  // told beside the reply
+  string role = 7;
+  // People the text calls by name, each where it calls them, so an app with mentions of its own tells them
+  repeated ChatMention mentions = 8;
+  // It goes to one person alone where the app can, and is posted in the chat otherwise: to the one to names, or else as the answer to
+  // the private message reply names
+  bool private = 9;
+  ChatPerson to = 10;
+  // Choices shown as a list a person picks one of, such as a select menu, in the place of buttons, for an app with choice_lists
+  repeated ChatButton list = 11;
+}
+
+message ChatSend {
+  ChatPlace chat = 1;
+  ChatOutgoing message = 2;
+}
+
+message ChatSent {
+  // Ids of what was posted, in order
+  repeated string ids = 1;
+  // Thread the post started, such as the post of a forum, which the rest of what is posted goes on in; empty for none
+  string thread = 2;
+}
+
+message ChatEdit {
+  ChatPlace chat = 1;
+  string target = 2;
+  ChatOutgoing message = 3;
+}
+
+message ChatDelete {
+  ChatPlace chat = 1;
+  string target = 2;
+}
+
+// Shows that an answer is being written
+message ChatTyping {
+  ChatPlace chat = 1;
+  // For an app with words, what it shows while the agent thinks as the profile set it; the app's own when empty
+  string words = 2;
+}
+
+// Marks a message with an emoji, or takes the mark off
+message ChatReact {
+  ChatPlace chat = 1;
+  string target = 2;
+  string emoji = 3;
+  bool remove = 4;
+}
+
+// Reads the bytes of a file a person sent
+message ChatFetch {
+  ChatFile file = 1;
+}
+
+message ChatBytes {
+  bytes data = 1;
+}
+
+// The agent has nothing more to write in the chat, so whoever still waits there for an answer gets none
+message ChatFinished {
+  ChatPlace chat = 1;
+}
+
+// Opens what plays the speech of one reply aloud to the chat
+message ChatTalk {
+  ChatPlace chat = 1;
+}
+
+message ChatTalking {
+  // What the speech is asked on by, nothing while nothing plays speech for the chat
+  string talk = 1;
+}
+
+// More of the speech of a reply: where a clip begins, bytes of the clip under way, or the end of the speech
+message ChatSpeech {
+  string talk = 1;
+  // Set where a clip begins: pcm for 16 bit mono samples at the rate, else the kind of the whole file the clip is, such as mp3
+  string clip = 2;
+  int32 rate = 3;
+  bytes data = 4;
+  // No more of the speech comes. Cut says it stops at once, where it otherwise ends once it played
+  bool end = 5;
+  bool cut = 6;
+}
+
+// Joins the room the person is in, with what is said there arriving as messages of the chat
+message ChatJoin {
+  ChatPlace chat = 1;
+  ChatPerson person = 2;
+}
+
+// Leaves the room the bot is in for the chat
+message ChatLeave {
+  ChatPlace chat = 1;
+}
+
+message ChatLeft {
+  // The bot was in a room
+  bool left = 1;
+}
+
+// Asks for the room the bot is in for the chat
+message ChatRoomAsk {
+  ChatPlace chat = 1;
+}
+
+message ChatRoom {
+  // The bot is in a room, which the rest tells of
+  bool in = 1;
+  string name = 2;
+  repeated ChatRoomPerson people = 3;
+  // The chat what is said there goes to
+  ChatPlace chat = 4;
+}
+
+message ChatRoomPerson {
+  string name = 1;
+  bool speaking = 2;
+}
+
+// How far the work on a reply the chat hears got
+enum ChatWork {
+  // The bot began the reply
+  CHAT_WORK_UNSPECIFIED = 0;
+  // The reply takes more than writing, such as running a tool
+  CHAT_WORK_LONG = 1;
+  // The reply ended
+  CHAT_WORK_ENDED = 2;
+}
+
+message ChatWorking {
+  ChatPlace chat = 1;
+  ChatWork stage = 2;
+}
+
+// Starts a thread in the chat, under the message of the id or on its own with none, under the name given
+message ChatThread {
+  ChatPlace chat = 1;
+  string under = 2;
+  string name = 3;
+}
+
+// Gives the thread of the chat another name. From is the name icebath last gave it, empty when it gave none: a thread a person named
+// since is left as it is
+message ChatRename {
+  ChatPlace chat = 1;
+  string from = 2;
+  string to = 3;
+}
+
+// Asks for the thread a name stands for in the chat, made when the chat has none of that name
+message ChatTopic {
+  ChatPlace chat = 1;
+  string name = 2;
+}
+
+// Asks what the app knows of the chat of the id
+message ChatDescribe {
+  string id = 1;
+}
+
+// Asks for the chats the account is in
+message ChatList {}
+
+message ChatPlaces {
+  repeated ChatPlace chats = 1;
+}
+
+// Asks for the messages written in the chat before, newest last, at most so many and only those before the message of the id, any when
+// empty
+message ChatHistory {
+  ChatPlace chat = 1;
+  int32 limit = 2;
+  string before = 3;
+}
+
+message ChatWritten {
+  repeated ChatMessage messages = 1;
+}
+
+// Answers the press of a choice, which the app waits a few seconds for: the text is shown to the one who pressed, empty for none
+message ChatAcknowledge {
+  ChatPress press = 1;
+  string text = 2;
+}
+
+// A message that showed a reply took its last form, and is changed no more
+message ChatSettle {
+  ChatPlace chat = 1;
+  string target = 2;
+}
+
+// Has the app answer a command of its own
+message ChatCommand {
+  ChatMessage message = 1;
+}
+
+message ChatCommanded {
+  // What is posted in answer, empty for nothing
+  string reply = 1;
+  // The command was the app's, so nothing more comes of the message
+  bool handled = 2;
+}
+
+// What became of a piece of speech
+message ChatSpoken {
+  // Someone talked over the reply, so the rest of it is not read aloud
+  bool cut = 1;
+}
+
+// The commands a person may run in the chats of the app, for its menu of commands
+message ChatMenu {
+  repeated ChatMenuItem commands = 1;
+}
+
+// A command of the menu: its name without the slash, the other names it answers to, what may follow it and what it does
+message ChatMenuItem {
+  string name = 1;
+  repeated string aliases = 2;
+  string usage = 3;
+  string help = 4;
+  // It steers the work of the session: stops it, takes it back, sends it again, answers what it waits on or sets more beside it, which
+  // an app that keeps the steering of a chat of several people to one person has that one alone run
+  bool steers = 5;
+}
+
+// Shows the tool calls of the reply under way in the chat as a card of tasks: the newest few in the order they started, the whole card
+// each time
+message ChatTasks {
+  ChatPlace chat = 1;
+  string title = 2;
+  repeated ChatTask tasks = 3;
+}
+
+message ChatTask {
+  string id = 1;
+  string title = 2;
+  // running, done or failed
+  string status = 3;
+}
+
+// What became of a card of tasks
+message ChatTasksShown {
+  // The chat has no place for a card, such as a chat outside a thread, so the card shows as text there only where the profile shows
+  // tool progress
+  bool nowhere = 1;
+}
+
+// Settles the card of tasks of the reply that ended in the chat
+message ChatTasksDone {
+  ChatPlace chat = 1;
+}
+
+// Shows the reply being written in the draft of the chat, as it stands
+message ChatDraft {
+  ChatPlace chat = 1;
+  string text = 2;
+}
+
+// Sets the line of the chat that says what the bot does, such as "is using Read file: main.go…"; empty text takes it away
+message ChatStatus {
+  ChatPlace chat = 1;
+  string text = 2;
+}
+
+// Shows the Markdown of a whole reply as the app draws it, for an app with rich: posted, or in the place of the message of the id into,
+// which showed the reply being written; message says what goes with it, such as the message it answers, its role and whom it names
+message ChatRich {
+  ChatPlace chat = 1;
+  string into = 2;
+  string markdown = 3;
+  ChatOutgoing message = 4;
+}
+
+// Shows the Markdown of the reply being written in the draft of the chat, for an app with rich_drafts
+message ChatRichDraft {
+  ChatPlace chat = 1;
+  string markdown = 2;
+}
+
+// What became of Markdown the app was asked to draw. Done with no failure, it shows it; done with one, it may have, as when the answer to
+// the post was lost, so nothing is shown in its place now and a reply is posted whole again later; not done with no failure, it is none of
+// the app's to draw; not done with one, the app refused it and showed nothing. Either not done goes the usual way at once
+message ChatRichShown {
+  // Ids of what was posted, in order, and the thread the post started, empty for none
+  repeated string ids = 1;
+  string thread = 2;
+  bool done = 3;
+  string failure = 4;
+}
+
+// What the app posted over HTTP, as it arrived, for an app with webhook: a signature over the address it was posted to still holds
+message ChatPost {
+  string method = 1;
+  // Path and query as they arrived, such as /api/platforms/pigeon/events and a=1
+  string path = 2;
+  string query = 3;
+  // Each header with its values joined by a comma and a space
+  map<string, string> headers = 4;
+  bytes body = 5;
+  // Address it came from
+  string remote = 6;
+}
+
+// What icebath answers a post with
+message ChatPosted {
+  int32 status = 1;
+  map<string, string> headers = 2;
+  bytes body = 3;
+}
+
+// Ends the connection
+message ChatClose {}
+
+// Answers a request that asks for nothing back
+message ChatDone {}
+
+// Outside memory service the agent remembers with beside its notes, picked as the profile's memory service as one of icebath's own is.
+// Asked MemoryOpen as it is picked and before the first call of a process, MemorySync, MemoryEnded, MemoryCompacted, MemoryWrote and
+// MemoryClose, each answered with nothing; MemoryRecall, MemoryCheckpoint when checkpoints is set and MemoryPrompt when prompt_built is
+// set, answered Text; and MemoryToolRun of one of its tools, answered Text, with MemoryToolCheck of one whose check is set, answered Ready
+message MemoryProvider {
+  // As the memory service setting names it, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Where an account or a key is had
+  string site = 4;
+  // Variables it needs set before it can remember
+  repeated string needs = 5;
+  // Keys of the settings of its extension the Memory screen shows on its page, as the manifest names them
+  repeated string settings = 6;
+  // Tools it gives the model while it is the profile's memory
+  repeated Tool tools = 7;
+  // Text of the system prompt about it and its tools, or built for each session as it starts
+  string prompt = 8;
+  bool prompt_built = 9;
+  // It keeps a checkpoint of a session before the session's context is compacted, and hands the summary what to keep: kept durably
+  // whenever it answers, so it answers a person's Require a checkpoint
+  bool checkpoints = 10;
+  // It is handed what a compaction is about to fold away, its answer best effort, which no Require a checkpoint counts on
+  bool pre_compress = 11;
+  // It is told each turn of a session as the turn begins
+  bool turns = 12;
+  // It recalls in the background after a turn for the next one, which its next recall hands out
+  bool queues = 13;
+  // It is told of the work of a subagent once the subagent ends, in the session that delegated
+  bool delegations = 14;
+}
+
+// One exchange of a turn: what the person sent and what the agent answered last
+message MemoryExchange {
+  string user = 1;
+  string assistant = 2;
+}
+
+// The service is picked, or a process of the extension takes it up: it readies what it remembers with
+message MemoryOpen {}
+
+// What it recalls for the message the person sent, which the turn's message carries; empty for nothing. The query is what memory is
+// searched with: the message, or the question a helper model made of it with what came before
+message MemoryRecall {
+  string session = 1;
+  string query = 2;
+  string message = 3;
+}
+
+// A turn of the session begins: its number among the session's turns, 1 for the first, the message, and who wrote it
+message MemoryTurn {
+  string session = 1;
+  int32 number = 2;
+  string message = 3;
+  string author_id = 4;
+  string author_name = 5;
+  bool author_bot = 6;
+}
+
+// A turn ended: it recalls in the background for the next turn with what memory is searched with now, its next recall handing it out
+message MemoryQueue {
+  string session = 1;
+  string query = 2;
+  string message = 3;
+}
+
+// A subagent of the session ended: the task it was handed, what it answered, and its own session
+message MemoryDelegation {
+  string session = 1;
+  string task = 2;
+  string result = 3;
+  string child = 4;
+}
+
+// One finished exchange of the session to keep
+message MemorySync {
+  string session = 1;
+  MemoryExchange exchange = 2;
+}
+
+// The session closed: the whole conversation, of which it keeps what it wants
+message MemoryEnded {
+  string session = 1;
+  repeated MemoryExchange conversation = 2;
+}
+
+// The session's context was compacted: the conversation before it, which it keeps before it is folded away
+message MemoryCompacted {
+  string session = 1;
+  repeated MemoryExchange conversation = 2;
+}
+
+// The session's context is about to be compacted: handed what is about to be folded away, the exchanges of the person and the agent
+// alone, it keeps what matters of it, and answers what the summary is to keep, empty for nothing. With required, the settings ask for a
+// checkpoint before every compaction, so its failure stops the compaction
+message MemoryCheckpoint {
+  string session = 1;
+  repeated MemoryExchange conversation = 2;
+  bool required = 3;
+}
+
+// The memory tool changed the agent's own notes: add, replace or remove, of memory or user, with the whole entry it made or removed
+message MemoryWrote {
+  string session = 1;
+  string action = 2;
+  string target = 3;
+  string content = 4;
+}
+
+// Text of the system prompt about the service for a session about to start
+message MemoryPrompt {}
+
+// A call of one of its tools, by the tool's name
+message MemoryToolRun {
+  string tool = 1;
+  ToolRun run = 2;
+}
+
+// Whether one of its tools can run now
+message MemoryToolCheck {
+  string tool = 1;
+}
+
+// The profile no longer uses the service, or icebath ends: it lets go of what it holds, its writes done
+message MemoryClose {}
+
+// Engine that keeps a long session within the model's limit, picked by the context engine setting as icebath's own compressor is. Asked
+// EngineOpen for each session, answered EngineOpened; then of the engine its handle names EngineBind, EngineTurn, EnginePrepare,
+// EngineSettled, EngineTimedOut, EngineCompressed, EngineRestore and EngineEnd, answered EngineState; EngineObserve, answered
+// EngineObserved; EngineDue, EngineDefer, EngineMaintain and EngineCompressible, answered EngineVerdict; EngineCompress and EngineFinished,
+// answered EngineResult; EnginePrune, answered EnginePruned; EngineSelect and EngineSalvage, answered EngineSelected; EngineSnapshot,
+// answered EngineSnapshotted; EngineAnnounce and EngineToolRun, answered Text. And EngineCommand of one of its commands, answered Text
+message ContextEngine {
+  // As the context engine setting names it, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Tools it gives the model while it is the profile's engine
+  repeated Tool tools = 4;
+  // Slash commands offered while it is the profile's engine
+  repeated Command commands = 5;
+  // What it answers beyond what every engine does, each asked only when set: whether to compress below the trigger as it keeps a budget of
+  // its own, the messages each request carries picked from the whole session, work ahead of a compression, what it folds each finished
+  // turn into, cutting down a compression that came out larger than what it replaces, putting an attempt back as it was, and cutting old
+  // tool results down without a summary
+  bool maintains = 6;
+  bool selects = 7;
+  bool prepares = 8;
+  bool finishes = 9;
+  bool salvages = 10;
+  bool snapshots = 11;
+  bool prunes = 12;
+}
+
+// What an engine works with: the session, its model and the model's window, told as the session opens it and each time they change
+message EngineEnv {
+  string session = 1;
+  // Provider and model of the session's main model
+  string provider = 2;
+  string model = 3;
+  // Tokens the model takes in at once, and those kept for its reply
+  int32 window = 4;
+  int32 reserve = 5;
+  // The provider compacts the conversation itself, so nothing is to be prepared for a compaction
+  bool native = 6;
+  // The session ends with its turn, such as a scheduled job
+  bool ending = 7;
+  // Time zone the dates of a summary are told in, as the IANA database names it
+  string zone = 8;
+}
+
+// Figures of an engine, which every answer of it carries, for the views of a session's context
+message EngineState {
+  // Tokens the newest request held as the provider counted them, the window and the trigger
+  int32 prompt = 1;
+  int32 window = 2;
+  int32 threshold = 3;
+  // Share of the window the trigger is set at
+  double percent = 4;
+  int32 compressions = 5;
+  // Share of its size the last compression saved
+  double savings = 6;
+  // The prompt size is the provider's own count rather than an estimate
+  bool measured = 7;
+  // Why compression is held off now, empty when it isn't
+  string blocked = 8;
+  // Trigger share the settings gave and the higher one the model raised it to, zero when it was not raised
+  double raised_from = 9;
+  double raised_to = 10;
+  // A compaction was stored whose first real count is still awaited, and the rough size it left
+  bool awaiting = 11;
+  int32 after = 12;
+  // Share of the trigger a compaction aims to leave
+  double target = 13;
+  // More lines it shows about itself
+  repeated string lines = 14;
+  // What the person is told as it works, each said once
+  repeated string notices = 15;
+}
+
+// Opens the engine of a session
+message EngineOpen {
+  EngineEnv env = 1;
+}
+
+message EngineOpened {
+  // What every call of the engine names it by
+  string handle = 1;
+  EngineState state = 2;
+}
+
+// The session's model, window or settings changed, as a turn starts
+message EngineBind {
+  string handle = 1;
+  EngineEnv env = 2;
+}
+
+// A turn starts with the messages the model is sent
+message EngineTurn {
+  string handle = 1;
+  repeated icebath.sessions.v1.Message messages = 2;
+}
+
+// Tokens one request of the main model took
+message EngineUsage {
+  int64 input = 1;
+  int64 cache_read = 2;
+  int64 cache_write = 3;
+  int64 output = 4;
+  int64 reasoning = 5;
+  string tier = 6;
+}
+
+// What the newest call of the main model took, no usage when the provider said nothing of it
+message EngineObserve {
+  string handle = 1;
+  EngineUsage usage = 2;
+}
+
+message EngineObserved {
+  // It confirms a compression of the turn cleared the trigger, so the turn may compress again
+  bool confirmed = 1;
+  EngineState state = 2;
+}
+
+// Whether a request of so many tokens is to be compressed now
+message EngineDue {
+  string handle = 1;
+  int32 tokens = 2;
+}
+
+// Whether a rough estimate of so many tokens over the trigger waits for the provider's own count before compressing
+message EngineDefer {
+  string handle = 1;
+  int32 tokens = 2;
+}
+
+// Whether it asks for a compression below the trigger, for the messages a request carries
+message EngineMaintain {
+  string handle = 1;
+  repeated icebath.sessions.v1.Message messages = 2;
+}
+
+// Whether the messages hold anything between what is always kept to compress
+message EngineCompressible {
+  string handle = 1;
+  repeated icebath.sessions.v1.Message messages = 2;
+}
+
+// The answer to a question of yes or no, and when it is held off, why
+message EngineVerdict {
+  bool yes = 1;
+  string why = 2;
+  EngineState state = 3;
+}
+
+// One compression of a session's messages, oldest first, the system prompt left out
+message EngineRequest {
+  repeated icebath.sessions.v1.Message messages = 1;
+  // Size of the request in tokens as last measured, 0 when not known
+  int32 tokens = 2;
+  // What the summary should keep above all, as the person asked
+  string focus = 3;
+  // Asked for by the person, so the trigger, the backoffs and the guard against useless compressions are not consulted
+  bool force = 4;
+  // The cooldown after a failed summary is not consulted
+  bool bypass = 5;
+  // Keeps the smallest tail and summary it allows
+  bool aggressive = 6;
+  // What the memory service hands the summary to keep, empty for nothing
+  string memory = 7;
+  // The summary runs on the first model of the summary's fallbacks, and a summary built without a model stands in for its own
+  bool entry = 8;
+  bool deterministic = 9;
+}
+
+message EngineCompress {
+  string handle = 1;
+  EngineEnv env = 2;
+  EngineRequest request = 3;
+}
+
+// What one compression attempt did, with nothing of what the messages say
+message EngineRecord {
+  string attempt = 1;
+  string trigger = 2;
+  string method = 3;
+  string failure = 4;
+  int32 window = 5;
+  int32 threshold = 6;
+  int32 before = 7;
+  int32 after = 8;
+  int32 middle = 9;
+  int32 head = 10;
+  int32 tail = 11;
+  int32 messages = 12;
+  int32 left = 13;
+  bool prepared = 14;
+  string aux_model = 15;
+  string aux_provider = 16;
+}
+
+// What a compression came to; with none, nothing is to be stored
+message EngineResult {
+  // Messages in place of those given, which are kept when there are none
+  repeated icebath.sessions.v1.Message messages = 1;
+  // Every message was kept, the summary failing in a way that must not lose context
+  bool aborted = 2;
+  // A summary built without a model stood in, and the messages it dropped
+  bool fallback = 3;
+  int32 dropped = 4;
+  // No summary was asked for
+  bool skipped = 5;
+  // Why the summary failed, empty when it did not
+  string failure = 6;
+  // Summary model that failed before the main model stood in, and how
+  string aux_model = 7;
+  string aux_failure = 8;
+  // Tool results cut before summarizing
+  int32 pruned = 9;
+  // Seconds before it compresses again after a failure
+  double cooldown = 10;
+  EngineRecord record = 11;
+  EngineState state = 12;
+  bool none = 13;
+}
+
+// The messages with old tool results cut down without summarizing
+message EnginePrune {
+  string handle = 1;
+  EngineEnv env = 2;
+  repeated icebath.sessions.v1.Message messages = 3;
+  int32 tokens = 4;
+}
+
+message EnginePruned {
+  repeated icebath.sessions.v1.Message messages = 1;
+  // Tool results cut, 0 for the messages as they were
+  int32 pruned = 2;
+  EngineState state = 3;
+}
+
+// Messages the request is to carry in place of those given, picked from the whole session within the budget of tokens
+message EngineSelect {
+  string handle = 1;
+  repeated icebath.sessions.v1.Message request = 2;
+  repeated icebath.sessions.v1.Message conversation = 3;
+  icebath.sessions.v1.Message incoming = 4;
+  int32 budget = 5;
+}
+
+message EngineSelected {
+  // The messages given are kept as they are
+  bool keep = 1;
+  repeated icebath.sessions.v1.Message messages = 2;
+  EngineState state = 3;
+}
+
+// Starts work ahead of the next compression, as the session nears the trigger
+message EnginePrepare {
+  string handle = 1;
+  EngineEnv env = 2;
+  repeated icebath.sessions.v1.Message messages = 3;
+  string origin = 4;
+}
+
+// A turn ended with the messages it left, answered with a result to store in their place, or none
+message EngineFinished {
+  string handle = 1;
+  EngineEnv env = 2;
+  repeated icebath.sessions.v1.Message messages = 3;
+}
+
+// Status line shown while it compresses in the phase, from the default given; empty shows none
+message EngineAnnounce {
+  string handle = 1;
+  string phase = 2;
+  string text = 3;
+}
+
+// How the result of the last compression came to an end
+message EngineOutcome {
+  bool stored = 1;
+  bool refused = 2;
+  bool unchanged = 3;
+  string failure = 4;
+  int32 tokens = 5;
+}
+
+message EngineSettled {
+  string handle = 1;
+  EngineOutcome outcome = 2;
+}
+
+// The last compression was given up for want of progress or time, so the next waits longer
+message EngineTimedOut {
+  string handle = 1;
+  string failure = 2;
+  string kind = 3;
+  google.protobuf.Duration idle = 4;
+}
+
+// A compression was stored, the session going on as next
+message EngineCompressed {
+  string handle = 1;
+  string previous = 2;
+  string next = 3;
+}
+
+// The session ended with the messages it was left with; the engine is closed
+message EngineEnd {
+  string handle = 1;
+  repeated icebath.sessions.v1.Message messages = 2;
+}
+
+// A compression that came out larger than what it replaces, shrunk toward the budget; keep for none
+message EngineSalvage {
+  string handle = 1;
+  repeated icebath.sessions.v1.Message original = 2;
+  repeated icebath.sessions.v1.Message candidate = 3;
+  int32 budget = 4;
+}
+
+// Keeps what the engine holds before an attempt, answered with what EngineRestore puts back
+message EngineSnapshot {
+  string handle = 1;
+}
+
+message EngineSnapshotted {
+  string snapshot = 1;
+}
+
+// Puts the engine back as the snapshot kept it, for an attempt given up before it was stored
+message EngineRestore {
+  string handle = 1;
+  string snapshot = 2;
+}
+
+// A call of one of its tools by a session it is the engine of
+message EngineToolRun {
+  string handle = 1;
+  string tool = 2;
+  ToolRun run = 3;
+}
+
+// One of its slash commands, run in a session of the profile
+message EngineCommand {
+  string command = 1;
+  string argument = 2;
+  string session = 3;
+  // Working folder of the session
+  string cwd = 4;
+}
+
+// Prefix a person writes after an @ in a message, such as @jira:PROJ-12, which attaches what the extension gives for it. Asked
+// ReferenceExpand, answered Text; ReferenceComplete when complete is set and ReferenceMatch when matches is set, answered ReferenceOffers
+message Reference {
+  // Word after the @: a lower case letter, then lower case letters, digits, dashes and underscores
+  string prefix = 1;
+  // What a reference with it attaches, a short phrase completion shows beside it
+  string about = 2;
+  // The prefix as a person types it, such as @jira:PROJ-12; @prefix: when empty
+  string example = 3;
+  // Written alone, with no value after a colon
+  bool bare = 4;
+  // The extension completes values typed after the prefix
+  bool complete = 5;
+  // Takes a line range after its value, as @file:main.go:10-20 does
+  bool lines = 6;
+  // The extension offers references a word typed after an @ with no prefix matches, such as the issues whose titles hold it
+  bool matches = 7;
+  // Variables it needs set before its references attach anything
+  repeated string needs = 8;
+  // What the block it attaches holds, which marks it: file, folder, git or page; anything else for none of those
+  string sign = 9;
+}
+
+// What a reference with the prefix names, answered with the text it attaches, empty for nothing
+message ReferenceExpand {
+  // What follows the prefix, its quotes taken off; empty for a bare prefix
+  string value = 1;
+  string session = 2;
+  // Folder the session works in
+  string cwd = 3;
+  // Surface the person wrote on, such as tui or telegram
+  string surface = 4;
+  // The reference as the person wrote it, and the first and last line of the range it names, 0 for none
+  string raw = 5;
+  int32 start = 6;
+  int32 end = 7;
+  // A person wrote it in a chat app, so what it attaches is held to what that person may reach
+  bool chat = 8;
+  // Tokens the session's model takes in at once, and the most the reference may attach, which icebath cuts a longer text to
+  int32 window = 9;
+  int32 budget = 10;
+}
+
+// Values that complete what is typed after the prefix, at most limit, answered with ReferenceOffers
+message ReferenceComplete {
+  string typed = 1;
+  // Folder the session works in
+  string cwd = 2;
+  int32 limit = 3;
+  string session = 4;
+  // The person types in a chat app
+  bool chat = 5;
+}
+
+// References a word typed after an @ with no prefix matches, at most limit, answered with ReferenceOffers whose values follow the prefix
+message ReferenceMatch {
+  string typed = 1;
+  // Folder the session works in
+  string cwd = 2;
+  int32 limit = 3;
+  string session = 4;
+  // The person types in a chat app
+  bool chat = 5;
+}
+
+message ReferenceOffers {
+  repeated ReferenceOffer offers = 1;
+}
+
+// One value of a prefix: what is written after its colon, what the row shows, and what is shown beside it
+message ReferenceOffer {
+  string value = 1;
+  string display = 2;
+  string meta = 3;
+}
+
+// Kind of model provider a profile can add as it adds one of icebath's own: its requests sent over one of icebath's wires at the address it
+// names with the quirks it declares, or carried by the extension itself. Asked ProviderStream, answered ProviderStreaming, then
+// ProviderNext of the stream, answered ProviderEvents, and ProviderStop, answered with nothing, for a provider whose wire is extension;
+// ProviderModels when lists is set, answered ProviderModelList; ProviderCount when counts is set, answered ProviderCounted; ProviderPrepare
+// when prepares is set, answered ProviderPrepared; ProviderHeaders when asks_headers is set, answered ProviderHeaderSet; ProviderBody when
+// asks_body is set, answered ProviderFields; ProviderMessages when rewrites is set, answered ProviderMessageList
+message ModelProvider {
+  // As a provider's kind names it, in lower case, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Where an account or a key is had
+  string site = 4;
+  // Other names a person may give the kind
+  repeated string aliases = 5;
+  // Wire its requests go out over: chat_completions, anthropic_messages, codex_responses, gemini_native or bedrock_converse; extension,
+  // or empty, for requests the extension carries itself
+  string wire = 6;
+  // Address a provider of the kind starts with, the variable that sets it for all of them, and the address of its models listing
+  string base_url = 7;
+  string base_url_env = 8;
+  string models_url = 9;
+  // Variables its API key is read from, the first set winning
+  repeated string key_env = 10;
+  // How its accounts sign in: api_key, none for a provider that takes no credential, or sign_in for one a sign-in of an extension gives
+  string auth = 11;
+  // Headers every request carries
+  map<string, string> headers = 12;
+  // Model a provider of the kind starts with, and those tried after it
+  string default_model = 13;
+  repeated string fallback_models = 14;
+  // Models it offers, with what is known of each
+  repeated ProviderModel models = 15;
+  // It lists the models a route serves now
+  bool lists = 16;
+  // It runs on this computer, or routes to the models of several makers
+  bool local = 17;
+  bool aggregator = 18;
+  // Its models see images unless one says otherwise
+  bool vision = 19;
+  // Requests are sent with no temperature, and with this many output tokens at most when they ask none
+  bool omit_temperature = 20;
+  int32 default_max_tokens = 21;
+  // Model ids it takes under other names, by the name a person writes
+  map<string, string> model_aliases = 22;
+  // Tool names it keeps for its own tools, and whether it takes only nine character ids of tool calls
+  repeated string reserved_tools = 23;
+  bool short_tool_ids = 24;
+  // Tokenizers its models count with
+  repeated ProviderTokenizer tokenizers = 25;
+  // What it answers beyond its spec, each asked only when set: its own count of the tokens of a request, readying a request before it goes
+  // out, headers and fields of the body of each request, and the messages of each request rewritten for it
+  bool counts = 26;
+  bool prepares = 27;
+  bool asks_headers = 28;
+  bool asks_body = 29;
+  bool rewrites = 30;
+}
+
+// A model a provider offers
+message ProviderModel {
+  string id = 1;
+  string title = 2;
+  // Tokens it takes in at once and writes at most, 0 when not known
+  int32 context = 3;
+  int32 output = 4;
+  // It sees images
+  bool vision = 5;
+  // Efforts of reasoning it takes, none for a model that takes none
+  repeated string efforts = 6;
+  ProviderPrice price = 7;
+}
+
+// Price of a model in USD for a million tokens, as decimal text, and of each request; empty for what is not known
+message ProviderPrice {
+  string input = 1;
+  string output = 2;
+  string cache_read = 3;
+  string cache_write = 4;
+  string request = 5;
+}
+
+// A tokenizer a model counts with: a tiktoken encoding, or a repository of the Hugging Face hub at a revision, with how messages are framed
+// for it: template, openai or plain
+message ProviderTokenizer {
+  // Model it is of, every model of the kind when empty
+  string model = 1;
+  string encoding = 2;
+  string repo = 3;
+  string revision = 4;
+  string chat = 5;
+}
+
+// The provider of a profile a request goes to: its name there, the model, its address, the credential of the account in use and the
+// headers its requests carry
+message ProviderRoute {
+  string provider = 1;
+  string model = 2;
+  string base_url = 3;
+  string api_key = 4;
+  map<string, string> headers = 5;
+  string account = 6;
+}
+
+// One request to the model, as icebath sends it
+message ProviderRequest {
+  ProviderRoute route = 1;
+  string model = 2;
+  repeated icebath.sessions.v1.Message messages = 3;
+  // Tools the model may call, each as icebath's wires send it: type function and its function
+  repeated google.protobuf.Struct tools = 4;
+  int32 max_tokens = 5;
+  // Effort of reasoning asked for, the model's own when empty
+  string effort = 6;
+  optional double temperature = 7;
+  // Shape the reply must take, free text when unset
+  ProviderFormat format = 8;
+  // Fields put at the top of the request body as they are
+  google.protobuf.Struct extra = 9;
+  string session = 10;
+  // Start of the system prompt that stays the same from session to session
+  string static_system_prefix = 11;
+  // First request of a turn the person started
+  bool user_turn = 12;
+  // Where the session comes from, such as cli, tui, cron or subagent
+  string source = 13;
+}
+
+// JSON schema a reply must follow
+message ProviderFormat {
+  string name = 1;
+  google.protobuf.Struct schema = 2;
+  bool strict = 3;
+}
+
+// Starts a request, answered with the handle the stream of what comes of it is asked by
+message ProviderStream {
+  ProviderRequest request = 1;
+}
+
+message ProviderStreaming {
+  string handle = 1;
+}
+
+// What came of the stream since the last ask, waiting a little for something to come
+message ProviderNext {
+  string handle = 1;
+}
+
+message ProviderEvents {
+  repeated ProviderEvent events = 1;
+  // The reply ended: its response, or why it failed
+  bool done = 2;
+  ProviderResponse response = 3;
+  ProviderFailure failure = 4;
+}
+
+// Part of a reply as it streams: text, reasoning, tool_start with the tool's name, status for a line the person is shown, wait for a line
+// shown in place while the request waits, activity for none shown
+message ProviderEvent {
+  string kind = 1;
+  string text = 2;
+}
+
+// The whole reply
+message ProviderResponse {
+  icebath.sessions.v1.Message message = 1;
+  string finish_reason = 2;
+  ProviderUsage usage = 3;
+  // Model the provider says served it
+  string model = 4;
+  // Headers of the provider's answer, such as its rate limits
+  map<string, string> headers = 5;
+}
+
+// Tokens a request took
+message ProviderUsage {
+  int64 input = 1;
+  int64 cache_read = 2;
+  int64 cache_write = 3;
+  int64 output = 4;
+  int64 reasoning = 5;
+  string tier = 6;
+}
+
+// Why a request failed as the provider said it: its HTTP status, 0 for none, its words, what kind of failure it is (auth, rate_limit,
+// quota, context_overflow, invalid_request, model_not_found, server, network, content_filter or empty_response), the wait it asked for, and
+// the type and code of its error
+message ProviderFailure {
+  int32 status = 1;
+  string message = 2;
+  string kind = 3;
+  google.protobuf.Duration retry_after = 4;
+  string type = 5;
+  string code = 6;
+}
+
+// The caller of the stream went away; answered with nothing
+message ProviderStop {
+  string handle = 1;
+}
+
+// The models a route serves now
+message ProviderModels {
+  ProviderRoute route = 1;
+}
+
+message ProviderModelList {
+  repeated ProviderModel models = 1;
+}
+
+// Tokens of the request as the provider counts them
+message ProviderCount {
+  ProviderRequest request = 1;
+}
+
+message ProviderCounted {
+  int32 tokens = 1;
+}
+
+// Readies what answers a request before it goes out, such as a server started or a token renewed: the address and key to send it with,
+// none to keep the route's, and lines the person is shown as it goes
+message ProviderPrepare {
+  ProviderRoute route = 1;
+  string session = 2;
+}
+
+message ProviderPrepared {
+  string base_url = 1;
+  string api_key = 2;
+  repeated string status = 3;
+}
+
+// What one request is about, for the headers and fields it carries
+message ProviderCall {
+  ProviderRoute route = 1;
+  string model = 2;
+  string session = 3;
+  string source = 4;
+  bool user_turn = 5;
+  // Effort of reasoning asked for
+  string effort = 6;
+}
+
+// Headers of one request, over the route's
+message ProviderHeaders {
+  ProviderCall call = 1;
+}
+
+message ProviderHeaderSet {
+  map<string, string> headers = 1;
+}
+
+// Fields added to the body of one request
+message ProviderBody {
+  ProviderCall call = 1;
+}
+
+message ProviderFields {
+  google.protobuf.Struct fields = 1;
+}
+
+// The messages of one request as the wire sends them, rewritten for the provider
+message ProviderMessages {
+  ProviderCall call = 1;
+  repeated google.protobuf.Struct messages = 2;
+}
+
+message ProviderMessageList {
+  repeated google.protobuf.Struct messages = 1;
+}
+
+// Way to sign the accounts of the providers it names in, offered among their ways to connect in /providers, such as a company's own
+// sign-in that hands out keys. Its flow runs in the extension one step at a time: asked SignInStart, answered SignInStep, then SignInAnswer
+// of the flow with what the step asked for, answered SignInStep, until a step grants the sign-in; SignInCancel, answered with nothing.
+// What it grants is kept in the account by icebath. SignInRenew when renews is set, answered SignInGranted; SignInCheck when checks is
+// set, answered SignInChecked; SignInOut when signs_out is set, answered with nothing
+message SignInMethod {
+  // Name among the sign-ins of the extension, and what a person calls it as a way to connect
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Kinds of provider whose accounts it signs in, by their names
+  repeated string providers = 4;
+  // It renews what it granted before it expires, tells who a sign-in is and whether it still holds, and ends a sign-in at the provider
+  // as its account goes
+  bool renews = 5;
+  bool checks = 6;
+  bool signs_out = 7;
+}
+
+// Starts a sign-in to an account of a provider of the kind, with the provider's settings by their names below it; remote when the person
+// is on another computer than the one icebath runs on, so a browser there can't reach it
+message SignInStart {
+  string provider = 1;
+  map<string, string> settings = 2;
+  bool remote = 3;
+}
+
+// One step of a sign-in: what it says, the address to open and the code to type there, a question for the person, a loopback address the
+// browser is to come back to with the state it must carry, whether it waits for something outside such as the person approving a device
+// code, and what it granted once it is done
+message SignInStep {
+  // What every answer of the sign-in names it by
+  string flow = 1;
+  repeated string say = 2;
+  string link = 3;
+  string code = 4;
+  string ask = 5;
+  bool secret = 6;
+  // icebath listens at the address, such as http://127.0.0.1:43827/callback or http://127.0.0.1:0/callback for any port, answers with the
+  // address it listens at, then with the code the browser came back with once it does
+  string listen = 7;
+  string state = 8;
+  bool waits = 9;
+  SignInGranted granted = 10;
+}
+
+// What the person or the browser answered the step with: the text the question asked for, the address icebath listens at, or the code
+// the browser came back with; empty for a step that waits, asked again until it is done
+message SignInAnswer {
+  string flow = 1;
+  string text = 2;
+  string listening = 3;
+  string code = 4;
+}
+
+// The person stopped the sign-in
+message SignInCancel {
+  string flow = 1;
+}
+
+// What a sign-in granted: the key the account's requests carry, who signed in, when the key stops working in milliseconds since 1970, 0
+// for never, and what the extension keeps of the sign-in to renew it, kept by icebath in the account. Refused is why a renewal could not
+// be made, for a sign-in that must be made again
+message SignInGranted {
+  string api_key = 1;
+  string identity = 2;
+  int64 expires = 3;
+  map<string, string> kept = 4;
+  string refused = 5;
+}
+
+// A sign-in an account keeps: its key, what the extension kept of it, the kind of provider and the provider's settings
+message SignInHeld {
+  string api_key = 1;
+  map<string, string> kept = 2;
+  string provider = 3;
+  map<string, string> settings = 4;
+}
+
+// Renews the sign-in before its key expires
+message SignInRenew {
+  SignInHeld held = 1;
+}
+
+// Who the sign-in is and whether it still holds, asked as a person checks it
+message SignInCheck {
+  SignInHeld held = 1;
+}
+
+message SignInChecked {
+  repeated SignInDetail details = 1;
+  // Why it no longer holds, empty while it does
+  string ended = 2;
+}
+
+// One thing said of a sign-in, such as who it signs in as
+message SignInDetail {
+  string name = 1;
+  string value = 2;
+}
+
+// Ends the sign-in at the provider as its account goes
+message SignInOut {
+  SignInHeld held = 1;
+}
+
+// Password manager the autofill vault reads website logins from beside its own store, turned on in the vault's settings as one of
+// icebath's own. Asked LoginsUnlock when unlocks is set, answered LoginsUnlocked; LoginsItems, answered LoginsList; LoginsPassword and
+// LoginsCode, answered LoginsSecret
+message PasswordManager {
+  // Name of its settings and of its handles, as vault.<name> and <name>:, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Variables it needs set before it counts as installed
+  repeated string needs = 4;
+  // It is unlocked with the master password before it is read; else it works with no unlock
+  bool unlocks = 5;
+}
+
+message LoginsUnlock {
+  string master = 1;
+}
+
+// Session token every later call carries
+message LoginsUnlocked {
+  string session = 1;
+}
+
+// The logins it holds with a site
+message LoginsItems {
+  string session = 1;
+}
+
+message LoginsList {
+  repeated LoginsItem items = 1;
+  // The session ended or never began, so it is locked again
+  bool locked = 2;
+}
+
+// One login: its id in the manager, title, when it was made, the name it signs in with, every address saved on it, and whether it keeps
+// an authenticator key
+message LoginsItem {
+  string id = 1;
+  string title = 2;
+  string created = 3;
+  string username = 4;
+  repeated string urls = 5;
+  bool otp = 6;
+}
+
+message LoginsPassword {
+  string session = 1;
+  string id = 2;
+}
+
+// Current one time code of the login
+message LoginsCode {
+  string session = 1;
+  string id = 2;
+}
+
+message LoginsSecret {
+  string value = 1;
+  // The session ended or never began, and the login has none of it
+  bool locked = 2;
+  bool none = 3;
+}
+
+// Place the agent's commands run, such as a sandbox service or a machine of another network: icebath runs each command there through a
+// shell of its own, the snapshot of the login shell, the folder and the exports carried from one command to the next. Asked
+// TerminalCreate, answered TerminalCreated. TerminalRun and TerminalPrepare, answered TerminalProcess. TerminalRead, answered
+// TerminalOutput. TerminalGet, answered TerminalBytes. TerminalDoctor, answered TerminalChecks. TerminalPrefix, answered TerminalArgv.
+// TerminalRecover, answered Ready. TerminalWake, answered TerminalWoke. TerminalSwitch, answered TerminalSwitched. TerminalDecide, answered
+// Text. TerminalLeft, answered TerminalLeftovers. And TerminalKill, TerminalPut, TerminalCleanup, TerminalIdle, TerminalRemove and
+// TerminalSweep, each answered with nothing
+message TerminalBackend {
+  // Value of the place setting that picks it, in lower case, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Where commands run, as the agent is told it, such as "a Kubernetes pod (Linux)"
+  string where = 4;
+  // Commands run off this computer, its files are rooted away from this computer's, and it keeps commands away from this computer, so risky
+  // ones need no approval there
+  bool remote = 5;
+  bool container = 6;
+  bool isolated = 7;
+  // Where the place keeps the files of the profile it is handed, such as ~/.icebath; empty for a place that sees this computer's paths
+  string home = 8;
+  // Folder commands start in when the working folder names none, ~ or an absolute path
+  string cwd = 9;
+  // Variables holding its own credentials, kept from every command of every place, and those it needs set before it can run
+  repeated string secrets = 10;
+  repeated string needs = 11;
+  // Where the place sees the session's folder mounted from this computer, for a place that runs on this computer; empty for none. A place
+  // that mounts it keeps commands away from this computer no more
+  string mount = 12;
+  // The sessions of a profile working in one folder share one environment rather than each having its own
+  bool shared = 13;
+  // A folder under the home of this computer stands for the same one under the home there, as over SSH
+  bool remaps = 14;
+  // What TerminalPrepare does, a sentence; empty for a place with nothing to ready
+  string readies = 15;
+  // Key of a setting of the extension naming the image its sandboxes start from, empty for a place of no image
+  string image = 16;
+  // It answers TerminalPrefix, TerminalDoctor, TerminalSwitch and TerminalDecide, TerminalRecover, TerminalIdle, TerminalWake, TerminalLeft
+  // and TerminalRemove, TerminalSweep, and TerminalPut and TerminalGet
+  bool streams = 17;
+  bool doctor = 18;
+  bool switches = 19;
+  bool recovers = 20;
+  bool idles = 21;
+  bool wakes = 22;
+  bool leftovers = 23;
+  bool sweeps = 24;
+  bool files = 25;
+  // It can't hand a process stdin, so stdin goes into the script; and sudo is tried there without a password before one is asked for
+  bool heredoc = 26;
+  bool sudo = 27;
+}
+
+// Makes an environment
+message TerminalCreate {
+  // Key it is kept under, of a session or of every session of the profile, the same each time it is made for them, and the session
+  string key = 1;
+  string session = 2;
+  // Folder commands start in, the folder of this computer mounted into it, and the folder of this computer the session works in
+  string cwd = 3;
+  string host_cwd = 4;
+  string folder = 5;
+  // Longest a command runs when it names no time
+  google.protobuf.Duration timeout = 6;
+  // Made only to see where commands run, removed right after
+  bool probe = 7;
+  // What the sandbox settings ask for: cores, megabytes of memory and of disk, and files kept from one session to the next
+  double cpu = 8;
+  int32 memory = 9;
+  int32 disk = 10;
+  bool persistent = 11;
+  // Image its sandbox starts from as the settings of the run name it, such as a run that names its own; empty for the place's own
+  string image = 12;
+}
+
+message TerminalCreated {
+  // What the environment is asked by
+  string environment = 1;
+  // Folder commands start in, the home of its user, and its folder of temporary files, /tmp when empty
+  string cwd = 2;
+  string home = 3;
+  string temp = 4;
+  // It keeps its files between sessions, it is the session's own, and the file tools may read and write its files on this computer
+  bool persistent = 5;
+  bool session_scoped = 6;
+  bool host_files = 7;
+  // The argv TerminalPrefix gives joins the rest into one line for a remote login shell
+  bool joined = 8;
+}
+
+// Runs bash with the script, as a login shell when login is set
+message TerminalRun {
+  string environment = 1;
+  string script = 2;
+  bool login = 3;
+  google.protobuf.Duration timeout = 4;
+  // Text it reads on its standard input, none when empty
+  bytes stdin = 5;
+  // Variables handed the command over those of the environment; the script unsets itself those it must not see
+  map<string, string> env = 6;
+}
+
+// A process that runs, which TerminalRead and TerminalKill name
+message TerminalProcess {
+  string process = 1;
+}
+
+// What the process wrote since the last read, standard output and error as one, waiting up to wait for something to come
+message TerminalRead {
+  string process = 1;
+  google.protobuf.Duration wait = 2;
+}
+
+message TerminalOutput {
+  bytes data = 1;
+  // It ended and all it wrote was read, with its code
+  bool exited = 2;
+  int32 code = 3;
+}
+
+// Stops the process and what it started, at once with no grace when force is set
+message TerminalKill {
+  string process = 1;
+  bool force = 2;
+}
+
+// Writes the bytes into the file of the environment from the offset, the file made with the mode and the folders above it made
+message TerminalPut {
+  string environment = 1;
+  string path = 2;
+  bytes data = 3;
+  int64 offset = 4;
+  uint32 mode = 5;
+}
+
+// Reads at most limit bytes of the file of the environment from the offset
+message TerminalGet {
+  string environment = 1;
+  string path = 2;
+  int64 offset = 3;
+  int64 limit = 4;
+}
+
+message TerminalBytes {
+  bytes data = 1;
+  // Size of the whole file, and whether the read reached its end
+  int64 size = 2;
+  bool end = 3;
+}
+
+// Removes what the environment made, a sandbox kept between sessions too when force is set, and stops it otherwise
+message TerminalCleanup {
+  string environment = 1;
+  bool force = 2;
+}
+
+// Readies the place for the profile ahead of its first command, from the folder a window works in: a process whose output says how it
+// goes, line by line
+message TerminalPrepare {
+  string dir = 1;
+}
+
+// What was checked of what the place needs, from the folder a window works in; recent takes an answer a few seconds old
+message TerminalDoctor {
+  string dir = 1;
+  bool recent = 2;
+}
+
+message TerminalChecks {
+  repeated TerminalCheck checks = 1;
+  // Why it can't run, a sentence; empty when it can
+  string problem = 2;
+}
+
+message TerminalCheck {
+  bool ok = 1;
+  // What was checked, how it stands, what was found, what to do about it, and the key of a setting of the extension that fixes it
+  string label = 2;
+  string state = 3;
+  string detail = 4;
+  string fix = 5;
+  string setting = 6;
+}
+
+// Argv of this computer that runs the rest inside the environment as the user, standard input kept open when interactive
+message TerminalPrefix {
+  string environment = 1;
+  string user = 2;
+  bool interactive = 3;
+}
+
+message TerminalArgv {
+  repeated string argv = 1;
+  // Variables of the profile the argv's program reads beside those every command of the profile gets, such as where it finds its
+  // cluster
+  map<string, string> env = 2;
+}
+
+// Whether the output of a command says the sandbox was removed behind the place's back, made again when it does
+message TerminalRecover {
+  string environment = 1;
+  string output = 2;
+}
+
+// Stops a sandbox kept between sessions that went idle, rather than removing it
+message TerminalIdle {
+  string environment = 1;
+}
+
+// Readies the environment before a command, such as starting a stopped sandbox again
+message TerminalWake {
+  string environment = 1;
+}
+
+message TerminalWoke {
+  // The sandbox was gone and was made again
+  bool recreated = 1;
+}
+
+// Asks for a default image that changed under sandboxes still running the one before
+message TerminalSwitch {}
+
+message TerminalSwitched {
+  // Image most of them run, the one they would move to, and the sandboxes running another; empty for no change waiting
+  string current = 1;
+  string target = 2;
+  repeated string sandboxes = 3;
+}
+
+// Keeps the sandboxes on the image they run, or with approve moves them to the new one, answered with the image chosen
+message TerminalDecide {
+  TerminalSwitched change = 1;
+  bool approve = 2;
+}
+
+// Asks for what the place left on its service that outlives icebath, for an uninstall
+message TerminalLeft {}
+
+message TerminalLeftovers {
+  repeated TerminalLeftover leftovers = 1;
+}
+
+message TerminalLeftover {
+  // What TerminalRemove names it by, what it is and where
+  string id = 1;
+  string title = 2;
+  string where = 3;
+  // It runs, such as a sandbox started, which TerminalRemove stops; one that does not is removed with its files
+  bool runs = 4;
+  // Why it stays whatever the uninstall, empty when it goes
+  string kept = 5;
+}
+
+message TerminalRemove {
+  string id = 1;
+}
+
+// Work left as icebath stops, once every environment is gone
+message TerminalSweep {}
+
+// Browsers the agent drives that an extension brings: a hosted browser service whose sessions the browser tools drive over the DevTools
+// protocol, picked as the place web pages open, or, with pages set, a browser that holds pages of its own. Asked BrowserCreate, answered
+// BrowserSession. BrowserClose, BrowserHas, answered Ready. BrowserState, answered BrowserStood. BrowserEvaluate, answered BrowserValue.
+// BrowserLeft, answered BrowserLeftovers. And BrowserCleanup and BrowserRemove, each answered with nothing
+message BrowserService {
+  // Value of the browser location setting that picks it, in lower case, what a person calls it, and what it offers, for the picker
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Variables it reads its keys from, each with what it is and where it is had
+  repeated BrowserKey keys = 4;
+  // Picked by its keys alone when the profile chose no place for pages, the lowest first; never when zero
+  int32 detect = 5;
+  // What a person pays for its browsers, whole sentences, such as "Browsers cost about $0.10 for each hour they run."
+  string cost = 6;
+  // It holds pages of its own rather than opening sessions driven over DevTools
+  bool pages = 7;
+  // It answers BrowserState, BrowserCleanup, and BrowserLeft with BrowserRemove
+  bool states = 8;
+  bool cleans = 9;
+  bool leftovers = 10;
+}
+
+// A key a browser service reads: the variable that holds it, what the person is asked it as, the address it is had at, and the key of a
+// setting of the extension that keeps it, which the variable sets over
+message BrowserKey {
+  string variable = 1;
+  string prompt = 2;
+  string url = 3;
+  string setting = 4;
+}
+
+// Opens a browser for the task
+message BrowserCreate {
+  string task = 1;
+}
+
+message BrowserSession {
+  // Id it is closed by, and its label in the logs
+  string id = 1;
+  string name = 2;
+  // DevTools address the browser tools drive it through
+  string devtools = 3;
+  // When the service ends it, in milliseconds since 1970, 0 for no set end
+  int64 expires = 4;
+  // What the service turned on for it, such as proxies or stealth
+  map<string, bool> features = 5;
+}
+
+// Closes the browser of the id, answered whether it closed
+message BrowserClose {
+  string id = 1;
+}
+
+// Closes every browser it opened that is still open
+message BrowserCleanup {}
+
+// Asks how it stands
+message BrowserState {}
+
+message BrowserStood {
+  // How it stands in a few words, whether browsers can open there now, and the address a person watches its browser at, such as the live
+  // view of the session open now
+  string state = 1;
+  bool ready = 2;
+  string watch = 3;
+}
+
+// Whether it holds a live page for the task, never opening one
+message BrowserHas {
+  string task = 1;
+}
+
+// Runs the script on the task's page; secret says the script carries a secret, such as a saved login it fills
+message BrowserEvaluate {
+  string task = 1;
+  string script = 2;
+  bool secret = 3;
+}
+
+// Value of a script as JSON
+message BrowserValue {
+  bytes json = 1;
+}
+
+// Asks for what it left open on its service that outlives icebath, for an uninstall
+message BrowserLeft {}
+
+message BrowserLeftovers {
+  repeated BrowserLeftover leftovers = 1;
+}
+
+// One browser left open: what BrowserRemove closes it by, what it is and where
+message BrowserLeftover {
+  string id = 1;
+  string title = 2;
+  string where = 3;
+}
+
+message BrowserRemove {
+  string id = 1;
+}
+
+// Way the agent's subagents run, picked as the profile's delegation method as icebath's own are: for each task it names where the
+// subagent runs, a model, a provider or a profile of icebath, or it runs the subagent its own way, such as on another agent program or a
+// fleet of machines, its turns carried over these calls. Asked DelegationRoute, answered DelegationPlace. DelegationTurn, answered
+// DelegationStarted. DelegationFollow, answered DelegationEvents. DelegationCompact, answered Text. And DelegationStop, answered with
+// nothing
+message DelegationProvider {
+  // Value of the delegation method setting that picks it, in lower case, what a person calls it, and a line describing it in pickers
+  string name = 1;
+  string title = 2;
+  string summary = 3;
+  // What it adds to the description of delegate_task, and the parameters it adds to each task, each with the JSON schema of its value
+  string description = 4;
+  repeated DelegationParameter parameters = 5;
+  // Variables it needs set before it can run
+  repeated string needs = 6;
+}
+
+message DelegationParameter {
+  string name = 1;
+  google.protobuf.Struct schema = 2;
+}
+
+// Where the subagent of one task runs: the place of the task in its call, what it is to do, what it is told, and the values the model gave
+// the parameters
+message DelegationRoute {
+  int32 index = 1;
+  string goal = 2;
+  string context = 3;
+  google.protobuf.Struct params = 4;
+}
+
+// Where a subagent runs, every field left empty taking what the agent that delegated runs on
+message DelegationPlace {
+  // Model and provider of the profile, an address of its own with its key and request format, fields added to every request, how hard it
+  // thinks, its speed tier, and the models it falls back to, each provider:model
+  string model = 1;
+  string provider = 2;
+  string base_url = 3;
+  string api_key = 4;
+  string api_mode = 5;
+  google.protobuf.Struct overrides = 6;
+  string effort = 7;
+  string tier = 8;
+  repeated string fallbacks = 9;
+  // Profile whose own main model, keys and fallbacks it runs on
+  string profile = 10;
+  // Name of the route in the results
+  string label = 11;
+  // Program of this computer that answers for the subagent over the Agent Client Protocol, and its arguments, taken from an extension that
+  // runs as a program alone
+  string command = 12;
+  repeated string args = 13;
+  // The extension runs the subagent itself, its turns asked of it with DelegationTurn
+  bool runs = 14;
+  // Why the task was refused, its siblings still started; empty when it was not
+  string refused = 15;
+}
+
+// One turn of a subagent the extension runs itself: the conversation of the subagent's session so far, the newest last, which a runner
+// that keeps it by session reads from its last message on
+message DelegationTurn {
+  // Name of the route of the extension's own that the subagent runs on, as DelegationPlace named it by its label
+  string route = 1;
+  string session = 2;
+  string model = 3;
+  repeated icebath.sessions.v1.Message messages = 4;
+  // Folder of this computer the subagent works in
+  string folder = 5;
+  // Most tokens the reply may hold, none when zero
+  int32 max_tokens = 6;
+}
+
+message DelegationStarted {
+  string turn = 1;
+}
+
+// What the turn did since the last ask, handed what the person said meanwhile and the answers to what the turn asked of them, waiting up to
+// wait for something to happen
+message DelegationFollow {
+  string turn = 1;
+  // Guidance the person sent since the last ask, each text as the subagent reads it
+  repeated string guidance = 2;
+  repeated DelegationAnswer answers = 3;
+  google.protobuf.Duration wait = 4;
+}
+
+message DelegationEvents {
+  repeated DelegationEvent events = 1;
+  // What the turn asks of the person, answered with the next DelegationFollow
+  repeated DelegationQuery queries = 2;
+  // The turn ended: its answer, the tokens it took and the model that served it, or why it failed
+  bool done = 3;
+  string answer = 4;
+  DelegationUsage usage = 5;
+  string model = 6;
+  string failure = 7;
+}
+
+// One thing the turn did: text of its answer as it is written, its thinking, a step it took, such as a command it ran with what came of
+// it, a line of what a step does now, or what it is doing, which shows it is alive
+message DelegationEvent {
+  string text = 1;
+  string reasoning = 2;
+  DelegationStep step = 3;
+  DelegationProgress progress = 4;
+  string activity = 5;
+}
+
+// A step: the tool it called with its arguments as JSON, as it began, and its result once it ended, failed or not
+message DelegationStep {
+  string id = 1;
+  string tool = 2;
+  string arguments = 3;
+  bool ended = 4;
+  string result = 5;
+  bool failed = 6;
+}
+
+// What the step of the id does now, such as the last line a command printed
+message DelegationProgress {
+  string step = 1;
+  string tool = 2;
+  string text = 3;
+}
+
+// What the turn asks of the person: leave for an action, or answers to questions
+message DelegationQuery {
+  string id = 1;
+  // An action: the name a lasting answer is remembered under, what it is, what would run or change, and the changes to files it makes
+  string key = 2;
+  string description = 3;
+  string target = 4;
+  repeated DelegationEdit edits = 5;
+  // Questions, each with its choices, none for an open one
+  repeated DelegationQuestion questions = 6;
+}
+
+// A change to a file an action makes: what it holds before, none for a file not there, and what it would hold, none for one that goes
+message DelegationEdit {
+  string path = 1;
+  optional string before = 2;
+  optional string after = 3;
+}
+
+message DelegationQuestion {
+  string id = 1;
+  string header = 2;
+  string text = 3;
+  repeated string choices = 4;
+  bool many = 5;
+  bool secret = 6;
+}
+
+message DelegationAnswer {
+  string id = 1;
+  // The action may go ahead; why it may not, as the subagent reads it, when it may not
+  bool allowed = 2;
+  string refusal = 3;
+  // The answers to the questions by the id of each, none for one skipped
+  map<string, DelegationPicks> picks = 4;
+}
+
+message DelegationPicks {
+  repeated string values = 1;
+}
+
+message DelegationUsage {
+  int64 input = 1;
+  int64 cache_read = 2;
+  int64 cache_write = 3;
+  int64 output = 4;
+  int64 reasoning = 5;
+}
+
+// Stops the turn, and the work of the subagent with it
+message DelegationStop {
+  string turn = 1;
+}
+
+// Compacts the conversation the extension keeps for the subagent's session, answered with what came of it in a sentence
+message DelegationCompact {
+  string route = 1;
+  string session = 2;
+}
+
+// Way approval prompts reach a person and their answers come back, such as a push notification, a pager or a company's approval system,
+// picked as the channel of approvals. Asked ApprovalPresent, answered ApprovalAnswer at once, its choice empty while nobody answered;
+// ApprovalPoll until the answer has a choice, the prompt's deadline passes or icebath takes it back; and ApprovalSettled, answered with
+// nothing, as icebath takes back a prompt the extension did not answer
+message ApprovalTransport {
+  // Value of the channel setting that picks it, in lower case, what a person calls it, and what it is, for the picker
+  string name = 1;
+  string title = 2;
+  string about = 3;
+}
+
+// A prompt to show a person, with everything the chat shows of it; an answer counts only bound to its id and digest
+message ApprovalPresent {
+  string id = 1;
+  string digest = 2;
+  // Heading of a prompt that is no approval of a command, empty for the usual one; what would run or change; what it was flagged as
+  string title = 3;
+  string command = 4;
+  string description = 5;
+  // Names a lasting answer is remembered under
+  repeated string keys = 6;
+  // commands, code or actions
+  string kind = 7;
+  // Answers it takes, deny last, each with the words shown for it
+  repeated ApprovalChoice choices = 8;
+  // When it stops waiting and counts as denied, in milliseconds since 1970
+  int64 deadline = 9;
+  // The smart reviewer judged it dangerous, so allowing it overrides that verdict
+  bool smart_denied = 10;
+  // Changes to files the action makes, none for an action that changes no file
+  repeated ApprovalEdit edits = 11;
+  // Session it is asked in, its profile, and where the session runs, such as tui or telegram
+  string session = 12;
+  string profile = 13;
+  string source = 14;
+}
+
+message ApprovalChoice {
+  string value = 1;
+  string label = 2;
+}
+
+// A change to a file an action makes: what it holds before, none for a file not there, and what it would hold, none for one that goes
+message ApprovalEdit {
+  string path = 1;
+  optional string before = 2;
+  optional string after = 3;
+}
+
+// What a person answered, bound to the prompt by its id and digest: one of its choices, empty while nobody answered, who answered as the
+// extension knows them, and what they said denying it
+message ApprovalAnswer {
+  string id = 1;
+  string digest = 2;
+  string choice = 3;
+  string by = 4;
+  string reason = 5;
+}
+
+// Asks for the answer to a prompt the extension shows, answered ApprovalAnswer once a person answered or the wait ran out
+message ApprovalPoll {
+  string id = 1;
+  // Longest the extension waits for an answer before it answers without one, in milliseconds
+  int64 wait = 2;
+}
+
+// What became of a prompt the extension showed and did not answer, so it takes back what it showed: answered elsewhere first, with the
+// answer and where it was given, expired, or withdrawn as the turn stopped
+message ApprovalSettled {
+  string id = 1;
+  // elsewhere, expired or withdrawn
+  string how = 2;
+  string choice = 3;
+  string where = 4;
+}
+
+// Side job of the extension that runs on a helper model of the profile, its settings under Helper models as icebath's own jobs have them:
+// provider, model, effort, time limit, fallbacks and the rest. Asked nothing: the extension runs it with RunTask
+message AuxiliaryTask {
+  // Name its settings are kept under, auxiliary.<name>: lower case letters, digits, dashes and underscores, and no name of icebath's own
+  // jobs or of another extension's
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Place of its settings among the helper models, lowest first; after icebath's own when zero
+  int32 order = 4;
+  // How long a call may go without output when its time limit is not set, 30 seconds when unset; and the least a call gets whatever the
+  // limit says
+  google.protobuf.Duration timeout = 5;
+  google.protobuf.Duration min_timeout = 6;
+  // Helper job whose settings it takes for those it leaves unset, one of icebath's or another of the extension's
+  string inherit = 7;
+  // It needs a model that sees images
+  bool vision = 8;
+  // A call that used its whole time falls back at once rather than trying the same provider again
+  bool critical = 9;
+  // What its settings hold until the person sets them: how hard the model thinks (none, low, medium or high), a provider of the profile
+  // by name, one of its models, and request fields as they are sent
+  string effort = 10;
+  string provider = 11;
+  string model = 12;
+  google.protobuf.Struct extra = 13;
+}
+
+// Runs a helper job of the extension: one it registered, by its name or its key, or icebath's job of questions of extensions when empty.
+// For a manifest whose requests name models; asked as an Ask, answered with TaskAnswer
+message RunTask {
+  string task = 1;
+  // Session of the profile the call is for, whose usage counts it; none for a call of the extension's own
+  string session = 2;
+  repeated TaskMessage messages = 3;
+  // Most tokens of the answer, the model's own cap when unset
+  int32 max_tokens = 4;
+  // How varied the answer is, from 0, the model's own when unset
+  optional double temperature = 5;
+  // JSON schema the answer follows, a structured answer; text when unset
+  google.protobuf.Struct schema = 6;
+  // How hard the model thinks over the job's own effort, such as none for an answer at once
+  optional string effort = 7;
+  // Longest the call may take, 2 minutes when unset and 10 at most
+  google.protobuf.Duration timeout = 8;
+}
+
+// One message of a call: who says it, system, user or assistant; what it says, and the pictures it is about
+message TaskMessage {
+  string role = 1;
+  string text = 2;
+  repeated TaskImage images = 3;
+}
+
+// A picture of a message: its type, such as image/png, and its bytes
+message TaskImage {
+  string mime = 1;
+  bytes data = 2;
+}
+
+// What a helper job answered, the provider and model that answered it, and what it took
+message TaskAnswer {
+  string text = 1;
+  // Why the model stopped, such as stop, or length for an answer cut at its cap
+  string finish = 2;
+  string provider = 3;
+  string model = 4;
+  TaskUsage usage = 5;
+  // Dollars the answer cost, where the price of its model is known
+  optional double cost = 6;
+  // Why the route tried first failed before another answered, empty when the first answered
+  string fell_back = 7;
+}
+
+// Tokens a call took: those it was sent, those of them read from or written to the provider's cache, those it answered with, and those of
+// the answer the model thought with
+message TaskUsage {
+  int64 input = 1;
+  int64 cache_read = 2;
+  int64 cache_write = 3;
+  int64 output = 4;
+  int64 reasoning = 5;
+}
+
+// Scheduler outside icebath that decides when the jobs of the profile run, such as a service of triggers, picked by name as Scheduler
+// under Jobs. Asked ClockStart, answered ClockStarted; then ClockPoll of the handle, answered ClockFires, over and over while it decides,
+// and ClockStop of the handle as it stops, answered with nothing. With mirrors, ClockJobs each time the jobs changed; with registers,
+// ClockRegister before a job is saved, a refusal refusing the save; with recovers, ClockRecover as it starts, answered ClockRecovered; and
+// with checks, ClockCheck before it starts, answered Ready
+message CronScheduler {
+  // As Scheduler names it, and as a person knows it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Variables it needs set before it can decide
+  repeated string needs = 4;
+  bool mirrors = 5;
+  bool registers = 6;
+  bool recovers = 7;
+  bool checks = 8;
+}
+
+// One job as a scheduler is told of it
+message ClockJob {
+  string id = 1;
+  string name = 2;
+  // How its schedule is written: cron, interval or once, with the expression, the length between runs or the time of its one run; the
+  // schedule as a person reads it, and the zone it is read in, the profile's when empty
+  string kind = 3;
+  string expr = 4;
+  string schedule = 5;
+  string zone = 6;
+  // When it runs next, in milliseconds since 1970, 0 for none; and whether it runs at all, false for one paused or done
+  int64 next = 7;
+  bool on = 8;
+}
+
+// Starts deciding for the profile, with its jobs as they stand
+message ClockStart {
+  repeated ClockJob jobs = 1;
+}
+
+message ClockStarted {
+  string handle = 1;
+}
+
+// Asks which jobs to fire now, telling what came of the fires asked for since the last ask
+message ClockPoll {
+  string handle = 1;
+  repeated ClockTold told = 2;
+}
+
+// What came of one fire the scheduler asked for: claimed and running, or why not, such as another claim holding it, its occurrence fired
+// already, it not being due, or it being gone
+message ClockTold {
+  string job = 1;
+  bool fired = 2;
+  string why = 3;
+  // Occurrence of its schedule it fired, in milliseconds since 1970, 0 for one fired by hand
+  int64 at = 4;
+}
+
+// Jobs to fire now, how long to wait before asking again, at once when unset, and with lost why the scheduler can't go on
+message ClockFires {
+  repeated ClockFire fires = 1;
+  google.protobuf.Duration wait = 2;
+  string lost = 3;
+}
+
+// One fire of a job: the occurrence due now, any time with manual, and a job paused or done too with force
+message ClockFire {
+  string job = 1;
+  bool manual = 2;
+  bool force = 3;
+}
+
+message ClockStop {
+  string handle = 1;
+}
+
+// The jobs changed, the whole set again, for the start of the handle
+message ClockJobs {
+  string handle = 1;
+  repeated ClockJob jobs = 2;
+}
+
+// A job about to be saved
+message ClockRegister {
+  ClockJob job = 1;
+}
+
+// Closes what fires a process that ended left half done
+message ClockRecover {}
+
+message ClockRecovered {
+  int32 count = 1;
+}
+
+// Whether the scheduler can decide now, a check that costs nothing
+message ClockCheck {}
+
+// Middleware that stands in the path of the requests to the model and of the tool calls of the sessions of the profile: it reads each and
+// may change it, refuse it or answer it in its place, and reads and may change what comes back. As what it takes says, asked
+// MiddlewareRequest before a request goes out, answered MiddlewareChange; MiddlewareAnswer with the whole answer of a request that is not
+// streamed, answered MiddlewareChange; MiddlewarePieces with the pieces of a streamed answer as they come, answered MiddlewarePieces with
+// those that go on in their place; MiddlewareTool before a tool call runs, answered MiddlewareToolChange; and MiddlewareResult once it
+// ran, answered MiddlewareResultChange
+message Middleware {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Place in the chain, lower first; middlewares of one place go in the order of their extensions' names
+  int32 order = 4;
+  // It takes the requests to the model, their whole answers, the pieces of their streamed answers, tool calls and their results
+  bool requests = 5;
+  bool answers = 6;
+  bool streams = 7;
+  bool tools = 8;
+  bool results = 9;
+  // Wires of the requests it takes, such as chat_completions or anthropic_messages, every one when none; and the requests of helper
+  // models besides those of the agent's turns
+  repeated string wires = 10;
+  bool helpers = 11;
+  // Longest one ask may take, 5 seconds when unset and 30 at most
+  google.protobuf.Duration timeout = 12;
+  // A failure of it, an ask that ran out of time or its extension's code not starting fails the request or the call in words, rather than
+  // letting it go on as the middlewares before it left it
+  bool closed = 13;
+}
+
+// One request to the model as it is about to go out
+message MiddlewareRequest {
+  // Wire it speaks, the provider and model it goes to, and the session, the turn and the helper task it is for, empty for none
+  string wire = 1;
+  string provider = 2;
+  string model = 3;
+  string session = 4;
+  string turn = 5;
+  string helper = 6;
+  // Headers it goes with, credentials left out, and its body, JSON as the wire writes it
+  map<string, string> headers = 7;
+  bytes body = 8;
+  bool stream = 9;
+}
+
+// What a middleware makes of a request or of an answer, nothing set leaving it as it is
+message MiddlewareChange {
+  // Body in its place, JSON as the wire writes it
+  bytes body = 1;
+  // Headers set over its own, credentials and those the client sets itself left out
+  map<string, string> headers = 2;
+  // Refuses it in these words: a request is not sent, an answer not read
+  string refuse = 3;
+  // Answers a request in its place, which is not sent: the bytes of the answer as the wire writes it, a stream of it for a streamed
+  // request, with its status, 200 when unset
+  bytes answer = 4;
+  int32 status = 5;
+  // Why it changed it, said in the log
+  string reason = 6;
+}
+
+// The whole answer of a request that is not streamed, as it came back from a provider that took it; an answer of a failure goes back to
+// the client as it came, so its retries and the words of its failure stay the provider's
+message MiddlewareAnswer {
+  MiddlewareRequest request = 1;
+  int32 status = 2;
+  // Headers of the answer, credentials left out, and its body as the wire writes it
+  map<string, string> headers = 3;
+  bytes body = 4;
+}
+
+// Pieces of a streamed answer as they came, each JSON as the wire carries it, in order, with done once the stream ended; and of the
+// session and turn the request was for
+message MiddlewarePieces {
+  string wire = 1;
+  string session = 2;
+  string turn = 3;
+  repeated bytes pieces = 4;
+  bool done = 5;
+}
+
+// A tool call about to run, with the arguments it runs on
+message MiddlewareTool {
+  string tool = 1;
+  google.protobuf.Struct args = 2;
+  string session = 3;
+  string call = 4;
+  string turn = 5;
+}
+
+message MiddlewareToolChange {
+  // Arguments in place of its own, none to keep them
+  google.protobuf.Struct args = 1;
+  // The call does not run, and the model is told these words
+  string refuse = 2;
+  string reason = 3;
+}
+
+// A tool call that ran, with its result as the model is to read it
+message MiddlewareResult {
+  string tool = 1;
+  google.protobuf.Struct args = 2;
+  string session = 3;
+  string call = 4;
+  string result = 5;
+}
+
+message MiddlewareResultChange {
+  // Result in place of its own, as the model reads it; unset to keep it
+  optional string result = 1;
+  string reason = 2;
+}
+
+// Words for languages icebath speaks, of a folder the code keeps, as the locales folder of a manifest holds them: a folder of YAML catalogs
+// for each language, or one YAML file named for the language, as a profile's own catalogs. Words for a language icebath speaks are taken
+// only for texts icebath carries none for, the extension's own; a language icebath does not speak is taken whole, and is spoken once a
+// person picks it. Words that break the rules of icebath's own catalogs leave their language out, said in the doctor
+message LocalePack {
+  // Folder of the catalogs, inside the extension's folder or its data folder
+  string dir = 1;
+  // What each language of the pack icebath does not speak calls itself, by its id, and the ids of those written right to left; icebath's
+  // language data says when unset
+  map<string, string> endonyms = 2;
+  repeated string rtl = 3;
+}
+
+// A pattern added to what icebath masks in its logs, its debug reports and what leaves this computer, after what it masks itself, so it
+// only ever masks more. A regular expression of Go's syntax whose matches all start with the same 3 characters or more, at most 256
+// characters long; a match is masked only from 8 to 512 bytes and holding no space. It stays in force while the extension is installed and
+// on, from icebath's start on, through restarts of its code
+message RedactionPattern {
+  string expr = 1;
+  // What it masks, as a person reads it, such as Key of the build service
+  string title = 2;
+}

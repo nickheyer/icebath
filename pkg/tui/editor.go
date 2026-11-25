@@ -1,94 +1,135 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/tty"
 )
 
-// Editors tried on PATH in order when neither VISUAL nor EDITOR names one
-var editorFallbacks = []string{"editor", "nano", "pico", "vi", "emacs"}
+// Why nothing was opened in an editor: none is set and none of the usual ones is on this machine
+var ErrNoEditor = lang.Errorf("No editor was found. Set EDITOR to the editor you use.")
 
-// Draft returned by the external editor, ok false when the editor exited non zero or did not start, err for a temp file failure
-type editorDoneMsg struct {
-	text string
-	ok   bool
-	err  error
-}
-
-// Editor command line, VISUAL then EDITOR split on whitespace, notepad on Windows, else the first fallback on PATH or vi
-func resolveEditor(lookup func(string) (string, bool), platform string) []string {
-	explicit, set := lookup("VISUAL")
-	if !set {
-		explicit, _ = lookup("EDITOR")
-	}
-	if fields := strings.FieldsFunc(explicit, isJSSpace); len(fields) > 0 {
-		return fields
-	}
-	if platform == "windows" {
-		return []string{"notepad.exe"}
-	}
-	path, _ := lookup("PATH")
-	for _, name := range editorFallbacks {
-		for _, dir := range filepath.SplitList(path) {
-			if dir == "" {
-				continue
-			}
-			candidate := filepath.Join(dir, name)
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-				return []string{candidate}
-			}
+// Opens the file in the person's editor with the terminal handed over to it, the editor found off the UI loop. done runs on the UI loop once
+// the editor is back, with ErrNoEditor when there is none and why it did not start when it could not. An editor that ends with a status of
+// its own still ran
+func EditFile(ctx context.Context, path string, done func(err error) tea.Cmd) tea.Cmd {
+	return Async(func() func() tea.Cmd {
+		editor := term.Editor()
+		if editor == "" {
+			return func() tea.Cmd { return done(ErrNoEditor) }
 		}
-	}
-	return []string{"vi"}
-}
-
-// Suspends the screen for the user's editor on a file in place, handing done the run failure
-func editFile(path string, done func(runErr error) tea.Msg) tea.Cmd {
-	argv := resolveEditor(os.LookupEnv, runtime.GOOS)
-	return tty.Exec(exec.Command(argv[0], append(argv[1:], path)...), done)
-}
-
-// Suspends the screen for the user's editor, handing done the saved text, the run failure and the temp file failure
-func editText(initial, suffix string, done func(text string, runErr, fileErr error) tea.Msg) tea.Cmd {
-	dir, err := os.MkdirTemp("", "icebath-edit-")
-	if err != nil {
-		return func() tea.Msg { return done("", nil, err) }
-	}
-	file := filepath.Join(dir, "edit"+suffix)
-	if err := os.WriteFile(file, []byte(initial), 0o644); err != nil {
-		err = errors.Join(err, os.RemoveAll(dir))
-		return func() tea.Msg { return done("", nil, err) }
-	}
-	argv := resolveEditor(os.LookupEnv, runtime.GOOS)
-	cmd := exec.Command(argv[0], append(argv[1:], file)...)
-	return tty.Exec(cmd, func(runErr error) tea.Msg {
-		defer os.RemoveAll(dir)
-		var exit *exec.ExitError
-		if runErr != nil && !errors.As(runErr, &exit) {
-			return done("", runErr, nil)
-		}
-		raw, err := os.ReadFile(file)
-		return done(string(raw), runErr, err)
+		// The command is made here, as making it looks for the editor's program on the disk
+		run := term.EditorCommand(ctx, editor, path)
+		return func() tea.Cmd { return handOver(run, done) }
 	})
 }
 
-// Command suspending the screen while the user edits text in their editor, the edited text arriving as editorDoneMsg
-func openInEditor(initial, suffix string) tea.Cmd {
-	return editText(initial, suffix, func(text string, runErr, fileErr error) tea.Msg {
-		switch {
-		case runErr != nil:
-			return editorDoneMsg{}
-		case fileErr != nil:
-			return editorDoneMsg{err: fileErr}
+// Opens the text in the person's editor, in a file of the name made off the UI loop in a folder of its own that only its owner can read.
+// done runs on the UI loop once the editor is back, with what the file holds then, the folder gone, or why the text could not be edited
+func EditText(ctx context.Context, name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
+	failed := func(err error) func() tea.Cmd {
+		return func() tea.Cmd { return done("", err) }
+	}
+	return Async(func() func() tea.Cmd {
+		editor := term.Editor()
+		if editor == "" {
+			return failed(ErrNoEditor)
 		}
-		return editorDoneMsg{text: text, ok: true}
+		folder, path, err := editable(name, text)
+		if err != nil {
+			return failed(err)
+		}
+		// The command is made here, as making it looks for the editor's program on the disk
+		run := term.EditorCommand(ctx, editor, path)
+		return func() tea.Cmd {
+			return handOver(run, func(ran error) tea.Cmd {
+				return Async(func() func() tea.Cmd {
+					data, err := os.ReadFile(path)
+					os.RemoveAll(folder)
+					switch {
+					case ran != nil:
+						return failed(ran)
+					case err != nil:
+						return failed(lang.Errorf("Could not read the edited file: %w", err))
+					}
+					return func() tea.Cmd { return done(string(data), nil) }
+				})
+			})
+		}
+	})
+}
+
+// Opens the text in the person's editor in a terminal window beside what they work in, which stays on the screen and goes on while they
+// edit, such as the list of the actions while the keys of the keymap are edited: in a file of the name made off the UI loop in a folder of
+// its own that only its owner can read. done runs on the UI loop once the editor ended or its window was closed, with what the file holds
+// then, the folder gone, or why the text could not be edited
+func (k *Kit) EditBeside(name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
+	failed := func(err error) func() tea.Cmd {
+		return func() tea.Cmd { return done("", err) }
+	}
+	return Async(func() func() tea.Cmd {
+		editor := term.Editor()
+		if editor == "" {
+			return failed(ErrNoEditor)
+		}
+		folder, path, err := editable(name, text)
+		if err != nil {
+			return failed(err)
+		}
+		argv := append(term.EditorWords(editor), path)
+		return func() tea.Cmd {
+			return k.WM.OpenHere(k.TerminalProgram(argv, func(end cards.TerminalEnd) tea.Cmd {
+				return Async(func() func() tea.Cmd {
+					data, err := os.ReadFile(path)
+					// An editor whose window was closed while it ran may hold its file a moment longer
+					fsx.Retry(func() error { return os.RemoveAll(folder) })
+					switch {
+					case end.Err != nil:
+						return failed(lang.Errorf("The editor did not start: %w", end.Err))
+					case err != nil:
+						return failed(lang.Errorf("Could not read the edited file: %w", err))
+					}
+					return func() tea.Cmd { return done(string(data), nil) }
+				})
+			}))
+		}
+	})
+}
+
+// Makes the file an editor is opened on: of the name, holding the text, in a folder of its own that only its owner can read. The folder and
+// the file's path, or why it could not be made, nothing left behind
+func editable(name, text string) (folder, path string, err error) {
+	if folder, err = os.MkdirTemp("", "icebath-edit-"); err != nil {
+		return "", "", lang.Errorf("Could not make the file to edit: %w", err)
+	}
+	path = filepath.Join(folder, filepath.Base(name))
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		os.RemoveAll(folder)
+		return "", "", lang.Errorf("Could not write the file to edit: %w", err)
+	}
+	return folder, path, nil
+}
+
+// Runs the command of the editor on its file with the terminal handed over to it, done told on the UI loop once it is back. The program's
+// own terminal stage hands the terminal over: it stops drawing, gives the screen and the modes back and lets the editor read and write the
+// terminal itself, then takes all of it again. The callback of the handover runs on the UI loop, so it only hands done over to it
+func handOver(run *exec.Cmd, done func(err error) tea.Cmd) tea.Cmd {
+	return tty.Exec(run, func(err error) tea.Msg {
+		if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
+			err = lang.Errorf("The editor did not start: %w", err)
+		} else {
+			err = nil
+		}
+		return applyMsg(func() tea.Cmd { return done(err) })
 	})
 }

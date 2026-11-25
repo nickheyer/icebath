@@ -1,0 +1,68 @@
+package server
+
+import (
+	"cmp"
+	"context"
+
+	"connectrpc.com/connect/v2"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/references"
+	referencesconfig "github.com/nickheyer/icebath/internal/references/config"
+	"github.com/nickheyer/icebath/internal/server"
+	"github.com/nickheyer/icebath/internal/sessions"
+	referencesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/references/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/references/v1/referencesv1connect"
+)
+
+// Offers a completion gives when the request names no number
+const offered = 30
+
+type service struct {
+	config     *config.Config
+	references *references.References
+	// Sessions, whose folder and surface a completion reads
+	sessions *sessions.Sessions
+}
+
+func Register(host *server.Server, cfg *config.Config, rf *references.References, s *sessions.Sessions) {
+	host.Register(&service{config: cfg, references: rf, sessions: s})
+}
+
+func (s *service) Mount(services *connect.Server) {
+	referencesv1connect.RegisterReferencesServiceHandler(services, s)
+}
+
+// Completes the word after an @ in the session's folder, the folder the request names for a session the server does not know yet
+func (s *service) Complete(ctx context.Context, request *referencesv1.CompleteRequest) (*referencesv1.CompleteResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	ask := references.Ask{Config: cfg, Session: request.GetSessionId(), Folder: request.GetDirectory()}
+	if id := request.GetSessionId(); id != "" {
+		if store, err := s.sessions.Current(); err == nil {
+			if session, err := store.Get(ctx, id); err == nil && session.GetProfile() == cfg.Profile() {
+				ask.Folder, ask.Surface = cmp.Or(session.GetDirectory(), ask.Folder), session.GetSource()
+			}
+		}
+	}
+	response := &referencesv1.CompleteResponse{}
+	for _, offer := range s.references.Complete(ctx, ask, request.GetWord(), cmp.Or(int(request.GetLimit()), offered)) {
+		response.Offers = append(response.Offers, &referencesv1.Offer{Text: offer.Text, Display: offer.Display, Meta: offer.Meta})
+	}
+	return response, nil
+}
+
+func (s *service) Prefixes(ctx context.Context, request *referencesv1.PrefixesRequest) (*referencesv1.PrefixesResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	response := &referencesv1.PrefixesResponse{Enabled: cfg.GetBool(referencesconfig.Enabled)}
+	for _, prefix := range s.references.Known(cfg) {
+		response.Prefixes = append(response.Prefixes, &referencesv1.Prefix{Name: prefix.Name, About: prefix.About, Written: prefix.Written(),
+			Bare: prefix.Bare, From: prefix.From})
+	}
+	return response, nil
+}

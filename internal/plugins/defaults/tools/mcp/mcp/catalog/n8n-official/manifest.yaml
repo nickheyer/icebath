@@ -1,0 +1,33 @@
+manifest_version: 1
+
+# A distinct name keeps the retired n8n stdio bridge's saved configuration intact.
+name: n8n-official
+description: Workflows of your own n8n instance, through its official MCP server.
+source: https://docs.n8n.io/connect/connect-to-n8n-mcp-server/
+
+transport:
+  type: http
+  url: "${N8N_MCP_SERVER_URL}"
+
+auth:
+  type: oauth
+  env:
+    - name: N8N_MCP_SERVER_URL
+      prompt: "The Server URL under Connect in n8n Settings > Instance-level MCP, ending in /mcp-server/http"
+      required: true
+      secret: false
+
+post_install: >-
+  In n8n, an owner or admin turns on MCP access in Settings > Instance-level
+  MCP. Under Connect there, copy the whole Server URL, not the address of
+  your editor. icebath has to be able to reach it. Older n8n versions show it
+  on the MCP settings page.
+
+  You then approve access in n8n, with no n8n API key. If your instance
+  limits where a sign-in may return to, allow the address the sign-in page
+  shows.
+
+  Your n8n account and its MCP settings decide what the agent reaches.
+  Search can preview the workflows you can see. Turn on Available in MCP for
+  each workflow it should read in full, run or change. Some of its tools
+  change or run workflows, so review them under Tools on its page in /mcp.

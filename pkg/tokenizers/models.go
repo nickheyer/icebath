@@ -11,23 +11,32 @@ import (
 	"unicode/utf8"
 )
 
-// model turns one pre tokenized word into token ids and maps tokens to ids both ways
-type model interface {
-	tokenize(word string) ([]int, error)
-	id(token string) (int, bool)
-	token(id int) (string, bool)
+// One token a model gave a word: its id and the byte range of the word it covers
+type tok struct {
+	id   int
+	a, b int
 }
 
-// vocabulary is the token table shared by the dictionary models
+// Turns one pre-tokenized word into tokens and maps tokens to ids both ways
+type model interface {
+	tokenize(word string) ([]tok, error)
+	id(token string) (int, bool)
+	token(id int) (string, bool)
+	size() int
+}
+
+// The token table the dictionary models share
 type vocabulary struct {
 	ids    map[string]int
 	tokens map[int]string
+	top    int
 }
 
 func newVocabulary(ids map[string]int) vocabulary {
 	v := vocabulary{ids: ids, tokens: make(map[int]string, len(ids))}
 	for token, id := range ids {
 		v.tokens[id] = token
+		v.top = max(v.top, id+1)
 	}
 	return v
 }
@@ -42,34 +51,36 @@ func (v vocabulary) token(id int) (string, bool) {
 	return token, ok
 }
 
-// wordCache remembers the ids of up to ten thousand short words
+func (v vocabulary) size() int { return v.top }
+
+// The tokens of up to ten thousand short words, kept as they are made
 type wordCache struct {
 	mu    sync.RWMutex
-	words map[string][]int
+	words map[string][]tok
 }
 
-func (c *wordCache) get(word string) ([]int, bool) {
+func (c *wordCache) get(word string) ([]tok, bool) {
 	c.mu.RLock()
-	ids, ok := c.words[word]
+	toks, ok := c.words[word]
 	c.mu.RUnlock()
-	return ids, ok
+	return toks, ok
 }
 
-func (c *wordCache) put(word string, ids []int) {
+func (c *wordCache) put(word string, toks []tok) {
 	if len(word) > 256 {
 		return
 	}
 	c.mu.Lock()
 	if c.words == nil {
-		c.words = map[string][]int{}
+		c.words = map[string][]tok{}
 	}
 	if len(c.words) < 10000 {
-		c.words[word] = ids
+		c.words[word] = toks
 	}
 	c.mu.Unlock()
 }
 
-// bpe is the byte pair encoding model
+// The byte pair encoding model
 type bpe struct {
 	vocabulary
 	merges       map[[2]int][2]int
@@ -80,10 +91,12 @@ type bpe struct {
 	byteFallback bool
 	ignoreMerges bool
 	dropout      float64
-	cache        wordCache
+	// The vocabulary is of byte level characters, which each word is turned into first (tokenizer.json 2.0's byte_level)
+	byteLevel bool
+	cache     wordCache
 }
 
-// Ranks each merge pair by its position and resolves the token it forms
+// Ranks each merge pair by its place and resolves the token it forms
 func (m *bpe) setMerges(pairs [][2]string) error {
 	skip := 0
 	if m.prefix != nil {
@@ -110,6 +123,7 @@ func (m *bpe) setMerges(pairs [][2]string) error {
 type symbol struct {
 	id         int
 	prev, next int
+	a, b       int
 	gone       bool
 }
 
@@ -133,8 +147,8 @@ func (q *mergeQueue) Pop() any {
 	return x
 }
 
-// The symbols of a word after every merge the table allows, lowest rank first
-func (m *bpe) mergeAll(symbols []symbol) []int {
+// The symbols of a word after every merge the table allows, the lowest rank then the leftmost first, some skipped under dropout
+func (m *bpe) mergeAll(symbols []symbol) []tok {
 	queue := make(mergeQueue, 0, len(symbols))
 	for i := 0; i+1 < len(symbols); i++ {
 		if hit, ok := m.merges[[2]int{symbols[i].id, symbols[i+1].id}]; ok {
@@ -162,7 +176,7 @@ func (m *bpe) mergeAll(symbols []symbol) []int {
 			continue
 		}
 		symbols[cur.next].gone = true
-		cur.id, cur.next = top.id, right.next
+		cur.id, cur.next, cur.b = top.id, right.next, right.b
 		if cur.next >= 0 {
 			symbols[cur.next].prev = top.pos
 			if hit, ok := m.merges[[2]int{cur.id, symbols[cur.next].id}]; ok {
@@ -175,38 +189,38 @@ func (m *bpe) mergeAll(symbols []symbol) []int {
 			}
 		}
 	}
-	ids := make([]int, 0, len(symbols))
+	out := make([]tok, 0, len(symbols))
 	for _, s := range symbols {
 		if !s.gone {
-			ids = append(ids, s.id)
+			out = append(out, tok{s.id, s.a, s.b})
 		}
 	}
-	return ids
+	return out
 }
 
-func (m *bpe) tokenize(word string) ([]int, error) {
+func (m *bpe) tokenize(word string) ([]tok, error) {
 	if word == "" {
 		return nil, nil
 	}
 	if m.dropout == 0 {
 		if m.ignoreMerges {
 			if id, ok := m.ids[word]; ok {
-				return []int{id}, nil
+				return []tok{{id, 0, len(word)}}, nil
 			}
 		}
-		if ids, ok := m.cache.get(word); ok {
-			return ids, nil
+		if toks, ok := m.cache.get(word); ok {
+			return toks, nil
 		}
 	}
 	var symbols []symbol
-	add := func(id int) {
+	add := func(id, a, b int) {
 		n := len(symbols)
 		if n > 0 {
 			symbols[n-1].next = n
 		}
-		symbols = append(symbols, symbol{id: id, prev: n - 1, next: -1})
+		symbols = append(symbols, symbol{id: id, prev: n - 1, next: -1, a: a, b: b})
 	}
-	unk, pending := -1, false
+	unk, unkStart, unkEnd, pending := -1, 0, 0, false
 	for i := 0; i < len(word); {
 		_, size := utf8.DecodeRuneInString(word[i:])
 		s := word[i : i+size]
@@ -216,13 +230,14 @@ func (m *bpe) tokenize(word string) ([]int, error) {
 		if i+size == len(word) && m.suffix != nil {
 			s += *m.suffix
 		}
+		start := i
 		i += size
 		if id, ok := m.ids[s]; ok {
 			if pending {
-				add(unk)
+				add(unk, unkStart, unkEnd)
 				pending = false
 			}
-			add(id)
+			add(id, start, i)
 			continue
 		}
 		if m.byteFallback {
@@ -237,7 +252,7 @@ func (m *bpe) tokenize(word string) ([]int, error) {
 			}
 			if bytes != nil {
 				for _, id := range bytes {
-					add(id)
+					add(id, start, i)
 				}
 				continue
 			}
@@ -245,26 +260,31 @@ func (m *bpe) tokenize(word string) ([]int, error) {
 		if m.unk == nil {
 			continue
 		}
-		if pending && !m.fuseUnk {
-			add(unk)
-		}
 		id, ok := m.ids[*m.unk]
 		if !ok {
 			return nil, fmt.Errorf("tokenizers: the unknown token %q is not in the vocabulary", *m.unk)
 		}
-		unk, pending = id, true
+		switch {
+		case pending && m.fuseUnk:
+			unkEnd = i
+		case pending:
+			add(unk, unkStart, unkEnd)
+			unk, unkStart, unkEnd = id, start, i
+		default:
+			unk, unkStart, unkEnd, pending = id, start, i, true
+		}
 	}
 	if pending {
-		add(unk)
+		add(unk, unkStart, unkEnd)
 	}
-	ids := m.mergeAll(symbols)
+	toks := m.mergeAll(symbols)
 	if m.dropout == 0 {
-		m.cache.put(word, ids)
+		m.cache.put(word, toks)
 	}
-	return ids, nil
+	return toks, nil
 }
 
-// wordPiece is the greedy longest match first model
+// The greedy longest-match-first model
 type wordPiece struct {
 	vocabulary
 	unk      string
@@ -272,18 +292,18 @@ type wordPiece struct {
 	maxChars int
 }
 
-func (m *wordPiece) tokenize(word string) ([]int, error) {
-	unk := func() ([]int, error) {
+func (m *wordPiece) tokenize(word string) ([]tok, error) {
+	unk := func() ([]tok, error) {
 		id, ok := m.ids[m.unk]
 		if !ok {
 			return nil, fmt.Errorf("tokenizers: the unknown token %q is not in the vocabulary", m.unk)
 		}
-		return []int{id}, nil
+		return []tok{{id, 0, len(word)}}, nil
 	}
 	if utf8.RuneCountInString(word) > m.maxChars {
 		return unk()
 	}
-	var ids []int
+	var out []tok
 	for start := 0; start < len(word); {
 		end, found := len(word), -1
 		for start < end {
@@ -301,29 +321,29 @@ func (m *wordPiece) tokenize(word string) ([]int, error) {
 		if found < 0 {
 			return unk()
 		}
-		ids = append(ids, found)
+		out = append(out, tok{found, start, end})
 		start = end
 	}
-	return ids, nil
+	return out, nil
 }
 
-// wordLevel maps whole words to ids
+// Maps whole words to ids
 type wordLevel struct {
 	vocabulary
 	unk string
 }
 
-func (m *wordLevel) tokenize(word string) ([]int, error) {
+func (m *wordLevel) tokenize(word string) ([]tok, error) {
 	if id, ok := m.ids[word]; ok {
-		return []int{id}, nil
+		return []tok{{id, 0, len(word)}}, nil
 	}
 	if id, ok := m.ids[m.unk]; ok {
-		return []int{id}, nil
+		return []tok{{id, 0, len(word)}}, nil
 	}
 	return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary and neither is the unknown token %q", word, m.unk)
 }
 
-// unigram segments a word along the highest scoring path through its vocabulary
+// Segments a word along the highest scoring path through its vocabulary
 type unigram struct {
 	tokens       []string
 	scores       []float64
@@ -375,14 +395,16 @@ func (m *unigram) token(id int) (string, bool) {
 	return m.tokens[id], true
 }
 
+func (m *unigram) size() int { return len(m.tokens) }
+
 type pathNode struct {
 	id    int
 	score float64
 	start int
 }
 
-// The substrings of the best path, runs of unknown characters joined into one
-func (m *unigram) segment(word string) ([]string, error) {
+// The byte ranges of the best path, runs of unknown characters joined into one
+func (m *unigram) segment(word string) ([][2]int, error) {
 	best := make([]pathNode, len(word)+1)
 	for i := range best {
 		best[i].start = -1
@@ -422,73 +444,73 @@ func (m *unigram) segment(word string) ([]string, error) {
 		}
 		at += size
 	}
-	var out, fused []string
-	flush := func() {
-		if len(fused) > 0 {
-			for i, j := 0, len(fused)-1; i < j; i, j = i+1, j-1 {
-				fused[i], fused[j] = fused[j], fused[i]
-			}
-			out = append(out, strings.Join(fused, ""))
-			fused = nil
-		}
-	}
+	var out [][2]int
+	fusedEnd := -1
 	for end := len(word); end > 0; {
 		node := best[end]
 		if m.unk >= 0 && node.id == m.unk {
-			fused = append(fused, word[node.start:end])
+			if fusedEnd < 0 {
+				fusedEnd = end
+			}
 		} else {
-			flush()
-			out = append(out, word[node.start:end])
+			if fusedEnd >= 0 {
+				out = append(out, [2]int{end, fusedEnd})
+				fusedEnd = -1
+			}
+			out = append(out, [2]int{node.start, end})
 		}
 		end = node.start
 	}
-	flush()
+	if fusedEnd >= 0 {
+		out = append(out, [2]int{0, fusedEnd})
+	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
 }
 
-func (m *unigram) tokenize(word string) ([]int, error) {
+func (m *unigram) tokenize(word string) ([]tok, error) {
 	if word == "" {
 		return nil, nil
 	}
-	if ids, ok := m.cache.get(word); ok {
-		return ids, nil
+	if toks, ok := m.cache.get(word); ok {
+		return toks, nil
 	}
 	parts, err := m.segment(word)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]int, 0, len(parts))
+	out := make([]tok, 0, len(parts))
 next:
 	for _, part := range parts {
-		if id, ok := m.ids[part]; ok {
-			ids = append(ids, id)
+		s := word[part[0]:part[1]]
+		if id, ok := m.ids[s]; ok {
+			out = append(out, tok{id, part[0], part[1]})
 			continue
 		}
 		if m.byteFallback {
-			bytes := make([]int, 0, len(part))
-			for i := 0; i < len(part); i++ {
-				id, ok := m.ids[fmt.Sprintf("<0x%02X>", part[i])]
+			bytes := make([]tok, 0, len(s))
+			for i := 0; i < len(s); i++ {
+				id, ok := m.ids[fmt.Sprintf("<0x%02X>", s[i])]
 				if !ok {
 					bytes = nil
 					break
 				}
-				bytes = append(bytes, id)
+				bytes = append(bytes, tok{id, part[0], part[1]})
 			}
 			if bytes != nil {
-				ids = append(ids, bytes...)
+				out = append(out, bytes...)
 				continue next
 			}
 		}
 		if m.unk < 0 {
-			return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary, which names no unknown token", part)
+			return nil, fmt.Errorf("tokenizers: %q is not in the vocabulary, which names no unknown token", s)
 		}
-		ids = append(ids, m.unk)
+		out = append(out, tok{m.unk, part[0], part[1]})
 	}
-	m.cache.put(word, ids)
-	return ids, nil
+	m.cache.put(word, out)
+	return out, nil
 }
 
 // The merge pairs of a model, each written as one "left right" string or as a two element list
@@ -500,43 +522,48 @@ func parseMerges(raw json.RawMessage) ([][2]string, error) {
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, fmt.Errorf("tokenizers: merges: %w", err)
 	}
-	out := make([][2]string, len(items))
+	out := make([][2]string, 0, len(items))
 	for i, item := range items {
 		var line string
 		if json.Unmarshal(item, &line) == nil {
+			if strings.HasPrefix(line, "#version") {
+				continue
+			}
 			parts := strings.Split(line, " ")
 			if len(parts) != 2 {
 				return nil, fmt.Errorf("tokenizers: merge %d %q is not two tokens", i, line)
 			}
-			out[i] = [2]string{parts[0], parts[1]}
+			out = append(out, [2]string{parts[0], parts[1]})
 			continue
 		}
 		var pair []string
 		if err := json.Unmarshal(item, &pair); err != nil || len(pair) != 2 {
 			return nil, fmt.Errorf("tokenizers: merge %d %s is not two tokens", i, truncate(item))
 		}
-		out[i] = [2]string{pair[0], pair[1]}
+		out = append(out, [2]string{pair[0], pair[1]})
 	}
 	return out, nil
 }
 
-// The model of a tokenizer.json, its type inferred from its fields when an old file names none
-func parseModel(raw json.RawMessage) (model, error) {
+// The model of a tokenizer.json, its type taken from its fields when a 1.0 file names none
+func parseModel(raw json.RawMessage) (model, bool, error) {
 	var f map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &f); err != nil || f == nil {
-		return nil, fmt.Errorf("tokenizers: the model is not an object")
+		return nil, false, fmt.Errorf("tokenizers: the model is not an object")
 	}
 	var kind string
 	if err := field(f, "type", &kind); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if kind == "" {
+		_, merges := f["merges"]
+		_, prefix := f["continuing_subword_prefix"]
 		switch {
-		case f["merges"] != nil:
+		case merges:
 			kind = "BPE"
-		case f["max_input_chars_per_word"] != nil || f["continuing_subword_prefix"] != nil:
+		case prefix:
 			kind = "WordPiece"
-		case f["unk_id"] != nil || strings.HasPrefix(strings.TrimSpace(string(f["vocab"])), "["):
+		case strings.HasPrefix(strings.TrimSpace(string(f["vocab"])), "["):
 			kind = "Unigram"
 		default:
 			kind = "WordLevel"
@@ -546,45 +573,50 @@ func parseModel(raw json.RawMessage) (model, error) {
 		var entries [][2]json.RawMessage
 		unk, byteFallback := -1, false
 		if err := firstErr(field(f, "vocab", &entries), field(f, "unk_id", &unk), field(f, "byte_fallback", &byteFallback)); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		tokens, scores := make([]string, len(entries)), make([]float64, len(entries))
 		for i, entry := range entries {
-			if err := firstErr(json.Unmarshal(entry[0], &tokens[i]), json.Unmarshal(entry[1], &scores[i])); err != nil {
-				return nil, fmt.Errorf("tokenizers: vocabulary entry %d: %w", i, err)
+			var score json.Number
+			if err := firstErr(json.Unmarshal(entry[0], &tokens[i]), json.Unmarshal(entry[1], &score)); err != nil {
+				return nil, false, fmt.Errorf("tokenizers: vocabulary entry %d: %w", i, err)
 			}
+			scores[i] = serdeFloat(string(score))
 		}
-		return newUnigram(tokens, scores, unk, byteFallback)
+		m, err := newUnigram(tokens, scores, unk, byteFallback)
+		return m, false, err
 	}
 	ids := map[string]int{}
 	if err := field(f, "vocab", &ids); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	switch kind {
 	case "BPE":
 		m := &bpe{vocabulary: newVocabulary(ids), merges: map[[2]int][2]int{}}
 		var dropout *float64
-		if err := firstErr(field(f, "unk_token", &m.unk), field(f, "continuing_subword_prefix", &m.prefix), field(f, "end_of_word_suffix", &m.suffix),
-			field(f, "fuse_unk", &m.fuseUnk), field(f, "byte_fallback", &m.byteFallback), field(f, "ignore_merges", &m.ignoreMerges), field(f, "dropout", &dropout)); err != nil {
-			return nil, err
+		if err := firstErr(field(f, "unk_token", &m.unk), field(f, "continuing_subword_prefix", &m.prefix),
+			field(f, "end_of_word_suffix", &m.suffix), field(f, "fuse_unk", &m.fuseUnk), field(f, "byte_fallback", &m.byteFallback),
+			field(f, "ignore_merges", &m.ignoreMerges), field(f, "dropout", &dropout), field(f, "byte_level", &m.byteLevel)); err != nil {
+			return nil, false, err
 		}
 		if dropout != nil {
 			if *dropout < 0 || *dropout > 1 {
-				return nil, fmt.Errorf("tokenizers: dropout %v is outside 0 to 1", *dropout)
+				return nil, false, fmt.Errorf("tokenizers: dropout %v is outside 0 to 1", *dropout)
 			}
 			m.dropout = *dropout
 		}
 		pairs, err := parseMerges(f["merges"])
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return m, m.setMerges(pairs)
+		return m, m.byteLevel, m.setMerges(pairs)
 	case "WordPiece":
 		m := &wordPiece{vocabulary: newVocabulary(ids), unk: "[UNK]", prefix: "##", maxChars: 100}
-		return m, firstErr(field(f, "unk_token", &m.unk), field(f, "continuing_subword_prefix", &m.prefix), field(f, "max_input_chars_per_word", &m.maxChars))
+		return m, false, firstErr(field(f, "unk_token", &m.unk), field(f, "continuing_subword_prefix", &m.prefix),
+			field(f, "max_input_chars_per_word", &m.maxChars))
 	case "WordLevel":
 		m := &wordLevel{vocabulary: newVocabulary(ids), unk: "<unk>"}
-		return m, field(f, "unk_token", &m.unk)
+		return m, false, field(f, "unk_token", &m.unk)
 	}
-	return nil, fmt.Errorf("tokenizers: model %q is not one the format defines", kind)
+	return nil, false, fmt.Errorf("tokenizers: model %q is not one the format defines", kind)
 }

@@ -1,0 +1,23 @@
+package backup
+
+import (
+	"github.com/nickheyer/icebath/internal/backup"
+	"github.com/nickheyer/icebath/internal/config"
+)
+
+type kept struct{}
+
+func Register(registry *backup.Registry) {
+	registry.Register(kept{})
+}
+
+// The meetings of the profile, their transcripts and summaries and the state of the pipeline, kept as data; the lock of the icebath that
+// runs them never
+func (kept) Keeps(*config.Config) []backup.Kept {
+	return []backup.Kept{
+		{Path: "teams_pipeline/state.json", Kind: backup.Data, Title: "Teams meetings"},
+		{Path: "teams_pipeline/meetings", Kind: backup.Data, Title: "Teams meetings"},
+		{Path: "teams_pipeline/state.json.lock", Kind: backup.Never},
+		{Path: "teams_pipeline/run.lock", Kind: backup.Never},
+	}
+}

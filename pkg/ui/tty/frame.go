@@ -97,12 +97,19 @@ func putCell(row []Cell, x int, c Cell) {
 	}
 }
 
-// Parses view content into the frame with grapheme widths, the method the window manager composes with
+// Parses view content into the frame with grapheme widths, the method the window manager composes with. It keeps the text each row was
+// parsed from, so a view where only some rows changed parses only those
 type parser struct {
 	p       *ansi.Parser
 	links   *linkTable
 	profile colorprofile.Profile
 	colors  map[Color]Color
+	// Text each row of the frame was parsed from, whether the row may be kept while its text stays the same, the column of its last cell or
+	// -1, and whether the last parse changed it
+	lines   []string
+	kept    []bool
+	last    []int
+	changed []bool
 }
 
 // Parser sharing the renderer's link table
@@ -110,13 +117,132 @@ func newParser(links *linkTable) *parser {
 	return &parser{p: ansi.NewParser(), links: links, profile: colorprofile.TrueColor, colors: map[Color]Color{}}
 }
 
-// Fills the frame from content, lines past the height and clusters past the width left out
+// Forgets the text every row was parsed from, so the next parse reads every row again, as after the color profile changed
+func (ps *parser) forget() { clear(ps.kept) }
+
+// Fills the frame from content, lines past the height and clusters past the width left out. A row whose text is the one it was last parsed
+// from, begun and ended with no style, link or sequence open, keeps its cells; the rest are parsed and marked changed
 func (ps *parser) parse(f *Frame, content string, w, h int) {
-	f.reset(w, h)
-	if h == 0 || w == 0 || content == "" {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	if f.W != w || f.H != h || len(ps.lines) != h {
+		f.reset(w, h)
+		ps.lines, ps.kept, ps.last, ps.changed = make([]string, h), make([]bool, h), make([]int, h), make([]bool, h)
+		for y := range ps.changed {
+			ps.changed[y] = true
+		}
+	}
+	if h == 0 || w == 0 {
 		return
 	}
-	content = strings.ReplaceAll(content, "\r\n", "\n")
+	if !ps.rows(f, content, w, h) {
+		ps.whole(f, content, w, h)
+	}
+}
+
+// Parses the content row by row, keeping each row whose text did not change, false when a sequence runs on past the end of a line, which
+// only a parse of the whole content reads as the terminal does
+func (ps *parser) rows(f *Frame, content string, w, h int) bool {
+	var (
+		pen          Style
+		link         uint32
+		lastX, lastY = -1, -1
+		rider        string
+	)
+	rest, more := content, content != ""
+	for y := 0; y < h; y++ {
+		line := ""
+		if more {
+			if at := strings.IndexByte(rest, '\n'); at >= 0 {
+				line, rest = rest[:at], rest[at+1:]
+			} else {
+				line, rest, more = rest, "", false
+			}
+		}
+		clean := pen == (Style{}) && link == 0 && rider == ""
+		if clean && ps.kept[y] && ps.lines[y] == line {
+			if ps.last[y] >= 0 {
+				lastX, lastY = ps.last[y], y
+			}
+			continue
+		}
+		row := f.Row(y)
+		for x := range row {
+			row[x] = blankCell
+		}
+		ps.lines[y] = strings.Clone(line)
+		ps.changed[y] = true
+		var state byte
+		lastX, lastY, pen, link, rider, state = ps.line(row, ps.lines[y], y, w, lastX, lastY, pen, link, rider)
+		if state != 0 {
+			return false
+		}
+		ps.kept[y] = clean && pen == (Style{}) && link == 0 && rider == ""
+		ps.last[y] = -1
+		if lastY == y {
+			ps.last[y] = lastX
+		}
+	}
+	if rider != "" && lastY >= 0 && lastY < h {
+		c := &f.Row(lastY)[lastX]
+		c.After += rider
+		ps.kept[lastY], ps.changed[lastY] = false, true
+	}
+	return true
+}
+
+// Parses one line into its row from the pen, link and riding sequences the line before left, returning them as the line leaves them with the
+// last cell written and the state of the sequence parser at its end
+func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style, link uint32, rider string) (int, int, Style, uint32, string, byte) {
+	var state byte
+	x := 0
+	for len(str) > 0 {
+		seq, width, n, next := ansi.DecodeSequence(str, state, ps.p)
+		if n == 1 && seq[0] > 0x1f && seq[0] < 0x7f && len(str) > 1 && str[1] >= 0xc0 {
+			if cluster, cw := ansi.FirstGraphemeCluster(str, ansi.GraphemeWidth); len(cluster) > 1 {
+				seq, width, n = cluster, cw, len(cluster)
+			}
+		}
+		switch {
+		case width > 0:
+			if x+width <= w {
+				text := seq
+				if len(seq) == 1 && seq[0] < 0x80 {
+					text = asciiText[seq[0]]
+				}
+				putCell(row, x, Cell{Text: text, Width: uint8(width), Style: convertStyle(pen, ps.profile, ps.colors), Link: link, Rider: rider})
+				lastX, lastY = x, y
+			}
+			rider = ""
+			x += width
+		case seq == "\r":
+			x = 0
+		case ansi.HasCsiPrefix(seq) && ps.p.Command() == 'm':
+			readSGR(ps.p.Params(), &pen)
+		case ansi.HasOscPrefix(seq) && ps.p.Command() == 8:
+			link = ps.readLink(ps.p.Data())
+		case len(seq) > 0 && seq[0] >= 0xc0:
+			if lastY == y && lastX >= 0 {
+				row[lastX].Text += seq
+			}
+		case rideable(seq):
+			rider += seq
+		}
+		state = next
+		str = str[n:]
+	}
+	return lastX, lastY, pen, link, rider, state
+}
+
+// Parses the whole content in one pass the way the terminal reads it, for content with a sequence running across lines; every row is marked
+// changed and none is kept
+func (ps *parser) whole(f *Frame, content string, w, h int) {
+	f.reset(w, h)
+	for y := range ps.kept {
+		ps.kept[y], ps.changed[y], ps.lines[y] = false, true, ""
+	}
+	if content == "" {
+		return
+	}
 	var (
 		state        byte
 		pen          Style

@@ -2,13 +2,17 @@ package render
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/theme"
 )
 
@@ -35,18 +39,6 @@ func Wrap(s string, width int) string {
 	return ansi.Hardwrap(ansi.Wordwrap(s, width, ""), width, true)
 }
 
-// Count with its noun, pluralized past one
-func Count(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	suffix := "s"
-	if strings.HasSuffix(noun, "ch") || strings.HasSuffix(noun, "s") || strings.HasSuffix(noun, "x") {
-		suffix = "es"
-	}
-	return fmt.Sprintf("%d %s%s", n, noun, suffix)
-}
-
 // Renders text in the style, restarting the style after every reset inside the text so its background runs unbroken
 func Paint(st lipgloss.Style, text string) string {
 	probe := st.Render("x")
@@ -58,13 +50,48 @@ func Paint(st lipgloss.Style, text string) string {
 	return st.Render(strings.ReplaceAll(text, "\x1b[m", "\x1b[m"+probe[:at]))
 }
 
-// Pads or cuts a string to exactly width columns
+// Pads or cuts a string to exactly width columns, measuring a string that fits once
 func Fit(s string, width int, t theme.Theme) string {
-	s = Truncate(s, width, t)
-	if w := ansi.StringWidth(s); w < width {
+	if width <= 0 {
+		return ""
+	}
+	w := ansi.StringWidth(s)
+	if w > width {
+		s = Truncate(s, width, t)
+		w = ansi.StringWidth(s)
+	}
+	if w < width {
 		s += strings.Repeat(" ", width-w)
 	}
 	return s
+}
+
+// Color and weight a line of text is set in
+type wrapKey struct {
+	fg   color.Color
+	bold bool
+}
+
+// Sequences a style of each color and weight opens and closes a line of text with, learned once each
+var wraps sync.Map
+
+// Text in the foreground color, bold when asked, exactly as a style of that color and weight renders it. One line of text, what nearly every
+// caller hands, is wrapped in the sequences the style opens and closes a line with, learned once for each color and weight; text over several
+// lines or with tabs or carriage returns, which the style lays out itself, is rendered by the style
+func tinted(text string, fg color.Color, bold bool) string {
+	if strings.ContainsAny(text, "\n\r\t") {
+		return lipgloss.NewStyle().Foreground(fg).Bold(bold).Render(text)
+	}
+	key := wrapKey{fg: fg, bold: bold}
+	if known, ok := wraps.Load(key); ok {
+		w := known.(*[2]string)
+		return w[0] + text + w[1]
+	}
+	probe := lipgloss.NewStyle().Foreground(fg).Bold(bold).Render("x")
+	at := strings.IndexByte(probe, 'x')
+	w := &[2]string{probe[:at], probe[at+1:]}
+	wraps.Store(key, w)
+	return w[0] + text + w[1]
 }
 
 // Duration rounded to a readable unit
@@ -82,6 +109,53 @@ func Elapsed(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
+// When something happened, in the person's own zone: the time for today, the day for this year, else the day and the year; empty for no time
+func When(at time.Time) string {
+	if at.IsZero() || at.Unix() == 0 {
+		return ""
+	}
+	at = at.Local()
+	now := time.Now()
+	switch {
+	case at.Year() == now.Year() && at.YearDay() == now.YearDay():
+		return at.Format("15:04")
+	case at.Year() == now.Year():
+		return at.Format("Jan 2")
+	}
+	return at.Format("Jan 2 2006")
+}
+
+// When something happened as a sentence says it after a verb, in the person's own zone: at the time for today, on the day for this year,
+// else on the day and the year; empty for no time
+func On(at time.Time) string {
+	switch text := When(at); {
+	case text == "":
+		return ""
+	case strings.Contains(text, ":"):
+		return "at " + text
+	default:
+		return "on " + text
+	}
+}
+
+// A time to come or gone, in words: now, in 5 minutes, 3 hours ago, or the day and time past a day either way; empty for no time
+func Relative(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	d := time.Until(at)
+	switch {
+	case d > -time.Minute && d < time.Minute:
+		return "now"
+	case d <= -24*time.Hour || d >= 24*time.Hour:
+		return at.Local().Format("Mon Jan 2 15:04")
+	case d < 0:
+		return strs.Span(-d.Truncate(time.Minute)) + " ago"
+	}
+	// A part of a minute left counts as a minute, so a time a minute away reads in 1 minute
+	return "in " + strs.Span((d + time.Minute - 1).Truncate(time.Minute))
+}
+
 // Token count with a k or M suffix past a thousand
 func Tokens(n int) string {
 	switch {
@@ -95,20 +169,8 @@ func Tokens(n int) string {
 	return trimZero(fmt.Sprintf("%.2fM", float64(n)/1_000_000))
 }
 
-// Byte count in the largest unit that keeps it under a thousand
-func Bytes(n int64) string {
-	switch {
-	case n < 0:
-		return "0 B"
-	case n < 1024:
-		return fmt.Sprintf("%d B", n)
-	case n < 1<<20:
-		return trimZero(fmt.Sprintf("%.1f KiB", float64(n)/1024))
-	case n < 1<<30:
-		return trimZero(fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)))
-	}
-	return trimZero(fmt.Sprintf("%.2f GiB", float64(n)/(1<<30)))
-}
+// Byte count in the largest unit that fits, as every screen says a size: 512 bytes, 1.5 KB, 5 MB
+func Bytes(n int64) string { return strs.Size(float64(max(n, 0))) }
 
 // Dollars with cents, or fractions of a cent for tiny amounts
 func Money(f float64) string {
@@ -155,75 +217,68 @@ func Divider(width int, t theme.Theme) string {
 	if width <= 0 {
 		return ""
 	}
-	st := lipgloss.NewStyle().Foreground(t.Steel)
 	if width < 7 {
-		return st.Render(strings.Repeat(t.Glyphs.Dashed, width))
+		return tinted(strings.Repeat(t.Glyphs.Dashed, width), t.Steel, false)
 	}
 	left := (width - 3) / 2
 	right := width - 3 - left
-	return st.Render(strings.Repeat(t.Glyphs.Dashed, left)+" ") + lipgloss.NewStyle().Foreground(t.SteelBright).Render(t.Glyphs.Info) + st.Render(" "+strings.Repeat(t.Glyphs.Dashed, right))
+	return tinted(strings.Repeat(t.Glyphs.Dashed, left)+" ", t.Steel, false) + tinted(t.Glyphs.Info, t.SteelBright, false) +
+		tinted(" "+strings.Repeat(t.Glyphs.Dashed, right), t.Steel, false)
 }
 
-// Glyph that stands for a tool by name
-func ToolGlyph(name string, t theme.Theme) string {
+// Glyph of a tool icon a tool registers, such as "read" or "shell", the plain tool glyph for an unknown icon
+func ToolGlyph(icon string, t theme.Theme) string {
 	g := t.Glyphs
-	switch {
-	case name == "Read":
+	switch icon {
+	case "read":
 		return g.Read
-	case name == "Write":
+	case "write":
 		return g.Write
-	case name == "Edit":
+	case "edit":
 		return g.Edit
-	case name == "Glob":
+	case "find":
 		return g.Glob
-	case name == "Grep":
+	case "search":
 		return g.Grep
-	case name == "Shell":
+	case "shell":
 		return g.Shell
-	case name == "ShellOutput":
+	case "output":
 		return g.Output
-	case name == "KillShell":
+	case "kill":
 		return g.Kill
-	case name == "WebFetch":
+	case "fetch":
 		return g.Fetch
-	case name == "Agent":
+	case "agent":
 		return g.Spawn
-	case name == "Record":
+	case "record":
 		return g.Record
-	case name == "Plan":
+	case "plan":
 		return g.Plan
-	case strings.HasPrefix(name, "mcp__"):
+	case "server":
 		return g.Server
+	case "ask":
+		return g.Ask
 	}
 	return g.Tool
 }
 
+// Heading of a group of rows in a list, in capitals
+func Group(text string, t theme.Theme) string { return tinted(lang.Upper(text), t.TextDim, true) }
+
 // Section heading in bold text
-func Heading(text string, t theme.Theme) string {
-	return lipgloss.NewStyle().Foreground(t.Text).Bold(true).Render(text)
-}
+func Heading(text string, t theme.Theme) string { return tinted(text, t.Text, true) }
 
 // Dim text for secondary information
-func Dim(text string, t theme.Theme) string {
-	return lipgloss.NewStyle().Foreground(t.TextDim).Render(text)
-}
+func Dim(text string, t theme.Theme) string { return tinted(text, t.TextDim, false) }
 
 // Text in the alarm color
-func Bad(text string, t theme.Theme) string {
-	return lipgloss.NewStyle().Foreground(t.Alarm).Render(text)
-}
+func Bad(text string, t theme.Theme) string { return tinted(text, t.Alarm, false) }
 
 // Text in the alive color
-func Good(text string, t theme.Theme) string {
-	return lipgloss.NewStyle().Foreground(t.Alive).Render(text)
-}
+func Good(text string, t theme.Theme) string { return tinted(text, t.Alive, false) }
 
 // Text in the accent color
-func Warm(text string, t theme.Theme) string {
-	return lipgloss.NewStyle().Foreground(t.Accent).Render(text)
-}
+func Warm(text string, t theme.Theme) string { return tinted(text, t.Accent, false) }
 
 // Text in the ice color
-func Cool(text string, t theme.Theme) string {
-	return lipgloss.NewStyle().Foreground(t.Ice).Render(text)
-}
+func Cool(text string, t theme.Theme) string { return tinted(text, t.Ice, false) }

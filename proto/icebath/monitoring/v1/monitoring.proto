@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package icebath.monitoring.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service MonitoringService {
+  // How the export and the scrape stand: what is sent where, how each signal went last, the events waiting and dropped, what keeps the
+  // export from being whole, what every request says of the process, and the ids what a person named leaves this computer as
+  rpc Overview(OverviewRequest) returns (OverviewResponse);
+  // The measures of this icebath as they stand now
+  rpc Measures(MeasuresRequest) returns (MeasuresResponse);
+  // The events told lately, the newest last
+  rpc Events(EventsRequest) returns (EventsResponse);
+  // Sends what the export would send now, once, whether the export is on or not, and says how each signal went
+  rpc Test(TestRequest) returns (TestResponse);
+  // The token /metrics takes, made and kept when none is set
+  rpc Token(TokenRequest) returns (TokenResponse);
+}
+
+// How one signal goes to the collector
+message Signal {
+  // metrics, logs or traces
+  string name = 1;
+  // Where it goes, as a person reads it, by what protocol and how compressed
+  string where = 2;
+  string protocol = 3;
+  string compression = 4;
+  // The address was not set, so the standard one of this computer is used
+  bool standard = 5;
+  // The settings send it
+  bool sent = 6;
+  // When the collector last took a send of it, and when one was last tried; unset for none
+  google.protobuf.Timestamp last = 7;
+  google.protobuf.Timestamp tried = 8;
+  // Why the last try failed, empty once one went
+  string failure = 9;
+  // Since the process started: sends that failed, items taken, refused, and dropped unsent as their send failed for good
+  int32 failures = 10;
+  int64 taken = 11;
+  int64 refused = 12;
+  int64 lost = 13;
+  // Names of the headers its requests carry, never their values
+  repeated string headers = 14;
+}
+
+// One label every request carries
+message Attribute {
+  string key = 1;
+  string value = 2;
+}
+
+// The id a thing a person named leaves this computer as
+message Id {
+  // What it is, as a person reads it: "This install", "This process", "Profile work"
+  string what = 1;
+  string id = 2;
+}
+
+message OverviewRequest {}
+
+message OverviewResponse {
+  // The export is on, else why not
+  bool on = 1;
+  string off = 2;
+  repeated Signal signals = 3;
+  // How often the measures are sent, how long one request may take and how long a failed batch is tried again
+  google.protobuf.Duration interval = 4;
+  google.protobuf.Duration timeout = 5;
+  google.protobuf.Duration retry = 6;
+  // Totals sent as what changed since the last send
+  bool delta = 7;
+  // Events waiting to be sent, the most that may, and those dropped since the process started
+  int32 queued = 8;
+  int32 queue = 9;
+  int64 dropped = 10;
+  // What keeps the export from being whole, each a sentence
+  repeated string problems = 11;
+  // What every request says of the process, and the labels a person gave that are not sent, each with why
+  repeated Attribute resource = 12;
+  repeated string unsent = 13;
+  // The ids of this install, this process and every profile
+  repeated Id ids = 14;
+  // /metrics is served, who may read it, and the address it is read at; the token is set
+  bool scrape = 15;
+  string access = 16;
+  string scrape_at = 17;
+  bool token = 18;
+  // What this process is: server or window
+  string kind = 19;
+}
+
+// One label of a point or an event: its value here, and the value it leaves this computer as
+message Label {
+  string name = 1;
+  string value = 2;
+  string sent = 3;
+}
+
+// One point of a measure
+message Point {
+  repeated Label labels = 1;
+  double value = 2;
+  // Of a histogram: the count in each bucket, the last past every bound, and their sum
+  repeated uint64 buckets = 3;
+  repeated double bounds = 4;
+  double sum = 5;
+}
+
+// One measure as it stands
+message Measure {
+  string name = 1;
+  string about = 2;
+  string unit = 3;
+  // gauge, counter or histogram
+  string kind = 4;
+  repeated Point points = 5;
+}
+
+message MeasuresRequest {
+  // Only the measures whose names hold it, every one when empty
+  string word = 1;
+}
+
+message MeasuresResponse {
+  repeated Measure measures = 1;
+}
+
+// One number an event carries
+message Value {
+  string name = 1;
+  double value = 2;
+}
+
+// One event as it is kept
+message Event {
+  string name = 1;
+  // info, warning or error
+  string severity = 2;
+  string cause = 3;
+  repeated Label labels = 4;
+  repeated Value values = 5;
+  google.protobuf.Timestamp at = 6;
+}
+
+message EventsRequest {}
+
+message EventsResponse {
+  repeated Event events = 1;
+}
+
+// How a test send of one signal went
+message Tried {
+  string signal = 1;
+  string where = 2;
+  string protocol = 3;
+  bool went = 4;
+  string said = 5;
+  bool skipped = 6;
+  google.protobuf.Duration took = 7;
+}
+
+message TestRequest {}
+
+message TestResponse {
+  repeated Tried tried = 1;
+}
+
+message TokenRequest {}
+
+message TokenResponse {
+  string token = 1;
+  // The variable it is kept in
+  string variable = 2;
+}

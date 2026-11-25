@@ -1,0 +1,314 @@
+syntax = "proto3";
+
+package icebath.update.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service UpdateService {
+  // How the updates of this install stand: the build, how it came here and who updates it, the channel, the last look for a newer
+  // version, the update going on, the last update and what it still owes
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Looks for a newer version of the channel now
+  rpc Check(CheckRequest) returns (CheckResponse);
+  // What an update would do now, changing nothing
+  rpc Plan(PlanRequest) returns (PlanResponse);
+  // Updates icebath, each step told as it happens, then its receipt; a question when the person must agree first
+  rpc Apply(ApplyRequest) returns (stream ApplyResponse);
+  // Keeps the channel this install follows
+  rpc Channel(ChannelRequest) returns (ChannelResponse);
+  // Channels a person may pick: stable, main and those the channel archive lists
+  rpc Channels(ChannelsRequest) returns (ChannelsResponse);
+  // Updates of this install kept, newest first
+  rpc History(HistoryRequest) returns (HistoryResponse);
+  // One update whole, by its id or the start of it
+  rpc Receipt(ReceiptRequest) returns (ReceiptResponse);
+  // What befalls the updates as it happens; with mine, what an update of another process tells this one
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+  // Settles now what an update left part way or still owes
+  rpc Settle(SettleRequest) returns (SettleResponse);
+  // Runs words of /update and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+// What a program of icebath was built from
+message Build {
+  // As a person reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
+  string shown = 1;
+  string version = 2;
+  string commit = 3;
+  google.protobuf.Timestamp time = 4;
+  // Built from a tree with changes not committed
+  bool modified = 5;
+  // full, noextras or core
+  string tier = 6;
+  string os = 7;
+  string arch = 8;
+  string go = 9;
+  // State its stores write
+  int32 epoch = 10;
+  // The build on one line
+  string line = 11;
+}
+
+// How this icebath came onto the computer
+message Install {
+  string program = 1;
+  // script, homebrew, dpkg, image, checkout, pinned, ... and empty for a program nothing placed
+  string method = 2;
+  // Who owns the program when icebath does not, as a person names them
+  string steward = 3;
+  // Source checkout it was built in, empty for none
+  string checkout = 4;
+  // Folder an installer made for it, empty for none
+  string tree = 5;
+  // Id of the install, as its channel record names it
+  string id = 6;
+}
+
+// What the last look for a newer version found
+message Offer {
+  google.protobuf.Timestamp checked = 1;
+  // What went wrong when the look failed
+  string failure = 2;
+  string channel = 3;
+  string version = 4;
+  string tag = 5;
+  string commit = 6;
+  google.protobuf.Timestamp published = 7;
+  // Page of the release, where its notes are
+  string page = 8;
+  // An update would put it in place, moving back doing so
+  bool moves = 9;
+  bool back = 10;
+  // Commits it has that this build lacks, -1 when not known
+  int32 ahead = 11;
+  // Why this build stays, and the words of what updates an install that does not update itself
+  string waits = 12;
+  string updating = 13;
+  // The offer in a sentence or two
+  string said = 14;
+  // There is something newer to take
+  bool newer = 15;
+}
+
+message Step {
+  string name = 1;
+  bool ok = 2;
+  string detail = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+// Something an update owes after its change, or what the person has to do
+message Followup {
+  string step = 1;
+  string reason = 2;
+  string retry = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+// Another icebath process of the install and what became of it in an update
+message Process {
+  int32 pid = 1;
+  // server or window
+  string purpose = 2;
+  string profile = 3;
+  // Service manager that runs it, in words, empty for none
+  string supervisor = 4;
+  // end, notice or spare; how it answered; what came of it
+  string want = 5;
+  string answer = 6;
+  string outcome = 7;
+}
+
+// One update as its receipt keeps it
+message Receipt {
+  string id = 1;
+  // screen, slash, chat or service, and the profile of who asked
+  string by = 2;
+  string profile = 3;
+  google.protobuf.Timestamp started = 4;
+  google.protobuf.Timestamp finished = 5;
+  // When the new program first ran and settled what the update owed
+  google.protobuf.Timestamp completed = 6;
+  // running, success, partial, failed, refused, interrupted, held or current
+  string outcome = 7;
+  string reason = 8;
+  // release or checkout
+  string route = 9;
+  string channel = 10;
+  Build from = 11;
+  Build to = 12;
+  // Release or commit it put in place
+  string target = 13;
+  // How the new program was checked
+  string checked = 14;
+  string backup_snapshot = 15;
+  string backup_archive = 16;
+  repeated string backup_problems = 17;
+  repeated Step steps = 18;
+  repeated Followup followups = 19;
+  repeated Followup actions = 20;
+  repeated Process processes = 21;
+}
+
+message StatusRequest {}
+
+message StatusResponse {
+  Build build = 1;
+  Install install = 2;
+  string channel = 3;
+  // A person chose the channel, and where: record, stamp or default
+  bool chosen = 4;
+  string from = 5;
+  string route = 6;
+  // Why the install does not update itself, empty when it does
+  string refusal = 7;
+  // The last look, unset when it never looked
+  Offer offer = 8;
+  // The update going on now, in words, empty when none
+  string going = 9;
+  // The last update, unset when none is kept
+  Receipt last = 10;
+  // Steps the last update still owes, and why each failed last or waits for the computer to be plugged in
+  repeated string owed = 11;
+  map<string, string> failures = 12;
+  // What an update left part way, empty when nothing
+  string interrupted = 13;
+  // How a release is checked, and whether this build carries a key to check its signature
+  string checked = 14;
+  bool keyed = 15;
+  // The look for new versions is on
+  bool looking = 16;
+}
+
+message CheckRequest {}
+
+message CheckResponse {
+  Offer offer = 1;
+}
+
+// What one update is asked to do beyond the settings, the words of /update
+message Options {
+  // Channel, or branch, for this update alone
+  string channel = 1;
+  string branch = 2;
+  // off, snapshot or full; empty for what the settings of backups say
+  string backup = 3;
+  // Go ahead without asking first
+  bool yes = 4;
+  // Leave the servers a service manager runs on the old program
+  bool no_restart = 5;
+  // A checkout on another branch switches to the branch of its channel this time
+  bool switch_branch = 6;
+  // Changes set aside in a checkout stay set aside
+  bool keep_stash = 7;
+  // How it was asked for, such as screen; empty for a program over the service
+  string by = 8;
+}
+
+message PlanRequest {
+  Options options = 1;
+}
+
+message PlanResponse {
+  // What the plan says, a line each
+  repeated string said = 1;
+  string refusal = 2;
+  bool moves = 3;
+  bool back = 4;
+  string version = 5;
+  string channel = 6;
+  string waits = 7;
+  string checked = 8;
+  string page = 9;
+  int32 ahead = 10;
+}
+
+message ApplyRequest {
+  Options options = 1;
+}
+
+message ApplyResponse {
+  oneof event {
+    // A line said: a step done, a warning
+    string line = 1;
+    // What goes on now, in place of the status before it
+    string status = 2;
+    // What the person must agree to before the update goes ahead, which Apply again with yes gives
+    string question = 3;
+    // The receipt once the update is over
+    Receipt receipt = 4;
+  }
+}
+
+message ChannelRequest {
+  string name = 1;
+}
+
+message ChannelResponse {
+  // What to know of the change
+  string said = 1;
+}
+
+message ChannelsRequest {}
+
+message Channel {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Channel it is retired into, empty while it is active
+  string into = 4;
+  // The channel this install follows
+  bool current = 5;
+}
+
+message ChannelsResponse {
+  repeated Channel channels = 1;
+  // Why the channel archive could not be read, its channels left out; empty when it was
+  string problem = 2;
+}
+
+message HistoryRequest {}
+
+message HistoryResponse {
+  repeated Receipt receipts = 1;
+}
+
+message ReceiptRequest {
+  string id = 1;
+}
+
+message ReceiptResponse {
+  Receipt receipt = 1;
+}
+
+message WatchRequest {
+  // What an update of another process tells this one, rather than what befalls the updates of the install
+  bool mine = 1;
+}
+
+message WatchResponse {
+  // offered, started, step, changed, done, failed, heard or completed
+  string kind = 1;
+  string text = 2;
+  string version = 3;
+  string update = 4;
+  // Deadline it speaks of, such as when this window closes
+  google.protobuf.Timestamp until = 5;
+  google.protobuf.Timestamp at = 6;
+}
+
+message SettleRequest {}
+
+message SettleResponse {
+  // What was done, a line each
+  repeated string said = 1;
+}
+
+message CommandRequest {
+  string line = 1;
+}
+
+message CommandResponse {
+  string said = 1;
+}

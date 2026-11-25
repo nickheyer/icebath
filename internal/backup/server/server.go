@@ -1,0 +1,299 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/nickheyer/icebath/internal/backup"
+	backupconfig "github.com/nickheyer/icebath/internal/backup/config"
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/server"
+	backupv1 "github.com/nickheyer/icebath/pkg/gen/icebath/backup/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/backup/v1/backupv1connect"
+)
+
+type service struct {
+	config *config.Config
+	backup *backup.Backup
+}
+
+// Serves the backups and hands back the words of /backup and /snapshot, which the slash commands run
+func Register(host *server.Server, cfg *config.Config, bk *backup.Backup) *Verbs {
+	host.Register(&service{config: cfg, backup: bk})
+	return &Verbs{config: cfg, backup: bk}
+}
+
+func (s *service) Mount(services *connect.Server) {
+	backupv1connect.RegisterBackupServiceHandler(services, s)
+}
+
+// Word of who signed a backup, as the service names it
+func signer(s backup.Signer) string {
+	switch s {
+	case backup.Own:
+		return "own"
+	case backup.Trusted:
+		return "trusted"
+	case backup.Stranger:
+		return "other"
+	case backup.Forged:
+		return "forged"
+	}
+	return "unsigned"
+}
+
+// The archive as the service sends it
+func archive(a backup.Archive) *backupv1.Archive {
+	out := &backupv1.Archive{Path: a.Path, Name: a.Name(), Size: a.Size, Made: timestamppb.New(a.Modified), Reason: a.Reason(),
+		Signer: signer(a.Signer), Problem: a.Problem}
+	if m := a.Manifest; m != nil {
+		out.Profiles, out.Shared, out.Secrets, out.Files, out.Bytes = m.Profiles, m.Shared, m.Secrets, int32(len(m.Members)), m.Bytes()
+		out.Failed, out.Left, out.Version, out.Host, out.Key = m.Failed, m.Left, m.Version, m.Host, m.Key
+	}
+	return out
+}
+
+// The snapshot as the service sends it
+func snapshot(s backup.Snapshot) *backupv1.Snapshot {
+	out := &backupv1.Snapshot{Id: s.ID, Label: s.Label(), Signer: signer(s.Signer), Problem: s.Problem}
+	if m := s.Manifest; m != nil {
+		out.Made, out.Reason, out.Files, out.Bytes = timestamppb.New(m.Made), m.Reason, int32(len(m.Members)), m.Bytes()
+		out.Failed, out.Skipped, out.Profiles, out.Shared = m.Failed, m.Skipped, m.Profiles, m.Shared
+	}
+	return out
+}
+
+func (s *service) Archives(context.Context, *backupv1.ArchivesRequest) (*backupv1.ArchivesResponse, error) {
+	archives, err := s.backup.Archives()
+	if err != nil {
+		return nil, err
+	}
+	response := &backupv1.ArchivesResponse{Folder: s.backup.Folder(), Schedule: s.config.GetString(backupconfig.Schedule),
+		Key: s.backup.PublicKey()}
+	for _, a := range archives {
+		response.Archives = append(response.Archives, archive(a))
+	}
+	if next, ok := s.backup.Next(); ok {
+		response.Next = timestamppb.New(next)
+	}
+	if last, ok := s.backup.Last(); ok {
+		response.Last = &backupv1.Last{At: timestamppb.New(last.At), What: last.What, Taken: last.Taken, Failure: last.Failure}
+	}
+	return response, nil
+}
+
+// Sends the events of a long task one at a time, none once the caller left
+type sender struct {
+	mu   sync.Mutex
+	ctx  context.Context
+	send func(*backupv1.Event) error
+}
+
+func (s *sender) event(event *backupv1.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx.Err() == nil {
+		s.send(event)
+	}
+}
+
+// What the backup says as it goes, as events
+func (s *sender) progress(line string, done, total int) {
+	if line != "" {
+		s.event(&backupv1.Event{Kind: &backupv1.Event_Line{Line: line}})
+	}
+	if done >= 0 && total >= 0 {
+		s.event(&backupv1.Event{Kind: &backupv1.Event_Progress{Progress: &backupv1.Progress{Done: int32(done), Total: int32(total)}}})
+	}
+}
+
+func (s *sender) done(done *backupv1.Done) {
+	s.event(&backupv1.Event{Kind: &backupv1.Event_Done{Done: done}})
+}
+
+func (s *service) Create(ctx context.Context, request *backupv1.CreateRequest, out backupv1connect.BackupServiceCreateServerStream) error {
+	events := &sender{ctx: ctx, send: out.Send}
+	made, err := s.backup.Create(ctx, backup.Ask{Profiles: request.GetProfiles(), Alone: request.GetAlone(), Bare: request.GetBare(),
+		Output: request.GetOutput()}, events.progress)
+	if err != nil {
+		return refusal(err)
+	}
+	a := backup.Archive{Path: made.Path, Size: made.Size, Manifest: made.Manifest, Signer: backup.Own}
+	if made.Manifest != nil {
+		a.Modified = made.Manifest.Made.Local()
+	}
+	events.done(&backupv1.Done{Archive: archive(a), Signer: signer(backup.Own), Problems: made.Manifest.Failed, Pruned: made.Pruned})
+	return nil
+}
+
+// Path of the backup a request names: a snapshot by its id, else an archive by its path or name
+func (s *service) source(path, id string) (string, error) {
+	if id != "" {
+		return s.backup.FindSnapshot(id)
+	}
+	return s.backup.Find(path)
+}
+
+func (s *service) Verify(ctx context.Context, request *backupv1.VerifyRequest, out backupv1connect.BackupServiceVerifyServerStream) error {
+	path, err := s.source(request.GetPath(), request.GetSnapshot())
+	if err != nil {
+		return refusal(err)
+	}
+	events := &sender{ctx: ctx, send: out.Send}
+	verdict, err := s.backup.Verify(ctx, path, events.progress)
+	if err != nil {
+		return refusal(err)
+	}
+	done := &backupv1.Done{Signer: signer(verdict.Signer), Problems: verdict.Problems}
+	if request.GetSnapshot() == "" {
+		done.Archive = archive(s.backup.Look(path))
+	}
+	events.done(done)
+	return nil
+}
+
+func (s *service) Restore(ctx context.Context, request *backupv1.RestoreRequest, out backupv1connect.BackupServiceRestoreServerStream) error {
+	path, err := s.source(request.GetPath(), request.GetSnapshot())
+	if err != nil {
+		return refusal(err)
+	}
+	events := &sender{ctx: ctx, send: out.Send}
+	outcome, err := s.backup.Restore(ctx, path, backup.Restoring{Profiles: request.GetProfiles(), Alone: request.GetAlone(),
+		Common: request.GetCommon(), As: request.GetAs(), Trust: request.GetTrust(), Others: request.GetOthers(),
+		Window: server.WindowID(ctx)}, events.progress)
+	if untrusted, ok := errors.AsType[*backup.UntrustedError](err); ok {
+		events.done(&backupv1.Done{Signer: signer(untrusted.Signer), Untrusted: true, Key: untrusted.Key, Problems: []string{err.Error()}})
+		return nil
+	}
+	if err != nil {
+		return refusal(err)
+	}
+	events.done(&backupv1.Done{Signer: signer(outcome.Signer), Written: int32(outcome.Written), Kept: outcome.Kept,
+		Problems: outcome.Failed, Undo: outcome.Undo, Fewer: outcome.Fewer, Windows: int32(outcome.Windows)})
+	return nil
+}
+
+func (s *service) Remove(ctx context.Context, request *backupv1.RemoveRequest) (*backupv1.RemoveResponse, error) {
+	path, err := s.backup.Find(request.GetPath())
+	if err != nil {
+		return nil, refusal(err)
+	}
+	if err := s.backup.Remove(ctx, path); err != nil {
+		return nil, refusal(err)
+	}
+	return &backupv1.RemoveResponse{}, nil
+}
+
+func (s *service) Prune(ctx context.Context, request *backupv1.PruneRequest) (*backupv1.PruneResponse, error) {
+	removed, err := s.backup.Prune(ctx, int(request.GetKeep()))
+	if err != nil {
+		return nil, refusal(err)
+	}
+	return &backupv1.PruneResponse{Removed: removed}, nil
+}
+
+func (s *service) Snapshots(context.Context, *backupv1.SnapshotsRequest) (*backupv1.SnapshotsResponse, error) {
+	snapshots, err := s.backup.Snapshots()
+	if err != nil {
+		return nil, err
+	}
+	response := &backupv1.SnapshotsResponse{Kept: int32(s.config.GetInt(backupconfig.Snapshots))}
+	for _, one := range snapshots {
+		response.Snapshots = append(response.Snapshots, snapshot(one))
+	}
+	return response, nil
+}
+
+func (s *service) Snapshot(ctx context.Context, request *backupv1.SnapshotRequest) (*backupv1.SnapshotResponse, error) {
+	id, err := s.backup.Snapshot(ctx, request.GetLabel())
+	if err != nil {
+		return nil, refusal(err)
+	}
+	response := &backupv1.SnapshotResponse{}
+	if id == "" {
+		return response, nil
+	}
+	snapshots, err := s.backup.Snapshots()
+	if err != nil {
+		return nil, err
+	}
+	for _, one := range snapshots {
+		if one.ID == id {
+			response.Snapshot = snapshot(one)
+		}
+	}
+	return response, nil
+}
+
+func (s *service) RemoveSnapshot(ctx context.Context, request *backupv1.RemoveSnapshotRequest) (*backupv1.RemoveSnapshotResponse, error) {
+	dir, err := s.backup.FindSnapshot(request.GetId())
+	if err != nil {
+		return nil, refusal(err)
+	}
+	if err := s.backup.RemoveSnapshot(ctx, dir); err != nil {
+		return nil, refusal(err)
+	}
+	return &backupv1.RemoveSnapshotResponse{}, nil
+}
+
+func (s *service) PruneSnapshots(ctx context.Context, request *backupv1.PruneSnapshotsRequest) (*backupv1.PruneSnapshotsResponse, error) {
+	removed, err := s.backup.PruneSnapshots(ctx, int(request.GetKeep()))
+	if err != nil {
+		return nil, refusal(err)
+	}
+	return &backupv1.PruneSnapshotsResponse{Removed: int32(removed)}, nil
+}
+
+func (s *service) Contents(_ context.Context, request *backupv1.ContentsRequest) (*backupv1.ContentsResponse, error) {
+	contents, left, err := s.backup.Contents(backup.Ask{Profiles: request.GetProfiles(), Alone: request.GetAlone(), Bare: request.GetBare()})
+	if err != nil {
+		return nil, refusal(err)
+	}
+	response := &backupv1.ContentsResponse{Left: left}
+	for _, c := range contents {
+		response.Parts = append(response.Parts, &backupv1.Part{Title: c.Title, Kind: c.Kind.String(), Files: int32(c.Files), Bytes: c.Bytes})
+		response.Files += int32(c.Files)
+		response.Bytes += c.Bytes
+	}
+	return response, nil
+}
+
+func (s *service) Check(ctx context.Context, request *backupv1.CheckRequest, out backupv1connect.BackupServiceCheckServerStream) error {
+	events := &sender{ctx: ctx, send: out.Send}
+	var found []backup.Damage
+	var err error
+	if request.GetMend() {
+		found, err = s.backup.Mend(ctx, func(line string) { events.progress(line, -1, -1) })
+	} else {
+		events.progress("Checking every database…", -1, -1)
+		found, err = s.backup.Check(ctx)
+	}
+	if err != nil {
+		return refusal(err)
+	}
+	done := &backupv1.Done{}
+	for _, d := range found {
+		done.Damage = append(done.Damage, &backupv1.Damage{Profile: d.Profile, Title: d.Title, Path: d.Path, Problem: d.Problem,
+			Restored: d.Restored, Failure: d.Failure, Copy: d.Copy})
+	}
+	events.done(done)
+	return nil
+}
+
+// A refusal of the backups said as it is, as a failed precondition, the busy lock as unavailable
+func refusal(err error) error {
+	if _, ok := errors.AsType[*connect.Error](err); ok {
+		return err
+	}
+	if errors.Is(err, backup.ErrBusy) {
+		return connect.NewError(connect.CodeUnavailable, err.Error())
+	}
+	if errors.Is(err, context.Canceled) {
+		return connect.NewError(connect.CodeCanceled, "The backup task was stopped.")
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+}

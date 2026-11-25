@@ -5,7 +5,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/nickheyer/icebath/pkg/ui/lang"
-	"github.com/nickheyer/icebath/pkg/ui/txt"
 )
 
 // Drops a card from the tabs, the tab beside it shown when it was the active one
@@ -34,7 +33,7 @@ func (g *Tabs) held(key string) Card {
 // New tab group around a card, numbered so its key is unique
 func (m *Model) newGroup(c Card) *Tabs {
 	m.groups++
-	return NewTabs(m.theme, lang.T(txt.KitWmTabsTitle, m.groups), m.theme.Glyphs.Card, c)
+	return NewTabs(m.theme, lang.T("TABS %d", m.groups), m.theme.Glyphs.Card, c)
 }
 
 // Tile beside a tiled entry, the next one in order, else the one before it
@@ -100,7 +99,7 @@ func (m *Model) SplitTab() tea.Cmd {
 	e.dirty = true
 	ne := m.adopt(ws, c, e.frame())
 	m.retarget(ws)
-	return tea.Batch(append(cmds, m.focusEntry(ne), m.wake())...)
+	return tea.Batch(append(cmds, m.focusEntry(ne), m.trimFloats(ws), m.wake())...)
 }
 
 // Shows the next tab of the focused group, or the one before it
@@ -137,7 +136,7 @@ func (m *Model) OpenTab(c Card) tea.Cmd {
 	g.active = len(g.cards) - 1
 	e.dirty = true
 	m.retarget(ws)
-	return tea.Batch(cmd, m.routed(e, c.Init()), m.send(e, FocusMsg{Focused: ws.focus == e}), m.wake())
+	return tea.Batch(cmd, c.Init(), m.send(e, FocusMsg{Focused: ws.focus == e}), m.wake())
 }
 
 // Closes one tab of a group, the group dissolving into its last tab and closing with none left

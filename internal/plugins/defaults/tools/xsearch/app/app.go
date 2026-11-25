@@ -1,0 +1,140 @@
+// How the chat shows x_search: what it looked for and on whose posts beside its title, and the answer under the posts it cites
+package app
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+
+	xsearchtools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/xsearch/tools"
+	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+)
+
+// Most rows a result shows open before it folds
+const openRows = 12
+
+func Register(registry *toolsapp.Registry) {
+	registry.Register(views{})
+}
+
+type views struct{}
+
+func (views) Views() []toolsapp.View {
+	return []toolsapp.View{{Tool: xsearchtools.Name, Line: line, Result: answer}}
+}
+
+// Handles as the model gave them, a list or one on its own, each with its @
+func handles(value any) []string {
+	var named []string
+	switch v := value.(type) {
+	case string:
+		named = []string{v}
+	case []any:
+		for _, item := range v {
+			if text, ok := item.(string); ok {
+				named = append(named, text)
+			}
+		}
+	}
+	var out []string
+	for _, handle := range named {
+		if handle = strings.TrimLeft(strings.TrimSpace(handle), "@"); handle != "" {
+			out = append(out, "@"+handle)
+		}
+	}
+	return out
+}
+
+// What is looked for, on whose posts and over which days
+func line(call toolsapp.Call) string {
+	var args struct {
+		Query    string `json:"query"`
+		Allowed  any    `json:"allowed_x_handles"`
+		Excluded any    `json:"excluded_x_handles"`
+		From     string `json:"from_date"`
+		To       string `json:"to_date"`
+	}
+	if !call.Args(&args) {
+		return ""
+	}
+	parts := []string{strs.Line(args.Query)}
+	if allowed := handles(args.Allowed); len(allowed) > 0 {
+		parts = append(parts, "from "+strs.And(allowed))
+	}
+	if excluded := handles(args.Excluded); len(excluded) > 0 {
+		parts = append(parts, "not from "+strs.And(excluded))
+	}
+	from, to := strings.TrimSpace(args.From), strings.TrimSpace(args.To)
+	switch {
+	case from != "" && to != "":
+		parts = append(parts, from+" to "+to)
+	case from != "":
+		parts = append(parts, "since "+from)
+	case to != "":
+		parts = append(parts, "until "+to)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// A post or page the answer cites
+type source struct {
+	URL   string `json:"url"`
+	Title string `json:"title"`
+}
+
+// The answer Grok gave and the posts it cites, each once
+func answer(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
+	var r struct {
+		Answer    string   `json:"answer"`
+		Citations []any    `json:"citations"`
+		Inline    []source `json:"inline_citations"`
+		Degraded  bool     `json:"degraded"`
+	}
+	if !call.Decode(&r) {
+		return nil
+	}
+	var cited []source
+	add := func(s source) {
+		s.URL, s.Title = strs.Line(ansi.Strip(s.URL)), strs.Line(ansi.Strip(s.Title))
+		if s.URL != "" && !slices.ContainsFunc(cited, func(c source) bool { return c.URL == s.URL }) {
+			cited = append(cited, s)
+		}
+	}
+	for _, citation := range r.Citations {
+		switch v := citation.(type) {
+		case string:
+			add(source{URL: v})
+		case map[string]any:
+			address, _ := v["url"].(string)
+			title, _ := v["title"].(string)
+			add(source{URL: address, Title: title})
+		}
+	}
+	for _, s := range r.Inline {
+		add(s)
+	}
+	shown := &toolsapp.Shown{Head: render.Dim("No sources", look)}
+	if len(cited) > 0 {
+		shown.Head = render.Dim(strs.Count(len(cited), "source"), look)
+	}
+	if r.Degraded {
+		shown.Rows = toolsapp.Notes(look, "No posts were cited, so the filters may have matched nothing.")
+	}
+	shown.Rows = append(shown.Rows, toolsapp.Text(r.Answer)...)
+	if len(cited) > 0 {
+		shown.Rows = append(shown.Rows, "", render.Heading("Sources", look))
+		for _, s := range cited {
+			if s.Title == "" || s.Title == s.URL {
+				shown.Rows = append(shown.Rows, render.Dim(s.URL, look))
+				continue
+			}
+			shown.Rows = append(shown.Rows, s.Title+render.Dim("  "+s.URL, look))
+		}
+	}
+	shown.Open = len(shown.Rows) <= openRows
+	return shown
+}

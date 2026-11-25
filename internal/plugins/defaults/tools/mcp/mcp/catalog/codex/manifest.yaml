@@ -1,0 +1,22 @@
+# Icebath MCP catalog entry.
+# Presence in this directory = approval. Merged via PR review.
+manifest_version: 1
+
+name: codex
+description: OpenAI Codex as a tool server, run by the codex command on this computer.
+source: https://github.com/openai/codex
+
+# The Codex command line serves itself over MCP on stdio with codex mcp-server.
+# It signs in with its own login (codex login), so icebath asks for nothing.
+transport:
+  type: stdio
+  command: codex
+  args:
+    - mcp-server
+
+auth:
+  type: none
+
+post_install: >-
+  It needs the codex command on this computer, signed in with codex login.
+  Test it on its page in /mcp once it is installed.

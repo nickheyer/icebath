@@ -4,17 +4,19 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
-	"fmt"
+	"image"
 	"image/color"
 	"image/png"
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 )
 
@@ -28,16 +30,16 @@ func envOf(kv ...string) func(string) string {
 }
 
 // Clock a test moves by hand
-type clock struct{ now time.Time }
+type testClock struct{ now time.Time }
 
-func (c *clock) add(d time.Duration) time.Time {
+func (c *testClock) add(d time.Duration) time.Time {
 	c.now = c.now.Add(d)
 	return c.now
 }
 
-// Terminal of the environment with its answers stamped by the test clock and shared memory off
-func fake(kv ...string) (*Terminal, *clock) {
-	c := &clock{now: time.Unix(1_700_000_000, 0)}
+// Terminal of the environment with its answers stamped by the test clock and shared memory off (alpha's)
+func fake(kv ...string) (*Terminal, *testClock) {
+	c := &testClock{now: time.Unix(1_700_000_000, 0)}
 	t := NewWith(envOf(kv...))
 	t.clock = func() time.Time { return c.now }
 	t.shm = false
@@ -57,7 +59,7 @@ func rawText(t *testing.T, cmd tea.Cmd) string {
 	return raw.Msg.(string)
 }
 
-// Frame of w by h pixels ramping red across and green down
+// Frame of w by h pixels ramping red across and green down (alpha's)
 func ramp(w, h int) []byte {
 	out := make([]byte, w*h*3)
 	for y := range h {
@@ -69,7 +71,7 @@ func ramp(w, h int) []byte {
 	return out
 }
 
-// Frame of w by h pixels of a lit scene with grain, as a rendered floor compresses
+// Frame of w by h pixels of a lit scene with grain, as a rendered floor compresses (alpha's)
 func grainy(w, h int) []byte {
 	out := make([]byte, w*h*3)
 	seed := uint32(7)
@@ -90,7 +92,7 @@ type gcmd struct {
 	payload string
 }
 
-// Removes tmux passthrough wrapping, undoubling the escapes inside it
+// Removes tmux passthrough wrapping, undoubling the escapes inside it (alpha's)
 func untmux(s string) string {
 	var b strings.Builder
 	for {
@@ -117,7 +119,7 @@ func untmux(s string) string {
 	}
 }
 
-// Every kitty graphics command in the text in order
+// Every kitty graphics command in the text in order (alpha's)
 func gcmds(out string) []gcmd {
 	var cmds []gcmd
 	for {
@@ -138,13 +140,14 @@ func gcmds(out string) []gcmd {
 	}
 }
 
-// Pixels a direct kitty transmission carries, checking the chunk keys as konsole and kitty read them
-func directPixels(t *testing.T, cmds []gcmd) []byte {
+// Pixels a direct kitty transmission carries, checking the chunk keys as konsole and kitty read them: the first with its keys and the
+// quiet the caller names, each later one with its more flag alone, every chunk but the last whole base64 quads (alpha's)
+func directPixels(t *testing.T, cmds []gcmd, quiet string) []byte {
 	t.Helper()
 	var payload strings.Builder
 	for i, c := range cmds {
 		if i == 0 {
-			if c.keys["a"] != "T" || c.keys["t"] != "d" || c.keys["o"] != "z" || c.keys["q"] != "0" {
+			if c.keys["a"] != "T" || c.keys["t"] != "d" || c.keys["o"] != "z" || c.keys["q"] != quiet {
 				t.Fatalf("first chunk keys %v", c.keys)
 			}
 			if len(cmds) > 1 && c.keys["m"] != "1" {
@@ -191,138 +194,12 @@ func transmissions(cmds []gcmd) []gcmd {
 }
 
 // Kitty answer to an image id
-func answer(id uint32, payload string) uv.KittyGraphicsEvent {
+func kittyAnswer(id uint32, payload string) uv.KittyGraphicsEvent {
 	return uv.KittyGraphicsEvent{Options: kitty.Options{ID: int(id)}, Payload: []byte(payload)}
 }
 
-// Image id a transmission went to
-func idOf(t *testing.T, cmds []gcmd) uint32 {
-	t.Helper()
-	tx := transmissions(cmds)
-	if len(tx) == 0 {
-		t.Fatal("no transmission")
-	}
-	id, err := strconv.Atoi(tx[0].keys["i"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return uint32(id)
-}
-
-// Every terminal is named by its environment, with leaked variables of a parent terminal losing to fresher ones
-func TestIdentity(t *testing.T) {
-	cases := []struct {
-		env  []string
-		want string
-	}{
-		{[]string{"KITTY_WINDOW_ID", "1", "TERM", "xterm-kitty"}, "kitty"},
-		{[]string{"TERM", "xterm-kitty"}, "kitty"},
-		{[]string{"KITTY_WINDOW_ID", "4", "TERM", "xterm-256color"}, "kitty"},
-		{[]string{"GHOSTTY_RESOURCES_DIR", "/usr/share/ghostty", "TERM", "xterm-256color"}, "ghostty"},
-		{[]string{"TERM", "xterm-ghostty"}, "ghostty"},
-		{[]string{"TERM_PROGRAM", "ghostty"}, "ghostty"},
-		{[]string{"TERM_PROGRAM", "WezTerm", "TERM", "xterm-256color"}, "wezterm"},
-		{[]string{"TERM_PROGRAM", "wezterm"}, "wezterm"},
-		{[]string{"KONSOLE_VERSION", "260801", "TERM", "xterm-256color"}, "konsole"},
-		{[]string{"TERM_PROGRAM", "rio"}, "rio"},
-		{[]string{"TERM_PROGRAM", "vscode", "TERM", "xterm-256color"}, "vscode"},
-		{[]string{"TERM_PROGRAM", "iTerm.app"}, "iterm"},
-		{[]string{"LC_TERMINAL", "iTerm2", "TERM", "xterm-256color"}, "iterm"},
-		{[]string{"TERM_PROGRAM", "mintty"}, "mintty"},
-		{[]string{"TERM_PROGRAM", "Hyper"}, "hyper"},
-		{[]string{"TERM", "foot"}, "foot"},
-		{[]string{"TERM", "foot-extra"}, "foot"},
-		{[]string{"XTERM_VERSION", "XTerm(411)", "TERM", "xterm"}, "xterm"},
-		{[]string{"TERM", "mlterm"}, "mlterm"},
-		{[]string{"TERM", "alacritty"}, "alacritty"},
-		{[]string{"ALACRITTY_WINDOW_ID", "9", "TERM", "xterm-256color"}, "alacritty"},
-		{[]string{"TERM", "linux"}, "linux"},
-		{[]string{"TERM", "dumb"}, "dumb"},
-		{[]string{"TERM", "St-256color"}, "st-256color"},
-		{[]string{"TERM_PROGRAM", "vscode", "KONSOLE_VERSION", "260801", "TERM", "xterm-256color"}, "konsole"},
-		{[]string{"TERM_PROGRAM", "vscode", "XTERM_VERSION", "XTerm(411)", "TERM", "xterm"}, "xterm"},
-		{[]string{"KITTY_WINDOW_ID", "2", "KONSOLE_VERSION", "260801", "TERM", "xterm-256color"}, "konsole"},
-		{[]string{"KITTY_WINDOW_ID", "2", "TERM_PROGRAM", "WezTerm", "TERM", "xterm-256color"}, "wezterm"},
-		{[]string{"GHOSTTY_RESOURCES_DIR", "/g", "TERM_PROGRAM", "WezTerm"}, "wezterm"},
-		{[]string{"KONSOLE_VERSION", "260801", "TERM", "xterm-kitty"}, "kitty"},
-		{[]string{"KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0", "TERM", "tmux-256color", "TERM_PROGRAM", "tmux"}, "kitty"},
-	}
-	for _, c := range cases {
-		term, _ := fake(c.env...)
-		if term.Program() != c.want {
-			t.Errorf("%v named %q, want %q", c.env, term.Program(), c.want)
-		}
-	}
-}
-
-// Shared memory follows identity, refused under tmux and over ssh
-func TestSharedByIdentity(t *testing.T) {
-	cases := []struct {
-		env  []string
-		want bool
-	}{
-		{[]string{"TERM", "xterm-kitty"}, shmWorks()},
-		{[]string{"TERM", "xterm-ghostty"}, shmWorks()},
-		{[]string{"KONSOLE_VERSION", "1"}, false},
-		{[]string{"TERM_PROGRAM", "WezTerm"}, false},
-		{[]string{"TERM", "xterm-kitty", "SSH_CONNECTION", "1 2 3 4"}, false},
-		{[]string{"TERM", "xterm-kitty", "SSH_TTY", "/dev/pts/3"}, false},
-		{[]string{"TERM", "xterm-kitty", "SSH_CLIENT", "1 2 3"}, false},
-		{[]string{"KITTY_WINDOW_ID", "1", "TMUX", "x"}, false},
-	}
-	for _, c := range cases {
-		if got := NewWith(envOf(c.env...)).shared(); got != c.want {
-			t.Errorf("%v shares memory %v, want %v", c.env, got, c.want)
-		}
-	}
-}
-
-// Each identity is asked what its traits allow, device attributes last, nothing through tmux
-func TestProbeText(t *testing.T) {
-	const da1 = "\x1b[c"
-	cases := []struct {
-		env  []string
-		want string
-	}{
-		{[]string{"TERM", "xterm-kitty"}, kittyQuery + sizeQueries + da1},
-		{[]string{"TERM", "xterm-ghostty"}, kittyQuery + sizeQueries + da1},
-		{[]string{"TERM_PROGRAM", "WezTerm"}, kittyQuery + sizeQueries + sixelQueries + da1},
-		{[]string{"KONSOLE_VERSION", "260801"}, kittyQuery + sizeQueries + sixelQueries + da1},
-		{[]string{"TERM_PROGRAM", "rio"}, kittyQuery + sizeQueries + da1},
-		{[]string{"TERM_PROGRAM", "vscode"}, sizeQueries + sixelQueries + da1},
-		{[]string{"TERM_PROGRAM", "iTerm.app"}, sizeQueries + da1},
-		{[]string{"TERM_PROGRAM", "mintty"}, sizeQueries + da1},
-		{[]string{"TERM_PROGRAM", "Hyper"}, sizeQueries + da1},
-		{[]string{"TERM", "foot"}, sizeQueries + sixelQueries + da1},
-		{[]string{"XTERM_VERSION", "XTerm(411)"}, sizeQueries + sixelQueries + da1},
-		{[]string{"TERM", "mlterm"}, sizeQueries + sixelQueries + da1},
-		{[]string{"TERM", "st-256color"}, sizeQueries + da1},
-		{[]string{"TERM", "alacritty"}, sizeQueries},
-		{[]string{"TERM", "linux"}, sizeQueries},
-		{[]string{"TERM", "dumb"}, sizeQueries},
-		{[]string{"TERM", "xterm-kitty", "TMUX", "x"}, ""},
-		{[]string{"KONSOLE_VERSION", "1", "TMUX", "x"}, ""},
-	}
-	for _, c := range cases {
-		term, _ := fake(c.env...)
-		if got := rawText(t, term.Probe()); got != c.want {
-			t.Errorf("%v probes %q, want %q", c.env, got, c.want)
-		}
-		want := sizeQueries
-		if term.Tmux() {
-			want = ""
-		}
-		if got := rawText(t, term.Measure()); got != want {
-			t.Errorf("%v measures %q, want %q", c.env, got, want)
-		}
-	}
-	if kittyQuery != "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\" || sizeQueries != "\x1b[16t\x1b[14t" || sixelQueries != "\x1b[?1;1;0S\x1b[?2;1;0S" {
-		t.Fatal("query text changed")
-	}
-}
-
 // Decodes terminal bytes as the program reads them
-func decode(t *testing.T, seq string) uv.Event {
+func decodeSeq(t *testing.T, seq string) uv.Event {
 	t.Helper()
 	var d uv.EventDecoder
 	n, ev := d.Decode([]byte(seq))
@@ -332,604 +209,38 @@ func decode(t *testing.T, seq string) uv.Event {
 	return ev
 }
 
-// An OK answer to the query verifies kitty graphics, placeholders by identity choosing the way
-func TestKittyAnswerVerifies(t *testing.T) {
-	kon, _ := fake("KONSOLE_VERSION", "260801")
-	if kon.Protocol() != None || kon.Guess() != None {
-		t.Fatalf("konsole offers %s before answering", kon.Protocol())
-	}
-	if kon.Update(decode(t, "\x1b_Gi=31;EINVAL:bad\x1b\\")) || kon.Protocol() != None {
-		t.Fatal("an error answer verified kitty graphics")
-	}
-	if !kon.Update(decode(t, "\x1b_Gi=31;OK\x1b\\")) || kon.Protocol() != KittyPlaced || kon.Guess() != KittyPlaced {
-		t.Fatalf("konsole draws %s after the OK", kon.Protocol())
-	}
-	if kon.Update(decode(t, "\x1b_Gi=31;OK\x1b\\")) {
-		t.Fatal("a second OK reported a change")
-	}
-	kit, _ := fake("TERM", "xterm-kitty")
-	kit.Update(answer(queryID, "OK"))
-	if kit.Protocol() != KittyCells {
-		t.Fatalf("kitty draws %s", kit.Protocol())
-	}
-	wez, _ := fake("TERM_PROGRAM", "WezTerm")
-	if wez.Guess() != ITerm {
-		t.Fatalf("wezterm guesses %s before answering", wez.Guess())
-	}
-	wez.Update(answer(queryID, "OK"))
-	if wez.Protocol() != KittyPlaced || wez.Guess() != KittyPlaced {
-		t.Fatalf("wezterm draws %s", wez.Protocol())
-	}
-}
-
-// Sixel needs device attributes listing it and a measured cell, iTerm2 is verified by identity alone
-func TestSixelAndITermProtocols(t *testing.T) {
-	xt, _ := fake("XTERM_VERSION", "XTerm(411)")
-	xt.Update(decode(t, "\x1b[?63;1;2;4;6;9;15;22c"))
-	if xt.Protocol() != None || xt.Measured() {
-		t.Fatal("sixel offered before the cell size is known")
-	}
-	if !xt.Update(decode(t, "\x1b[6;20;10t")) || xt.Protocol() != Sixel || !xt.Measured() {
-		t.Fatalf("xterm draws %s after the cell report", xt.Protocol())
-	}
-	if w, h := xt.Cell(); w != 10 || h != 20 {
-		t.Fatalf("cell %dx%d", w, h)
-	}
-	vs, _ := fake("TERM_PROGRAM", "vscode")
-	if vs.Protocol() != None || vs.Guess() != ITerm {
-		t.Fatalf("vscode draws %s and guesses %s", vs.Protocol(), vs.Guess())
-	}
-	vs.Update(tea.WindowSizeMsg{Width: 100, Height: 50})
-	vs.Update(uv.PixelSizeEvent{Width: 900, Height: 1000})
-	vs.Update(uv.PrimaryDeviceAttributesEvent{62, 4})
-	if vs.Protocol() != Sixel {
-		t.Fatalf("vscode with sixel draws %s", vs.Protocol())
-	}
-	if w, h := vs.Cell(); w != 9 || h != 20 {
-		t.Fatalf("cell from window pixels %dx%d", w, h)
-	}
-	it, _ := fake("TERM_PROGRAM", "iTerm.app")
-	if it.Protocol() != ITerm {
-		t.Fatalf("iterm draws %s", it.Protocol())
-	}
-	for _, env := range [][]string{{"TERM_PROGRAM", "mintty"}, {"TERM_PROGRAM", "Hyper"}} {
-		m, _ := fake(env...)
-		if m.Protocol() != None || m.Guess() != ITerm {
-			t.Fatalf("%v draws %s and guesses %s", env, m.Protocol(), m.Guess())
-		}
-	}
-	al, _ := fake("TERM", "alacritty")
-	al.Update(uv.PrimaryDeviceAttributesEvent{62, 22})
-	al.Update(uv.CellSizeEvent{Width: 9, Height: 18})
-	if al.Protocol() != None || al.Guess() != None {
-		t.Fatal("alacritty offered images")
-	}
-}
-
-// XTSMGRAPHICS answers set the color registers and largest sixel image, reaching the program as unknown CSI events
-func TestSixelLimitAnswers(t *testing.T) {
-	xt, _ := fake("XTERM_VERSION", "XTerm(411)")
-	for _, seq := range []string{"\x1b[?1;0;16S", "\x1b[?2;0;1000;800S", "\x1b[?1;3;0S"} {
-		ev := decode(t, seq)
-		if _, ok := ev.(uv.UnknownCsiEvent); !ok {
-			t.Fatalf("%q decoded as %T", seq, ev)
-		}
-		xt.Update(ev)
-	}
-	if r, w, h := xt.sixelLimits(); r != 16 || w != 1000 || h != 800 {
-		t.Fatalf("limits %d registers %dx%d", r, w, h)
-	}
-}
-
-// A terminal update reports a change only when what a card paints from changes
-func TestUpdateReportsChanges(t *testing.T) {
-	term, _ := fake("KONSOLE_VERSION", "1")
-	if !term.Update(uv.CellSizeEvent{Width: 10, Height: 20}) {
-		t.Fatal("a new cell size went unreported")
-	}
-	if term.Update(uv.CellSizeEvent{Width: 10, Height: 20}) {
-		t.Fatal("the same cell size reported a change")
-	}
-	if term.Update(tea.WindowSizeMsg{Width: 80, Height: 24}) {
-		t.Fatal("a window size reported a change while the cell report holds")
-	}
-	if term.Update(tea.KeyPressMsg{Code: 'a'}) {
-		t.Fatal("a key reported a change")
-	}
-}
-
-// Status line text names the terminal, the protocol, any shared memory, the cell size and tmux
-func TestDescribe(t *testing.T) {
-	kon, _ := fake("KONSOLE_VERSION", "1")
-	kon.Update(answer(queryID, "OK"))
-	kon.Update(uv.CellSizeEvent{Width: 10, Height: 20})
-	if got := kon.Describe(); got != "konsole, kitty placed, 10x20 cells" {
-		t.Fatalf("describe %q", got)
-	}
-	tm, _ := fake("TERM", "xterm-kitty", "TMUX", "x")
-	if got := tm.Describe(); got != "kitty, kitty, 9x18 cells assumed, tmux" {
-		t.Fatalf("describe %q", got)
-	}
-	kit, _ := fake("TERM", "xterm-kitty")
-	kit.shm = true
-	kit.Update(answer(queryID, "OK"))
-	kit.Update(uv.CellSizeEvent{Width: 8, Height: 16})
-	if got := kit.Describe(); got != "kitty, kitty, shared memory, 8x16 cells" {
-		t.Fatalf("describe %q", got)
-	}
-	none, _ := fake()
-	if got := none.Describe(); got != "unknown terminal, none, 9x18 cells assumed" {
-		t.Fatalf("describe %q", got)
-	}
-}
-
-// Terminal of the identity verified for kitty graphics with a measured cell
-func kittyTerm(kv ...string) (*Terminal, *clock) {
+// Terminal of the identity verified for kitty graphics with a measured cell (alpha's)
+func kittyTerm(kv ...string) (*Terminal, *testClock) {
 	term, c := fake(kv...)
-	term.Update(answer(queryID, "OK"))
+	term.Update(kittyAnswer(queryID, "OK"))
 	term.Update(uv.CellSizeEvent{Width: 10, Height: 20})
 	return term, c
 }
 
-// A frame waits for its acknowledgement, goes on after it or after the timeout, and paces by interval once silent
-func TestAckPacing(t *testing.T) {
-	term, c := kittyTerm("TERM", "xterm-kitty")
-	s := term.NewSurface(term.Protocol())
-	if !s.Ready(c.now) {
-		t.Fatal("not ready before any frame")
+// Sixel terminal of the given color registers and largest image, cells of 10 by 20 (alpha's)
+func sixelTerm(registers, gw, gh int) (*Terminal, *testClock) {
+	term, c := fake("XTERM_VERSION", "XTerm(411)")
+	term.Update(uv.PrimaryDeviceAttributesEvent{63, 4})
+	term.Update(uv.CellSizeEvent{Width: 10, Height: 20})
+	if registers > 0 {
+		term.Update(uv.UnknownCsiEvent("\x1b[?1;0;" + strconv.Itoa(registers) + "S"))
 	}
-	px := ramp(32, 16)
-	out := s.Emit(s.Pack(px, 32, 16, 4, 2), 0, 0, c.now)
-	id := idOf(t, gcmds(out))
-	if s.Ready(c.add(100 * time.Millisecond)) {
-		t.Fatal("ready while the frame is in flight")
+	if gw > 0 {
+		term.Update(uv.UnknownCsiEvent("\x1b[?2;0;" + strconv.Itoa(gw) + ";" + strconv.Itoa(gh) + "S"))
 	}
-	c.add(20 * time.Millisecond)
-	if !term.Update(answer(id, "OK")) {
-		t.Fatal("the acknowledgement asked for no repaint of placeholder cells")
-	}
-	if !s.Ready(c.now) {
-		t.Fatal("not ready after the OK")
-	}
-	if st := s.Stats(); st.Latency != 120*time.Millisecond || st.Acked != 1 || st.Frames != 1 {
-		t.Fatalf("stats %+v", st)
-	}
-	s.Emit(s.Pack(px, 32, 16, 4, 2), 0, 0, c.now)
-	if s.Ready(c.add(ackTimeout - time.Millisecond)) {
-		t.Fatal("ready before the timeout")
-	}
-	if !s.Ready(c.add(time.Millisecond)) || s.Stats().Timeouts != 1 {
-		t.Fatalf("not ready after the timeout, stats %+v", s.Stats())
-	}
-	for range 2 {
-		s.Emit(s.Pack(px, 32, 16, 4, 2), 0, 0, c.now)
-		if !s.Ready(c.add(ackTimeout)) {
-			t.Fatal("not ready after the timeout")
-		}
-	}
-	if s.Stats().Timeouts != 3 {
-		t.Fatalf("timeouts %d", s.Stats().Timeouts)
-	}
-	s.SetRate(20)
-	s.Emit(s.Pack(px, 32, 16, 4, 2), 0, 0, c.now)
-	if s.Ready(c.add(49 * time.Millisecond)) {
-		t.Fatal("silent surface ready before the interval")
-	}
-	if !s.Ready(c.add(time.Millisecond)) || s.Stats().Timeouts != 3 {
-		t.Fatalf("silent surface not ready after the interval, stats %+v", s.Stats())
-	}
+	return term, c
 }
 
-// Sixel and iTerm2 never answer, so the interval of the rate alone paces them
-func TestIntervalPacing(t *testing.T) {
-	xt, c := fake("XTERM_VERSION", "XTerm(411)")
-	xt.Update(uv.PrimaryDeviceAttributesEvent{62, 4})
-	xt.Update(uv.CellSizeEvent{Width: 4, Height: 6})
-	it, _ := fake("TERM_PROGRAM", "iTerm.app")
-	for _, tc := range []struct {
-		s    *Surface
-		gap  time.Duration
-		fast int
-	}{{xt.NewSurface(Sixel), time.Second / 8, 50}, {it.NewSurface(ITerm), time.Second / 6, 60}} {
-		s := tc.s
-		s.SetRate(tc.fast)
-		if !s.Ready(c.now) {
-			t.Fatalf("%s not ready at first", s.Protocol())
-		}
-		s.Emit(s.Pack(ramp(8, 6), 8, 6, 2, 1), 0, 0, c.now)
-		if s.Ready(c.add(tc.gap - time.Millisecond)) {
-			t.Fatalf("%s ready before its clamped interval", s.Protocol())
-		}
-		if !s.Ready(c.add(time.Millisecond)) {
-			t.Fatalf("%s not ready after its interval", s.Protocol())
-		}
-		if st := s.Stats(); st.Latency != 0 || st.Divisor != 1 || st.Frames != 1 {
-			t.Fatalf("%s stats %+v", s.Protocol(), st)
-		}
-	}
-}
-
-// Slow answers raise the divisor by a quarter up to eight, eight fast answers in a row lower it
-func TestDivisorAdapts(t *testing.T) {
-	term, c := kittyTerm("KONSOLE_VERSION", "1")
-	s := term.NewSurface(KittyPlaced)
-	s.SetRate(20)
-	frame := func(lat time.Duration) {
-		out := s.Emit(s.Pack(ramp(16, 8), 16, 8, 2, 1), 0, 0, c.now)
-		c.add(lat)
-		term.Update(answer(idOf(t, gcmds(out)), "OK"))
-	}
-	if d := s.Stats().Divisor; d != 2 {
-		t.Fatalf("direct transmission starts at divisor %v", d)
-	}
-	frame(62 * time.Millisecond)
-	if d := s.Stats().Divisor; d != 2 {
-		t.Fatalf("an answer within 1.25 of the target moved the divisor to %v", d)
-	}
-	frame(63 * time.Millisecond)
-	if d := s.Stats().Divisor; d != 2.5 {
-		t.Fatalf("a slow answer left divisor %v", d)
-	}
-	for range 10 {
-		frame(300 * time.Millisecond)
-	}
-	if d := s.Stats().Divisor; d != 8 {
-		t.Fatalf("slow answers left divisor %v, want the cap", d)
-	}
-	for range 7 {
-		frame(24 * time.Millisecond)
-	}
-	if d := s.Stats().Divisor; d != 8 {
-		t.Fatalf("seven fast answers moved the divisor to %v", d)
-	}
-	frame(24 * time.Millisecond)
-	if d := s.Stats().Divisor; d != 8*0.85 {
-		t.Fatalf("eight fast answers left divisor %v", d)
-	}
-	for range 7 {
-		frame(24 * time.Millisecond)
-	}
-	frame(30 * time.Millisecond)
-	if d := s.Stats().Divisor; d != 8*0.85 {
-		t.Fatalf("a middling answer did not break the run, divisor %v", d)
-	}
-	for range 400 {
-		frame(time.Millisecond)
-	}
-	if d := s.Stats().Divisor; d != 1 {
-		t.Fatalf("fast answers left divisor %v, want the floor", d)
-	}
-}
-
-// A rise that undoes a lowering doubles the fast run the next lowering takes, so the divisor stops hunting between two sizes
-func TestDivisorStopsHunting(t *testing.T) {
-	term, c := kittyTerm("KONSOLE_VERSION", "1")
-	s := term.NewSurface(KittyPlaced)
-	s.SetRate(20)
-	frame := func(lat time.Duration) {
-		out := s.Emit(s.Pack(ramp(16, 8), 16, 8, 2, 1), 0, 0, c.now)
-		c.add(lat)
-		term.Update(answer(idOf(t, gcmds(out)), "OK"))
-	}
-	lower := func(want int) {
-		before := s.Stats().Divisor
-		for range want - 1 {
-			frame(time.Millisecond)
-		}
-		if d := s.Stats().Divisor; d != before {
-			t.Fatalf("%d fast answers moved the divisor from %v to %v", want-1, before, d)
-		}
-		frame(time.Millisecond)
-		if d := s.Stats().Divisor; d != max(before*0.85, 1) {
-			t.Fatalf("%d fast answers left the divisor at %v from %v", want, d, before)
-		}
-	}
-	frame(300 * time.Millisecond)
-	frame(300 * time.Millisecond)
-	lower(8)
-	frame(300 * time.Millisecond)
-	lower(16)
-	frame(300 * time.Millisecond)
-	lower(32)
-	lower(32)
-	for range 10 {
-		frame(300 * time.Millisecond)
-	}
-	lower(64)
-	for range 400 {
-		frame(300 * time.Millisecond)
-	}
-	lower(8 << 4)
-	for _, run := range []int{8 << 5, 8 << 6, 8 << 6} {
-		frame(300 * time.Millisecond)
-		lower(run)
-	}
-}
-
-// Frame size divides native size, keeps aspect, stays within the pixel cap and native size, floors at 64 by 32
-func TestBudget(t *testing.T) {
-	term, _ := kittyTerm("KONSOLE_VERSION", "1")
-	term.Update(uv.PrimaryDeviceAttributesEvent{4})
-	direct := term.NewSurface(KittyPlaced)
-	if w, h := direct.Budget(100, 30); w != 500 || h != 300 {
-		t.Fatalf("direct budget at divisor 2 is %dx%d", w, h)
-	}
-	direct.divisor = 1
-	w, h := direct.Budget(200, 60)
-	if float64(w*h) > 0.8e6 || float64(w*h) < 0.79e6 {
-		t.Fatalf("direct budget %dx%d misses the cap", w, h)
-	}
-	if a := float64(w) / float64(h); a < 1.66 || a > 1.67 {
-		t.Fatalf("direct budget %dx%d lost the aspect", w, h)
-	}
-	if w, h := direct.Budget(4, 1); w != 40 || h != 20 {
-		t.Fatalf("tiny box budget %dx%d, want the native size", w, h)
-	}
-	direct.divisor = 8
-	if w, h := direct.Budget(20, 4); w != 80 || h != 32 {
-		t.Fatalf("floored budget %dx%d", w, h)
-	}
-	kit, _ := kittyTerm("TERM", "xterm-kitty")
-	kit.shm = true
-	shared := kit.NewSurface(KittyCells)
-	if d := shared.Stats().Divisor; d != 1 {
-		t.Fatalf("shared memory starts at divisor %v", d)
-	}
-	if w, h := shared.Budget(200, 60); float64(w*h) > 2.0e6 || float64(w*h) < 1.99e6 {
-		t.Fatalf("shared budget %dx%d misses the cap", w, h)
-	}
-	if w, h := shared.Budget(100, 50); w != 1000 || h != 1000 {
-		t.Fatalf("shared budget %dx%d under the cap is not native", w, h)
-	}
-	for _, p := range []Protocol{Sixel, ITerm} {
-		s := term.NewSurface(p)
-		w, h := s.Budget(200, 60)
-		if float64(w*h) > 0.3e6 || float64(w*h) < 0.29e6 || s.Stats().Divisor != 1 {
-			t.Fatalf("%s budget %dx%d divisor %v", p, w, h, s.Stats().Divisor)
-		}
-	}
-	if w, h := term.NewSurface(None).Budget(10, 10); w != 0 || h != 0 {
-		t.Fatalf("no protocol budgets %dx%d", w, h)
-	}
-}
-
-// Image id a placeholder cell names through its foreground color
-func cellID(c *uv.Cell) uint32 {
-	r, g, b, _ := c.Style.Fg.RGBA()
-	return uint32(r>>8)<<16 | uint32(g>>8)<<8 | uint32(b>>8)
-}
-
-// Placeholder cells name only an acknowledged image, and an id is deleted before it is reused
-func TestKittyCellsNameAcknowledged(t *testing.T) {
-	term, c := kittyTerm("TERM", "xterm-kitty")
-	s := term.NewSurface(KittyCells)
-	bg := color.RGBA{R: 1, G: 2, B: 3, A: 255}
-	buf := uv.NewBuffer(12, 6)
-	paint := func() { s.Paint(buf, 2, 1, 8, 3, bg) }
-	px := ramp(40, 30)
-	out := s.Emit(s.Pack(px, 40, 30, 8, 3), 2, 1, c.now)
-	first := gcmds(out)
-	a := idOf(t, first)
-	if k := first[0].keys; k["U"] != "1" || k["c"] != "8" || k["r"] != "3" || k["s"] != "40" || k["v"] != "30" || k["q"] != "0" {
-		t.Fatalf("keys %v", k)
-	}
-	if strings.Contains(out, "\x1b7") || strings.Contains(out, "a=d") {
-		t.Fatalf("first transmission %q", out[:min(len(out), 60)])
-	}
-	if got := directPixels(t, first); !bytes.Equal(got, px) {
-		t.Fatal("pixels did not survive the transmission")
-	}
-	paint()
-	if cell := buf.CellAt(3, 2); Placeholder(cell) || cell.Content != " " || cell.Style.Bg != bg {
-		t.Fatalf("cell %q before any acknowledgement", cell.Content)
-	}
-	term.Update(answer(a, "OK"))
-	paint()
-	cell := buf.CellAt(3, 2)
-	want := string(kitty.Placeholder) + string(kitty.Diacritic(1)) + string(kitty.Diacritic(1))
-	if !Placeholder(cell) || cell.Content != want || cellID(cell) != a || cell.Style.Bg != bg || cell.Width != 1 {
-		t.Fatalf("cell %q names %d", cell.Content, cellID(cell))
-	}
-	if outside := buf.CellAt(10, 2); Placeholder(outside) {
-		t.Fatal("placeholder painted outside the box")
-	}
-	out = s.Emit(s.Pack(px, 40, 30, 8, 3), 2, 1, c.add(10*time.Millisecond))
-	b := idOf(t, gcmds(out))
-	if b == a || strings.Contains(out, "a=d") {
-		t.Fatalf("second frame went to %d over %d with %q", b, a, out[:60])
-	}
-	paint()
-	if id := cellID(buf.CellAt(2, 1)); id != a {
-		t.Fatalf("cells name %d while %d is in flight", id, b)
-	}
-	term.Update(answer(b, "OK"))
-	paint()
-	if id := cellID(buf.CellAt(9, 3)); id != b {
-		t.Fatalf("cells name %d after %d was acknowledged", id, b)
-	}
-	out = s.Emit(s.Pack(px, 40, 30, 8, 3), 2, 1, c.add(10*time.Millisecond))
-	cmds := gcmds(out)
-	if cmds[0].keys["a"] != "d" || cmds[0].keys["d"] != "I" || cmds[0].keys["i"] != fmt.Sprint(a) || cmds[0].keys["q"] != "2" || idOf(t, cmds) != a {
-		t.Fatalf("reuse of %d without its delete first, %v", a, cmds[0].keys)
-	}
-	paint()
-	if id := cellID(buf.CellAt(2, 1)); id != b {
-		t.Fatalf("cells name %d while %d is being replaced", id, a)
-	}
-	term.Update(answer(a, "ENOENT:gone"))
-	paint()
-	if id := cellID(buf.CellAt(2, 1)); id != b {
-		t.Fatalf("cells name %d after the frame into %d failed", id, a)
-	}
-}
-
-// Placeholder cells past the diacritic table drop the column so the terminal counts on from the left cell
-func TestPlaceholderColumnsPastTable(t *testing.T) {
-	term, c := kittyTerm("TERM", "xterm-kitty")
-	s := term.NewSurface(KittyCells)
-	cols := diacritics + 3
-	out := s.Emit(s.Pack(ramp(cols, 2), cols, 2, cols, 1), 0, 0, c.now)
-	term.Update(answer(idOf(t, gcmds(out)), "OK"))
-	buf := uv.NewBuffer(cols, 1)
-	s.Paint(buf, 0, 0, cols, 1, nil)
-	last := buf.CellAt(diacritics-1, 0).Content
-	past := buf.CellAt(diacritics+1, 0).Content
-	if last != string(kitty.Placeholder)+string(kitty.Diacritic(0))+string(kitty.Diacritic(diacritics-1)) || past != string(kitty.Placeholder)+string(kitty.Diacritic(0)) {
-		t.Fatalf("cells %q and %q", last, past)
-	}
-}
-
-// Placed images sit under the text at the box, each id deleted before it is placed again
-func TestKittyPlacedNeverPilesUp(t *testing.T) {
-	term, c := kittyTerm("KONSOLE_VERSION", "260801")
-	s := term.NewSurface(term.Protocol())
-	px := ramp(24, 20)
-	placed := map[string]int{}
-	shown := ""
-	for f := range 8 {
-		out := s.Emit(s.Pack(px, 24, 20, 6, 2), 5, 4, c.add(40*time.Millisecond))
-		if !strings.HasPrefix(out, "\x1b7\x1b[5;6H") || !strings.HasSuffix(out, "\x1b8") {
-			t.Fatalf("frame %d is not placed at the box %q", f, out[:20])
-		}
-		cmds := gcmds(out)
-		tx := transmissions(cmds)
-		k := tx[0].keys
-		if k["a"] != "T" || k["p"] != "1" || k["C"] != "1" || k["z"] != "-1" || k["c"] != "6" || k["r"] != "2" || k["q"] != "0" || k["U"] != "" {
-			t.Fatalf("frame %d keys %v", f, k)
-		}
-		id := k["i"]
-		for _, cmd := range cmds {
-			if cmd.keys["a"] == "d" {
-				if cmd.keys["i"] == shown {
-					t.Fatalf("frame %d deletes the image on screen", f)
-				}
-				delete(placed, cmd.keys["i"])
-			}
-		}
-		if f >= 2 && len(cmds) == len(tx) {
-			t.Fatalf("frame %d reuses %s without deleting it", f, id)
-		}
-		placed[id]++
-		if placed[id] > 1 || len(placed) > 2 {
-			t.Fatalf("frame %d leaves placements %v", f, placed)
-		}
-		c.add(15 * time.Millisecond)
-		term.Update(answer(idOf(t, cmds), "OK"))
-		shown = id
-	}
-	buf := uv.NewBuffer(12, 8)
-	s.Paint(buf, 5, 4, 6, 2, color.Black)
-	if cell := buf.CellAt(6, 5); cell.Content != " " || cell.Style.Bg != nil || Placeholder(cell) {
-		t.Fatalf("cell under a placed image %q background %v", cell.Content, cell.Style.Bg)
-	}
-}
-
-// Three refused frames in a row mark the protocol broken so the terminal stops offering it
-func TestThreeErrorsBreakProtocol(t *testing.T) {
-	term, c := kittyTerm("KONSOLE_VERSION", "260801")
-	term.Update(uv.PrimaryDeviceAttributesEvent{62, 4})
-	s := term.NewSurface(term.Protocol())
-	refuse := func(payload string) bool {
-		out := s.Emit(s.Pack(ramp(8, 8), 8, 8, 1, 1), 0, 0, c.add(10*time.Millisecond))
-		return term.Update(answer(idOf(t, gcmds(out)), payload))
-	}
-	refuse("EINVAL:bad")
-	refuse("EINVAL:bad")
-	refuse("OK")
-	refuse("EINVAL:bad")
-	if refuse("EINVAL:bad") || term.Protocol() != KittyPlaced {
-		t.Fatal("an OK between errors did not restart the count")
-	}
-	if !refuse("ENODATA:short") {
-		t.Fatal("the third error in a row asked for no repaint")
-	}
-	if term.Protocol() != Sixel || term.Guess() != Sixel || s.Stats().Failed != 5 {
-		t.Fatalf("after three errors the terminal offers %s, stats %+v", term.Protocol(), s.Stats())
-	}
-	kit, kc := kittyTerm("TERM", "xterm-kitty")
-	cs := kit.NewSurface(KittyCells)
-	for range 3 {
-		out := cs.Emit(cs.Pack(ramp(8, 8), 8, 8, 1, 1), 0, 0, kc.add(10*time.Millisecond))
-		kit.Update(answer(idOf(t, gcmds(out)), "EINVAL:bad"))
-	}
-	if kit.Protocol() != KittyPlaced {
-		t.Fatalf("kitty without placeholders offers %s", kit.Protocol())
-	}
-	ps := kit.NewSurface(KittyPlaced)
-	for range 3 {
-		out := ps.Emit(ps.Pack(ramp(8, 8), 8, 8, 1, 1), 0, 0, kc.add(10*time.Millisecond))
-		kit.Update(answer(idOf(t, gcmds(out)), "EINVAL:bad"))
-	}
-	if kit.Protocol() != None || kit.Guess() != None {
-		t.Fatalf("kitty with both ways broken offers %s", kit.Protocol())
-	}
-}
-
-// Every frame is packed into chunks of whole base64 quads with the keys on the first only
-func TestDirectChunks(t *testing.T) {
-	term, c := kittyTerm("KONSOLE_VERSION", "1")
-	s := term.NewSurface(KittyPlaced)
-	px := grainy(300, 200)
-	cmds := transmissions(gcmds(s.Emit(s.Pack(px, 300, 200, 30, 10), 0, 0, c.now)))
-	if len(cmds) < 3 {
-		t.Fatalf("%d chunks for a grainy frame", len(cmds))
-	}
-	if got := directPixels(t, cmds); !bytes.Equal(got, px) {
-		t.Fatal("pixels did not survive the chunks")
-	}
-	small := transmissions(gcmds(s.Emit(s.Pack(make([]byte, 12), 2, 2, 1, 1), 0, 0, c.add(time.Second))))
-	if len(small) != 1 || small[0].keys["m"] != "" {
-		t.Fatalf("a one chunk frame carries %d chunks keys %v", len(small), small[0].keys)
-	}
-}
-
-// Under tmux kitty cells come from identity and every escape goes through passthrough one sequence at a time
-func TestTmuxWrapping(t *testing.T) {
-	term, c := fake("KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0", "TERM", "tmux-256color")
-	if term.Protocol() != KittyCells || term.Probe() != nil || term.Measure() != nil {
-		t.Fatalf("tmux under kitty draws %s", term.Protocol())
-	}
-	s := term.NewSurface(KittyCells)
-	px := grainy(200, 100)
-	out := s.Emit(s.Pack(px, 200, 100, 20, 5), 0, 0, c.now)
-	if !strings.HasPrefix(out, "\x1bPtmux;\x1b\x1b_G") || !strings.HasSuffix(out, "\x1b\x1b\\\x1b\\") {
-		t.Fatalf("wrap %q", out[:40])
-	}
-	seqs := strings.Count(out, "\x1bPtmux;")
-	cmds := gcmds(untmux(out))
-	if seqs != len(cmds) || seqs < 2 {
-		t.Fatalf("%d passthrough sequences for %d commands", seqs, len(cmds))
-	}
-	if strings.Contains(strings.ReplaceAll(out, "\x1b\x1b", ""), "\x1b_G") {
-		t.Fatal("a graphics command escaped the passthrough")
-	}
-	if got := directPixels(t, cmds); !bytes.Equal(got, px) {
-		t.Fatal("pixels did not survive tmux wrapping")
-	}
-	if rel := s.Release(); strings.Count(rel, "\x1bPtmux;") != 2 || !strings.Contains(rel, "\x1b\x1b_Ga=d,d=I") {
-		t.Fatalf("release %q", rel)
-	}
-	for _, env := range [][]string{{"XTERM_VERSION", "1", "TMUX", "x"}, {"KONSOLE_VERSION", "1", "TMUX", "x"}, {"TERM_PROGRAM", "vscode", "TMUX", "x"}} {
-		other, _ := fake(env...)
-		other.Update(uv.PrimaryDeviceAttributesEvent{4})
-		other.Update(uv.CellSizeEvent{Width: 8, Height: 16})
-		other.Update(answer(queryID, "OK"))
-		if other.Protocol() != None || other.Guess() != None {
-			t.Fatalf("%v under tmux offers %s and guesses %s", env, other.Protocol(), other.Guess())
-		}
-	}
-}
-
-// Picture decoded from sixel text, with how often each pixel was painted
-type sixelImage struct {
+// Picture decoded from sixel text: its size, its palette and the color of each pixel with how often each was painted (alpha's)
+type sixelImg struct {
 	w, h    int
 	palette map[int][3]int
 	idx     []int
 	hits    []int
 }
 
-// Decodes one sixel DCS, failing on anything out of shape
-func decodeSixel(t *testing.T, dcs string) sixelImage {
+// Decodes one sixel DCS, failing on anything out of shape (alpha's)
+func decodeSixel(t *testing.T, dcs string) sixelImg {
 	t.Helper()
 	body, ok := strings.CutPrefix(dcs, "\x1bP0;1;q\"1;1;")
 	if !ok || !strings.HasSuffix(body, "\x1b\\") {
@@ -948,7 +259,7 @@ func decodeSixel(t *testing.T, dcs string) sixelImage {
 		body = body[i:]
 		return n
 	}
-	img := sixelImage{palette: map[int][3]int{}}
+	img := sixelImg{palette: map[int][3]int{}}
 	img.w = num()
 	body = body[1:]
 	img.h = num()
@@ -1006,50 +317,245 @@ func decodeSixel(t *testing.T, dcs string) sixelImage {
 	return img
 }
 
-// Checks every pixel is painted once with a palette color within one level step of the frame under it
-func checkSixel(t *testing.T, img sixelImage, src []byte, w, h int, levels [3]int) {
+// Writer the pictures write to from the workers that lay them out, read by the test
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// PNG file of w by h pixels of one color
+func pngOf(t *testing.T, w, h int, c color.NRGBA) []byte {
 	t.Helper()
-	for Y := range img.h {
-		for X := range img.w {
-			i := Y*img.w + X
-			if img.hits[i] != 1 {
-				t.Fatalf("pixel %d,%d painted %d times", X, Y, img.hits[i])
-			}
-			p := img.palette[img.idx[i]]
-			s := ((Y*h/img.h)*w + X*w/img.w) * 3
-			for ch := range 3 {
-				got := p[ch] * 255 / 100
-				step := 255/(levels[ch]-1) + 3
-				if d := got - int(src[s+ch]); d > step || d < -step {
-					t.Fatalf("pixel %d,%d channel %d is %d for %d", X, Y, ch, got, src[s+ch])
-				}
-			}
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, c.A
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// Waits until a picture laid out off the UI loop came ready past the count given
+func waitLaid(t *testing.T, term *Terminal, past uint64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for term.Laid() <= past {
+		if time.Now().After(deadline) {
+			t.Fatal("the picture was never laid out")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// Cells of rows drawn into a screen of w by h cells from the cell x, y, as the window manager composes a card's rows: a screen that
+// measures by grapheme, so a kitty placeholder and its marks are one cell
+func linesOf(rows []string, x, y, w, h int) []uv.Line {
+	scr := uv.ScreenBuffer{RenderBuffer: uv.NewRenderBuffer(w, h), Method: ansi.GraphemeWidth}
+	for i, row := range rows {
+		uv.NewStyledString(row).Draw(scr, uv.Rect(x, y+i, w-x, 1))
+	}
+	return scr.Lines
+}
+
+// The terminal is named by its environment, leaked variables of a parent terminal losing to fresher ones, and asked what its traits allow,
+// device attributes last, nothing through tmux or GNU screen (alpha's cases, GNU screen and the names the notifications read added)
+func TestTheTerminalIsNamedAndAsked(t *testing.T) {
+	const da1 = "\x1b[c"
+	for _, c := range []struct {
+		env   []string
+		name  string
+		probe string
+	}{
+		{[]string{"KITTY_WINDOW_ID", "1", "TERM", "xterm-kitty"}, "kitty", kittyQuery + sizeQueries + da1},
+		{[]string{"KITTY_WINDOW_ID", "4", "TERM", "xterm-256color"}, "kitty", kittyQuery + sizeQueries + da1},
+		{[]string{"GHOSTTY_RESOURCES_DIR", "/usr/share/ghostty", "TERM", "xterm-256color"}, "ghostty", kittyQuery + sizeQueries + da1},
+		{[]string{"TERM", "xterm-ghostty"}, "ghostty", kittyQuery + sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "WezTerm", "TERM", "xterm-256color"}, "wezterm", kittyQuery + sizeQueries + sixelQueries + da1},
+		{[]string{"WEZTERM_PANE", "3", "TERM", "xterm-256color"}, "wezterm", kittyQuery + sizeQueries + sixelQueries + da1},
+		{[]string{"KONSOLE_VERSION", "260801", "TERM", "xterm-256color"}, "konsole", kittyQuery + sizeQueries + sixelQueries + da1},
+		{[]string{"TERM_PROGRAM", "rio"}, "rio", kittyQuery + sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "vscode", "TERM", "xterm-256color"}, "vscode", sizeQueries + sixelQueries + da1},
+		{[]string{"TERM_PROGRAM", "iTerm.app"}, "iterm", sizeQueries + da1},
+		{[]string{"LC_TERMINAL", "iTerm2", "TERM", "xterm-256color"}, "iterm", sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "mintty"}, "mintty", sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "Hyper"}, "hyper", sizeQueries + da1},
+		{[]string{"TERM", "foot-extra"}, "foot", sizeQueries + sixelQueries + da1},
+		{[]string{"XTERM_VERSION", "XTerm(411)", "TERM", "xterm"}, "xterm", sizeQueries + sixelQueries + da1},
+		{[]string{"TERM", "mlterm"}, "mlterm", sizeQueries + sixelQueries + da1},
+		{[]string{"ALACRITTY_WINDOW_ID", "9", "TERM", "xterm-256color"}, "alacritty", sizeQueries},
+		{[]string{"TERM", "linux"}, "linux", sizeQueries},
+		{[]string{"TERM", "St-256color"}, "st-256color", sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "WarpTerminal", "TERM", "xterm-256color"}, "warp", sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "Apple_Terminal"}, "apple", sizeQueries + da1},
+		{[]string{"VTE_VERSION", "7600", "TERM", "xterm-256color"}, "vte", sizeQueries + da1},
+		{[]string{"TERM_PROGRAM", "vscode", "KONSOLE_VERSION", "260801", "TERM", "xterm-256color"}, "konsole", kittyQuery + sizeQueries + sixelQueries + da1},
+		{[]string{"KITTY_WINDOW_ID", "2", "TERM_PROGRAM", "WezTerm", "TERM", "xterm-256color"}, "wezterm", kittyQuery + sizeQueries + sixelQueries + da1},
+		{[]string{"KONSOLE_VERSION", "260801", "TERM", "xterm-kitty"}, "kitty", kittyQuery + sizeQueries + da1},
+		{[]string{"KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0", "TERM", "tmux-256color"}, "kitty", ""},
+		{[]string{"TERM", "xterm-kitty", "STY", "1234.pts-0.host"}, "kitty", ""},
+	} {
+		term, _ := fake(c.env...)
+		if term.Program() != c.name {
+			t.Errorf("%v named %q, want %q", c.env, term.Program(), c.name)
+		}
+		if got := rawText(t, term.Probe()); got != c.probe {
+			t.Errorf("%v probes %q, want %q", c.env, got, c.probe)
+		}
+	}
+	if kittyQuery != "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\" || sizeQueries != "\x1b[16t\x1b[14t" || sixelQueries != "\x1b[?1;1;0S\x1b[?2;1;0S" {
+		t.Fatal("query text changed")
+	}
+}
+
+// The way pictures are drawn for each value of the setting, from what the terminal is named and what it answered to the probe; a way the
+// terminal does not draw falls to text blocks and says why
+func TestThePickFromIdentityAndAnswers(t *testing.T) {
+	answered := func(term *Terminal, answers ...tea.Msg) *Terminal {
+		for _, a := range answers {
+			term.Update(a)
+		}
+		return term
+	}
+	kittyOK, cell := kittyAnswer(queryID, "OK"), uv.CellSizeEvent{Width: 10, Height: 20}
+	sixelDA := uv.PrimaryDeviceAttributesEvent{63, 4}
+	terminals := map[string]func() *Terminal{
+		"kitty":         func() *Terminal { t, _ := fake("TERM", "xterm-kitty"); return answered(t, kittyOK, cell) },
+		"kitty unasked": func() *Terminal { t, _ := fake("TERM", "xterm-kitty"); return t },
+		"konsole":       func() *Terminal { t, _ := fake("KONSOLE_VERSION", "1"); return answered(t, kittyOK, cell, sixelDA) },
+		"xterm":         func() *Terminal { t, _ := fake("XTERM_VERSION", "XTerm(411)"); return answered(t, sixelDA, cell) },
+		"xterm no cell": func() *Terminal { t, _ := fake("XTERM_VERSION", "XTerm(411)"); return answered(t, sixelDA) },
+		"iterm":         func() *Terminal { t, _ := fake("TERM_PROGRAM", "iTerm.app"); return t },
+		"wezterm":       func() *Terminal { t, _ := fake("TERM_PROGRAM", "WezTerm"); return t },
+		"kitty in tmux": func() *Terminal { t, _ := fake("KITTY_WINDOW_ID", "1", "TMUX", "x", "TERM", "tmux-256color"); return t },
+		"xterm in tmux": func() *Terminal {
+			t, _ := fake("XTERM_VERSION", "1", "TMUX", "x")
+			return answered(t, sixelDA, cell, kittyOK)
+		},
+		"screen": func() *Terminal {
+			t, _ := fake("TERM", "xterm-kitty", "STY", "1.pts")
+			return answered(t, kittyOK, cell, sixelDA)
+		},
+		"alacritty": func() *Terminal {
+			t, _ := fake("TERM", "alacritty")
+			return answered(t, uv.PrimaryDeviceAttributesEvent{62, 22}, cell)
+		},
+	}
+	const off = Protocol(-1)
+	for _, c := range []struct {
+		terminal string
+		mode     string
+		want     Protocol
+	}{
+		{"kitty", ModeAuto, KittyCells}, {"kitty", ModeKitty, KittyCells}, {"kitty", ModeSixel, None}, {"kitty", ModeITerm, None},
+		{"kitty", ModeBlocks, None}, {"kitty", ModeOff, off}, {"kitty unasked", ModeAuto, None}, {"kitty unasked", ModeKitty, None},
+		{"konsole", ModeAuto, KittyPlaced}, {"konsole", ModeKitty, KittyPlaced}, {"konsole", ModeSixel, Sixel},
+		{"xterm", ModeAuto, Sixel}, {"xterm", ModeSixel, Sixel}, {"xterm", ModeKitty, None}, {"xterm no cell", ModeSixel, None},
+		{"iterm", ModeAuto, ITerm}, {"iterm", ModeITerm, ITerm}, {"iterm", ModeKitty, None},
+		{"wezterm", ModeAuto, None}, {"wezterm", ModeITerm, ITerm},
+		{"kitty in tmux", ModeAuto, KittyCells}, {"kitty in tmux", ModeITerm, None},
+		{"xterm in tmux", ModeAuto, None}, {"xterm in tmux", ModeSixel, None},
+		{"screen", ModeAuto, None}, {"screen", ModeKitty, None}, {"screen", ModeOff, off},
+		{"alacritty", ModeAuto, None}, {"alacritty", ModeSixel, None}, {"alacritty", "unheard of", None},
+	} {
+		pick := terminals[c.terminal]().Pick(c.mode)
+		got := pick.Protocol
+		if pick.Off {
+			got = off
+		}
+		if got != c.want || pick.Why == "" || !strings.HasSuffix(pick.Why, ".") {
+			t.Errorf("%s set to %s draws %v (%q), want %v", c.terminal, c.mode, got, pick.Why, c.want)
 		}
 	}
 }
 
-// Sixel terminal of the given color registers and largest image, cells of 10 by 20
-func sixelTerm(registers, gw, gh int) (*Terminal, *clock) {
-	term, c := fake("XTERM_VERSION", "XTerm(411)")
-	term.Update(uv.PrimaryDeviceAttributesEvent{63, 4})
-	term.Update(uv.CellSizeEvent{Width: 10, Height: 20})
-	if registers > 0 {
-		term.Update(uv.UnknownCsiEvent(fmt.Sprintf("\x1b[?1;0;%dS", registers)))
+// Kitty's bytes: alpha's chunks of whole base64 quads with the keys on the first only; a picture in kitty cells handed over once, quiet
+// but for errors, as RGBA pixels at the size of its box of cells, and its rows the placeholder cells naming it in their color
+func TestKittyBytes(t *testing.T) {
+	term, c := kittyTerm("KONSOLE_VERSION", "1")
+	s := term.NewSurface(KittyPlaced)
+	px := grainy(300, 200)
+	cmds := transmissions(gcmds(s.Emit(s.Pack(px, 300, 200, 30, 10), 0, 0, c.now)))
+	if len(cmds) < 3 {
+		t.Fatalf("%d chunks for a grainy frame", len(cmds))
 	}
-	if gw > 0 {
-		term.Update(uv.UnknownCsiEvent(fmt.Sprintf("\x1b[?2;0;%d;%dS", gw, gh)))
+	if got := directPixels(t, cmds, "0"); !bytes.Equal(got, px) {
+		t.Fatal("pixels did not survive the chunks")
 	}
-	return term, c
+	kit, _ := kittyTerm("TERM", "xterm-kitty")
+	out := &lockedBuffer{}
+	kit.Writing(out, nil)
+	red := color.NRGBA{R: 200, G: 10, B: 30, A: 255}
+	picture := kit.Picture(pngOf(t, 30, 20, red))
+	if kit.Picture(pngOf(t, 30, 20, red)) != picture {
+		t.Fatal("the same bytes made two pictures")
+	}
+	if _, ready := picture.Rows(10, 5, nil); ready {
+		t.Fatal("a picture was ready before it was laid out")
+	}
+	waitLaid(t, kit, 0)
+	rows, ready := picture.Rows(10, 5, nil)
+	if !ready || len(rows) != 1 {
+		t.Fatalf("%d rows, ready %v, want the one row of 30 by 20 pixels in cells of 10 by 20", len(rows), ready)
+	}
+	sent := transmissions(gcmds(out.String()))
+	if len(sent) == 0 {
+		t.Fatal("the picture was never handed to kitty")
+	}
+	keys := sent[0].keys
+	if keys["U"] != "1" || keys["f"] != "32" || keys["s"] != "30" || keys["v"] != "20" || keys["c"] != "3" || keys["r"] != "1" {
+		t.Fatalf("transmission keys %v", keys)
+	}
+	pixels := directPixels(t, sent, "1")
+	if len(pixels) != 30*20*4 || pixels[0] != red.R || pixels[1] != red.G || pixels[2] != red.B || pixels[3] != 255 {
+		t.Fatalf("%d bytes of pixels, the first %v", len(pixels), pixels[:min(len(pixels), 4)])
+	}
+	id, err := strconv.ParseUint(keys["i"], 10, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := placeholders(uint32(id), 3, 1)[0]; rows[0] != want {
+		t.Fatalf("row %q, want %q", rows[0], want)
+	}
+	cells := linesOf(rows, 0, 0, 6, 1)[0]
+	pictured := 0
+	for i := range cells {
+		if Pictured(&cells[i]) {
+			pictured++
+		}
+	}
+	if got, ok := idOf(&cells[0]); !ok || got != uint32(id)&0xffffff || pictured != 3 {
+		t.Fatalf("placeholder cells name %d, want %d, %d of them, want 3", got, id, pictured)
+	}
+	if spots := kit.Spots(linesOf(rows, 0, 0, 6, 1)); len(spots) != 0 {
+		t.Fatalf("kitty cells placed by position: %v", spots)
+	}
+	kit.Release()
+	if !strings.Contains(out.String(), "\x1b_Ga=d,d=I,i="+keys["i"]+",q=2\x1b\\") {
+		t.Fatal("the image was not deleted as the window was left")
+	}
 }
 
-// Sixel images cover the box at the native cell size from the cursor, beside which the cursor stays
-func TestSixelShape(t *testing.T) {
+// Sixel's bytes: alpha's images that cover the box at the native cell size from the cursor, beside which the cursor stays; the palette of a
+// picture's own colors and its bands; tiles no larger than the largest image the terminal takes
+func TestSixelBytes(t *testing.T) {
 	term, c := sixelTerm(0, 0, 0)
 	s := term.NewSurface(term.Protocol())
-	px := ramp(13, 7)
-	out := s.Emit(s.Pack(px, 13, 7, 2, 1), 3, 2, c.now)
-	pre := "\x1b7\x1b[?8452h\x1b[3;4H"
-	suf := "\x1b[?8452l\x1b8"
+	out := s.Emit(s.Pack(ramp(13, 7), 13, 7, 2, 1), 3, 2, c.now)
+	pre, suf := "\x1b7\x1b[?8452h\x1b[3;4H", "\x1b[?8452l\x1b8"
 	if !strings.HasPrefix(out, pre) || !strings.HasSuffix(out, suf) {
 		t.Fatalf("sixel placement %q", out[:min(len(out), 40)])
 	}
@@ -1061,62 +567,36 @@ func TestSixelShape(t *testing.T) {
 	if img.w != 20 || img.h != 20 || len(img.palette) != 216 || strings.Count(dcs, "-") != 3 {
 		t.Fatalf("sixel %dx%d with %d colors and %d band breaks", img.w, img.h, len(img.palette), strings.Count(dcs, "-"))
 	}
-	checkSixel(t, img, px, 13, 7, [3]int{6, 6, 6})
 	if rel := s.Release(); rel != "\x1b7\x1b[0m\x1b[3;4H  \x1b8" {
 		t.Fatalf("release %q", rel)
 	}
-	if rel := s.Release(); rel != "" {
-		t.Fatalf("second release %q", rel)
+	// Red over blue, four pixels across and six down: a palette of the two, one band of each
+	pixels := make([]byte, 4*6*4)
+	for i := 0; i < len(pixels); i += 4 {
+		if i < len(pixels)/2 {
+			pixels[i], pixels[i+3] = 255, 255
+		} else {
+			pixels[i+2], pixels[i+3] = 255, 255
+		}
+	}
+	tiles := sixelTiles(pixels, 4, 6, 4, 6, 0, 0, 0)
+	if want := "\x1bP0;1;q\"1;1;4;6#0;2;0;0;100#1;2;100;0;0#0!4w$#1!4F\x1b\\"; len(tiles) != 1 || string(tiles[0].data) != want {
+		t.Fatalf("sixel of two colors %v, want %q", tiles, want)
+	}
+	// Twenty pixels across in cells of ten where the terminal takes ten: two tiles, at the first and the second cell
+	wide := make([]byte, 20*6*4)
+	for i := 3; i < len(wide); i += 4 {
+		wide[i] = 255
+	}
+	tiles = sixelTiles(wide, 20, 6, 10, 6, 0, 10, 0)
+	if len(tiles) != 2 || tiles[0].col != 0 || tiles[1].col != 1 || !strings.Contains(string(tiles[1].data), "\"1;1;10;6") {
+		t.Fatalf("tiles %v", tiles)
 	}
 }
 
-// Sixel palettes shrink to the registers the terminal reports and images split into tiles it can take
-func TestSixelLimits(t *testing.T) {
-	term, c := sixelTerm(16, 0, 0)
-	s := term.NewSurface(Sixel)
-	px := grainy(30, 40)
-	out := s.Emit(s.Pack(px, 30, 40, 3, 2), 0, 0, c.now)
-	dcs := out[strings.Index(out, "\x1bP"):strings.Index(out, "\x1b[?8452l")]
-	img := decodeSixel(t, dcs)
-	if len(img.palette) != 16 {
-		t.Fatalf("%d colors for 16 registers", len(img.palette))
-	}
-	for i := range img.palette {
-		if i >= 16 {
-			t.Fatalf("color %d past the registers", i)
-		}
-	}
-	checkSixel(t, img, px, 30, 40, [3]int{2, 4, 2})
-	gray, gc := sixelTerm(4, 0, 0)
-	gs := gray.NewSurface(Sixel)
-	gout := gs.Emit(gs.Pack(px, 30, 40, 1, 1), 0, 0, gc.now)
-	gimg := decodeSixel(t, gout[strings.Index(gout, "\x1bP"):strings.Index(gout, "\x1b[?8452l")])
-	if len(gimg.palette) != 4 {
-		t.Fatalf("%d grays for 4 registers", len(gimg.palette))
-	}
-	for _, p := range gimg.palette {
-		if p[0] != p[1] || p[1] != p[2] {
-			t.Fatalf("gray palette holds %v", p)
-		}
-	}
-	tiled, tc := sixelTerm(0, 100, 50)
-	ts := tiled.NewSurface(Sixel)
-	tout := ts.Emit(ts.Pack(px, 30, 40, 25, 3), 1, 1, tc.now)
-	for _, cup := range []string{"\x1b[2;2H\x1bP", "\x1b[2;12H\x1bP", "\x1b[2;22H\x1bP", "\x1b[4;2H\x1bP", "\x1b[4;12H\x1bP", "\x1b[4;22H\x1bP"} {
-		if !strings.Contains(tout, cup) {
-			t.Fatalf("tile %q missing", cup)
-		}
-	}
-	if n := strings.Count(tout, "\x1bP0;1;q"); n != 6 {
-		t.Fatalf("%d tiles, want 6", n)
-	}
-	if !strings.Contains(tout, "\"1;1;100;40") || !strings.Contains(tout, "\"1;1;50;40") || !strings.Contains(tout, "\"1;1;100;20") {
-		t.Fatal("tiles of the wrong size")
-	}
-}
-
-// iTerm2 images are PNGs scaled over the box in cells that leave the cursor where it was
-func TestITermShape(t *testing.T) {
+// iTerm2's bytes: alpha's PNG scaled over the box in cells, leaving the cursor where it was; past the 1,048,576 bytes iTerm2 takes in one
+// sequence, the multipart form of iTerm2 3.5, each part within that
+func TestITermBytes(t *testing.T) {
 	term, c := fake("TERM_PROGRAM", "iTerm.app")
 	s := term.NewSurface(term.Protocol())
 	px := grainy(37, 23)
@@ -1134,176 +614,122 @@ func TestITermShape(t *testing.T) {
 	if err != nil || strconv.Itoa(len(raw)) != size {
 		t.Fatalf("png of %d bytes announced as %s, %v", len(raw), size, err)
 	}
-	img, err := png.Decode(bytes.NewReader(raw))
-	if err != nil {
+	if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
 		t.Fatal(err)
 	}
-	for y := range 23 {
-		for x := range 37 {
-			r, g, b, a := img.At(x, y).RGBA()
-			i := (y*37 + x) * 3
-			if byte(r>>8) != px[i] || byte(g>>8) != px[i+1] || byte(b>>8) != px[i+2] || a != 0xffff {
-				t.Fatalf("pixel %d,%d differs", x, y)
-			}
+	large := bytes.Repeat([]byte{1, 2, 3, 4, 5, 6, 7}, 300_000)
+	seq := string(itermSeq(large, 10, 5))
+	opening := "\x1b]1337;MultipartFile=inline=1;size=" + strconv.Itoa(len(large)) + ";width=10;height=5;preserveAspectRatio=0;doNotMoveCursor=1\a"
+	if !strings.HasPrefix(seq, opening) || !strings.HasSuffix(seq, "\x1b]1337;FileEnd\a") {
+		t.Fatalf("multipart %q … %q", seq[:min(len(seq), 80)], seq[max(len(seq)-20, 0):])
+	}
+	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(seq, opening), "\x1b]1337;FileEnd\a"), "\a")
+	var joined strings.Builder
+	for _, part := range parts[:len(parts)-1] {
+		body, ok := strings.CutPrefix(part, "\x1b]1337;FilePart=")
+		if !ok || len(part)+1 > itermLimit {
+			t.Fatalf("part of %d bytes %q", len(part), part[:min(len(part), 30)])
 		}
+		joined.WriteString(body)
 	}
-	buf := uv.NewBuffer(12, 10)
-	s.Paint(buf, 2, 5, 9, 4, color.White)
-	if cell := buf.CellAt(3, 6); cell.Content != " " || cell.Style.Bg != color.White {
-		t.Fatalf("cell under the image %q background %v", cell.Content, cell.Style.Bg)
+	if len(parts) < 3 {
+		t.Fatalf("%d parts for %d bytes", len(parts)-1, len(large))
 	}
-	if rel := s.Release(); !strings.HasPrefix(rel, "\x1b7\x1b[0m\x1b[6;3H         \x1b[7;3H") || !strings.HasSuffix(rel, "\x1b8") {
-		t.Fatalf("release %q", rel)
-	}
-}
-
-// Release deletes both images, forgets what flew and refuses packets made before it
-func TestRelease(t *testing.T) {
-	term, c := kittyTerm("TERM", "xterm-kitty")
-	s := term.NewSurface(KittyCells)
-	before := s.Pack(ramp(8, 8), 8, 8, 1, 1)
-	out := s.Emit(s.Pack(ramp(8, 8), 8, 8, 1, 1), 0, 0, c.now)
-	id := idOf(t, gcmds(out))
-	rel := s.Release()
-	want := fmt.Sprintf("\x1b_Ga=d,d=I,i=%d,q=2\x1b\\\x1b_Ga=d,d=I,i=%d,q=2\x1b\\", s.ids[0], s.ids[1])
-	if rel != want {
-		t.Fatalf("release %q, want %q", rel, want)
-	}
-	if !s.Ready(c.now) {
-		t.Fatal("not ready after release")
-	}
-	if term.Update(answer(id, "OK")) {
-		t.Fatal("an answer after release reached the surface")
-	}
-	buf := uv.NewBuffer(2, 2)
-	s.Paint(buf, 0, 0, 1, 1, nil)
-	if Placeholder(buf.CellAt(0, 0)) {
-		t.Fatal("cells name an image after release")
-	}
-	if s.Emit(before, 0, 0, c.now) != "" {
-		t.Fatal("a packet made before release was shown")
-	}
-	again := s.Emit(s.Pack(ramp(8, 8), 8, 8, 1, 1), 0, 0, c.now)
-	if cmds := gcmds(again); len(cmds) != 1 || cmds[0].keys["a"] != "T" {
-		t.Fatalf("first frame after release deletes or misses, %d commands", len(cmds))
-	}
-	if !term.Update(answer(idOf(t, gcmds(again)), "OK")) {
-		t.Fatal("answers stopped reaching the surface after it emitted again")
-	}
-	if term.NewSurface(None).Release() != "" {
-		t.Fatal("a surface of no protocol released text")
+	if back, err := base64.StdEncoding.DecodeString(joined.String()); err != nil || !bytes.Equal(back, large) {
+		t.Fatalf("the parts make %d bytes back, %v", len(back), err)
 	}
 }
 
-// Older packets never follow newer ones, the newest may show again, packets of other surfaces never show
-func TestPacketOrder(t *testing.T) {
-	term, c := kittyTerm("KONSOLE_VERSION", "1")
-	s := term.NewSurface(KittyPlaced)
-	old := s.Pack(ramp(8, 8), 8, 8, 1, 1)
-	cur := s.Pack(ramp(8, 8), 8, 8, 1, 1)
-	if s.Emit(cur, 0, 0, c.now) == "" {
-		t.Fatal("the newest packet did not show")
-	}
-	if s.Emit(old, 0, 0, c.now) != "" {
-		t.Fatal("an older packet showed after a newer one")
-	}
-	if again := s.Emit(cur, 3, 3, c.add(time.Second)); !strings.HasPrefix(again, "\x1b7\x1b[4;4H") {
-		t.Fatalf("the newest packet did not show again at a new place %q", again[:min(len(again), 20)])
-	}
-	other := term.NewSurface(KittyPlaced)
-	if s.Emit(other.Pack(ramp(8, 8), 8, 8, 1, 1), 0, 0, c.now) != "" {
-		t.Fatal("a packet of another surface showed")
-	}
-	if s.Emit(nil, 0, 0, c.now) != "" || s.Pack(ramp(8, 8), 9, 8, 1, 1) != nil || term.NewSurface(None).Pack(ramp(8, 8), 8, 8, 1, 1) != nil {
-		t.Fatal("a frame without pixels or protocol packed or showed")
-	}
-}
-
-// Rate asked of a surface is clamped to what its protocol takes
-func TestRateClamp(t *testing.T) {
-	term, _ := kittyTerm("KONSOLE_VERSION", "1")
-	for _, tc := range []struct {
-		p   Protocol
-		ask int
-		gap time.Duration
-	}{{KittyPlaced, 1000, time.Second / 30}, {Sixel, 1000, time.Second / 8}, {ITerm, 1000, time.Second / 6}, {Sixel, 0, time.Second}, {KittyPlaced, 12, time.Second / 12}} {
-		s := term.NewSurface(tc.p)
-		s.SetRate(tc.ask)
-		s.mu.Lock()
-		gap := s.interval()
-		s.mu.Unlock()
-		if gap != tc.gap {
-			t.Fatalf("%s asked %d frames runs every %v", tc.p, tc.ask, gap)
-		}
-	}
-}
-
-func benchPack(b *testing.B, s *Surface) {
-	w, h := 1360, 960
-	rgb := grainy(w, h)
-	b.ReportAllocs()
-	var p *Packet
-	for b.Loop() {
-		p = s.Pack(rgb, w, h, 136, 48)
-	}
-	n := len(p.first) + len(p.rest)
-	for _, tl := range p.tiles {
-		n += len(tl.data)
-	}
-	b.ReportMetric(float64(n)/1e6, "MB/frame")
-}
-
-func BenchmarkPackKittyDirect(b *testing.B) {
-	term, _ := kittyTerm("KONSOLE_VERSION", "1")
-	benchPack(b, term.NewSurface(KittyPlaced))
-}
-
-func BenchmarkPackSixel(b *testing.B) {
+// A picture drawn by position: its rows are blank cells marked for it, found back where the frame shows them whole, and placed there; a
+// cell anything covers keeps it from being placed
+func TestThePictureIsPlacedWhereItsCellsSurvived(t *testing.T) {
 	term, _ := sixelTerm(0, 0, 0)
-	benchPack(b, term.NewSurface(Sixel))
+	out := &lockedBuffer{}
+	term.Writing(out, nil)
+	picture := term.Picture(pngOf(t, 30, 20, color.NRGBA{G: 180, A: 255}))
+	picture.Rows(10, 5, color.Black)
+	waitLaid(t, term, 0)
+	rows, ready := picture.Rows(10, 5, color.Black)
+	if !ready || len(rows) != 1 {
+		t.Fatalf("%d rows, ready %v", len(rows), ready)
+	}
+	lines := linesOf(rows, 2, 1, 12, 3)
+	spots := term.Spots(lines)
+	if len(spots) != 1 || spots[0].X != 2 || spots[0].Y != 1 || spots[0].Cols != 3 || spots[0].Rows != 1 {
+		t.Fatalf("spots %+v", spots)
+	}
+	term.Place(spots[0])
+	if !strings.Contains(out.String(), "\x1b[2;3H\x1bP0;1;q\"1;1;30;20") {
+		t.Fatalf("placed %q", out.String())
+	}
+	lines[1][3] = uv.Cell{Content: "x", Width: 1}
+	if spots := term.Spots(lines); len(spots) != 0 {
+		t.Fatalf("a covered picture is placed at %+v", spots)
+	}
+	blocks := term.Picture(pngOf(t, 30, 20, color.NRGBA{B: 180, A: 255}))
+	blocks.Draw(ModeBlocks)
+	before := term.Laid()
+	blocks.Rows(10, 5, color.Black)
+	waitLaid(t, term, before)
+	if rows, ready := blocks.Rows(10, 5, color.Black); !ready || len(rows) != 1 || !strings.Contains(rows[0], ";48;2;0;0;") {
+		t.Fatalf("blocks %q, ready %v", rows, ready)
+	}
 }
 
-func BenchmarkPackITerm(b *testing.B) {
-	term, _ := fake("TERM_PROGRAM", "iTerm.app")
-	benchPack(b, term.NewSurface(ITerm))
-}
-
-// Packing on workers while the program emits, paints, answers and reads the pace keeps every surface consistent
-func TestConcurrentUse(t *testing.T) {
-	term, _ := kittyTerm("TERM", "xterm-kitty")
+// Under tmux kitty cells come from identity and every escape goes through passthrough one sequence at a time; nothing else is offered
+// there (alpha's)
+func TestTmuxWrapping(t *testing.T) {
+	term, c := fake("KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0", "TERM", "tmux-256color")
+	if term.Protocol() != KittyCells || term.Probe() != nil || term.Measure() != nil {
+		t.Fatalf("tmux under kitty draws %s", term.Protocol())
+	}
 	s := term.NewSurface(KittyCells)
-	px := grainy(64, 32)
-	packets := make(chan *Packet, 64)
-	done := make(chan struct{})
-	for range 4 {
-		go func() {
-			for range 40 {
-				s.Ready(time.Now())
-				s.Budget(8, 4)
-				packets <- s.Pack(px, 64, 32, 8, 4)
-			}
-			done <- struct{}{}
-		}()
+	px := grainy(200, 100)
+	out := s.Emit(s.Pack(px, 200, 100, 20, 5), 0, 0, c.now)
+	if !strings.HasPrefix(out, "\x1bPtmux;\x1b\x1b_G") || !strings.HasSuffix(out, "\x1b\x1b\\\x1b\\") {
+		t.Fatalf("wrap %q", out[:40])
 	}
-	go func() {
-		for range 4 {
-			<-done
-		}
-		close(packets)
-	}()
-	buf := uv.NewBuffer(8, 4)
-	for p := range packets {
-		if out := s.Emit(p, 0, 0, time.Now()); out != "" {
-			tx := transmissions(gcmds(out))
-			if !bytes.Equal(directPixels(t, tx), px) {
-				t.Fatal("a frame packed among others lost its pixels")
-			}
-			term.Update(answer(idOf(t, tx), "OK"))
-		}
-		s.Paint(buf, 0, 0, 8, 4, nil)
-		s.Stats()
+	seqs := strings.Count(out, "\x1bPtmux;")
+	cmds := gcmds(untmux(out))
+	if seqs != len(cmds) || seqs < 2 {
+		t.Fatalf("%d passthrough sequences for %d commands", seqs, len(cmds))
 	}
-	if s.Stats().Frames == 0 {
-		t.Fatal("no frame was emitted")
+	if got := directPixels(t, cmds, "0"); !bytes.Equal(got, px) {
+		t.Fatal("pixels did not survive tmux wrapping")
+	}
+	for _, env := range [][]string{{"XTERM_VERSION", "1", "TMUX", "x"}, {"KONSOLE_VERSION", "1", "TMUX", "x"}, {"TERM_PROGRAM", "vscode", "TMUX", "x"}} {
+		other, _ := fake(env...)
+		other.Update(uv.PrimaryDeviceAttributesEvent{4})
+		other.Update(uv.CellSizeEvent{Width: 8, Height: 16})
+		other.Update(kittyAnswer(queryID, "OK"))
+		if other.Protocol() != None || other.Guess() != None {
+			t.Fatalf("%v under tmux offers %s and guesses %s", env, other.Protocol(), other.Guess())
+		}
+	}
+}
+
+// Answers reach the terminal as the program decodes them: kitty's OK verifies kitty, device attributes listing 4 and a cell report verify
+// sixel (alpha's)
+func TestAnswersAsDecoded(t *testing.T) {
+	kon, _ := fake("KONSOLE_VERSION", "260801")
+	if kon.Update(decodeSeq(t, "\x1b_Gi=31;EINVAL:bad\x1b\\")) || kon.Protocol() != None {
+		t.Fatal("an error answer verified kitty graphics")
+	}
+	if !kon.Update(decodeSeq(t, "\x1b_Gi=31;OK\x1b\\")) || kon.Protocol() != KittyPlaced {
+		t.Fatalf("konsole draws %s after the OK", kon.Protocol())
+	}
+	xt, _ := fake("XTERM_VERSION", "XTerm(411)")
+	xt.Update(decodeSeq(t, "\x1b[?63;1;2;4;6;9;15;22c"))
+	if xt.Protocol() != None {
+		t.Fatal("sixel offered before the cell size is known")
+	}
+	if !xt.Update(decodeSeq(t, "\x1b[6;20;10t")) || xt.Protocol() != Sixel {
+		t.Fatalf("xterm draws %s after the cell report", xt.Protocol())
+	}
+	for _, seq := range []string{"\x1b[?1;0;16S", "\x1b[?2;0;1000;800S"} {
+		xt.Update(decodeSeq(t, seq))
+	}
+	if r, w, h := xt.sixelLimits(); r != 16 || w != 1000 || h != 800 {
+		t.Fatalf("limits %d registers %dx%d", r, w, h)
 	}
 }

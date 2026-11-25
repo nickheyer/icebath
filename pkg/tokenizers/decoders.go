@@ -8,99 +8,6 @@ import (
 	"unicode/utf8"
 )
 
-type postProcessor func(ids []int) []int
-
-// A token and its id as BertProcessing and RobertaProcessing write them
-func tokenPair(raw json.RawMessage) (int, error) {
-	var pair []json.RawMessage
-	var id int
-	if err := json.Unmarshal(raw, &pair); err != nil || len(pair) != 2 || json.Unmarshal(pair[1], &id) != nil {
-		return 0, fmt.Errorf("tokenizers: %s is not a token with its id", truncate(raw))
-	}
-	return id, nil
-}
-
-func parsePostProcessor(raw json.RawMessage) (postProcessor, error) {
-	if isNull(raw) {
-		return nil, nil
-	}
-	kind, f, err := component(raw)
-	if err != nil {
-		return nil, err
-	}
-	switch kind {
-	case "ByteLevel":
-		return nil, nil
-	case "BertProcessing", "RobertaProcessing":
-		cls, err := tokenPair(f["cls"])
-		if err != nil {
-			return nil, err
-		}
-		sep, err := tokenPair(f["sep"])
-		if err != nil {
-			return nil, err
-		}
-		return frame([]int{cls}, []int{sep}), nil
-	case "TemplateProcessing":
-		var single []map[string]struct {
-			ID string `json:"id"`
-		}
-		var special map[string]struct {
-			IDs []int `json:"ids"`
-		}
-		if err := firstErr(field(f, "single", &single), field(f, "special_tokens", &special)); err != nil {
-			return nil, err
-		}
-		var before, after []int
-		seen := false
-		for _, part := range single {
-			if _, ok := part["Sequence"]; ok {
-				seen = true
-				continue
-			}
-			tok, ok := part["SpecialToken"]
-			if !ok {
-				return nil, fmt.Errorf("tokenizers: a template piece is neither Sequence nor SpecialToken")
-			}
-			entry, ok := special[tok.ID]
-			if !ok {
-				return nil, fmt.Errorf("tokenizers: the template names the special token %q without its ids", tok.ID)
-			}
-			if seen {
-				after = append(after, entry.IDs...)
-			} else {
-				before = append(before, entry.IDs...)
-			}
-		}
-		if !seen {
-			return nil, fmt.Errorf("tokenizers: the single template holds no sequence")
-		}
-		return frame(before, after), nil
-	case "Sequence":
-		parts, err := sequenceOf(f["processors"], parsePostProcessor)
-		if err != nil {
-			return nil, err
-		}
-		return func(ids []int) []int {
-			for _, part := range parts {
-				if part != nil {
-					ids = part(ids)
-				}
-			}
-			return ids
-		}, nil
-	}
-	return nil, fmt.Errorf("tokenizers: post processor %q is not one the format defines", kind)
-}
-
-// The ids of a sequence between the special ids that open and close it
-func frame(before, after []int) postProcessor {
-	return func(ids []int) []int {
-		out := make([]int, 0, len(before)+len(ids)+len(after))
-		return append(append(append(out, before...), ids...), after...)
-	}
-}
-
 type decoder func(tokens []string) ([]string, error)
 
 // Length of the longest run at the head of b that begins no valid encoding
@@ -130,7 +37,7 @@ func invalidLen(b []byte) int {
 	return n
 }
 
-// Bytes as text, each run that begins no valid encoding becoming one replacement character
+// Bytes as text, each run that begins no valid encoding one replacement character, as Rust's from_utf8_lossy reads them
 func lossyUTF8(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -165,9 +72,10 @@ func byteLevelDecoder(tokens []string) ([]string, error) {
 	return []string{lossyUTF8(raw)}, nil
 }
 
-// Text with the spaces tokenization left before punctuation and English contractions removed
+// Text with the spaces tokenization left before punctuation and English contractions taken out
 func cleanText(s string) string {
-	for _, pair := range [][2]string{{" .", "."}, {" ?", "?"}, {" !", "!"}, {" ,", ","}, {" ' ", "'"}, {" n't", "n't"}, {" 'm", "'m"}, {" do not", " don't"}, {" 's", "'s"}, {" 've", "'ve"}, {" 're", "'re"}} {
+	for _, pair := range [][2]string{{" .", "."}, {" ?", "?"}, {" !", "!"}, {" ,", ","}, {" ' ", "'"}, {" n't", "n't"}, {" 'm", "'m"},
+		{" do not", " don't"}, {" 's", "'s"}, {" 've", "'ve"}, {" 're", "'re"}} {
 		s = strings.ReplaceAll(s, pair[0], pair[1])
 	}
 	return s
@@ -203,7 +111,7 @@ func byteFallbackDecoder(tokens []string) ([]string, error) {
 	return out, nil
 }
 
-func parseDecoder(raw json.RawMessage) (decoder, error) {
+func (p parser) decoder(raw json.RawMessage) (decoder, error) {
 	if isNull(raw) {
 		return nil, nil
 	}
@@ -229,10 +137,11 @@ func parseDecoder(raw json.RawMessage) (decoder, error) {
 		return func(tokens []string) ([]string, error) {
 			out := make([]string, len(tokens))
 			for i, token := range tokens {
-				out[i] = strings.ReplaceAll(token, suffix, " ")
+				replacement := " "
 				if i == len(tokens)-1 {
-					out[i] = strings.ReplaceAll(token, suffix, "")
+					replacement = ""
 				}
+				out[i] = strings.ReplaceAll(token, suffix, replacement)
 			}
 			return out, nil
 		}, nil
@@ -261,7 +170,11 @@ func parseDecoder(raw json.RawMessage) (decoder, error) {
 			return token
 		}), nil
 	case "Metaspace":
-		replacement, scheme, _, err := metaspaceFields(f)
+		replacement, err := replacementOf(f)
+		if err != nil {
+			return nil, err
+		}
+		scheme, err := metaspaceScheme(f)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +183,7 @@ func parseDecoder(raw json.RawMessage) (decoder, error) {
 				switch {
 				case r != replacement:
 					return r
-				case i == 0 && scheme != "never":
+				case i == 0 && scheme != prependNever:
 					return -1
 				}
 				return ' '
@@ -302,14 +215,14 @@ func parseDecoder(raw json.RawMessage) (decoder, error) {
 		if err := field(f, "content", &content); err != nil {
 			return nil, err
 		}
-		p, err := patternField(f["pattern"])
+		found, err := p.pattern(f["pattern"])
 		if err != nil {
 			return nil, err
 		}
 		return func(tokens []string) ([]string, error) {
 			out := make([]string, len(tokens))
 			for i, token := range tokens {
-				replaced, err := text{s: token}.replace(p, content)
+				replaced, err := newText(token).replace(found, content)
 				if err != nil {
 					return nil, err
 				}
@@ -338,7 +251,7 @@ func parseDecoder(raw json.RawMessage) (decoder, error) {
 			return string(runes[a:b])
 		}), nil
 	case "Sequence":
-		parts, err := sequenceOf(f["decoders"], parseDecoder)
+		parts, err := sequenceOf(f["decoders"], p.decoder)
 		if err != nil {
 			return nil, err
 		}

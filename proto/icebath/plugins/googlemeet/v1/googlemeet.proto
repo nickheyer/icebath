@@ -1,0 +1,214 @@
+syntax = "proto3";
+
+package icebath.plugins.googlemeet.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service MeetService {
+  // How the profile's call stands, its current one else its last, and how the bot of the profile stands
+  rpc Status(NodeRequest) returns (StatusResponse);
+  // Has the bot join a call, here or on a peer
+  rpc Join(JoinRequest) returns (CallResponse);
+  // Has the bot leave the profile's call
+  rpc Leave(NodeRequest) returns (CallResponse);
+  // Has the bot say the text aloud in the profile's call
+  rpc Say(SayRequest) returns (SaidResponse);
+  // What was said in a call
+  rpc Transcript(TranscriptRequest) returns (TranscriptResponse);
+  // Calls the profile keeps, newest first
+  rpc Calls(NodeRequest) returns (CallsResponse);
+  // Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
+  rpc SignIn(ProfileRequest) returns (SignInResponse);
+  // Closes the browser a person signed in with, noting whether it holds a Google sign-in now
+  rpc SignedIn(ProfileRequest) returns (SignInResponse);
+  // Forgets the Google sign-in of the bot, which joins as a guest from then on
+  rpc SignOut(ProfileRequest) returns (SignInResponse);
+  // Runs the words typed after /meet at this computer: what they said
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+message CommandRequest {
+  string profile = 1;
+  string line = 2;
+  // Session the words were typed in, which a summary goes to when nothing names a place
+  string session = 3;
+}
+
+message CommandResponse {
+  string said = 1;
+}
+
+message ProfileRequest {
+  // Profile of the calls, the one in use when empty
+  string profile = 1;
+}
+
+message NodeRequest {
+  string profile = 1;
+  // Peer the bot sits in the call on, auto for the one peer that does, this computer when empty
+  string node = 2;
+}
+
+message JoinRequest {
+  string profile = 1;
+  string node = 2;
+  // Whole address of the call
+  string url = 3;
+  // transcribe or speak, the setting when empty
+  string mode = 4;
+  // Name the bot joins under, the setting when empty
+  string name = 5;
+  // Longest the bot stays, such as 30m; none for no limit, the setting when empty
+  string duration = 6;
+  // The window of the bot's browser shows, and a summary is made, the settings when unset
+  optional bool headed = 7;
+  optional bool summary = 8;
+  // Places the summary goes, the setting and then the session when empty
+  string deliver = 9;
+  // Session that asks for the call, which the summary goes to when nothing names a place
+  string session = 10;
+}
+
+message SayRequest {
+  string profile = 1;
+  string node = 2;
+  string text = 3;
+}
+
+message TranscriptRequest {
+  string profile = 1;
+  string node = 2;
+  // Call to read, the current or last one when empty
+  string id = 3;
+  // Only the last lines, this many; every line when zero
+  int32 last = 4;
+}
+
+// One call of the bot, as the icebath that runs it writes it
+message Call {
+  string id = 1;
+  string url = 2;
+  // transcribe or speak
+  string mode = 3;
+  // Name the bot joined under
+  string name = 4;
+  // waiting, joining, lobby, in_call or left
+  string state = 5;
+  // Longest it stays in seconds, zero for no limit
+  int64 duration_seconds = 6;
+  bool headed = 7;
+  // A summary is made once it ends, and the places it goes
+  bool summary = 8;
+  string deliver = 9;
+  string session = 10;
+  // Another icebath asked for it and delivers its summary
+  bool kept = 11;
+  google.protobuf.Timestamp asked = 12;
+  google.protobuf.Timestamp joined = 13;
+  google.protobuf.Timestamp last_caption = 14;
+  google.protobuf.Timestamp ended = 15;
+  // Process of the computer that runs it, and whether that is icebath server
+  int32 pid = 16;
+  bool server = 17;
+  // Lines written down
+  int32 lines = 18;
+  bool captioning = 19;
+  // The bot said in the call's chat who it is
+  bool announced = 20;
+  // off, on or unknown
+  string mic = 21;
+  bool speak_ready = 22;
+  // page or device, and the device the voice goes into
+  string route = 23;
+  string device = 24;
+  int32 spoken = 25;
+  google.protobuf.Timestamp last_spoke = 26;
+  // When a person last talked over the bot
+  google.protobuf.Timestamp barged_in = 27;
+  // Why it ended, and the last problem it met
+  string reason = 28;
+  string error = 29;
+  // Times another icebath took it over
+  int32 resumed = 30;
+  bool summary_owed = 31;
+  // What became of the summary
+  string summary_said = 32;
+  // Path of the transcript on the computer that runs it
+  string transcript_path = 33;
+}
+
+// A call asked of a peer that this profile follows until its summary was delivered here
+message Followed {
+  string peer = 1;
+  string id = 2;
+  string url = 3;
+  google.protobuf.Timestamp asked = 4;
+  google.protobuf.Timestamp tried = 5;
+  // Why the last look failed
+  string problem = 6;
+}
+
+// How the bot of the profile stands on this computer
+message Standing {
+  // The bot's own browser holds a Google sign-in, as the last sign-in found it, and when
+  bool signed_in = 1;
+  google.protobuf.Timestamp signed_at = 2;
+  // guest or signed_in, as the settings say
+  string identity = 3;
+  // A browser is open for a person to sign in
+  bool signing = 4;
+  // This icebath can start a browser for the bot
+  bool launches = 5;
+  // What keeps this computer from giving the bot a virtual microphone, empty when nothing does
+  string device_missing = 6;
+  // Words for the person when nothing of this computer drives calls now, empty when something does
+  string unserved = 7;
+  // This icebath drives the profile's call now
+  bool driving = 8;
+  repeated Followed followed = 9;
+  // People in a chat app may have the bot join, speak and leave
+  bool from_chats = 10;
+  // Peers of the profile, which the bot may sit in calls on
+  repeated string peers = 11;
+}
+
+message StatusResponse {
+  // The call, unset for none
+  Call call = 1;
+  string said = 2;
+  // Peer the call is on, empty for this computer
+  string node = 3;
+  Standing standing = 4;
+}
+
+message CallResponse {
+  Call call = 1;
+  string said = 2;
+  string node = 3;
+}
+
+message SaidResponse {
+  string said = 1;
+}
+
+message TranscriptResponse {
+  string id = 1;
+  repeated string lines = 2;
+  // Lines in all
+  int32 total = 3;
+  // The call still goes on
+  bool live = 4;
+  string path = 5;
+  string node = 6;
+}
+
+message CallsResponse {
+  repeated Call calls = 1;
+  string node = 2;
+}
+
+message SignInResponse {
+  bool signed_in = 1;
+  string said = 2;
+  Standing standing = 3;
+}

@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package icebath.uninstall.v1;
+
+// Removing icebath from the computer the server runs on: what an uninstall would stop, remove and leave there, and the uninstall itself,
+// confirmed by the name of the computer typed. Only a window of icebath reaches it, in the server's own process or with the server's password
+service UninstallService {
+  // What an uninstall of the scope would stop and remove and what it would leave and why, changing nothing
+  rpc Plan(PlanRequest) returns (PlanResponse);
+  // Stops what runs and removes what the scope takes, telling what it does and what became of each thing as it goes, then the account
+  rpc Run(RunRequest) returns (stream Event);
+}
+
+// What an uninstall removes
+message Scope {
+  // program: icebath and what installing it left, the data staying; everything: icebath and the data of the profiles chosen; data: the data
+  // of the profiles chosen, icebath staying
+  string mode = 1;
+  // Profiles whose data goes, by name; none with every_profile
+  repeated string profiles = 2;
+  // The data of every profile and what they share
+  bool every_profile = 3;
+}
+
+// One thing of icebath an uninstall finds on the computer
+message Item {
+  // What it is and where, as a person reads them
+  string title = 1;
+  string where = 2;
+  // Profile it is of, empty for one of the whole installation
+  string profile = 3;
+  // It runs, so it is stopped before anything is removed
+  bool runs = 4;
+  // It goes in the uninstall planned
+  bool goes = 5;
+  // Why it stays, empty when it goes
+  string kept = 6;
+  // It belongs to the program, to data, or to both
+  bool program = 7;
+  bool data = 8;
+}
+
+message PlanRequest {
+  Scope scope = 1;
+  // Process of the window that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
+  // computer
+  int64 pid = 2;
+  int64 start = 3;
+}
+
+message PlanResponse {
+  // The scope as checked, every profile when each was named
+  Scope scope = 1;
+  // Name of the computer the uninstall is of, empty for one that has none, and the word a person types to confirm the uninstall
+  string computer = 2;
+  string confirm = 3;
+  // The window that asked runs in the server's own process
+  bool here = 4;
+  // Every profile, the default one first
+  repeated string profiles = 5;
+  repeated Item items = 6;
+}
+
+message RunRequest {
+  Scope scope = 1;
+  // The word typed to confirm the uninstall
+  string confirm = 2;
+  // Process of the window that asks, with its start time, which the uninstall spares until the window closed when it runs on the same
+  // computer
+  int64 pid = 3;
+  int64 start = 4;
+}
+
+// What became of one thing in an uninstall
+message Done {
+  string title = 1;
+  string where = 2;
+  string profile = 3;
+  // stopped, removed, later (once icebath closed), kept or failed
+  string outcome = 4;
+  // Why it stays, what failed, or what happens once icebath closed
+  string why = 5;
+}
+
+// What an uninstall did
+message Account {
+  Scope scope = 1;
+  repeated Done done = 2;
+  // File the program that finishes once icebath closed writes what it did to, empty when nothing waits for that
+  string later = 3;
+  // The server ends now that it told the account
+  bool ends = 4;
+  // The window that asked runs in the server's own process, which ends as the window closes
+  bool here = 5;
+  // Words for the person once it ended, such as how to install icebath again
+  repeated string notes = 6;
+}
+
+message Event {
+  oneof kind {
+    // What the uninstall does now
+    string step = 1;
+    // What became of one thing
+    Done done = 2;
+    // The account, once the uninstall ended
+    Account account = 3;
+  }
+}

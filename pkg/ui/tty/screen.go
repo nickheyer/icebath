@@ -16,6 +16,10 @@ type screen struct {
 	pixels bool
 	out    []byte
 	links  *linkTable
+	// Hash of each row by its exact cells, kept until the row changes, and whether any row changed since the flag was last cleared
+	hashes  []uint64
+	hashed  []bool
+	touched bool
 }
 
 // Screen of unknown content, cursor and pen
@@ -33,6 +37,10 @@ func (s *screen) resize(w, h int) {
 		s.known = make([]bool, w*h)
 	}
 	s.cells, s.known = s.cells[:w*h], s.known[:w*h]
+	if cap(s.hashes) < h {
+		s.hashes, s.hashed = make([]uint64, h), make([]bool, h)
+	}
+	s.hashes, s.hashed = s.hashes[:h], s.hashed[:h]
 	s.forget()
 }
 
@@ -41,7 +49,36 @@ func (s *screen) forget() {
 	for i := range s.known {
 		s.known[i] = false
 	}
+	clear(s.hashed)
+	s.touched = true
 	s.disturb()
+}
+
+// Notes that row y changed, so its hash is taken again when next asked
+func (s *screen) touch(y int) {
+	if y >= 0 && y < len(s.hashed) {
+		s.hashed[y] = false
+	}
+	s.touched = true
+}
+
+// Hash of row y by its exact cells, zero when any of them is unknown
+func (s *screen) hashOf(y int) uint64 {
+	if !s.hashed[y] {
+		s.hashes[y], s.hashed[y] = rowHash(s.row(y), s.rowKnown(y)), true
+	}
+	return s.hashes[y]
+}
+
+// Reports whether every cell of row y is known and holds what the target row wants
+func (s *screen) holds(y int, row []want) bool {
+	cells, known := s.row(y), s.rowKnown(y)
+	for x := range row {
+		if !known[x] || cells[x] != row[x].Cell {
+			return false
+		}
+	}
+	return true
 }
 
 // Marks the cursor, pen and charset unknown after bytes tty did not write
@@ -208,6 +245,7 @@ func (s *screen) charset(dec bool) {
 
 // Marks unknown the cluster halves a write over columns a to b would split
 func (s *screen) unsplit(y, a, b int) {
+	s.touch(y)
 	row, known := s.row(y), s.rowKnown(y)
 	for x := a; x > 0 && x < s.w && row[x].covered(); x-- {
 		known[x-1] = false
@@ -350,6 +388,7 @@ func (s *screen) shiftUp(a, b, n int) {
 	for y := a; y <= b-n; y++ {
 		copy(s.row(y), s.row(y+n))
 		copy(s.rowKnown(y), s.rowKnown(y+n))
+		s.touch(y)
 	}
 	for y := max(b-n+1, a); y <= b; y++ {
 		s.unknownRow(y)
@@ -361,6 +400,7 @@ func (s *screen) shiftDown(a, b, n int) {
 	for y := b; y >= a+n; y-- {
 		copy(s.row(y), s.row(y-n))
 		copy(s.rowKnown(y), s.rowKnown(y-n))
+		s.touch(y)
 	}
 	for y := a; y < min(a+n, b+1); y++ {
 		s.unknownRow(y)
@@ -369,6 +409,7 @@ func (s *screen) shiftDown(a, b, n int) {
 
 // Marks every cell of row y unknown
 func (s *screen) unknownRow(y int) {
+	s.touch(y)
 	known := s.rowKnown(y)
 	for x := range known {
 		known[x] = false

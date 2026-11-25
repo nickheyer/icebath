@@ -1,0 +1,17 @@
+package backup
+
+import (
+	"github.com/nickheyer/icebath/internal/backup"
+	"github.com/nickheyer/icebath/internal/config"
+)
+
+type kept struct{}
+
+func Register(registry *backup.Registry) {
+	registry.Register(kept{})
+}
+
+// The language servers installed for the profile, fetched again on any computer
+func (kept) Keeps(*config.Config) []backup.Kept {
+	return []backup.Kept{{Path: "lsp", Kind: backup.Never}}
+}

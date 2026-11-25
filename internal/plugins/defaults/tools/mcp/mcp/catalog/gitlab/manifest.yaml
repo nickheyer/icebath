@@ -1,0 +1,31 @@
+# Icebath MCP catalog entry.
+# Presence in this directory = approval. Merged via PR review.
+manifest_version: 1
+
+name: gitlab
+description: 'GitLab: issues, merge requests, pipelines, and repo context.'
+source: https://docs.gitlab.com/user/model_context_protocol/mcp_server/
+
+# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# process for this entry). Native OAuth 2.1 + Dynamic Client Registration
+# (verified live: RFC 9728 protected-resource metadata -> AS metadata with
+# registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
+# discovery, PKCE, token exchange, and refresh.
+
+transport:
+  type: http
+  url: https://gitlab.com/api/v4/mcp
+
+auth:
+  type: oauth
+
+# Excluded: version probe and Duo-product session listing.
+tools:
+  default_excluded:
+    - get_mcp_server_version
+    - list_duo_sessions
+
+post_install: >-
+  It reaches gitlab.com. For your own GitLab 18.6 or later, set Address on
+  its page in /mcp to https://<your-host>/api/v4/mcp, then sign in again
+  there.

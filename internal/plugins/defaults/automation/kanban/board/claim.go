@@ -1,0 +1,274 @@
+package board
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"os"
+	"time"
+
+	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/sqlitex"
+)
+
+// Error of a claim another worker made first
+var ErrClaimed = errors.New("Another worker took the task first.")
+
+// Moves a ready or review task to running for the claim, opening its run; ErrClaimed when another took it first
+func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
+	claim = cmp.Or(claim, Owner())
+	var run Run
+	var refused error
+	err := s.write(ctx, func(t *tx) error {
+		run, refused = Run{}, nil
+		task, err := t.task(id)
+		if err != nil {
+			return err
+		}
+		if task.Status != Ready && task.Status != Review || task.Claim != "" {
+			return ErrClaimed
+		}
+		open, err := t.open(id)
+		if err != nil {
+			return err
+		}
+		if len(open) > 0 {
+			result, err := t.Exec(`UPDATE tasks SET status = ? WHERE id = ? AND status = ? AND claim = ''`, Todo, id, task.Status)
+			if err != nil {
+				return err
+			}
+			if n, _ := result.RowsAffected(); n > 0 {
+				kind, payload := EventClaimRejected, map[string]any{"reason": "parents_not_done", "parent": open[0].ID}
+				if task.Status == Review {
+					kind, payload = EventDependency, map[string]any{"reason": "parent_reopened", "source_status": Review, "parent": open[0].ID}
+				}
+				if err := t.event(id, 0, kind, payload); err != nil {
+					return err
+				}
+			}
+			refused = waiting(id, open)
+			return nil
+		}
+		if _, err := t.end(task.Run, OutcomeReclaimed, "Closed as the task was claimed again while this run was still open.", "", nil); err != nil {
+			return err
+		}
+		result, err := t.Exec(`UPDATE tasks SET status = ?, claim = ?, started_at = COALESCE(started_at, ?), current_run = NULL `+
+			`WHERE id = ? AND status = ? AND claim = ''`, Running, claim, epoch(t.now), id, task.Status)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return ErrClaimed
+		}
+		added, err := t.Exec(`INSERT INTO task_runs (task_id, profile, lane, claim, max_runtime, started_at) VALUES (?, ?, ?, ?, ?, ?)`, id,
+			task.Assignee, task.Status, claim, int64(task.MaxRuntime/time.Second), epoch(t.now))
+		if err != nil {
+			return err
+		}
+		opened, err := added.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if _, err := t.Exec(`UPDATE tasks SET current_run = ? WHERE id = ?`, opened, id); err != nil {
+			return err
+		}
+		payload := map[string]any{"claim": claim, "run_id": opened}
+		if task.Status == Review {
+			payload["source_status"] = Review
+		}
+		if err := t.event(id, opened, EventClaimed, payload); err != nil {
+			return err
+		}
+		if run, err = t.run(opened); err != nil {
+			return err
+		}
+		t.fire(task.Assignee, id, hooks.BoardTaskClaimed{Board: t.about(task), Assignee: task.Assignee, Run: opened})
+		return nil
+	})
+	if err == nil && refused != nil {
+		return Run{}, refused
+	}
+	return run, err
+}
+
+// The run, and whether it is the task's open run now
+func (s *Store) Current(ctx context.Context, id string, run int64) (Run, bool, error) {
+	var found Run
+	open := false
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		var err error
+		found, err = scanRun(q.QueryRowContext(ctx, `SELECT `+runColumns+` FROM task_runs WHERE id = ? AND task_id = ?`, run, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			found = Run{}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var current sql.NullInt64
+		if err := q.QueryRowContext(ctx, `SELECT current_run FROM tasks WHERE id = ?`, id).Scan(&current); err != nil &&
+			!errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		open = current.Valid && current.Int64 == run && found.Ended.IsZero()
+		return nil
+	})
+	return found, open, err
+}
+
+// Notes the worker session of the run; the first time it records spawned and fires its hook
+func (s *Store) Bind(ctx context.Context, id string, run int64, session string, resumes int) error {
+	return s.write(ctx, func(t *tx) error {
+		was, err := t.run(run)
+		if err != nil {
+			return err
+		}
+		if was.Task != id {
+			return errNoRun
+		}
+		if _, err := t.Exec(`UPDATE task_runs SET session = ?, resumes = ? WHERE id = ?`, session, resumes, run); err != nil {
+			return err
+		}
+		if was.Session != "" || session == "" {
+			return nil
+		}
+		task, err := t.task(id)
+		if err != nil {
+			return err
+		}
+		if err := t.event(id, run, EventSpawned, map[string]any{"session": session, "workspace": task.Workspace.Path,
+			"resumes": resumes}); err != nil {
+			return err
+		}
+		t.fire(task.Assignee, id, hooks.BoardWorkerSpawned{Board: t.about(task), Assignee: task.Assignee, Run: run, Session: session,
+			Workspace: task.Workspace.Path})
+		return nil
+	})
+}
+
+// Notes a sign of progress of the run, an event too when asked
+func (s *Store) Beat(ctx context.Context, id string, run int64, note string, event bool) error {
+	return s.write(ctx, func(t *tx) error {
+		task, err := t.task(id)
+		if err != nil {
+			return err
+		}
+		current := cmp.Or(run, task.Run)
+		result, err := t.Exec(`UPDATE tasks SET heartbeat_at = ? WHERE id = ? AND status = ? AND current_run IS ?`, epoch(t.now), id, Running,
+			orNull(current))
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return moved(task, run, "record a heartbeat")
+		}
+		if current != 0 {
+			if _, err := t.Exec(`UPDATE task_runs SET heartbeat_at = ? WHERE id = ?`, epoch(t.now), current); err != nil {
+				return err
+			}
+		}
+		if !event {
+			return nil
+		}
+		var payload map[string]any
+		if note != "" {
+			payload = map[string]any{"note": note}
+		}
+		return t.event(id, current, EventHeartbeat, payload)
+	})
+}
+
+// Notes a goal turn the run took
+func (s *Store) Turned(ctx context.Context, id string, run int64, verdict, reason string) error {
+	return s.write(ctx, func(t *tx) error {
+		result, err := t.Exec(`UPDATE task_runs SET turns = turns + 1 WHERE id = ? AND task_id = ? AND ended_at IS NULL`, run, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			task, err := t.task(id)
+			if err != nil {
+				return err
+			}
+			return moved(task, run, "take another goal turn")
+		}
+		var turns int
+		if err := t.QueryRow(`SELECT turns FROM task_runs WHERE id = ?`, run).Scan(&turns); err != nil {
+			return err
+		}
+		return t.event(id, run, EventGoal, map[string]any{"verdict": verdict, "reason": reason, "turn": turns})
+	})
+}
+
+// Whether an attempt of the task runs in some icebath now: its lock is held
+func (s *Store) Alive(id string) bool {
+	path := s.lock(id)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	release, ok, err := fsx.TryLock(path)
+	if err != nil {
+		// A lock that can't be tried is taken as held, so no attempt that may still run is settled as gone
+		return true
+	}
+	if ok {
+		release()
+	}
+	return !ok
+}
+
+// Running tasks of the board
+func (s *Store) Held(ctx context.Context) ([]Task, error) {
+	var held []Task
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		held = nil
+		rows, err := q.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE status = ? ORDER BY priority DESC, created_at, id`, Running)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			task, err := scanTask(rows)
+			if err != nil {
+				return err
+			}
+			held = append(held, task)
+		}
+		return rows.Err()
+	})
+	return held, err
+}
+
+// Latest run of the task that ended interrupted with a session to go on in, false for none
+func (s *Store) Resumable(ctx context.Context, id string) (Run, bool, error) {
+	var last Run
+	ok := false
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		var err error
+		last, err = scanRun(q.QueryRowContext(ctx, `SELECT `+runColumns+` FROM task_runs WHERE task_id = ? AND ended_at IS NOT NULL `+
+			`ORDER BY id DESC LIMIT 1`, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if last.Outcome != OutcomeInterrupted || last.Session == "" {
+			return nil
+		}
+		var lane sql.NullString
+		err = q.QueryRowContext(ctx, `SELECT r.lane FROM tasks t JOIN task_runs r ON r.id = t.current_run WHERE t.id = ?`, id).Scan(&lane)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		ok = !lane.Valid || lane.String == last.Lane
+		return nil
+	})
+	if err != nil || !ok {
+		return Run{}, false, err
+	}
+	return last, true, nil
+}

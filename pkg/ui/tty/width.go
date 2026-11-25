@@ -113,7 +113,7 @@ const (
 	tailVS15 uint16 = 1 << iota
 	tailVS16
 	tailZWJ
-	tailSkin
+	tailTone
 	tailMark
 	tailSpacingMark
 	tailRegional
@@ -123,7 +123,7 @@ const (
 )
 
 // Tail bits that mark an emoji sequence, which terminals measure each in its own way
-const emojiTail = tailVS16 | tailZWJ | tailSkin | tailRegional | tailTag | tailKeycap
+const emojiTail = tailVS16 | tailZWJ | tailTone | tailRegional | tailTag | tailKeycap
 
 // Class of a cluster and whether its members may be inferred from each other
 func classOf(text string) (classKey, bool) {
@@ -140,7 +140,7 @@ func classOf(text string) (classKey, bool) {
 		case r == 0x200d:
 			k.tail |= tailZWJ
 		case r >= 0x1f3fb && r <= 0x1f3ff:
-			k.tail |= tailSkin
+			k.tail |= tailTone
 		case regionalRune(r):
 			k.tail |= tailRegional
 		case r >= 0xe0020 && r <= 0xe007f:

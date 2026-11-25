@@ -1,11 +1,29 @@
+# Publishes icebath: a stable release for a tag vX.Y.Z, a build of a channel for a tag vX.Y.Z-<channel>.N, and a build of main for every
+# push to main, tagged here vX.Y.Z-main.N (X.Y.Z the release after the latest stable one, N the commits since it). Each is tested, built by
+# goreleaser in its three tiers for every OS and architecture, signed, published with its images and Linux packages, and checked as an
+# install reads it. A channel's build is written into the channel archive on main; a stable release goes on to WinGet, Chocolatey, Termux's
+# packages, PyPI and the site.
+#
+# Secrets, named once here and checked by preflight before anything is published (scripts/release/setup.sh makes and sets them):
+#   COSIGN_PRIVATE_KEY, COSIGN_PASSWORD  the release key (cosign generate-key-pair), whose public half internal/install/keys.go trusts
+#   REPO_GPG_KEY, REPO_GPG_PASSPHRASE    the OpenPGP key the rpm packages are signed with (the passphrase empty for a key without one)
+#   APK_RSA_KEY                          the RSA key the apk packages are signed with
+#   HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY   deploy keys of nickheyer/homebrew-tap and nickheyer/scoop-bucket (stable releases)
+#   AUR_KEY                              the SSH key of the AUR packages icebath-bin and icebath (stable releases)
+#   WINGET_TOKEN, CHOCOLATEY_API_KEY     WinGet's pull requests and Chocolatey's push (stable releases)
+#   TERMUX_TOKEN                         the pull request of icebath's package to termux-packages (stable releases)
+#   PYPI_API_TOKEN                       not needed: PyPI takes icebath-cli through Trusted Publishing, release.yml and pypi.yml of this
+#                                        repository named as its publishers with the environment pypi; a token is used only when set
+#   CLOUDFLARE_API_TOKEN                 the site (stable releases); SKILLS_INDEX_TOKEN optional
 name: release
 
 on:
   push:
     tags: ["v*"]
+    branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -15,44 +33,189 @@ defaults:
   run:
     shell: bash
 
+env:
+  GO_VERSION: "1.27.4"
+  GORELEASER_VERSION: v2.20.3
+  COSIGN_VERSION: v2.6.5
+
 jobs:
+  # What this run publishes: the tag, its kind (stable, main, a channel, or nothing for a push of the automation's own commits), the
+  # channel, the branch the commit is on, and the tag before it of the same kind for the changelog
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.plan.outputs.kind }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      channel: ${{ steps.plan.outputs.channel }}
+      branch: ${{ steps.plan.outputs.branch }}
+      previous: ${{ steps.plan.outputs.previous }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          prerelease='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-([a-z0-9]+(-[a-z0-9]+)*)\.([1-9][0-9]*)$'
+          latest_stable() { git tag --list 'v*' | { grep -E "$stable" || true; } | sort -V | tail -n 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+            commit=$(git rev-parse "$tag^{commit}")
+            if [[ $tag =~ $stable ]]; then
+              kind=stable channel=""
+              previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$tag^" 2>/dev/null || true)
+            elif [[ $tag =~ $prerelease ]]; then
+              channel=${BASH_REMATCH[4]}
+              case "$channel" in
+                main) kind=main ;;
+                stable | index) echo "::error::$tag names $channel, which no channel of the archive may be named."; exit 1 ;;
+                *) kind=channel ;;
+              esac
+              previous=$(git describe --tags --abbrev=0 --match "v*-$channel.*" "$tag^" 2>/dev/null || true)
+              [ -n "$previous" ] || previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$tag^" 2>/dev/null || true)
+            else
+              echo "::error::$tag is neither vX.Y.Z nor vX.Y.Z-<channel>.N, so it publishes nothing."
+              exit 1
+            fi
+            if git merge-base --is-ancestor "$commit" origin/main; then
+              branch=main
+            else
+              branch=$(git branch -r --contains "$commit" | sed -n 's|^[[:space:]]*origin/||p' | { grep -v '^HEAD' || true; } | head -n 1)
+              [ -n "$branch" ] || { echo "::error::$tag is on no branch of the repository."; exit 1; }
+            fi
+          else
+            commit=$GITHUB_SHA
+            subject=$(git log -1 --format=%s "$commit")
+            tags_here=$(git tag --points-at "$commit" | grep -E "^v" || true)
+            if [[ $subject == "nix: vendor hash"* || $subject == "releases: "* || -n $tags_here ]]; then
+              echo "kind=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            base=$(latest_stable)
+            if [ -n "$base" ]; then
+              IFS=. read -r major minor patch <<< "${base#v}"
+              next="$major.$minor.$((patch + 1))"
+              count=$(git rev-list --count "$base..$commit")
+            else
+              next="0.1.0"
+              count=$(git rev-list --count "$commit")
+            fi
+            tag="v$next-main.$count"
+            # History rewritten on main can count a number a build of main already took
+            while git rev-parse -q --verify "refs/tags/$tag" > /dev/null; do
+              count=$((count + 1))
+              tag="v$next-main.$count"
+            done
+            kind=main channel=main branch=main
+            # The later of the last build of main and the last release before this commit
+            previous=$(git describe --tags --abbrev=0 --match 'v*-main.*' "$commit" 2>/dev/null || true)
+            if [ -z "$previous" ] || { [ -n "$base" ] && ! git merge-base --is-ancestor "$base" "$previous"; }; then
+              previous=$base
+            fi
+          fi
+          {
+            echo "kind=$kind"
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "channel=$channel"
+            echo "branch=$branch"
+            echo "previous=$previous"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+          echo "Publishing $tag ($kind) from $branch at $commit, the changelog from ${previous:-the start}."
+
+  # Every secret the run needs, so nothing is published half way
   preflight:
+    needs: plan
+    if: needs.plan.outputs.kind != 'none'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the secrets of the release
+        env:
+          KIND: ${{ needs.plan.outputs.kind }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
+          APK_RSA_KEY: ${{ secrets.APK_RSA_KEY }}
+          HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
+          SCOOP_BUCKET_KEY: ${{ secrets.SCOOP_BUCKET_KEY }}
+          AUR_KEY: ${{ secrets.AUR_KEY }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+          TERMUX_TOKEN: ${{ secrets.TERMUX_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          names="COSIGN_PRIVATE_KEY COSIGN_PASSWORD REPO_GPG_KEY APK_RSA_KEY"
+          if [ "$KIND" = stable ]; then
+            names="$names HOMEBREW_TAP_KEY SCOOP_BUCKET_KEY AUR_KEY WINGET_TOKEN CHOCOLATEY_API_KEY TERMUX_TOKEN CLOUDFLARE_API_TOKEN"
+          fi
+          missing=0
+          for name in $names; do
+            [ -n "${!name}" ] || { echo "::error::The repository secret $name is not set; scripts/release/setup.sh sets it."; missing=1; }
+          done
+          exit $missing
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
-
-      - name: Require icebath in the nixpkg package set
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api repos/nickheyer/nixpkg/contents/default.nix -q .content | base64 -d | grep -F 'pkgs/icebath' \
-            || { echo "::error::nickheyer/nixpkg default.nix does not call ./pkgs/icebath"; exit 1; }
-      - name: Require push access of WINGET_TOKEN to the winget-pkgs fork
-        env:
-          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        run: |
-          [ "$(gh api repos/nickheyer/winget-pkgs -q '.fork and .parent.full_name == "microsoft/winget-pkgs" and .permissions.push')" = true ] \
-            || { echo "::error::WINGET_TOKEN cannot push to nickheyer/winget-pkgs, a fork of microsoft/winget-pkgs"; exit 1; }
-      # - run: go vet -tags goolm ./...
-      - name: Install the display server and terminal emulators of the terminal UI tests
-        run: sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -qq -y --no-install-recommends xvfb xterm konsole
+          go-version: ${{ env.GO_VERSION }}
       - run: make test
-      # Termux deletes superseded archives, so each release carries its own copy of every pool pin
-      - name: Fetch the Termux pool archives the pm pins name
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: packaging/termux/fetch.sh "$RUNNER_TEMP/termux-pool"
-      - uses: actions/upload-artifact@v7
+
+  # The sandbox image of the Docker terminal, built from the Dockerfile the program embeds and published under its digest, once for each
+  # Dockerfile: the program pulls it rather than building it on a first sandbox
+  sandbox:
+    needs: [plan, preflight]
+    if: needs.plan.outputs.kind != 'none'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
-          name: termux-pool
-          path: ${{ runner.temp }}/termux-pool
-          if-no-files-found: error
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Build and publish the sandbox image unless its digest is published
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum internal/terminal/sandbox/Dockerfile | cut -d ' ' -f 1)
+          image="ghcr.io/nickheyer/icebath-sandbox:$digest"
+          if docker buildx imagetools inspect "$image" > /dev/null 2>&1; then
+            echo "$image is published already."
+            exit 0
+          fi
+          # The Dockerfile copies nothing in, so it is built from an empty context, as the program builds it
+          context="$RUNNER_TEMP/sandbox-context"
+          mkdir -p "$context"
+          docker buildx build --platform linux/amd64,linux/arm64 --label "app.icebath.sandbox.dockerfile=$digest" -t "$image" --push \
+            -f - "$context" < internal/terminal/sandbox/Dockerfile
+          key="$RUNNER_TEMP/cosign.key"
+          printf '%s\n' "$COSIGN_PRIVATE_KEY" > "$key"
+          printf '%s' "$COSIGN_PASSWORD" | cosign sign --key "$key" "$image" --yes
+          rm -f "$key"
 
   goreleaser:
-    needs: preflight
+    needs: [plan, preflight, test]
+    if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -61,9 +224,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Tag the build of main
+        if: needs.plan.outputs.kind == 'main' && github.ref_type == 'branch'
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "icebath $VERSION" "$COMMIT"
+          git push origin "refs/tags/$TAG"
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -71,246 +245,269 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v8
+      - uses: sigstore/cosign-installer@v4.1.4
         with:
-          name: termux-pool
-          path: ${{ runner.temp }}/termux-pool
-      - name: Write package signing keys
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - id: syft
+        uses: anchore/sbom-action/download-syft@v0.24.4
+      - name: Put syft on PATH
+        run: dirname "${{ steps.syft.outputs.cmd }}" >> "$GITHUB_PATH"
+      - name: Write the signing keys
         env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
           APK_RSA_KEY: ${{ secrets.APK_RSA_KEY }}
         run: |
+          umask 077
+          printf '%s\n' "$COSIGN_PRIVATE_KEY" > "$RUNNER_TEMP/cosign.key"
           printf '%s\n' "$REPO_GPG_KEY" > "$RUNNER_TEMP/repo-gpg.key"
           printf '%s\n' "$APK_RSA_KEY" > "$RUNNER_TEMP/icebath.rsa"
-          echo "REPO_GPG_KEY_FILE=$RUNNER_TEMP/repo-gpg.key" >> "$GITHUB_ENV"
-          echo "APK_RSA_KEY_FILE=$RUNNER_TEMP/icebath.rsa" >> "$GITHUB_ENV"
+          {
+            echo "COSIGN_KEY_FILE=$RUNNER_TEMP/cosign.key"
+            echo "REPO_GPG_KEY_FILE=$RUNNER_TEMP/repo-gpg.key"
+            echo "APK_RSA_KEY_FILE=$RUNNER_TEMP/icebath.rsa"
+          } >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@v7
         with:
-          version: v2.19.0
+          version: ${{ env.GORELEASER_VERSION }}
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          AUR_KEY: ${{ secrets.AUR_KEY }}
+          GORELEASER_CURRENT_TAG: ${{ needs.plan.outputs.tag }}
+          GORELEASER_PREVIOUS_TAG: ${{ needs.plan.outputs.previous }}
+          RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
+          RELEASE_CHANNEL: ${{ needs.plan.outputs.channel }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+          NFPM_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
           HOMEBREW_TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
           SCOOP_BUCKET_KEY: ${{ secrets.SCOOP_BUCKET_KEY }}
-          NIXPKG_KEY: ${{ secrets.NIXPKG_KEY }}
-          TERMUX_POOL_DIR: ${{ runner.temp }}/termux-pool
+          AUR_KEY: ${{ secrets.AUR_KEY }}
+      - name: Take the signing keys away
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cosign.key" "$RUNNER_TEMP/repo-gpg.key" "$RUNNER_TEMP/icebath.rsa"
 
-  chocolatey:
-    needs: goreleaser
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
+  # A channel's build written into the channel archive on main by the archive's own writer, which reads back every file as an install
+  # reads it, each file signed with the release key
+  channel:
+    needs: [plan, goreleaser]
+    if: needs.plan.outputs.kind == 'channel'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
-      - run: gh release download $env:GITHUB_REF_NAME -p checksums.txt -D $env:RUNNER_TEMP
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Write the build into the archive, sign it and commit it to main
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: ./packaging/chocolatey/pack.ps1 -Tag $env:GITHUB_REF_NAME -Checksums "$env:RUNNER_TEMP/checksums.txt" -Out "$env:RUNNER_TEMP/nupkg"
-      - name: Install the package before pushing it
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
-          choco install icebath --source "$env:RUNNER_TEMP/nupkg" -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $got = & C:\ProgramData\chocolatey\bin\icebath.exe --version
-          if (-not ($got -like "Icebath Agent $env:GITHUB_REF_NAME (*") -or -not ($got -like 'Matrix E2EE: goolm*')) { throw "chocolatey installed '$got'" }
-      - name: Push to the community repository or log why the publish was skipped
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          key="$RUNNER_TEMP/cosign.key"
+          (umask 077; printf '%s\n' "$COSIGN_PRIVATE_KEY" > "$key")
+          trap 'rm -f "$key"' EXIT
+          for try in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            written=$(go run -tags goolm ./internal/update/internal/archive)
+            for file in $written; do
+              printf '%s' "$COSIGN_PASSWORD" | cosign sign-blob --key "$key" --output-signature "$file.sig" "$file" --yes
+              git add "$file" "$file.sig"
+            done
+            git commit -m "releases: $RELEASE_TAG"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The channel archive could not be pushed to main."
+          exit 1
+
+  # What an install reads of the release, read as it reads it: the signature of the checksums and every digest, the build info of every
+  # tier's program, the image's provenance marker and labels, and the stamp each Linux package installs
+  verify:
+    needs: [plan, goreleaser]
+    if: needs.plan.outputs.kind != 'none'
+    runs-on: ubuntu-latest
+    # The image is pulled signed in, as GitHub makes a package private when it is first published and until its owner makes it public
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Install jq
+        run: sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -qq -y --no-install-recommends jq
+      - name: Download the release
         env:
-          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+          KIND: ${{ needs.plan.outputs.kind }}
         run: |
-          $ErrorActionPreference = 'Continue'
-          $nupkg = Get-ChildItem "$env:RUNNER_TEMP/nupkg/*.nupkg"
-          $out = (choco push $nupkg.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY 2>&1 | ForEach-Object { $_.ToString() } | Out-String).Trim()
-          $code = $LASTEXITCODE
-          Write-Host $out
-          if ($code -eq 0) { exit 0 }
-          $status = [regex]::Match($out, '\b\d{3} \([A-Za-z ]+\)').Value
-          $reason = switch -Regex ($status) {
-            '^403' { "push.chocolatey.org answered $status, which it does while an earlier icebath version is in moderation or when the key has no rights to the package" }
-            '^409' { "push.chocolatey.org answered $status, $($nupkg.Name) is already on the community repository" }
-            default { "choco push exited $code" + $(if ($status) { " after $status" }) }
+          set -euo pipefail
+          mkdir -p dist/release
+          if [ "$KIND" = stable ]; then
+            packages=(-p '*_amd64.deb' -p '*.x86_64.rpm' -p '*_x86_64.apk' -p '*-x86_64.pkg.tar.zst')
+          else
+            packages=(-p '*_linux_amd64.deb' -p '*_linux_amd64.rpm' -p '*_linux_amd64.apk' -p '*_linux_amd64.pkg.tar.zst')
+          fi
+          gh release download "$TAG" -D dist/release -p checksums.txt -p checksums.txt.sig -p '*_linux_amd64.tar.gz' "${packages[@]}"
+      - name: Check the signature of the checksums and every digest, as icebath does
+        env:
+          RELEASE_DIR: dist/release
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        run: go run -tags goolm ./packaging/internal/checksums
+      - name: Read the build info of each tier's program
+        run: |
+          set -euo pipefail
+          for tier in "" -noextras -core; do
+            dir="dist/unpacked$tier"
+            mkdir -p "$dir"
+            tar -xzf "dist/release/icebath${tier}_${VERSION}_linux_amd64.tar.gz" -C "$dir"
+            info=$(go version -m "$dir/icebath")
+            printf '%s\n' "$info"
+            grep -qE "^[[:space:]]*mod[[:space:]]+github.com/nickheyer/icebath[[:space:]]+$TAG([[:space:]]|$)" <<< "$info" \
+              || { echo "::error::icebath$tier does not name $TAG as its version."; exit 1; }
+            grep -q "vcs.revision=$COMMIT" <<< "$info" || { echo "::error::icebath$tier was not built from $COMMIT."; exit 1; }
+            case "$tier" in
+              -noextras) grep -q "icebath_noextras" <<< "$info" || { echo "::error::icebath-noextras lacks its tag."; exit 1; } ;;
+              -core) grep -q "icebath_core" <<< "$info" || { echo "::error::icebath-core lacks its tag."; exit 1; } ;;
+            esac
+          done
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Read the image's provenance marker, labels and program
+        run: |
+          set -euo pipefail
+          image="ghcr.io/nickheyer/icebath:$VERSION"
+          docker pull "$image"
+          marker=$(docker run --rm --entrypoint cat "$image" /etc/icebath/image-provenance.json)
+          printf '%s\n' "$marker"
+          [ "$(jq -r .version <<< "$marker")" = "$VERSION" ] || { echo "::error::The image's marker names another version."; exit 1; }
+          [ "$(jq -r .revision <<< "$marker")" = "$COMMIT" ] || { echo "::error::The image's marker names another commit."; exit 1; }
+          [ "$(jq -r .program <<< "$marker")" = /usr/local/bin/icebath ] || { echo "::error::The image's marker names another program."; exit 1; }
+          labels=$(docker image inspect "$image" --format '{{ json .Config.Labels }}')
+          [ "$(jq -r '."org.opencontainers.image.revision"' <<< "$labels")" = "$COMMIT" ] \
+            || { echo "::error::The image's revision label is not $COMMIT."; exit 1; }
+          container=$(docker create "$image")
+          docker cp "$container:/usr/local/bin/icebath" dist/image-icebath
+          docker rm "$container" > /dev/null
+          go version -m dist/image-icebath | grep -q "vcs.revision=$COMMIT" \
+            || { echo "::error::The image's program was not built from $COMMIT."; exit 1; }
+      - name: Install each Linux package and read the stamp it leaves
+        run: |
+          set -euo pipefail
+          check() {
+            out=$(docker run --rm -v "$PWD/dist/release:/r:ro" "$1" sh -ec "$2; cat /usr/lib/icebath/.icebath-install; readlink -f /usr/bin/icebath")
+            printf '%s\n' "$out"
+            grep -qx "method=$3" <<< "$out" || { echo "::error::The $3 package leaves no stamp method=$3."; exit 1; }
+            grep -qx "package=icebath" <<< "$out" || { echo "::error::The $3 package's stamp does not name it."; exit 1; }
+            grep -qx /usr/lib/icebath/icebath <<< "$out" || { echo "::error::The $3 package's command does not lead to its program."; exit 1; }
           }
-          Write-Host "::warning title=Chocolatey publish skipped::$($nupkg.Name) was not pushed, $reason"
-          @("### Chocolatey publish skipped", "", "$($nupkg.Name) was not pushed, $reason", "", '```text', $out, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-          exit 0
+          check debian:trixie-slim "apt-get update -qq > /dev/null && apt-get install -qq -y /r/icebath*.deb > /dev/null" dpkg
+          check fedora:latest "dnf -y -q install /r/icebath*.rpm > /dev/null" rpm
+          check alpine:latest "apk add -q --allow-untrusted /r/icebath*.apk" apk
+          check archlinux:latest "pacman -U --noconfirm /r/icebath*.pkg.tar.zst > /dev/null" pacman
 
   winget:
-    needs: goreleaser
+    needs: [plan, goreleaser, verify]
+    if: needs.plan.outputs.kind == 'stable'
     uses: ./.github/workflows/winget.yml
     with:
-      tag: ${{ github.ref_name }}
+      tag: ${{ needs.plan.outputs.tag }}
     secrets: inherit
     permissions:
       contents: read
       actions: read
 
+  chocolatey:
+    needs: [plan, goreleaser, verify]
+    if: needs.plan.outputs.kind == 'stable'
+    uses: ./.github/workflows/chocolatey.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+
+  termux:
+    needs: [plan, goreleaser, verify]
+    if: needs.plan.outputs.kind == 'stable'
+    uses: ./.github/workflows/termux.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+
+  # The wheels and the sdist, written and checked by pypi.yml
   pypi:
-    needs: goreleaser
+    needs: [plan, goreleaser, verify]
+    if: needs.plan.outputs.kind == 'stable'
+    uses: ./.github/workflows/pypi.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      actions: read
+
+  # Published from this workflow itself, as PyPI's Trusted Publishing takes no reusable workflow as the publisher ("Trusted publishing
+  # cannot be used from within a reusable workflow at this time", pypa/gh-action-pypi-publish): the publisher of icebath-cli on PyPI names
+  # release.yml with the environment pypi
+  pypi-publish:
+    needs: [plan, pypi]
+    if: needs.plan.outputs.kind == 'stable'
     runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/icebath-cli/
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/download-artifact@v8
         with:
-          go-version-file: go.mod
-      - run: |
-          gh release download "$GITHUB_REF_NAME" -D "$RUNNER_TEMP/bin" \
-            -p icebath-linux-amd64 -p icebath-linux-arm64 \
-            -p icebath-darwin-amd64 -p icebath-darwin-arm64 \
-            -p icebath-windows-amd64.exe -p icebath-windows-arm64.exe
-          go run ./cmd/pypiwheels "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/bin" "$RUNNER_TEMP/wheels" LICENSE
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: pypa/gh-action-pypi-publish@v1.14.3
+          name: pypi-${{ needs.plan.outputs.tag }}
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          packages-dir: dist
           password: ${{ secrets.PYPI_API_TOKEN }}
-          packages-dir: ${{ runner.temp }}/wheels
+          skip-existing: true
 
   site:
-    needs: goreleaser
+    needs: [plan, goreleaser, verify]
+    if: needs.plan.outputs.kind == 'stable'
     uses: ./.github/workflows/site.yml
     with:
-      tag: ${{ github.ref_name }}
+      tag: ${{ needs.plan.outputs.tag }}
     secrets: inherit
-
-  verify-docker:
-    needs: goreleaser
-    runs-on: ubuntu-latest
-    env:
-      WANT: Icebath Agent ${{ github.ref_name }} (
-      CHECK: "index($0, want) == 1 { v = 1 } /^Matrix E2EE: goolm/ { m = 1 } END { exit !(v && m) }"
-    steps:
-      - name: docker
-        run: |
-          docker run --rm "ghcr.io/nickheyer/icebath:${GITHUB_REF_NAME#v}" --version | awk -v want="$WANT" "$CHECK"
-          docker run --rm ghcr.io/nickheyer/icebath:latest --version | awk -v want="$WANT" "$CHECK"
-
-  verify-linux:
-    needs: [goreleaser, pypi, site]
-    runs-on: ubuntu-latest
-    env:
-      WANT: Icebath Agent ${{ github.ref_name }} (
-      CHECK: "index($0, want) == 1 { v = 1 } /^Matrix E2EE: goolm/ { m = 1 } END { exit !(v && m) }"
-    steps:
-      - name: apt
-        run: |
-          docker run --rm debian:trixie bash -ec '
-            apt-get update -qq && apt-get install -qq -y curl ca-certificates > /dev/null
-            install -dm755 /etc/apt/keyrings
-            curl -fsSL https://icebath.app/keys/icebath.gpg -o /etc/apt/keyrings/icebath.gpg
-            echo "deb [signed-by=/etc/apt/keyrings/icebath.gpg] https://icebath.app/apt stable main" > /etc/apt/sources.list.d/icebath.list
-            apt-get update -qq && apt-get install -qq -y icebath > /dev/null
-            icebath --version' | awk -v want="$WANT" "$CHECK"
-      - name: dnf
-        run: |
-          docker run --rm fedora:latest bash -ec '
-            curl -fsSL https://icebath.app/rpm/icebath.repo -o /etc/yum.repos.d/icebath.repo
-            dnf -y -q install icebath > /dev/null
-            icebath --version' | awk -v want="$WANT" "$CHECK"
-      - name: apk
-        run: |
-          docker run --rm alpine:latest sh -ec '
-            wget -qO /etc/apk/keys/icebath.rsa.pub https://icebath.app/keys/icebath.rsa.pub
-            echo https://icebath.app/apk >> /etc/apk/repositories
-            apk add -q icebath
-            icebath --version' | awk -v want="$WANT" "$CHECK"
-      - name: install.sh
-        run: docker run --rm debian:trixie bash -ec 'apt-get update -qq && apt-get install -qq -y curl ca-certificates > /dev/null; curl -fsSL icebath.app | sh > /dev/null; ~/.local/bin/icebath --version' | awk -v want="$WANT" "$CHECK"
-      - name: homebrew
-        run: docker run --rm homebrew/brew:latest bash -ec 'brew update -q > /dev/null; brew install -q nickheyer/tap/icebath > /dev/null; icebath --version' | awk -v want="$WANT" "$CHECK"
-      - name: aur
-        run: |
-          for pkg in icebath-bin icebath; do
-            docker run --rm archlinux:latest bash -ec "
-              pacman -Syu --noconfirm --needed -q base-devel git go > /dev/null
-              useradd -m builder
-              su builder -c 'cd ~ && git clone -q https://aur.archlinux.org/$pkg.git && cd $pkg && makepkg --noconfirm > /dev/null'
-              pacman -U --noconfirm /home/builder/$pkg/*.pkg.tar.zst > /dev/null
-              icebath --version" | awk -v want="$WANT" "$CHECK"
-          done
-      - uses: cachix/install-nix-action@v31
-      - name: nix
-        run: nix run --refresh github:nickheyer/nixpkg#icebath -- --version | awk -v want="$WANT" "$CHECK"
-      - name: pipx
-        env:
-          PIP_NO_CACHE_DIR: "1"
-        run: |
-          for _ in $(seq 20); do pipx install "icebath-cli==${GITHUB_REF_NAME#v}" && break; sleep 15; done
-          "$(pipx environment --value PIPX_BIN_DIR)/icebath" --version | awk -v want="$WANT" "$CHECK"
-          pipx uninstall icebath-cli
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-      - name: go install
-        run: |
-          GOBIN="$RUNNER_TEMP/gobin" go install -tags goolm "github.com/nickheyer/icebath/cmd/icebath@$GITHUB_REF_NAME"
-          "$RUNNER_TEMP/gobin/icebath" --version | awk -v want="$WANT" "$CHECK"
-      - name: mise
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          curl -fsSL https://mise.run | sh
-          ~/.local/bin/mise exec "github:nickheyer/icebath@${GITHUB_REF_NAME#v}" -- icebath --version | awk -v want="$WANT" "$CHECK"
-
-  verify-macos:
-    needs: [goreleaser, pypi, site]
-    runs-on: macos-latest
-    env:
-      WANT: Icebath Agent ${{ github.ref_name }} (
-      CHECK: "index($0, want) == 1 { v = 1 } /^Matrix E2EE: goolm/ { m = 1 } END { exit !(v && m) }"
-    steps:
-      - name: homebrew
-        run: |
-          brew install nickheyer/tap/icebath
-          "$(brew --prefix)/bin/icebath" --version | awk -v want="$WANT" "$CHECK"
-          if xattr "$(brew --prefix)/Caskroom/icebath/${GITHUB_REF_NAME#v}/icebath" | grep -q com.apple.quarantine; then
-            echo "::error::the cask left com.apple.quarantine on icebath"
-            exit 1
-          fi
-          brew uninstall --cask icebath
-      - name: install.sh
-        run: |
-          curl -fsSL icebath.app | sh
-          ~/.local/bin/icebath --version | awk -v want="$WANT" "$CHECK"
-      - name: pipx
-        env:
-          PIP_NO_CACHE_DIR: "1"
-        run: |
-          for _ in $(seq 20); do pipx install --force "icebath-cli==${GITHUB_REF_NAME#v}" && break; sleep 15; done
-          "$(pipx environment --value PIPX_BIN_DIR)/icebath" --version | awk -v want="$WANT" "$CHECK"
-
-  verify-windows:
-    needs: [goreleaser, pypi, site]
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      WANT: Icebath Agent ${{ github.ref_name }} (
-    steps:
-      - name: scoop
-        run: |
-          iex "& {$(irm get.scoop.sh)} -RunAsAdmin"
-          $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
-          scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket
-          scoop install nickheyer/icebath
-          $got = & "$env:USERPROFILE\scoop\shims\icebath.exe" --version
-          if (-not ($got -like "$env:WANT*") -or -not ($got -like 'Matrix E2EE: goolm*')) { throw "scoop installed '$got'" }
-      - name: install.ps1
-        run: |
-          & ([scriptblock]::Create((irm https://icebath.app/install.ps1))) -NonInteractive
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
-          $got = & "$env:LOCALAPPDATA\icebath\icebath-agent\icebath.exe" --version
-          if (-not ($got -like "$env:WANT*") -or -not ($got -like 'Matrix E2EE: goolm*')) { throw "install.ps1 installed '$got'" }
-          $method = Get-Content "$env:LOCALAPPDATA\icebath\icebath-agent\.install_method"
-          if ($method -ne 'script') { throw "install.ps1 stamped '$method'" }
-      - name: powershell user agent
-        run: |
-          $script = Invoke-RestMethod https://icebath.app
-          if ($script -notmatch 'hands every option to icebath install-self') { throw 'icebath.app did not serve install.ps1 to PowerShell' }
-      - name: pipx
-        env:
-          PIP_NO_CACHE_DIR: "1"
-        run: |
-          foreach ($i in 1..20) { pipx install --force "icebath-cli==$($env:GITHUB_REF_NAME.TrimStart('v'))"; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 15 }
-          $got = & "$(pipx environment --value PIPX_BIN_DIR)\icebath.exe" --version
-          if (-not ($got -like "$env:WANT*") -or -not ($got -like 'Matrix E2EE: goolm*')) { throw "pipx installed '$got'" }
+    permissions:
+      contents: read
+      actions: read

@@ -13,6 +13,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nickheyer/icebath/pkg/ui/tty"
 )
 
 // Way a terminal takes an image
@@ -77,9 +79,15 @@ var known = map[string]traits{
 
 // Terminal as named by the environment and as it answered the probe
 type Terminal struct {
-	mu                        sync.Mutex
-	program                   string
-	traits                    traits
+	mu      sync.Mutex
+	id      tty.Identity
+	program string
+	traits  traits
+	probed  bool
+	// GNU screen stands between the program and the terminal, which passes no image on, so none is drawn and nothing is asked
+	screen bool
+	// The terminal answered what it draws: its device attributes or the kitty graphics query
+	answered                  bool
 	tmux                      bool
 	kitty                     bool
 	sixel                     bool
@@ -90,76 +98,56 @@ type Terminal struct {
 	broken                    [ITerm + 1]bool
 	nextID                    uint32
 	surfaces                  map[uint32]*Surface
-	clock                     func() time.Time
+	// Reels by the image id of each of their frames, so a refusal of one marks its protocol broken
+	reels map[uint32]*Reel
+	clock func() time.Time
+	// Pictures the cards show and their layouts (picture.go)
+	gallery gallery
 }
 
-// Terminal read from the process environment
+// Terminal read from the process environment. Where shared memory may be used it makes and removes an object to learn whether this machine
+// has them, so the app makes it off the UI loop
 func New() *Terminal { return NewWith(os.Getenv) }
 
-// Terminal read from an environment lookup, for tests
+// Terminal read from an environment lookup, for tests. Objects left by icebath processes that ended are removed in the background
 func NewWith(getenv func(string) string) *Terminal {
-	t := &Terminal{program: identify(getenv), nextID: firstID, surfaces: map[uint32]*Surface{}, clock: time.Now}
+	id := tty.Identify(getenv)
+	t := &Terminal{id: id, program: id.Name, nextID: firstID, surfaces: map[uint32]*Surface{}, reels: map[uint32]*Reel{}, clock: time.Now}
 	t.traits = known[t.program]
-	t.tmux = getenv("TMUX") != ""
-	ssh := getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" || getenv("SSH_CLIENT") != ""
-	t.shm = t.traits.shm && !t.tmux && !ssh && shmWorks()
+	t.tmux, t.screen = id.Tmux, id.Screen
+	t.shm = t.traits.shm && !t.tmux && !t.screen && !id.Remote && shmWorks()
 	if t.shm {
-		shmReap()
+		go shmReap()
 	}
 	t.kitty = t.tmux && t.traits.placeholders
 	return t
 }
 
-// Names the terminal by a specific TERM, then by markers of terminals keeping TERM generic, then by TERM_PROGRAM
-func identify(getenv func(string) string) string {
-	term := strings.ToLower(getenv("TERM"))
-	prog := strings.ToLower(getenv("TERM_PROGRAM"))
-	switch {
-	case strings.HasPrefix(term, "xterm-kitty"):
-		return "kitty"
-	case term == "xterm-ghostty":
-		return "ghostty"
-	case term == "foot" || strings.HasPrefix(term, "foot-"):
-		return "foot"
-	case strings.HasPrefix(term, "alacritty"):
-		return "alacritty"
-	case strings.HasPrefix(term, "mlterm"):
-		return "mlterm"
-	case term == "wezterm", term == "rio", term == "linux", term == "dumb":
-		return term
-	case getenv("KONSOLE_VERSION") != "":
-		return "konsole"
-	case getenv("XTERM_VERSION") != "":
-		return "xterm"
-	case prog == "ghostty", prog == "wezterm", prog == "vscode", prog == "rio", prog == "mintty", prog == "hyper":
-		return prog
-	case strings.Contains(prog, "iterm"):
-		return "iterm"
-	case getenv("KITTY_WINDOW_ID") != "":
-		return "kitty"
-	case getenv("GHOSTTY_RESOURCES_DIR") != "":
-		return "ghostty"
-	case strings.EqualFold(getenv("LC_TERMINAL"), "iTerm2"):
-		return "iterm"
-	case getenv("ALACRITTY_WINDOW_ID") != "", getenv("ALACRITTY_SOCKET") != "":
-		return "alacritty"
-	case getenv("MLTERM") != "":
-		return "mlterm"
-	}
-	return term
-}
+// The terminal as the one identification of the app names it
+func (t *Terminal) Identity() tty.Identity { return t.id }
 
 // Queries worth sending at start, nil when none is
 func (t *Terminal) Probe() tea.Cmd {
+	t.mu.Lock()
+	t.probed = true
+	t.mu.Unlock()
 	if q := t.probe(); q != "" {
 		return tea.Raw(q)
 	}
 	return nil
 }
 
-// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last
+// Reports whether the terminal was asked what it draws
+func (t *Terminal) Probed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.probed
+}
+
+// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last; nothing through tmux or GNU
+// screen, whose answers would be theirs
 func (t *Terminal) probe() string {
-	if t.tmux {
+	if t.tmux || t.screen {
 		return ""
 	}
 	var b strings.Builder
@@ -177,9 +165,9 @@ func (t *Terminal) probe() string {
 	return b.String()
 }
 
-// Cell and pixel size queries again, after a resize
+// Cell and pixel size queries again, after a resize of a terminal that was asked what it draws
 func (t *Terminal) Measure() tea.Cmd {
-	if t.tmux {
+	if t.tmux || t.screen || !t.Probed() {
 		return nil
 	}
 	return tea.Raw(sizeQueries)
@@ -218,6 +206,7 @@ func (t *Terminal) Update(msg tea.Msg) bool {
 	case tea.WindowSizeMsg:
 		t.cols, t.rows = m.Width, m.Height
 	case uv.PrimaryDeviceAttributesEvent:
+		t.answered = true
 		for _, a := range m {
 			t.sixel = t.sixel || a == 4
 		}
@@ -256,7 +245,7 @@ func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 	t.mu.Lock()
 	if m.Options.ID == queryID {
 		before := t.lookLocked()
-		t.kitty = t.kitty || ok
+		t.kitty, t.answered = t.kitty || ok, true
 		changed := t.lookLocked() != before
 		t.mu.Unlock()
 		return changed
@@ -266,10 +255,11 @@ func (t *Terminal) graphicsAnswer(m uv.KittyGraphicsEvent) bool {
 		return false
 	}
 	s := t.surfaces[uint32(m.Options.ID)]
+	reel := t.reels[uint32(m.Options.ID)]
 	now := t.clock()
 	t.mu.Unlock()
 	if s == nil {
-		return false
+		return reel != nil && !ok && t.refused(reel)
 	}
 	r := s.answer(uint32(m.Options.ID), ok, now)
 	if !r.refused && !r.broken {
@@ -310,8 +300,11 @@ func (t *Terminal) Draws(p Protocol) bool {
 	return t.drawsLocked(p)
 }
 
-// Verified check of one protocol, only kitty cells passing through tmux
+// Verified check of one protocol, only kitty cells passing through tmux and none through GNU screen
 func (t *Terminal) drawsLocked(p Protocol) bool {
+	if t.screen {
+		return false
+	}
 	_, _, measured := t.cellLocked()
 	switch p {
 	case KittyCells:
@@ -330,13 +323,7 @@ func (t *Terminal) drawsLocked(p Protocol) bool {
 func (t *Terminal) Guess() Protocol {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if p := t.protocolLocked(); p != None {
-		return p
-	}
-	if !t.tmux && t.traits.itermMaybe && !t.broken[ITerm] {
-		return ITerm
-	}
-	return None
+	return t.guessLocked()
 }
 
 // Pixels across and down one cell, measured or assumed
@@ -391,8 +378,11 @@ func (t *Terminal) Describe() string {
 		cells += " assumed"
 	}
 	parts = append(parts, cells)
-	if t.tmux {
+	switch {
+	case t.tmux:
 		parts = append(parts, "tmux")
+	case t.screen:
+		parts = append(parts, "screen")
 	}
 	return strings.Join(parts, ", ")
 }

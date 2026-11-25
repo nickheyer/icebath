@@ -4,8 +4,10 @@ package render
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
@@ -16,10 +18,16 @@ import (
 // Markdown renderer cached per theme and width
 type Markdown struct {
 	mu    sync.Mutex
-	cache map[string]*glamour.TermRenderer
+	cache map[markdownAt]*glamour.TermRenderer
 }
 
-func NewMarkdown() *Markdown { return &Markdown{cache: map[string]*glamour.TermRenderer{}} }
+// Look and width a renderer draws markdown at
+type markdownAt struct {
+	look  theme.ID
+	width int
+}
+
+func NewMarkdown() *Markdown { return &Markdown{cache: map[markdownAt]*glamour.TermRenderer{}} }
 
 // Hex form of a color as glamour styles expect
 func hex(c color.Color) *string {
@@ -90,26 +98,31 @@ func isLight(t theme.Theme) bool {
 	return (r>>8)+(g>>8)+(b>>8) > 3*128
 }
 
-// Renders markdown at width in the theme, falling back to the raw text when glamour refuses the input
+// Widths and looks a markdown renderer keeps a renderer for before it lets go of them all, as a window resized through many widths would
+// grow it without end
+const markdownKept = 16
+
+// Renders markdown at width in the theme, falling back to the raw text when glamour refuses the input. The renderer of each width is kept
+// for the look of the theme, so a style handed in again under its own name with other colors draws in them
 func (m *Markdown) Render(src string, width int, t theme.Theme) string {
 	if width < 10 {
 		width = 10
 	}
-	key := fmt.Sprintf("%s:%d", t.Name, width)
+	key := markdownAt{look: t.ID(), width: width}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	r, ok := m.cache[key]
 	if !ok {
 		var err error
 		r, err = glamour.NewTermRenderer(glamour.WithStyles(StyleConfig(t)), glamour.WithWordWrap(width), glamour.WithPreservedNewLines())
 		if err != nil {
-			m.mu.Unlock()
 			return src
+		}
+		if len(m.cache) >= markdownKept {
+			clear(m.cache)
 		}
 		m.cache[key] = r
 	}
-	m.mu.Unlock()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	out, err := r.Render(src)
 	if err != nil {
 		return src
@@ -278,4 +291,177 @@ func CodeStyle(t theme.Theme) string {
 		return "github"
 	}
 	return "catppuccin-mocha"
+}
+
+// Lines of markdown at width in the theme, without the blank lines around them
+func (m *Markdown) Lines(src string, width int, t theme.Theme) []string {
+	return strings.Split(strings.Trim(m.Render(src, width, t), "\n"), "\n")
+}
+
+// Markdown of a text that grows at its end, such as a reply as it streams in. Each run of blocks that no later text can change is rendered
+// once and kept; only the block still open after them is rendered again as the text grows, so a long reply costs the same per word as a
+// short one. The lines read as the whole text rendered at once does
+type Stream struct {
+	width int
+	look  theme.ID
+	// Start of the text the kept blocks were rendered from, and their lines
+	source string
+	kept   []string
+	// Text the lines were last asked for, and those lines
+	at    string
+	lines []string
+}
+
+// Lines of the text at width in the theme, rendering again only the block still open once the text is the one asked for before with more
+// after it; any other text, width or theme starts over
+func (s *Stream) Lines(m *Markdown, text string, width int, t theme.Theme) []string {
+	if width != s.width || t.ID() != s.look || !strings.HasPrefix(text, s.source) {
+		*s = Stream{width: width, look: t.ID()}
+	}
+	if s.lines != nil && text == s.at {
+		return s.lines
+	}
+	done := len(s.source)
+	if end := settled(text, done); end > done {
+		// Blank lines alone before the first block render to nothing
+		if chunk := text[done:end]; strings.TrimSpace(chunk) != "" {
+			s.kept = joinBlocks(s.kept, m.Lines(chunk, width, t))
+		}
+		s.source, done = text[:end], end
+	}
+	s.at, s.lines = text, joinBlocks(slices.Clip(s.kept), m.Lines(text[done:], width, t))
+	return s.lines
+}
+
+// Forgets what was rendered, as for a text that went away with the session that wrote it
+func (s *Stream) Reset() { *s = Stream{} }
+
+// Lines of two runs of blocks, a blank line between them as markdown sets one between blocks
+func joinBlocks(before, after []string) []string {
+	switch {
+	case len(before) == 0:
+		return after
+	case len(after) == 0:
+		return before
+	}
+	return append(append(before, ""), after...)
+}
+
+// Offset, at or after from, where the last block of the text that a later line can still change starts: the start of the last line that a
+// blank line comes before and that opens a paragraph or a heading, outside fenced code and raw HTML, as such a line ends every block before
+// it. From itself, which is the start of a line outside them, when none does
+func settled(text string, from int) int {
+	at, fence, raw, blank := from, "", "", false
+	for i := from; i < len(text); {
+		end := strings.IndexByte(text[i:], '\n')
+		whole := end >= 0
+		if !whole {
+			end = len(text) - i
+		}
+		line := text[i : i+end]
+		switch {
+		case fence != "":
+			if whole && closesFence(line, fence) {
+				fence = ""
+			}
+		case raw != "":
+			if strings.Contains(strings.ToLower(line), raw) {
+				raw = ""
+			}
+		default:
+			if blank && opensBlock(line, whole) {
+				at = i
+			}
+			if whole {
+				if fence = fenceOf(line); fence == "" {
+					raw = rawEnd(line)
+				}
+			}
+		}
+		if blank = strings.TrimSpace(line) == ""; !whole {
+			break
+		}
+		i += end + 1
+	}
+	return at
+}
+
+// Whether a line in its first column opens a paragraph or a heading: no list item, quote, table, raw HTML, fenced code, rule, reference
+// or definition starts there. False while too little of the line came to tell
+func opensBlock(line string, whole bool) bool {
+	r, size := utf8.DecodeRuneInString(line)
+	switch {
+	case line == "" || r == utf8.RuneError && size <= 1:
+		return false
+	case r == '#':
+		return strings.TrimLeft(line, "#") != "" || whole
+	case r == '-' || r == '*' || r == '+' || r == '_':
+		// A list item starts with its mark and a space, a rule is its marks alone
+		rest := line[1:]
+		return rest != "" && rest[0] != ' ' && rest[0] != '\t' && strings.Trim(line, string(r)+" \t") != ""
+	case r == '`' || r == '~':
+		// Three marks open fenced code; fewer start code or struck text inside a paragraph
+		marks := len(line) - len(strings.TrimLeft(line, string(r)))
+		return marks < 3 && marks < len(line)
+	case r >= '0' && r <= '9':
+		// Digits then a dot or a bracket and a space start an item of a numbered list
+		digits := len(line) - len(strings.TrimLeft(line, "0123456789"))
+		rest := line[digits:]
+		if rest == "" || digits <= 9 && (rest[0] == '.' || rest[0] == ')') && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
+			return false
+		}
+		return true
+	}
+	return !strings.ContainsRune(" \t>|<[:", r)
+}
+
+// Marks that open fenced code on the line, empty when it opens none
+func fenceOf(line string) string {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 || trimmed == "" || trimmed[0] != '`' && trimmed[0] != '~' {
+		return ""
+	}
+	marks := trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+	if len(marks) < 3 || marks[0] == '`' && strings.Contains(trimmed[len(marks):], "`") {
+		return ""
+	}
+	return marks
+}
+
+// Whether the line closes fenced code the marks opened
+func closesFence(line, marks string) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 {
+		return false
+	}
+	run := len(trimmed) - len(strings.TrimLeft(trimmed, marks[:1]))
+	return run >= len(marks) && strings.TrimSpace(trimmed[run:]) == ""
+}
+
+// Raw HTML that a blank line does not end, by the text that does end it, lowercased: what the line opens and leaves open, empty for none
+func rawEnd(line string) string {
+	trimmed := strings.ToLower(strings.TrimLeft(line, " "))
+	if len(line)-len(trimmed) > 3 || !strings.HasPrefix(trimmed, "<") {
+		return ""
+	}
+	for _, tag := range []string{"script", "pre", "style", "textarea"} {
+		if rest, ok := strings.CutPrefix(trimmed, "<"+tag); ok && (rest == "" || rest[0] == ' ' || rest[0] == '>' || rest[0] == '\t') {
+			if end := "</" + tag + ">"; !strings.Contains(rest, end) {
+				return end
+			}
+			return ""
+		}
+	}
+	for _, pair := range [][2]string{{"<!--", "-->"}, {"<?", "?>"}, {"<![cdata[", "]]>"}} {
+		if rest, ok := strings.CutPrefix(trimmed, pair[0]); ok {
+			if !strings.Contains(rest, pair[1]) {
+				return pair[1]
+			}
+			return ""
+		}
+	}
+	if len(trimmed) > 2 && trimmed[1] == '!' && trimmed[2] >= 'a' && trimmed[2] <= 'z' && !strings.Contains(trimmed, ">") {
+		return ">"
+	}
+	return ""
 }

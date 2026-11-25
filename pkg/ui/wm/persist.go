@@ -7,13 +7,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// What the manager keeps between runs, the defaults new workspaces take and every open workspace as it stands
+// What the manager keeps between runs: the arrangement new workspaces take, the workspace on the stage, the commands run lately and every
+// open workspace as it stands. The style and the motion are settings of the app, which keep them
 type Layout struct {
-	Theme  string   `json:"theme,omitempty"`
-	Motion *float64 `json:"motion,omitempty"`
-	Ratio  float64  `json:"ratio,omitempty"`
-	Mode   string   `json:"mode,omitempty"`
-	Main   int      `json:"main,omitempty"`
+	Ratio float64 `json:"ratio,omitempty"`
+	Mode  string  `json:"mode,omitempty"`
+	Main  int     `json:"main,omitempty"`
 	// Index of the workspace on the stage
 	Active int `json:"active,omitempty"`
 	// Command ids run lately, newest first
@@ -32,7 +31,9 @@ type WorkspaceLayout struct {
 	Tree   *SplitLayout  `json:"tree,omitempty"`
 	Focus  string        `json:"focus,omitempty"`
 	Zoom   string        `json:"zoom,omitempty"`
-	// State the cards keep between runs, by key
+	// Tab groups by the key of the frame they share, the keys of their tabs in order
+	Groups map[string][]string `json:"groups,omitempty"`
+	// State the cards keep between runs, by key, the tabs of the groups among them
 	Cards map[string]json.RawMessage `json:"cards,omitempty"`
 }
 
@@ -57,10 +58,9 @@ type SplitLayout struct {
 	B        *SplitLayout `json:"b,omitempty"`
 }
 
-// Layout as it stands, the defaults following the workspace on the stage
+// Layout as it stands, the arrangement new workspaces take following the workspace on the stage
 func (m *Model) Layout() Layout {
-	motion := m.motion
-	l := Layout{Theme: m.theme.Name, Motion: &motion, Ratio: m.Ratio(), Mode: m.mode.String(), Main: m.main, Active: m.active, Recent: slices.Clone(m.recent)}
+	l := Layout{Ratio: m.Ratio(), Mode: m.mode.String(), Main: m.main, Active: m.active, Recent: slices.Clone(m.recent)}
 	if ws := m.Active(); ws != nil {
 		l.Mode = ws.mode.String()
 		l.Main = ws.MainCount()
@@ -71,7 +71,7 @@ func (m *Model) Layout() Layout {
 	return l
 }
 
-// Workspace as it stands, cards on their way out left off
+// Workspace as it stands, cards on their way out left off: the tabs of every group with the state each tab keeps as well as the group's
 func (m *Model) layoutOf(ws *Workspace) WorkspaceLayout {
 	l := WorkspaceLayout{ID: ws.ID, Mode: ws.mode.String(), Ratio: ws.ratio, Main: ws.MainCount()}
 	for _, e := range ws.tiles {
@@ -94,50 +94,100 @@ func (m *Model) layoutOf(ws *Workspace) WorkspaceLayout {
 		l.Zoom = ws.zoom.key()
 	}
 	for _, e := range ws.entries() {
-		s, ok := e.card.(Stateful)
-		if !ok || e.closing {
+		if e.closing {
 			continue
 		}
-		raw, err := json.Marshal(s.State())
-		if err != nil {
-			continue
+		kept := []Card{e.card}
+		if g, grouped := e.card.(*Tabs); grouped {
+			if l.Groups == nil {
+				l.Groups = map[string][]string{}
+			}
+			for _, c := range g.cards {
+				l.Groups[e.key()] = append(l.Groups[e.key()], keyOf(c))
+			}
+			kept = append(kept, g.cards...)
 		}
-		if l.Cards == nil {
-			l.Cards = map[string]json.RawMessage{}
+		for _, c := range kept {
+			s, ok := c.(Stateful)
+			if !ok {
+				continue
+			}
+			raw, err := json.Marshal(s.State())
+			if err != nil {
+				continue
+			}
+			if l.Cards == nil {
+				l.Cards = map[string]json.RawMessage{}
+			}
+			l.Cards[keyOf(c)] = raw
 		}
-		l.Cards[e.key()] = raw
 	}
 	return l
 }
 
-// Workspace with every card key passed through rename, keys it returns empty for left out along with their tree leaves,
-// focus, zoom and saved state
+// Workspace with every key of a card passed through rename, keys it returns empty for left out along with their tree leaves, focus, zoom
+// and saved state. The key of a tab group is the manager's own and stays, its tabs renamed and the tab it showed with them; a group none of
+// whose tabs is left is left out
 func (l WorkspaceLayout) Rekeyed(id string, rename func(key string) string) WorkspaceLayout {
 	out := WorkspaceLayout{ID: id, Mode: l.Mode, Ratio: l.Ratio, Main: l.Main}
+	for key, tabs := range l.Groups {
+		var kept []string
+		for _, tab := range tabs {
+			if renamed := rename(tab); renamed != "" && !slices.Contains(kept, renamed) {
+				kept = append(kept, renamed)
+			}
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		if out.Groups == nil {
+			out.Groups = map[string][]string{}
+		}
+		out.Groups[key] = kept
+	}
+	name := func(key string) string {
+		if _, grouped := l.Groups[key]; !grouped {
+			return rename(key)
+		}
+		if _, kept := out.Groups[key]; kept {
+			return key
+		}
+		return ""
+	}
 	seen := map[string]bool{}
 	for _, t := range l.Tiles {
-		if key := rename(t.Key); key != "" && !seen[key] {
+		if key := name(t.Key); key != "" && !seen[key] {
 			seen[key] = true
 			out.Tiles = append(out.Tiles, TileLayout{Key: key, Weight: t.Weight})
 		}
 	}
 	for _, f := range l.Floats {
-		if key := rename(f.Key); key != "" && !seen[key] {
+		if key := name(f.Key); key != "" && !seen[key] {
 			seen[key] = true
 			out.Floats = append(out.Floats, FloatLayout{Key: key, Box: f.Box})
 		}
 	}
-	out.Tree = l.Tree.rekeyed(rename)
+	out.Tree = l.Tree.rekeyed(name)
 	if l.Focus != "" {
-		out.Focus = rename(l.Focus)
+		out.Focus = name(l.Focus)
 	}
 	if l.Zoom != "" {
-		out.Zoom = rename(l.Zoom)
+		out.Zoom = name(l.Zoom)
 	}
 	for key, raw := range l.Cards {
-		renamed := rename(key)
+		renamed := name(key)
 		if renamed == "" {
 			continue
+		}
+		// The tab a group showed is named by the key of its card, renamed with the tabs
+		if _, grouped := out.Groups[renamed]; grouped {
+			var st tabsState
+			if json.Unmarshal(raw, &st) == nil {
+				st.Tab = rename(st.Tab)
+				if again, err := json.Marshal(st); err == nil {
+					raw = again
+				}
+			}
 		}
 		if out.Cards == nil {
 			out.Cards = map[string]json.RawMessage{}
@@ -205,15 +255,16 @@ func treeOf(l *SplitLayout, tiles map[string]*entry, seen map[*entry]bool) *node
 	return n
 }
 
-// Applies the defaults, motion and recent commands of a saved layout where options did not fix them
+// Applies the arrangement new workspaces take and the commands run lately of a saved layout, the workspaces open now taking the
+// arrangement too
 func (m *Model) Restore(l Layout) {
-	if l.Ratio > 0 && !m.ratioSet {
+	if l.Ratio > 0 {
 		m.ratio = clampRatio(l.Ratio)
 		for _, ws := range m.spaces {
 			ws.ratio = m.ratio
 		}
 	}
-	if mode, ok := ParseMode(l.Mode); ok && !m.modeSet {
+	if mode, ok := ParseMode(l.Mode); ok {
 		m.mode = mode
 		for _, ws := range m.spaces {
 			ws.mode = mode
@@ -231,38 +282,36 @@ func (m *Model) Restore(l Layout) {
 		}
 		m.retarget(ws)
 	}
-	if l.Motion != nil && !m.motionSet {
-		m.SetMotion(*l.Motion)
-	}
 	m.recent = slices.Clone(l.Recent)
 	if len(m.recent) > maxRecent {
 		m.recent = m.recent[:maxRecent]
 	}
 }
 
-// Opens the cards of a saved workspace through resolve and lays them out as saved, skipping unresolved keys
+// Opens the cards of a saved workspace and lays them out as saved: a card resolve makes takes the state it kept before it starts, a tab
+// group is made again around the tabs resolve makes of it, and a key resolve makes nothing for, or one open already elsewhere, is skipped.
+// The cards the workspace holds already keep their place before the saved ones
 func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(key string) Card) tea.Cmd {
 	if ws == nil || !slices.Contains(m.spaces, ws) {
 		return nil
 	}
-	if mode, ok := ParseMode(l.Mode); ok && !m.modeSet {
+	if mode, ok := ParseMode(l.Mode); ok {
 		ws.mode = mode
 	}
-	if l.Ratio > 0 && !m.ratioSet {
+	if l.Ratio > 0 {
 		ws.ratio = clampRatio(l.Ratio)
 	}
 	if l.Main > 0 {
 		ws.main = l.Main
 	}
 	var cmds []tea.Cmd
+	// Entries by the key the saved layout names them by
 	have := map[string]*entry{}
 	for _, e := range ws.entries() {
 		have[e.key()] = e
 	}
-	place := func(key string) *entry {
-		if e, ok := have[key]; ok {
-			return e
-		}
+	// Card made for a saved key with the state it kept, started; nil where resolve makes none
+	made := func(key string) Card {
 		if key == "" || m.Has(key) {
 			return nil
 		}
@@ -270,9 +319,52 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		if c == nil || keyOf(c) != key {
 			return nil
 		}
+		if s, ok := c.(Stateful); ok {
+			if raw, kept := l.Cards[key]; kept {
+				if err := s.SetState(raw); err != nil {
+					cmds = append(cmds, m.Toast(key+": "+err.Error(), Warn, 0))
+				}
+			}
+		}
+		cmds = append(cmds, c.Init())
+		return c
+	}
+	place := func(key string) *entry {
+		if e, ok := have[key]; ok {
+			return e
+		}
+		var c Card
+		if tabs, grouped := l.Groups[key]; !grouped {
+			c = made(key)
+		} else {
+			var held []Card
+			for _, tab := range tabs {
+				if c := made(tab); c != nil {
+					held = append(held, c)
+				}
+			}
+			switch len(held) {
+			case 0:
+				return nil
+			case 1:
+				// A group left with one tab is that card alone, as a group closing all but one tab dissolves
+				c = held[0]
+			default:
+				g := m.newGroup(held[0])
+				g.cards = held
+				if raw, kept := l.Cards[key]; kept {
+					if err := g.SetState(raw); err != nil {
+						cmds = append(cmds, m.Toast(key+": "+err.Error(), Warn, 0))
+					}
+				}
+				c = g
+			}
+		}
+		if c == nil {
+			return nil
+		}
 		e := m.newEntry(c, ws)
 		have[key] = e
-		cmds = append(cmds, m.routed(e, c.Init()))
 		return e
 	}
 	var tiles, floats []*entry
@@ -310,8 +402,10 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 	ws.tiles, ws.floats, ws.tree, ws.zoom = tiles, floats, nil, nil
 	if ws.mode == Dwindle {
 		byKey := map[string]*entry{}
-		for _, e := range tiles {
-			byKey[e.key()] = e
+		for key, e := range have {
+			if slices.Contains(tiles, e) {
+				byKey[key] = e
+			}
 		}
 		ws.tree = treeOf(l.Tree, byKey, map[*entry]bool{})
 		for _, e := range tiles {
@@ -323,17 +417,6 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 	}
 	if e, ok := have[l.Zoom]; ok && !e.floating {
 		ws.zoom = e
-	}
-	for key, raw := range l.Cards {
-		e, ok := have[key]
-		if !ok {
-			continue
-		}
-		if s, ok := e.card.(Stateful); ok {
-			if err := s.SetState(raw); err != nil {
-				cmds = append(cmds, m.Toast(key+": "+err.Error(), Warn, 0))
-			}
-		}
 	}
 	next := have[l.Focus]
 	if next == nil {

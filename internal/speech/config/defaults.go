@@ -1,0 +1,172 @@
+package config
+
+import (
+	"time"
+
+	"github.com/nickheyer/icebath/internal/config"
+)
+
+// Formats a speech program may write
+var audioFormats = config.Options(
+	config.Option{Value: "mp3", Title: "MP3"},
+	config.Option{Value: "wav", Title: "WAV"},
+	config.Option{Value: "ogg", Title: "Ogg"},
+	config.Option{Value: "flac", Title: "FLAC"},
+	config.Option{Value: "m4a", Title: "M4A"},
+	config.Option{Value: "aac", Title: "AAC"},
+	config.Option{Value: "amr", Title: "AMR"},
+	config.Option{Value: "opus", Title: "Opus"},
+)
+
+// Registers the speech sections: voice input the area of Voice, speech to text, text to speech and the wake word pages of it, with the
+// services offered for each choice listed as the plugins registered them, the voices that speak live among them, and the chat apps whose
+// upload limits speech knows. The services offered are those of the profile whose settings are read
+func Register(cfg *config.Config, voices, streamers, recognizers, engines func(values *config.Config) []config.Option, apps func() []config.Option) {
+	cfg.Register(config.Sections{
+		{Key: Voice, Title: "Voice", About: "Talk to the agent and hear its replies", Group: config.GroupVoice, Order: 10, Settings: []config.Setting{
+			{Key: Input, Title: "Input", About: "Talk to the agent instead of typing.",
+				Help: "Press the record key to start and stop a recording. What you say is sent as your message.", Default: false, Slash: "voice"},
+			{Key: SpeakReplies, Title: "Speak", About: "Read the agent's replies aloud, or send them as voice messages in chat apps.",
+				Help:    "The reply to a message you send, typed or spoken, is read when its chat is in front. A chat app keeps its own choice once /voice is used there.",
+				Default: false, Slash: "voice"},
+			{Key: SubmitMode, Title: "Submit", About: "What happens to your words when you stop talking.", Default: SubmitDirect,
+				Options: config.Options(
+					config.Option{Value: SubmitDirect, Title: "Send", About: "Send the words as soon as you stop"},
+					config.Option{Value: SubmitDraft, Title: "Draft", About: "Put the words in the message box to edit"},
+				)},
+			{Key: BargeIn, Title: "Interrupt", About: "Stop a reply read aloud when you talk over it, while Input is on.", Default: true},
+			{Key: Beep, Title: "Beep", About: "Play a beep when a recording starts and stops.", Default: true},
+			{Key: ThinkingSound, Title: "Thinking", About: "Play soft blips while a reply that is read aloud is written.", Default: true},
+			{Key: StopPhrases, Title: "Phrases", About: "Words that turn Input off when you say them on their own.", Default: []string{"stop"},
+				Entry: &config.Entry{Noun: "stop phrase"}},
+			{Key: BeepVolume, Title: "Volume", About: "The volume of the recording beep.", Default: DefaultBeepVolume, Counts: config.Share,
+				Least: config.Num(0), Most: config.Num(1), Advanced: true},
+			{Key: BargeInMultiplier, Title: "Loudness", About: "How many times louder than the room you must talk to interrupt a reply.", Default: 3.0,
+				Zero: "3 times", Counts: "times", Advanced: true},
+			{Key: BargeInGrace, Title: "Delay", About: "How long a reply plays before talking can interrupt it.", Default: 500 * time.Millisecond,
+				Zero: "Right away", Advanced: true},
+			{Key: MaxRecording, Title: "Duration", About: "How long one recording may last before it stops.", Default: 2 * time.Minute, Zero: "No limit",
+				Advanced: true},
+			{Key: SilenceDuration, Title: "Silence", About: "How long you stay quiet before a recording stops on its own.",
+				Default: DefaultSilenceSecs * time.Second, Advanced: true},
+			{Key: SilenceThreshold, Title: "Threshold", About: "The loudness below which sound counts as quiet.", Help: "Raise it in a noisy room.",
+				Default: DefaultSilence, Advanced: true},
+			{Key: Debug, Title: "Debug", About: "Keep each step of recording and recognition in the log.", Default: false, Env: []string{DebugEnv},
+				Advanced: true},
+		}},
+		{Key: STT, Title: "Speech to text", About: "Which service turns what you say into text", Into: Voice, Order: 20, Settings: []config.Setting{
+			{Key: STTEnabled, Title: "Transcribe", About: "Turn your recordings and voice messages into text.", Default: true},
+			{Key: STTProvider, Title: "Service", About: "Which service turns what you say into text.", Default: "", Zero: "Automatic", OptionsOf: recognizers,
+				Slash: "recognition", Custom: true},
+			{Key: Language, Title: "Language", About: "The language you speak, used when a service has no language of its own.",
+				Help: "A code such as en or de.", Default: "", Zero: "Detected from speech", Env: []string{LanguageEnv}},
+			{Key: EchoTranscripts, Title: "Transcripts", About: "Post the words of your voice messages back into the chat.", Default: true},
+			{Key: Streaming, Title: "Live", About: "Show your words as you speak, with a service that can.", Default: false},
+			{Key: Prompt, Title: "Hint", About: "Names and terms that help recognition spell them right.",
+				Help: "Such as the names of people and products you mention. Some services ignore the hint.", Default: ""},
+			{Key: TrimSilence, Title: "Trim", About: "Cut silence from recordings before they go to an online service.", Default: true, Advanced: true},
+			{Key: TrimThreshold, Title: "Level", About: "The loudness below which sound counts as silence when trimming.", Default: -40,
+				Counts: "dB", Advanced: true},
+			{Key: TrimKeep, Title: "Padding", About: "The quiet kept around speech when trimming.", Default: 300 * time.Millisecond,
+				Unit: time.Millisecond, Min: config.Bound(0), Advanced: true},
+			{Key: STTCommands, Title: "Programs", About: "Programs of yours that turn a recording into text.",
+				Help: "A program may also sit directly under stt in the settings file.", Default: map[string]any{}, Custom: true,
+				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
+					{Key: "command", Title: "Command", About: "The shell command run for each recording.",
+						Help:    "Write {input_path} where the recording goes, and {output_path}, {output_dir}, {format}, {language} or {model} where they go.",
+						Default: "", Need: true},
+					{Key: "output_format", Title: "Format", About: "Which kind of text file the command writes.", Default: "txt", Options: config.Options(
+						config.Option{Value: "txt", Title: "Plain text", About: "A .txt file"},
+						config.Option{Value: "json", Title: "JSON", About: "A JSON document"},
+						config.Option{Value: "srt", Title: "SRT", About: "SubRip subtitles"},
+						config.Option{Value: "vtt", Title: "VTT", About: "WebVTT subtitles"},
+					)},
+					{Key: "language", Title: "Language", About: "The language code handed to the command.", Default: "", Zero: SameAsVoice},
+					{Key: "model", Title: "Model", About: "The model name handed to the command.", Default: "", Zero: "None"},
+					{Key: "timeout", Title: "Timeout", About: "How long the command may run before it is stopped.",
+						Help: "Under 1 second counts as not set.", Default: time.Duration(0), Zero: "5 minutes"},
+					{Key: "normalize", Title: "Convert", About: "Hand the command 16 kHz mono audio instead of the original file.", Default: false},
+					{Key: "env_passthrough", Title: "Variables", About: "Environment variables the command may see.", Default: []string{},
+						Entry: &config.Entry{Noun: "variable"}},
+				}}},
+			{Key: LocalCommand, Title: "Command", About: "The program that Local command runs to turn a recording into text.",
+				Help: "Write {input_path}, {output_dir}, {language} and {model} where they go. The program must leave a .txt file in {output_dir}.", Default: "",
+				Zero: "The bundled engine", Env: []string{LocalCommandEnv}, Advanced: true},
+		}},
+		{Key: TTS, Title: "Text to speech", About: "The voice that reads replies aloud", Into: Voice, Order: 30, Settings: []config.Setting{
+			{Key: TTSProvider, Title: "Service", About: "Which service reads the agent's replies aloud.", Default: DefaultVoice, OptionsOf: voices, Slash: "speech",
+				Custom: true},
+			{Key: Speed, Title: "Speed", About: "The speed every voice speaks at.", Help: "1 is normal speed. The speed a service has of its own wins over this.",
+				Default: 0.0, Zero: "Each service's default"},
+			{Key: TTSCommands, Title: "Programs", About: "Programs of yours that turn text into an audio file.",
+				Help: "A program may also sit directly under tts in the settings file.", Default: map[string]any{}, Custom: true,
+				Entry: &config.Entry{Noun: "program", Name: "Name", Fields: []config.Setting{
+					{Key: "command", Title: "Command", About: "The shell command run for each piece of text.",
+						Help:    "Write {input_path} where the text goes and {output_path} where the audio goes, and {format}, {voice}, {model} or {speed} where they go.",
+						Default: "", Need: true},
+					{Key: "output_format", Title: "Format", About: "Which kind of audio file the command writes.", Default: "", Zero: "Same as every program",
+						Options: func() []config.Option {
+							return append([]config.Option{{Value: "", Title: "Same as every program", About: "The format every program writes"}}, audioFormats()...)
+						}},
+					{Key: "voice", Title: "Voice", About: "The voice name handed to the command.", Default: "", Zero: "Same as every program"},
+					{Key: "model", Title: "Model", About: "The model name handed to the command.", Default: "", Zero: "Same as every program"},
+					{Key: "speed", Title: "Speed", About: "The speed handed to the command.", Help: "1 is normal speed.", Default: 0.0, Zero: SameAsVoice},
+					{Key: "timeout", Title: "Timeout", About: "How long the command may run before it is stopped.",
+						Help: "Under 1 second counts as not set.", Default: time.Duration(0), Zero: "2 minutes"},
+					{Key: "voice_compatible", Title: "Bubbles", About: "Send the audio as a voice message in chat apps that show them.", Default: false},
+					{Key: "max_text_length", Title: "Limit", About: "The most characters the command speaks at once.",
+						Help: "Longer text is split into several runs.", Default: 0, Zero: "5,000 characters", Counts: "characters", Least: config.Num(1)},
+					{Key: "env_passthrough", Title: "Variables", About: "Environment variables the command may see.", Default: []string{},
+						Entry: &config.Entry{Noun: "variable"}},
+					{Key: "warm_command", Title: "Warmup", About: "The shell command run when speech is about to be needed.", Default: "", Zero: "None"},
+					{Key: "release_command", Title: "Release", About: "The shell command run when speech is no longer needed.", Default: "", Zero: "None"},
+				}}},
+			{Key: PluginVoice, Title: "Voice of every program", About: "The voice your programs get when they name none.", Default: "", Zero: "None"},
+			{Key: PluginModel, Title: "Model of every program", About: "The model your programs get when they name none.", Default: "", Zero: "None"},
+			{Key: OutputFormat, Title: "Format of every program", About: "The kind of audio file your programs write when they name none.", Default: "mp3",
+				Options: audioFormats},
+			{Key: StreamingProvider, Title: "Live", About: "The service that speaks while a reply is still being written.", Default: "",
+				Zero: "Same as Service", OptionsOf: func(values *config.Config) []config.Option {
+					return append([]config.Option{{Value: "", Title: "Same as Service", About: "The service that reads replies aloud"},
+						{Value: AutoStreaming, Title: "Any that can", About: "Each service that can speak live, in turn"}}, streamers(values)...)
+				}},
+			{Key: StreamingMinLen, Title: "Chunk", About: "The fewest characters spoken at once while a reply is being written.", Default: 20,
+				Counts: "characters", Least: config.Num(1), Advanced: true},
+			{Key: Latency, Title: "Latency", About: "The sound quality live speech gives up to start sooner.", Help: "Only xAI uses this. 2 starts soonest.",
+				Default: 0, Zero: "Off", Least: config.Num(0), Most: config.Num(2), Advanced: true},
+			{Key: KeepWarm, Title: "Linger", About: "How long a voice that runs on this computer stays loaded after use.", Default: time.Minute,
+				Zero: "Unloaded at once", Advanced: true},
+			{Key: Delivery, Title: "Uploads", About: "The largest speech file sent to each chat app.",
+				Help: "Longer speech is sent as several files.", Default: map[string]any{}, Advanced: true,
+				Entry: &config.Entry{Noun: "chat app", Name: "App", Names: apps, Fields: []config.Setting{
+					{Key: "max_file_bytes", Title: "Size", About: "The largest one speech file may be.", Default: 0, Zero: "The built-in limit",
+						Counts: config.Bytes, Least: config.Num(0)},
+					{Key: "safety_ratio", Title: "Fill", About: "The share of the largest file size filled before a new file starts.", Default: 0.0,
+						Zero: "85%", Counts: config.Share, Least: config.Num(0), Most: config.Num(1)},
+				}}},
+		}},
+		{Key: Wake, Title: "Wake word", About: "Say a phrase to start talking, hands-free", Into: Voice, Order: 40, Settings: []config.Setting{
+			{Key: WakeEnabled, Title: "Listen", About: "Start a recording when you say the wake phrase.", Default: false, Slash: "wake"},
+			{Key: WakePhrase, Title: "Phrase", About: "The words you say to start a recording.",
+				Help: "Empty means hey icebath, or hey and the name of the profile while Routing is on.", Default: "", Zero: "Automatic",
+				Custom: true},
+			{Key: WakeProvider, Title: "Listener", About: "Which listener hears the wake phrase.", Default: AutoWake, OptionsOf: engines, Custom: true},
+			{Key: WakeSensitivity, Title: "Sensitivity", About: "The sensitivity of the listener to the wake phrase.", Default: 0.6,
+				Help: "Higher catches the phrase more easily, and mistakes other sounds for it more often.", Least: config.Num(0), Most: config.Num(1)},
+			{Key: WakeNewSession, Title: "New", About: "Open a new chat each time you say the wake phrase, instead of talking to the chat in front.",
+				Default: false},
+			{Key: WakeProfileRouting, Title: "Routing", About: "Listen for the phrase of every profile and talk to a chat of the profile whose phrase you say.",
+				Default: true},
+			{Key: WakeSurface, Title: "Place", About: "Where icebath listens for the wake phrase.", Default: AutoWake, Options: config.Options(
+				config.Option{Value: AutoWake, Title: "Anywhere", About: "Whichever part of icebath starts listening first"},
+				config.Option{Value: "cli", Title: "Command line", About: "Only icebath chat in a plain terminal"},
+				config.Option{Value: "tui", Title: "This app", About: "Only this app"},
+				config.Option{Value: "gui", Title: "Desktop app", About: "Only the desktop app"},
+			)},
+			{Key: WakeInput, Title: "Microphone", About: "The microphone the listener hears you with.", Default: "", Zero: "Default microphone",
+				Picks: Microphone},
+			{Key: WakeConfirmationFrames, Title: "Checks", About: "How many checks in a row must hear the phrase before it counts.", Default: 3,
+				Counts: "checks", Least: config.Num(1), Most: config.Num(10), Advanced: true},
+		}},
+	})
+}

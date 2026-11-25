@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package icebath.slash.v1;
+
+service SlashService {
+  rpc List(ListRequest) returns (ListResponse);
+  // What a slash line offers as it is typed: the commands its name finds anywhere, ranked, the skills a skill's line stacks, and the words
+  // and values the argument of a command takes at the place being typed
+  rpc Complete(CompleteRequest) returns (CompleteResponse);
+}
+
+message Command {
+  string name = 1;
+  repeated string aliases = 2;
+  string usage = 3;
+  string help = 4;
+  // Loads a skill or a bundle of skills, listed apart from icebath's own commands
+  bool skill = 5;
+  // Loads a bundle of skills
+  bool bundle = 6;
+  // A skill shipped with icebath, which a list browsing every command leaves out until it was used
+  bool bundled = 7;
+  // How often the skill was used, the more used first among skills found alike
+  int64 uses = 8;
+  // A person, an extension or a project brings it rather than icebath itself, which a list browsing every command shows the first of alone
+  bool extra = 9;
+  // Heading it is listed under, such as Commands, Skills or This project
+  string group = 10;
+}
+
+message ListRequest {
+  // Profile whose commands are listed, the one in use when empty
+  string profile = 1;
+  // App the commands are listed for, such as tui, whose own turned off commands are left out; those of every app when empty
+  string surface = 2;
+  // Folder the session the commands are listed for works in: a command of a project, such as one an extension the project keeps brings,
+  // is listed only for a folder in that project; none of them when empty
+  string folder = 3;
+}
+
+message ListResponse {
+  repeated Command commands = 1;
+}
+
+message CompleteRequest {
+  // Profile whose commands complete the line, the one in use when empty
+  string profile = 1;
+  // The line as typed, its slash first
+  string line = 2;
+  // Session the line is typed in, the folder it works in and the app it is shown on, as List takes them
+  string session = 3;
+  string folder = 4;
+  string surface = 5;
+  // Usage of a command the place answers itself, such as a screen of the app, which completes the argument in place of a command of the
+  // profile: the words it writes and the holes every command shares, such as @profile
+  string usage = 6;
+}
+
+message CompleteResponse {
+  repeated Offer offers = 1;
+  // Place in runes of the line from which an offer's text replaces it
+  int32 from = 2;
+}
+
+// One row a slash line offers
+message Offer {
+  // Text that replaces the line from the place given; none for a row that only tells, such as what a hole takes
+  string text = 1;
+  // What the row shows
+  string shown = 2;
+  // What it is, a phrase
+  string about = 3;
+  // Heading it is listed under
+  string group = 4;
+}

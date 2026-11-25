@@ -1,0 +1,32 @@
+package slash
+
+import (
+	"context"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/server"
+	"github.com/nickheyer/icebath/internal/slash"
+)
+
+type commands struct {
+	verbs *server.Verbs
+}
+
+func Register(registry *slash.Registry, verbs *server.Verbs) {
+	registry.Register(commands{verbs: verbs})
+}
+
+func (c commands) Commands(*config.Config) []slash.Command {
+	return []slash.Command{
+		{Name: "kanban", Usage: "[help|list|show|create|comment|complete|block|unblock|assign|boards …]",
+			Help: "Manage the shared task board", Run: c.kanban},
+	}
+}
+
+// Runs the words after /kanban on the board as the profile of the session they were typed in, as words of a chat: the session follows
+// what they make, and a person a chat app limits to some of its commands runs only the verbs that read. A usage error is the answer
+// itself, so the chat shows it as it is rather than under the mark of a refusal
+func (c commands) kanban(ctx context.Context, call *slash.Call) (string, error) {
+	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Session: call.SessionID,
+		Limited: call.Commands != nil, Chat: true}, "", call.Argument))
+}
