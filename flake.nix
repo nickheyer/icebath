@@ -1,5 +1,5 @@
 {
-  description = "Icebath Agent - tiling agentic harness and netrunner toolkit";
+  description = "icebath: a tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

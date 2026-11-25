@@ -1,0 +1,4 @@
+# Scripts keep the line ends their shells read whatever the checkout's own: sh stops at a carriage return, cmd finds its labels by them
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

@@ -1,4 +1,5 @@
-# Home Manager module installing icebath and running its background service as a user service
+# Home Manager module putting the icebath program on the user's PATH and running its server as a user service, under systemd on Linux and
+# launchd on macOS. What it declares reaches the program as the administrator's settings of icebath, in a folder ICEBATH_MANAGED_DIR names
 { inputs, ... }:
 {
   flake.homeManagerModules.default =
@@ -11,208 +12,179 @@
     }:
 
     let
-      cfg = config.services.icebath-agent;
-      cfgPrograms = config.programs.icebath-agent;
-      common = import ./moduleCommon.nix { inherit lib; };
+      cfg = config.services.icebath;
+      cfgPrograms = config.programs.icebath;
+      common = import ./common.nix { inherit lib; };
 
-      effectivePackage = common.effectivePackage cfg;
-      icebath-agent = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      icebath = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
 
-      processEnvironment = common.processEnvironment {
-        inherit (cfg) icebathHome;
-        managedSystem = "home-manager";
+      # The folder icebath uses on the system when nothing names another
+      defaultHome =
+        if isDarwin then
+          "${config.home.homeDirectory}/Library/Application Support/icebath"
+        else
+          "${config.home.homeDirectory}/.config/icebath";
+
+      declarer = {
+        by = "Home Manager";
+        settings = "services.icebath.settings";
+        environment = "services.icebath.environment";
+        apply = "home-manager switch";
+        enable = "programs.icebath.enable and services.icebath.enable";
       };
-      unitPath = lib.makeBinPath (common.processPath { inherit pkgs cfg; });
 
-      mkUnit =
-        {
-          description,
-          argv,
-          environment ? { },
-        }:
-        {
-          Unit = {
-            Description = description;
-            After = [ "default.target" ];
-          };
-          Install.WantedBy = [ "default.target" ];
-          Service = {
-            Type = "simple";
-            Environment =
-              (lib.mapAttrsToList (k: v: "${k}=${v}") processEnvironment)
-              ++ (lib.mapAttrsToList (k: v: "${k}=${lib.escapeShellArg v}") environment)
-              ++ [
-                "PATH=${unitPath}"
-              ];
-            ExecStart = lib.escapeShellArgs argv;
-            WorkingDirectory = cfg.workingDirectory;
-            Restart = cfg.restart;
-            RestartSec = cfg.restartSec;
-            UMask = "0077";
-            NoNewPrivileges = true;
-            PrivateTmp = true;
-          };
-        };
-
-      mkAgent =
-        {
-          argv,
-          logName,
-          environment ? { },
-        }:
-        {
-          enable = true;
-          config = {
-            Label = "org.nix-community.home.${logName}";
-            ProgramArguments = argv;
-            EnvironmentVariables =
-              processEnvironment
-              // environment
-              // {
-                PATH = "${unitPath}:/usr/bin:/bin:/usr/sbin:/sbin";
-              };
-            WorkingDirectory = cfg.workingDirectory;
-            RunAtLoad = true;
-            KeepAlive =
-              if cfg.restart == "always" then
-                true
-              else
-                {
-                  SuccessfulExit = false;
-                  Crashed = true;
-                };
-            ThrottleInterval = cfg.restartSec;
-            StandardOutPath = "${config.home.homeDirectory}/Library/Logs/${logName}.log";
-            StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/${logName}.err.log";
-            ProcessType = "Background";
-          };
-        };
-
+      # Variables every process of the service has, and the user's shells
+      processEnvironment = {
+        ICEBATH_HOME = cfg.icebathHome;
+        ICEBATH_MANAGED_DIR = cfg.managedDir;
+      };
+      unitPath = lib.makeBinPath (
+        [
+          cfg.package
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.git
+        ]
+        ++ cfg.extraPackages
+      );
+      argv = [
+        "${cfg.package}/bin/icebath"
+        "server"
+      ];
     in
     {
-      options.programs.icebath-agent = {
+      options.programs.icebath = {
         enable = lib.mkEnableOption ''
-          the Icebath Agent command line application.
-
-          This adds `icebath` to home.packages, and exports ICEBATH_HOME with
-          home.sessionVariables. An interactive shell then uses the same
-          state as `services.icebath-agent`
+          the icebath program on the PATH, with ICEBATH_HOME and ICEBATH_MANAGED_DIR of services.icebath in the session, so the app a
+          person opens works on the server's folder and its declared settings
         '';
 
         package = lib.mkOption {
           type = lib.types.package;
-          default = effectivePackage;
-          defaultText = lib.literalExpression "config.services.icebath-agent.package";
-          description = ''
-            The icebath-agent package to install.
-
-            The default follows `services.icebath-agent.package`, and applies
-            `extraPythonPackages` from that module. Thus the command line
-            and the services are one build, and a plugin that the services
-            can load is a plugin that your shell can load.
-          '';
+          default = cfg.package;
+          defaultText = lib.literalExpression "config.services.icebath.package";
+          description = "The icebath program put on the PATH, the server's own unless another is named.";
         };
       };
 
-      options.services.icebath-agent =
+      options.services.icebath =
         common.sharedOptions {
-          defaultPackage = icebath-agent;
-          defaultPackageText = lib.literalExpression "icebath-agent.packages.\${system}.default";
+          defaultPackage = icebath;
+          defaultPackageText = lib.literalExpression "icebath.packages.\${system}.default";
           defaultWorkingDirectory = config.home.homeDirectory;
           defaultWorkingDirectoryText = lib.literalExpression "config.home.homeDirectory";
         }
         // {
           icebathHome = lib.mkOption {
             type = lib.types.str;
-            default = "${config.home.homeDirectory}/.icebath";
-            defaultText = lib.literalExpression ''"''${config.home.homeDirectory}/.icebath"'';
-            description = ''
-              The value of ICEBATH_HOME. This state directory holds
-              config.yaml, .env, auth.json, the sessions, the skills, the
-              memory and the cron jobs.
-
-              The NixOS module takes a `stateDir` and adds `/.icebath` to it.
-              This module sets ICEBATH_HOME directly, so you can give the
-              directory any name.
-            '';
-            example = "/home/alice/.icebath-work";
+            default = defaultHome;
+            defaultText = lib.literalExpression ''"''${config.home.homeDirectory}/.config/icebath" (on macOS, Library/Application Support/icebath)'';
+            description = "The icebath folder, ICEBATH_HOME: the settings, the profiles and their data.";
           };
 
-          service.enable = lib.mkEnableOption "the background service, which serves chat apps and scheduled jobs";
+          managedDir = lib.mkOption {
+            type = lib.types.str;
+            default = "${cfg.icebathHome}-managed";
+            defaultText = lib.literalExpression ''"''${config.services.icebath.icebathHome}-managed"'';
+            description = ''
+              The folder of the declared settings, ICEBATH_MANAGED_DIR: config.yaml and managed.json linked from the store, and the .env
+              written at each activation, readable by the user alone.
+            '';
+          };
+
+          service.enable = lib.mkEnableOption "the icebath server as a user service, which serves the chat apps, the jobs and the HTTP API";
         };
 
       config = lib.mkMerge [
-
         (lib.mkIf cfgPrograms.enable {
           home.packages = [ cfgPrograms.package ];
-          home.sessionVariables.ICEBATH_HOME = cfg.icebathHome;
+          home.sessionVariables = processEnvironment;
         })
 
         (lib.mkIf cfg.enable (
           lib.mkMerge [
-
-            (lib.mkIf (cfg.mcpServers != { }) {
-              services.icebath-agent.settings.mcp_servers = common.mcpServersToConfig cfg.mcpServers;
-            })
-
             {
-              assertions =
-                common.pluginNameAssertions {
-                  inherit cfg;
-                  optionPath = "services.icebath-agent";
+              assertions = [
+                {
+                  assertion = cfg.documents == { } || options.services.icebath.workingDirectory.highestPrio < (lib.mkOptionDefault null).priority;
+                  message = ''
+                    services.icebath.documents needs services.icebath.workingDirectory set, so the files go into a folder you chose.
+                  '';
                 }
-                ++ common.workspaceFilesAssertions {
-                  inherit cfg;
-                  opt = options.services.icebath-agent.workingDirectory;
-                  optionPath = "services.icebath-agent";
-                };
+              ];
+
+              home.activation.icebath = lib.hm.dag.entryAfter [ "writeBoundary" "linkGeneration" ] (
+                common.mkStateScript {
+                  inherit pkgs cfg declarer;
+                  inherit (cfg) icebathHome managedDir;
+                  run = "$DRY_RUN_CMD ";
+                  modes = {
+                    managedDir = "0700";
+                    env = "0600";
+                    document = "0600";
+                  };
+                }
+              );
             }
 
             (lib.mkIf cfgPrograms.enable {
               home.packages = cfg.extraPackages;
             })
 
-            {
-              home.activation.icebathAgentSetup =
-                lib.hm.dag.entryAfter
-                  [
-                    "writeBoundary"
-                    "linkGeneration"
-                  ]
-                  (
-                    common.mkStateScript {
-                      inherit pkgs cfg;
-                      inherit (cfg) icebathHome workingDirectory;
-                      run = "$DRY_RUN_CMD ";
-                      stateDirs = common.stateSubdirs;
-                      managedSystem = "home-manager";
-                      modes = {
-                        config = "0600";
-                        env = "0600";
-                        managed = "0600";
-                        auth = "0600";
-                        document = "0600";
-                      };
-                    }
-                  );
-            }
-
             (lib.mkIf (isLinux && cfg.service.enable) {
-              systemd.user.services.icebath-agent = mkUnit {
-                description = "Icebath background service";
-                argv = common.serviceArgv cfg;
+              systemd.user.services.icebath = {
+                Unit = {
+                  Description = "icebath server";
+                  After = [ "default.target" ];
+                };
+                Install.WantedBy = [ "default.target" ];
+                Service = {
+                  Type = "simple";
+                  Environment =
+                    (lib.mapAttrsToList (k: v: "${k}=${lib.escapeShellArg v}") processEnvironment) ++ [ "PATH=${unitPath}" ];
+                  ExecStart = lib.escapeShellArgs argv;
+                  WorkingDirectory = cfg.workingDirectory;
+                  Restart = cfg.restart;
+                  RestartSec = cfg.restartSec;
+                  # The server lets the runs going on finish and stops its services before it ends, then systemd ends what is left
+                  KillMode = "mixed";
+                  TimeoutStopSec = 90;
+                  UMask = "0077";
+                  NoNewPrivileges = true;
+                  PrivateTmp = true;
+                };
               };
             })
 
             (lib.mkIf (isDarwin && cfg.service.enable) {
-              launchd.agents.icebath-agent = mkAgent {
-                argv = common.serviceArgv cfg;
-                logName = "icebath-agent";
+              launchd.agents.icebath = {
+                enable = true;
+                config = {
+                  Label = "app.icebath.server";
+                  ProgramArguments = argv;
+                  EnvironmentVariables = processEnvironment // {
+                    PATH = "${unitPath}:/usr/bin:/bin:/usr/sbin:/sbin";
+                  };
+                  WorkingDirectory = cfg.workingDirectory;
+                  RunAtLoad = true;
+                  KeepAlive =
+                    if cfg.restart == "always" then
+                      true
+                    else
+                      {
+                        SuccessfulExit = false;
+                        Crashed = true;
+                      };
+                  ThrottleInterval = cfg.restartSec;
+                  # The server's own log files are in the icebath folder; these keep what the process says before they open
+                  StandardOutPath = "${config.home.homeDirectory}/Library/Logs/icebath.log";
+                  StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/icebath.err.log";
+                  ProcessType = "Background";
+                };
               };
             })
-
           ]
         ))
       ];

@@ -1,0 +1,897 @@
+package app
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"hash/maphash"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/internal/tools"
+	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
+	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/toggle"
+)
+
+// Lines of a tool's result shown before the rest folds away
+const preview = 12
+
+// Kinds of the parts of a transcript, each drawn on its own
+const (
+	partEntry = iota
+	partAside
+	partRun
+)
+
+// One part of the transcript as the chat draws it: an entry, an aside or a line the person ran, by its place among those of its kind
+type part struct {
+	kind, index int
+}
+
+// Where the order of the parts stands just past its last entry: the parts, entries, asides and lines run before that point. What comes
+// after it is all that a new entry or aside can move
+type orderMark struct {
+	parts, entries, asides, runs int
+}
+
+// What every part is drawn for, a change of any of which draws them all again: the width, the look, how reasoning and calls fold, and the
+// tools and settings the views read as they were read
+type paintKey struct {
+	width    int
+	look     theme.ID
+	thinking string
+	expanded bool
+	tools    int
+	shown    int
+	// Times beside messages, room between parts and tool lines, as Chat display sets them (display.go)
+	display displayLook
+}
+
+// Rows of a part as drawn, and for a line run the change of the line they show
+type drawing struct {
+	rows    []row
+	drawn   bool
+	version int
+}
+
+// What the chat drew of its transcript, so a frame draws again only what changed: the rows of each part, the parts in order and the rows
+// of them all in a row, the live tail after them
+type painting struct {
+	key   paintKey
+	parts []part
+	mark  orderMark
+	// Place in parts of each entry, aside and line run, -1 for one not placed
+	entryAt, asideAt, runAt []int
+	entries, asides         []drawing
+	runs                    map[*lineRun]drawing
+	// First row of each part among the rows, where the blank row apart from the part before goes
+	starts []int
+	// Rows of the settled parts, then those of the live tail; the first row of each turn the person started among them, which the scrollbar
+	// ticks, and a count that moves each time the rows are laid out again
+	rows    []row
+	settled int
+	turns   []int
+	laid    int
+	// Part each fold is drawn in, so toggling it draws that part alone again, and whether each fold was drawn open
+	owner map[string]part
+	opens map[string]bool
+	// Parts drawn again for what the chat changed in them, whether every part is drawn again, and whether the lines run moved among them
+	stale     map[part]bool
+	all       bool
+	runsMoved bool
+	// Key that stops a line still running, as the lines name it
+	stop string
+	// Whether the painting started over and is not laid out whole yet, and since when; what the chat shows of the transcript, which stays
+	// what it showed before the painting started over until it is laid out whole; and whether the markdown that messages took away goes
+	// once it is
+	fresh   bool
+	began   time.Time
+	view    laidOut
+	collect bool
+	// Parts that drew rows standing in for a picture still being laid out, which are drawn again once pictures came ready, and the count
+	// of the pictures that had come ready when the parts were last looked over
+	pending map[part]bool
+	ready   uint64
+}
+
+// Most time one drawing of the chat spends laying out parts, the frames after it going on from where it stopped, so a long transcript drawn
+// whole, as when a long session opens, the width or the look changes or every call folds, or many parts that came while the chat was out of
+// view, never holds the UI loop
+const layoutBudget = 8 * time.Millisecond
+
+// Rows of the transcript as the chat shows them: the rows, how many of them come before the live tail, and the first row of each turn the
+// person started among them
+type laidOut struct {
+	rows    []row
+	settled int
+	turns   []int
+}
+
+// Markdown of a text as drawn, and the drawing of the whole transcript that last read it
+type markdownLines struct {
+	lines []string
+	used  int
+}
+
+// Markdown of the texts as drawn at one width and look
+type markdownAt struct {
+	width int
+	look  theme.ID
+	lines map[string]*markdownLines
+}
+
+// Takes the markdown drawn at the width and look of the key, kept from when they were last in use, in place of that of the width and look
+// before, which is kept in its turn: a window that opens beside the chat and closes again has none of the transcript's markdown drawn again
+func (c *chat) rewrap(key paintKey) {
+	was := markdownAt{width: c.painted.key.width, look: c.painted.key.look, lines: c.rendered}
+	c.rendered = nil
+	if kept := c.drawnBefore; kept.lines != nil && kept.width == key.width && kept.look == key.look {
+		c.rendered = kept.lines
+	}
+	c.drawnBefore = markdownAt{}
+	if was.lines != nil {
+		c.drawnBefore = was
+	}
+}
+
+// Whether parts of the transcript are still to be laid out, over the frames to come
+func (c *chat) laying() bool { return len(c.painted.starts) < len(c.painted.parts) }
+
+// Rows of the transcript at the width: the parts drawn before as they were, those whose rows changed drawn again and laid out from the
+// first of them on, then the live tail of the reply as it streams. The parts are laid out a share of a frame at a time: a painting that
+// started over shows what the chat showed before meanwhile, or that the session opens when that was nothing, and one that grew shows the
+// parts laid out so far
+func (c *chat) paint(w int) []row {
+	p, t := &c.painted, &c.log
+	look := c.kit.Env.Theme
+	key := paintKey{width: w, look: look.ID(), thinking: c.thinking, expanded: c.expanded, tools: c.toolsRead, shown: c.desk.shownRead,
+		display: c.displayed()}
+	if key != p.key || p.all || t.moved {
+		collect := p.collect
+		if key.width != p.key.width || key.look != p.key.look {
+			c.rewrap(key)
+		}
+		if t.cut {
+			// Messages went for good or came to say something else, whose markdown goes once every part kept read its own again, and that
+			// kept for another width or look at once
+			collect = true
+			c.markGen++
+			c.drawnBefore = markdownAt{}
+		}
+		// The count of layouts goes on, so the scrollbar drawn for a layout before is never taken for one of this painting
+		*p = painting{key: key, runsMoved: true, laid: p.laid, fresh: true, began: time.Now(), view: p.view, collect: collect}
+		t.moved, t.cut = false, false
+	}
+	if p.runs == nil {
+		p.runs, p.owner, p.opens, p.stale = map[*lineRun]drawing{}, map[string]part{}, map[string]bool{}, map[part]bool{}
+		p.pending = map[part]bool{}
+	}
+	from := len(p.parts)
+	switch {
+	case p.runsMoved:
+		clear(p.runs)
+		from = c.order(orderMark{})
+	case t.added:
+		from = c.order(p.mark)
+	}
+	p.runsMoved, t.added = false, false
+	for i := range t.changed {
+		if i < len(p.entries) {
+			p.entries[i] = drawing{}
+		}
+		if i < len(p.entryAt) && p.entryAt[i] >= 0 {
+			from = min(from, p.entryAt[i])
+		}
+	}
+	clear(t.changed)
+	for stale := range p.stale {
+		from = min(from, c.unpaint(stale))
+	}
+	clear(p.stale)
+	// Pictures that were being laid out came ready: the parts that drew rows standing in for one are drawn again with it
+	if ready := c.kit.Env.Graphics.Laid(); ready != p.ready {
+		p.ready = ready
+		for waited := range p.pending {
+			from = min(from, c.unpaint(waited))
+		}
+		clear(p.pending)
+	}
+	stop := ""
+	if len(c.runs) > 0 {
+		stop = c.kit.WM.Keys().Display("session.stop")
+	}
+	if stop != p.stop {
+		p.stop = stop
+		clear(p.runs)
+	}
+	for i, run := range c.runs {
+		if drawn, ok := p.runs[run]; (!ok || drawn.version != run.version) && i < len(p.runAt) && p.runAt[i] >= 0 {
+			from = min(from, p.runAt[i])
+		}
+	}
+	if from < len(p.parts) || len(p.starts) != len(p.parts) {
+		c.layout(from, w)
+	}
+	if len(p.starts) < len(p.parts) {
+		// A painting that started over shows what the chat showed before until it is laid out whole, or that the session opens when that was
+		// nothing; one that only grew shows the parts laid out so far, those after them coming over the frames to come
+		switch {
+		case !p.fresh:
+			p.view = laidOut{rows: p.rows, settled: p.settled, turns: p.turns}
+		case p.view.settled == 0:
+			return []row{{text: cards.Spinning(openingWords, p.began, look)}}
+		}
+		return p.view.rows
+	}
+	p.fresh = false
+	if p.collect {
+		p.collect = false
+		for text, kept := range c.rendered {
+			if kept.used != c.markGen {
+				delete(c.rendered, text)
+			}
+		}
+	}
+	c.tail(w)
+	p.view = laidOut{rows: p.rows, settled: p.settled, turns: p.turns}
+	return p.rows
+}
+
+// Forgets the rows of a part, answering its place among the parts, past them all for one not placed
+func (c *chat) unpaint(pt part) int {
+	p := &c.painted
+	places := p.entryAt
+	switch pt.kind {
+	case partEntry:
+		if pt.index < len(p.entries) {
+			p.entries[pt.index] = drawing{}
+		}
+	case partAside:
+		places = p.asideAt
+		if pt.index < len(p.asides) {
+			p.asides[pt.index] = drawing{}
+		}
+	case partRun:
+		places = p.runAt
+		if pt.index < len(c.runs) {
+			delete(p.runs, c.runs[pt.index])
+		}
+	}
+	if pt.index < len(places) && places[pt.index] >= 0 {
+		return places[pt.index]
+	}
+	return len(p.parts)
+}
+
+// Draws the part of the fold again, the fold having been toggled
+func (c *chat) restyle(id string) {
+	if owner, ok := c.painted.owner[id]; ok {
+		c.painted.stale[owner] = true
+	}
+}
+
+// Lays out the order of the parts from the mark on, all of it from a zero mark: the asides noted before each entry and the lines the person
+// ran before it come ahead of it, those after the last entry after it. Answers the first place whose part is not the one there before
+func (c *chat) order(mark orderMark) int {
+	p, t := &c.painted, &c.log
+	if mark.parts == 0 {
+		p.entryAt, p.asideAt, p.runAt = p.entryAt[:0], p.asideAt[:0], p.runAt[:0]
+	}
+	var suffix []part
+	place := func(pt part) {
+		at := mark.parts + len(suffix)
+		switch pt.kind {
+		case partEntry:
+			p.entryAt = placed(p.entryAt, pt.index, at)
+		case partAside:
+			p.asideAt = placed(p.asideAt, pt.index, at)
+		case partRun:
+			p.runAt = placed(p.runAt, pt.index, at)
+		}
+		suffix = append(suffix, pt)
+	}
+	next := mark
+	e, n, r := mark.entries, mark.asides, mark.runs
+	for ; e < len(t.entries); e++ {
+		for n < len(t.asides) && t.asides[n].after <= e {
+			place(part{kind: partAside, index: n})
+			n++
+		}
+		if at := t.entries[e].message.GetTime(); at != nil {
+			before := at.AsTime()
+			for r < len(c.runs) && (before.IsZero() || c.runs[r].ran.Time.Before(before)) {
+				place(part{kind: partRun, index: r})
+				r++
+			}
+		}
+		place(part{kind: partEntry, index: e})
+		next = orderMark{parts: mark.parts + len(suffix), entries: e + 1, asides: n, runs: r}
+	}
+	for ; r < len(c.runs); r++ {
+		place(part{kind: partRun, index: r})
+	}
+	for ; n < len(t.asides); n++ {
+		place(part{kind: partAside, index: n})
+	}
+	old := p.parts[min(mark.parts, len(p.parts)):]
+	same := 0
+	for same < len(suffix) && same < len(old) && suffix[same] == old[same] {
+		same++
+	}
+	p.parts, p.mark = append(p.parts[:mark.parts], suffix...), next
+	return mark.parts + same
+}
+
+// The places with the one of the index set, those before it that were never placed at none
+func placed(places []int, index, at int) []int {
+	for len(places) <= index {
+		places = append(places, -1)
+	}
+	places[index] = at
+	return places
+}
+
+// Lays the rows out again from the part at the place given on, each part drawn again only when its rows were not kept; it stops once it
+// spent its share of the frame, the next drawing going on from there
+func (c *chat) layout(from, w int) {
+	p := &c.painted
+	from = min(from, len(p.starts), len(p.parts))
+	start := p.settled
+	if from < len(p.starts) {
+		start = p.starts[from]
+	}
+	rows, starts, turns := p.rows[:start], p.starts[:from], p.turns
+	for len(turns) > 0 && turns[len(turns)-1] >= start {
+		turns = turns[:len(turns)-1]
+	}
+	began := time.Now()
+	for i, pt := range p.parts[from:] {
+		if i > 0 && time.Since(began) > layoutBudget {
+			break
+		}
+		starts = append(starts, len(rows))
+		if drawn := c.draw(pt, w); len(drawn) > 0 {
+			if len(rows) > 0 && c.spaced() {
+				rows = append(rows, row{})
+			}
+			if c.turn(pt) {
+				turns = append(turns, len(rows))
+			}
+			rows = append(rows, drawn...)
+		}
+	}
+	p.rows, p.starts, p.turns, p.settled, p.laid = rows, starts, turns, len(rows), p.laid+1
+}
+
+// Whether the part starts a turn: a message the person sent that the transcript shows
+func (c *chat) turn(pt part) bool {
+	if pt.kind != partEntry {
+		return false
+	}
+	message := c.log.entries[pt.index].message
+	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden"
+}
+
+// Rows of a part, those kept when it was drawn already
+func (c *chat) draw(pt part, w int) []row {
+	p, t := &c.painted, &c.log
+	d := &drawer{c: c, w: w, look: c.kit.Env.Theme, part: &pt}
+	switch pt.kind {
+	case partAside:
+		for len(p.asides) <= pt.index {
+			p.asides = append(p.asides, drawing{})
+		}
+		if kept := p.asides[pt.index]; kept.drawn {
+			return kept.rows
+		}
+		d.prose(c.markup(t.asides[pt.index].text, w))
+		p.asides[pt.index] = drawing{rows: d.rows, drawn: true}
+	case partRun:
+		run := c.runs[pt.index]
+		if kept, ok := p.runs[run]; ok && kept.version == run.version {
+			return kept.rows
+		}
+		if run.liner.Shown != nil {
+			d.gap()
+			d.presented(run.id, run.liner.Shown(run.ran, max(w-2, 1), d.look, p.stop))
+		}
+		p.runs[run] = drawing{rows: d.rows, drawn: true, version: run.version}
+	default:
+		for len(p.entries) <= pt.index {
+			p.entries = append(p.entries, drawing{})
+		}
+		if kept := p.entries[pt.index]; kept.drawn {
+			return kept.rows
+		}
+		d.entry(pt.index)
+		d.stamp(pt.index)
+		d.summary(pt.index)
+		p.entries[pt.index] = drawing{rows: d.rows, drawn: true}
+	}
+	return d.rows
+}
+
+// Rows of the live tail after the settled rows: the reasoning and the reply as they stream, the subagents running, the working line, and
+// what the chat waits on that it started itself, each beside its spinner
+func (c *chat) tail(w int) {
+	p, t := &c.painted, &c.log
+	look := c.kit.Env.Theme
+	d := &drawer{c: c, w: w, look: look, rows: p.rows[:p.settled]}
+	c.dueAt = time.Time{}
+	if t.reasoning.Len() > 0 {
+		d.thinking("live:thinking", func() []string { return c.paced(&c.liveThought, &c.thought, t.reasoning.String(), w, look) })
+	}
+	if t.text.Len() > 0 {
+		d.prose(c.paced(&c.liveReply, &c.streaming, t.text.String(), w, look))
+	}
+	// The subagents and the activity show unless their parts are hidden (display.go)
+	if c.fold(agentconfig.PartSubagents) != toggle.FoldHidden {
+		d.rows = append(d.rows, c.spawnRows(w)...)
+	}
+	working := c.fold(agentconfig.PartActivity) != toggle.FoldHidden
+	if working && t.busy && t.text.Len() == 0 && t.reasoning.Len() == 0 && len(t.approvals) == 0 && t.questions == nil {
+		d.gap()
+		d.add(render.Dim("Working…", look))
+	}
+	for _, e := range c.errands {
+		d.gap()
+		d.add(cards.Spinning(e.text, e.since, look))
+	}
+	p.rows = d.rows
+}
+
+// A stream drawn at the foot of the transcript as it comes: the text it drew last and its lines, the width and look they were drawn for,
+// and when that drawing began and how long it took
+type pacing struct {
+	text  string
+	lines []string
+	width int
+	look  theme.ID
+	at    time.Time
+	took  time.Duration
+}
+
+// Times as long as the last drawing of a stream took that the next one waits at least, so a block still open that is costly to draw, such
+// as a long piece of code being written, is drawn again less often rather than slowing every frame
+const paceFactor = 4
+
+// Lines of the text from its stream: those drawn last while the text only grew since and the wait the last drawing earned is not over,
+// the chat drawn again once it is; else drawn now, at once for a text that started over or another width or look
+func (c *chat) paced(p *pacing, s *render.Stream, text string, w int, look theme.Theme) []string {
+	if p.lines != nil && p.width == w && p.look == look.ID() && len(text) > len(p.text) && strings.HasPrefix(text, p.text) {
+		if due := p.at.Add(paceFactor * p.took); time.Now().Before(due) {
+			if c.dueAt.IsZero() || due.Before(c.dueAt) {
+				c.dueAt = due
+			}
+			return p.lines
+		}
+	}
+	began := time.Now()
+	p.lines = s.Lines(c.markdown, text, w, look)
+	p.text, p.width, p.look, p.at, p.took = text, w, look.ID(), began, time.Since(began)
+	return p.lines
+}
+
+// Draws the rows of one part, or of the live tail after the rows before it, each block of them apart from the one before by a blank row
+type drawer struct {
+	c    *chat
+	w    int
+	look theme.Theme
+	rows []row
+	// Part the rows are of, whose folds they own; nil for the live tail
+	part *part
+}
+
+func (d *drawer) gap() {
+	if len(d.rows) > 0 && d.roomy() {
+		d.rows = append(d.rows, row{})
+	}
+}
+
+func (d *drawer) add(text string) {
+	d.rows = append(d.rows, row{text: text})
+}
+
+// Row of a fold drawn open or folded, a click toggling it from how it was drawn and drawing its part again
+func (d *drawer) fold(text, id string, open bool) {
+	p := &d.c.painted
+	if d.part != nil {
+		p.owner[id] = *d.part
+	}
+	p.opens[id] = open
+	d.rows = append(d.rows, row{text: text, fold: id})
+}
+
+// Mark of a fold, open or folded
+func (d *drawer) mark(open bool) string {
+	if open {
+		return d.look.Glyphs.Down
+	}
+	return d.look.Glyphs.Bullet
+}
+
+func (d *drawer) prose(lines []string) {
+	d.gap()
+	for _, line := range lines {
+		d.add(line)
+	}
+}
+
+// Lines of text under a bar, wrapped to the width, in the bad color for a failure
+func (d *drawer) block(lines []string, bad bool) {
+	look := d.look
+	bar := render.Dim(look.Glyphs.Bar, look) + " "
+	for _, line := range lines {
+		line = strings.ReplaceAll(ansi.Strip(line), "\t", "    ")
+		for _, part := range strings.Split(ansi.Hardwrap(line, max(d.w-2, 1), true), "\n") {
+			if bad {
+				part = render.Bad(part, look)
+			}
+			d.add(bar + part)
+		}
+	}
+}
+
+// Reasoning under a fold of its own, its lines read only while it shows them
+func (d *drawer) thinking(id string, lines func() []string) {
+	c := d.c
+	if c.thinking == agentconfig.ThinkingHidden {
+		return
+	}
+	open := c.open(id, c.thinking == agentconfig.ThinkingOpen)
+	d.gap()
+	d.fold(render.Dim(d.mark(open)+" Reasoning", d.look), id, open)
+	switch {
+	case open && d.part != nil:
+		// Reasoning that ended shows its first lines unless Whole reasoning is on (display.go)
+		d.reasoned(id, lines())
+	case open:
+		for _, line := range lines() {
+			d.add(line)
+		}
+	}
+}
+
+// Result as its view shows it: the head, which folds the rows under it when there are some, each picture drawn before the row it names
+func (d *drawer) presented(id string, shown *toolsapp.Shown) {
+	look, w := d.look, d.w
+	if len(shown.Rows) == 0 && len(shown.Pictures) == 0 {
+		d.add(render.Truncate(shown.Head, w, look))
+		return
+	}
+	open := d.c.open(id, shown.Open)
+	head := shown.Head
+	if !open && shown.Folded != "" {
+		head = shown.Folded
+	}
+	d.fold(render.Truncate(render.Dim(d.mark(open), look)+" "+head, w, look), id, open)
+	if !open {
+		return
+	}
+	at := 0
+	for i, line := range shown.Rows {
+		for ; at < len(shown.Pictures) && shown.Pictures[at].At <= i; at++ {
+			d.picture(d.pictureOf(shown.Pictures[at]))
+		}
+		d.add(render.Truncate("  "+line, w, look))
+	}
+	for ; at < len(shown.Pictures); at++ {
+		d.picture(d.pictureOf(shown.Pictures[at]))
+	}
+}
+
+// Result as its text, its first lines and a fold for the rest of a long one
+func (d *drawer) result(id string, message *sessionsv1.Message) {
+	look := d.look
+	lines := strings.Split(strings.TrimRight(outcome(message), "\n"), "\n")
+	if len(lines) <= preview {
+		d.block(lines, message.GetFailed())
+		return
+	}
+	if d.c.open(id, d.c.expanded || d.c.verbose()) {
+		d.block(lines, message.GetFailed())
+		d.fold(render.Dim(d.mark(true)+" Show less", look), id, true)
+		return
+	}
+	d.block(lines[:preview], message.GetFailed())
+	d.fold(render.Dim(fmt.Sprintf("%s %d more lines", d.mark(false), len(lines)-preview), look), id, false)
+}
+
+// Rows of the entry: a notice, a message the person sent, a result no call took, or a reply with its reasoning and its calls
+func (d *drawer) entry(i int) {
+	c, t := d.c, &d.c.log
+	e := &t.entries[i]
+	if e.message == nil {
+		d.prose(c.markup(e.notice, d.w))
+		return
+	}
+	id := strconv.Itoa(i)
+	switch e.message.GetRole() {
+	case sessionsv1.Role_ROLE_USER:
+		// A message the agent sent itself for the model alone, such as the request to sum up at the step limit, is not shown
+		if e.message.GetDisplay() != "hidden" {
+			// A message sent with long pastes folded shows as typed, a fold under it for each paste (pastes.go)
+			if !d.pasted(id, e.message) {
+				d.prose(c.markup("> "+strings.ReplaceAll(e.message.GetText(), "\n", "\n> "), d.w))
+			}
+			d.attached(e.message)
+			d.images(e.message)
+		}
+	case sessionsv1.Role_ROLE_TOOL:
+		if !e.answered {
+			d.gap()
+			d.result(id+":result", e.message)
+			d.flagged(e.message)
+		}
+	default:
+		if reasoning := e.message.GetReasoning(); reasoning != "" {
+			d.thinking(id+":thinking", func() []string { return c.markup(reasoning, d.w) })
+		}
+		// What a turn held for the hooks that rewrite replies said before its tool calls is never shown
+		if e.message.GetText() != "" && e.message.GetDisplay() != "withheld" && c.said(len(e.message.GetToolCalls())) {
+			d.prose(c.markup(e.message.GetText(), d.w))
+		}
+		// A call through tool search shows as a call of the tool it runs
+		for k, call := range e.message.GetToolCalls() {
+			d.call(e, i, k, tools.Shown(call))
+		}
+	}
+}
+
+// Rows of a tool call: its title with what it was given, and under it its result as its view shows it, its text or the line of a call
+// still running
+func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
+	if !d.shows(e, k) {
+		return
+	}
+	c, t, look, w := d.c, &d.c.log, d.look, d.w
+	id := strconv.Itoa(i) + ":" + strconv.Itoa(k)
+	var answer *sessionsv1.Message
+	if at := e.answers[k]; at >= 0 {
+		answer = t.entries[at].message
+	}
+	tool := c.tools[call.GetName()]
+	summary, whole := arguments(call.GetArguments(), tool.GetSubject())
+	// A tool that names a view shared by tools of its kind, such as the tools of an MCP server, is shown by that one
+	view, viewed := c.view(cmp.Or(tool.GetView(), call.GetName()))
+	made := toolsapp.Call{Arguments: call.GetArguments(), Result: answer.GetText(), Failed: answer.GetFailed(), Ended: !t.busy || e.reply < t.last(),
+		Display: answer.GetShown(), Settings: c.desk.shown}
+	if viewed && view.Line != nil {
+		summary = cmp.Or(view.Line(made), summary)
+	}
+	name := render.Heading(cmp.Or(tool.GetTitle(), call.GetName()), look)
+	head := render.ToolGlyph(tool.GetIcon(), look) + " " + name
+	if answer.GetFailed() {
+		head = render.Bad(look.Glyphs.Fail, look) + " " + name
+	}
+	d.gap()
+	if whole == nil {
+		d.add(render.Truncate(head+"  "+summary, w, look))
+	} else {
+		open := c.open(id+":call", c.expanded || c.verbose())
+		d.fold(render.Truncate(render.Dim(d.mark(open), look)+" "+head+"  "+summary, w, look), id+":call", open)
+		if open {
+			d.block(whole(max(w-2, 1), look), false)
+		}
+	}
+	switch {
+	case answer != nil && viewed && view.Result != nil:
+		// A view of the newest call alone still shows the failure of an older one, which no newer result holds
+		latest, ok := t.latest[newest{reply: e.reply, tool: call.GetName()}]
+		if !view.Latest || answer.GetFailed() || ok && latest == (callAt{entry: i, call: k}) {
+			if shown := view.Result(made, max(w-2, 1), look); shown != nil {
+				d.presented(id+":result", shown)
+			}
+		}
+	case answer != nil:
+		d.result(id+":result", answer)
+	case t.running():
+		d.add(render.Truncate(render.Dim(running(t.progress[call.GetId()]), look), w, look))
+	}
+	// What the scanner of injected instructions found in the result, beside it (flagged.go)
+	d.flagged(answer)
+}
+
+// Lines of the markdown at the width, each text rendered once while the width and the look stay. A reply or its reasoning a stream drew as
+// it came is taken from that stream once it ended, which renders no more than what came after it drew last, rather than all of it again
+func (c *chat) markup(text string, w int) []string {
+	if kept, ok := c.rendered[text]; ok {
+		kept.used = c.markGen
+		return kept.lines
+	}
+	look, t := c.kit.Env.Theme, &c.log
+	var lines []string
+	switch {
+	case t.text.Len() == 0 && c.liveReply.text != "" && strings.HasPrefix(text, c.liveReply.text):
+		lines = c.streaming.Lines(c.markdown, text, w, look)
+	case t.reasoning.Len() == 0 && c.liveThought.text != "" && strings.HasPrefix(text, c.liveThought.text):
+		lines = c.thought.Lines(c.markdown, text, w, look)
+	default:
+		lines = c.markdown.Lines(text, w, look)
+	}
+	if c.rendered == nil {
+		c.rendered = map[string]*markdownLines{}
+	}
+	c.rendered[text] = &markdownLines{lines: lines, used: c.markGen}
+	return lines
+}
+
+// Line of a call still running: how far it got and what it does now, as far as its tool tells
+func running(p *agentv1.Progress) string {
+	if p == nil {
+		return "Running…"
+	}
+	line := "Running…"
+	switch {
+	case p.Total != nil && p.GetTotal() > 0:
+		line += fmt.Sprintf(" %d%%", int(math.Round(min(max(p.GetProgress()/p.GetTotal(), 0), 1)*100)))
+	case p.GetProgress() > 0:
+		line += fmt.Sprintf(" %g", p.GetProgress())
+	}
+	if message := strings.TrimSpace(p.GetMessage()); message != "" {
+		line += " · " + message
+	}
+	return line
+}
+
+// How the chat shows the calls of the tool, false when they are shown as their text
+func (c *chat) view(tool string) (toolsapp.View, bool) {
+	if c.desk.views == nil {
+		return toolsapp.View{}, false
+	}
+	return c.desk.views.View(tool)
+}
+
+func (c *chat) open(id string, otherwise bool) bool {
+	if open, set := c.folds[id]; set {
+		return open
+	}
+	return otherwise
+}
+
+// What the person reads of a tool's result: what the tool said they are shown in its place, unless that is data for a view rather than
+// words, else the error of a failure as a sentence, else its text
+func outcome(message *sessionsv1.Message) string {
+	if shown := strings.TrimSpace(message.GetShown()); shown != "" && !strings.HasPrefix(shown, "{") && !strings.HasPrefix(shown, "[") &&
+		!strings.HasPrefix(shown, "data:") {
+		return shown
+	}
+	if message.GetFailed() {
+		if said := failureOf(message.GetText()); said != "" {
+			return said
+		}
+	}
+	return message.GetText()
+}
+
+// Error a failed result names, as a sentence, empty when its text names none. Kept by the text, as a result is drawn again each time
+// its part is
+func failureOf(text string) string {
+	key := readKey{sum: maphash.String(readSeed, text), size: len(text)}
+	if said, ok := failuresRead.get(key); ok {
+		return said
+	}
+	var failure struct {
+		Error string `json:"error"`
+	}
+	said := ""
+	if json.Unmarshal([]byte(text), &failure) == nil && failure.Error != "" {
+		said = strs.Full(failure.Error)
+	}
+	failuresRead.put(key, said)
+	return said
+}
+
+// What a text was read for: a sum of it and its length, which stand for the text so that keeping what was read of a long one does not
+// keep the text, and for the arguments of a call the argument that names their subject
+type readKey struct {
+	sum     uint64
+	size    int
+	subject string
+}
+
+var readSeed = maphash.MakeSeed()
+
+// Most readings kept of each kind before they are all let go of
+const readingsKept = 4096
+
+// What was read of texts, by what each was read for, never more than readingsKept of them
+type readings[T any] struct {
+	mu   sync.Mutex
+	kept map[readKey]T
+}
+
+func (r *readings[T]) get(key readKey) (T, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	read, ok := r.kept[key]
+	return read, ok
+}
+
+func (r *readings[T]) put(key readKey, read T) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kept == nil || len(r.kept) >= readingsKept {
+		r.kept = map[readKey]T{}
+	}
+	r.kept[key] = read
+}
+
+// The line that sums up the arguments of a call, and whether there is more to them than the line
+type argumentSum struct {
+	first string
+	more  bool
+}
+
+// Longest line of a sum that is kept, a longer one being read again each time
+const sumKept = 512
+
+var (
+	failuresRead  readings[string]
+	argumentsRead readings[argumentSum]
+)
+
+// Line that sums up the arguments of a call, the subject argument when the tool names one and else the first text argument, and the
+// arguments in full when there is more to them than that line, laid out at a width only when they are shown; nil when the line is all of
+// them
+func arguments(raw, subject string) (string, func(width int, look theme.Theme) []string) {
+	whole := func(width int, look theme.Theme) []string { return toolsapp.Arguments(raw, width, look) }
+	// A call is drawn again each time its part is, and its arguments are read once
+	key := readKey{sum: maphash.String(readSeed, raw), size: len(raw), subject: subject}
+	if sum, ok := argumentsRead.get(key); ok {
+		if !sum.more {
+			return sum.first, nil
+		}
+		return sum.first, whole
+	}
+	first, more := summed(raw, subject)
+	if len(first) <= sumKept {
+		argumentsRead.put(key, argumentSum{first: first, more: more})
+	}
+	if !more {
+		return first, nil
+	}
+	return first, whole
+}
+
+// Reads the arguments of a call for the line that sums them up, and whether there is more to them than that line
+func summed(raw, subject string) (string, bool) {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return strings.TrimSpace(raw), false
+	}
+	summary, named, fields := "", false, 0
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			break
+		}
+		fields++
+		text, ok := value.(string)
+		switch {
+		case !ok || named:
+		case subject != "" && key == subject:
+			summary, named = text, true
+		case summary == "":
+			summary = text
+		}
+	}
+	first, rest, _ := strings.Cut(summary, "\n")
+	return first, fields > 1 || rest != ""
+}

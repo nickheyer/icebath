@@ -66,6 +66,13 @@ type planner struct {
 	chunks []chunk
 	states [][]rowState
 	rep    bool
+	// Hash of each target row, kept until the row is built again, the rows the terminal does not show as wanted, the screen rows by hash and
+	// the row a target row is hashed through
+	thashes []uint64
+	thashed []bool
+	differ  []int
+	byHash  map[uint64][]int
+	scratch []Cell
 }
 
 // Marks the columns of row y that differ from the target, widened to whole clusters on both sides
@@ -230,43 +237,9 @@ func (pl *planner) planRow(s *screen, y int, row []want, in rowState) (rowPlan, 
 		pl.states[i] = append(list, st)
 	}
 	for i := 0; i < n; i++ {
-		k := pl.chunks[i]
+		pl.prune(i, s.h, s.links)
 		for si := range pl.states[i] {
-			st := pl.states[i][si]
-			step := func(kind int, pen Style, link uint32, extra int, cur cursor, done bool, dec bool) {
-				nx := st
-				nx.parent, nx.act, nx.done = si, action{kind: kind, chunk: i, pen: pen}, done
-				nx.cost += extra
-				if kind != actSkip {
-					m := motionCost(st.cur, k.a, y, s.h)
-					p := penCostFrom(st, pen, link, s.links)
-					nx.cost += m + p
-					nx.pen, nx.link, nx.penok = pen, link, true
-				}
-				if kind == actPrint {
-					if !st.decok || st.dec != dec {
-						nx.cost += 3
-					}
-					nx.dec, nx.decok = dec, true
-				}
-				nx.cur = cur
-				add(i+1, nx)
-			}
-			if !k.dirty {
-				step(actSkip, st.pen, st.link, 0, st.cur, false, st.dec)
-			}
-			if k.dirty || (!k.blind && !s.pixels) {
-				end := cursor{x: k.b, y: y, xok: k.b < s.w && !k.blind, yok: true}
-				step(actPrint, k.style, k.link, pl.printCost(row, k), end, false, k.enc == encDEC)
-			}
-			if k.dirty && k.blank && k.link == 0 {
-				blank := Style{Bg: k.style.Bg}
-				at := cursor{x: k.a, y: y, xok: true, yok: true}
-				step(actErase, blank, 0, len(csiN('X', k.b-k.a)), at, false, st.dec)
-				if pl.clearable(i) {
-					step(actClear, blank, 0, 3, at, true, st.dec)
-				}
-			}
+			pl.ways(s, y, row, i, si, pl.states[i][si], func(st rowState) { add(i+1, st) })
 		}
 	}
 	final = append(final, pl.states[n]...)
@@ -295,6 +268,93 @@ func (pl *planner) planRow(s *screen, y int, row []want, in rowState) (rowPlan, 
 		plan.lead = motionCost(in.cur, first.a, y, s.h) + penCostFrom(in, plan.epen, plan.elink, s.links)
 	}
 	return plan, true
+}
+
+// Hands on every state a plan reaches from one by covering chunk i a way the chunk allows: skipped where it is clean, printed, and where it
+// is dirty and blank, erased, or cleared with the rest of the row when that is blank too. The state stands at si among those at the start
+// of the chunk
+func (pl *planner) ways(s *screen, y int, row []want, i, si int, st rowState, add func(rowState)) {
+	k := pl.chunks[i]
+	step := func(kind int, pen Style, link uint32, extra int, cur cursor, done bool, dec bool) {
+		nx := st
+		nx.parent, nx.act, nx.done = si, action{kind: kind, chunk: i, pen: pen}, done
+		nx.cost += extra
+		if kind != actSkip {
+			m := motionCost(st.cur, k.a, y, s.h)
+			p := penCostFrom(st, pen, link, s.links)
+			nx.cost += m + p
+			nx.pen, nx.link, nx.penok = pen, link, true
+		}
+		if kind == actPrint {
+			if !st.decok || st.dec != dec {
+				nx.cost += 3
+			}
+			nx.dec, nx.decok = dec, true
+		}
+		nx.cur = cur
+		add(nx)
+	}
+	if !k.dirty {
+		step(actSkip, st.pen, st.link, 0, st.cur, false, st.dec)
+	}
+	if k.dirty || (!k.blind && !s.pixels) {
+		end := cursor{x: k.b, y: y, xok: k.b < s.w && !k.blind, yok: true}
+		step(actPrint, k.style, k.link, pl.printCost(row, k), end, false, k.enc == encDEC)
+	}
+	if k.dirty && k.blank && k.link == 0 {
+		blank := Style{Bg: k.style.Bg}
+		at := cursor{x: k.a, y: y, xok: true, yok: true}
+		step(actErase, blank, 0, len(csiN('X', k.b-k.a)), at, false, st.dec)
+		if pl.clearable(i) {
+			step(actClear, blank, 0, 3, at, true, st.dec)
+		}
+	}
+}
+
+// Drops the states at a chunk boundary that the cheapest one there stands in for. A state the cheapest can be turned into for no more than
+// the state itself cost, its cursor moved and its pen, link and charset set, leads to no cheaper plan than the cheapest does, as whatever
+// follows it follows the cheapest for that price at most. A row of many chunks, each in a style of its own, would otherwise keep a state
+// for every chunk it could have printed over rather than skipped, and planning it would take the cube of its chunks
+func (pl *planner) prune(i, h int, links *linkTable) {
+	list := pl.states[i]
+	if len(list) < 2 {
+		return
+	}
+	least := 0
+	for j := range list {
+		if list[j].cost < list[least].cost {
+			least = j
+		}
+	}
+	cheapest := list[least]
+	kept := list[:0]
+	for j, st := range list {
+		if j == least || st.cost < cheapest.cost+reach(cheapest, st, h, links) {
+			kept = append(kept, st)
+		}
+	}
+	pl.states[i] = kept
+}
+
+// Most bytes that take the terminal from the state one plan left it in to where another left it: the cursor moved there, the pen and the
+// link set, and the charset switched. What the other state does not know costs nothing to reach, as anything written from a state that
+// knows less costs at least what it costs from one that knows more
+func reach(from, to rowState, h int, links *linkTable) int {
+	n := 0
+	switch {
+	case !to.cur.yok:
+	case to.cur.xok:
+		n += motionCost(from.cur, to.cur.x, to.cur.y, h)
+	case !from.cur.yok || from.cur.y != to.cur.y:
+		n += motionCost(from.cur, 0, to.cur.y, h)
+	}
+	if to.penok {
+		n += penCostFrom(from, to.pen, to.link, links)
+	}
+	if to.decok && (!from.decok || from.dec != to.dec) {
+		n += 3
+	}
+	return n
 }
 
 // Reports whether EL from chunk i leaves the row as wanted, every later column dirty blank in one background

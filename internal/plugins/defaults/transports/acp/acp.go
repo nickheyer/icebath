@@ -1,0 +1,11 @@
+package acp
+
+import (
+	"github.com/nickheyer/icebath/internal/plugins"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/acp/transport"
+)
+
+func Register(registries *plugins.Registries) {
+	transport.Register(registries.Transport, registries.Credentials, registries.Models, registries.Config, registries.Provider,
+		registries.Sessions, registries.Tools, registries.Server)
+}

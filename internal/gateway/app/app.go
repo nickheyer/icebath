@@ -1,0 +1,580 @@
+package app
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+	"gopkg.in/yaml.v3"
+
+	"github.com/nickheyer/icebath/internal/app"
+	configapp "github.com/nickheyer/icebath/internal/config/app"
+	accessapp "github.com/nickheyer/icebath/internal/gateway/access/app"
+	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/internal/profile"
+	gatewayv1 "github.com/nickheyer/icebath/pkg/gen/icebath/gateway/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/gateway/v1/gatewayv1connect"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Screen of the chat apps
+const Screen = "chatapps"
+
+const appsContext = "chatapps"
+
+var appsKeys = []keys.Action{
+	{ID: "chatapps.connect", Context: appsContext, Label: "connect", Doc: "Connect the chat app in hand again", Default: []string{"c"}},
+	{ID: "chatapps.turn", Context: appsContext, Label: "on or off", Doc: "Turn the chat app in hand on or off", Default: []string{"t"}},
+	{ID: "chatapps.people", Context: appsContext, Label: "people", Doc: "See who may write to your chat apps", Default: []string{"p"}},
+}
+
+// How often the list is read again while it is in view, as connections come and go on their own
+const refresh = 3 * time.Second
+
+type screens struct{}
+
+func Register(host *app.App) {
+	host.Register(screens{})
+}
+
+func (screens) Screens(conn *connect.Client) []tui.Screen {
+	service := gatewayv1connect.NewGatewayServiceClient(conn)
+	return []tui.Screen{{
+		ID:      Screen,
+		Group:   tui.GroupSessions,
+		Order:   51,
+		Title:   "Chat apps",
+		Short:   "Which chat apps are connected, and what the others wait for",
+		Slash:   []string{"chatapps"},
+		Aliases: []string{"apps", "platforms"},
+		Usage:   "[@profile]",
+		Actions: appsKeys,
+		Where:   map[string]string{appsContext: "chat apps"},
+		Pickers: map[string]tui.Picker{gatewayconfig.PickChat: {
+			Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
+				return (&chats{kit: kit, hub: hub, service: service, ask: ask}).open()
+			},
+		}},
+		Open: func(kit *tui.Kit, argument string) tea.Cmd {
+			name, _ := profile.Split(argument)
+			return (&page{kit: kit, service: service, profile: name}).open()
+		},
+	}}
+}
+
+// What a chat typed by its id is picked as, which no address of a chat is
+const typedChat = "\x00typed"
+
+// The picker of a chat of one app, the app the setting asked about names after the kind it picks: the chats the host knows of the app,
+// and one typed by its id
+type chats struct {
+	kit     *tui.Kit
+	hub     *cards.Hub
+	service gatewayv1connect.GatewayServiceClient
+	ask     tui.Ask
+}
+
+// The chat the setting names now
+func (c *chats) current() string {
+	var value string
+	yaml.Unmarshal([]byte(c.ask.Values[c.ask.Key]), &value)
+	return value
+}
+
+func (c *chats) open() tea.Cmd {
+	if c.ask.Of == "" {
+		return c.typed(c.current())
+	}
+	// The chats come as a list over the view that asked for them, unless the person left that view while they were read
+	asking := c.hub.Top()
+	c.hub.Busy("Reading the chats…")
+	return tui.Call(c.hub, func() (*gatewayv1.ChatsResponse, error) {
+		return c.service.Chats(c.kit.Env.Ctx, &gatewayv1.ChatsRequest{Profile: c.ask.Profile, App: c.ask.Of})
+	}, func(listed *gatewayv1.ChatsResponse) tea.Cmd {
+		if c.hub.Waiting() {
+			c.hub.Quiet()
+		}
+		if c.hub.Top() != asking {
+			return nil
+		}
+		choices := append([]tui.Choice{}, c.ask.First...)
+		for _, chat := range listed.GetChats() {
+			detail := chat.GetAddress()
+			if chat.GetHome() {
+				detail += ", the home chat now"
+			}
+			choices = append(choices, tui.Choice{ID: chat.GetAddress(), Title: cmp.Or(chat.GetTitle(), chat.GetAddress()), Detail: detail,
+				Group: "Chats"})
+		}
+		choices = append(choices, tui.Choice{ID: typedChat, Title: "Another chat", Detail: "Type the id of the chat", Group: "Chats"})
+		current := c.current()
+		return c.kit.PickFrom(c.hub, cmp.Or(c.ask.Title, "Chat"), c.ask.Intro, cmp.Or(c.ask.Verb, "Choose"), choices, current,
+			func(choice tui.Choice) tea.Cmd {
+				if choice.ID == typedChat {
+					return c.typed(current)
+				}
+				return c.done(choice.ID)
+			})
+	})
+}
+
+// Asks the id of the chat as typed, with the thread after a colon
+func (c *chats) typed(current string) tea.Cmd {
+	field := cards.Field{ID: "chat", Label: "Chat", Value: current, Required: true,
+		Help: "The id of the chat, with the id of a thread or a topic after a colon for one of those."}
+	return c.kit.Ask(c.hub, cmp.Or(c.ask.Title, "Chat"), field, cmp.Or(c.ask.Verb, "Choose"), func(text string) tea.Cmd {
+		return c.done(strings.TrimSpace(text))
+	})
+}
+
+func (c *chats) done(address string) tea.Cmd {
+	value, _ := yaml.Marshal(address)
+	return c.ask.Done(map[string]string{c.ask.Key: strings.TrimSpace(string(value))})
+}
+
+// The list of one profile's chat apps
+type page struct {
+	kit     *tui.Kit
+	service gatewayv1connect.GatewayServiceClient
+	// Profile the list was opened on, the one in use when empty
+	profile string
+	hub     *cards.Hub
+	list    *cards.List
+	apps    []*gatewayv1.App
+	loaded  bool
+	err     error
+	// Count of the changes to what the reads found, the count of the reads asked for, and the read whose answer was taken last
+	found        uint64
+	asked, taken uint64
+	// Apps in the order the rows list them, as last made
+	rows []*gatewayv1.App
+	// Cells of the rows as last made, with the count of the changes, the style and the words of the clock they were made at
+	drawn struct {
+		ok    bool
+		found uint64
+		look  theme.ID
+		clock string
+		cells [][]string
+	}
+	// Whether a chain of reads runs while the list is in view, and the count of the chains started, the newest of which alone goes on
+	watching bool
+	chains   uint64
+}
+
+// Whether the app waits on the person: it tells them something, it failed, or it is turned on and lacks what it needs
+func waits(a *gatewayv1.App) bool {
+	switch a.GetState() {
+	case gatewayv1.State_STATE_OFF:
+		return false
+	case gatewayv1.State_STATE_FAILED, gatewayv1.State_STATE_INCOMPLETE:
+		return true
+	}
+	return a.GetNote() != ""
+}
+
+// Heading an app is listed under
+func heading(a *gatewayv1.App) string {
+	switch {
+	case waits(a):
+		return "Waiting for you"
+	case a.GetState() == gatewayv1.State_STATE_OFF:
+		return "Off"
+	}
+	return "On"
+}
+
+func (p *page) open() tea.Cmd {
+	t := p.kit.Env.Theme
+	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   "Chat apps",
+		Glyph:   t.Glyphs.Send,
+		Key:     Screen,
+		Context: cards.HubContext,
+		Shared:  []string{appsContext},
+		Primary: "hub.use",
+		Intro:   p.intro,
+		Columns: []render.Column{{}, {}, {}},
+		Rows:    p.table,
+		Group:   func(i int) string { return heading(p.rows[i]) },
+		Detail: func(i int) []string {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			return p.detail(p.rows[i])
+		},
+		Words: func(i int) string { return p.rows[i].GetName() + " " + p.rows[i].GetAbout() },
+		Empty: func() string {
+			if !p.loaded {
+				// The spinner along the bottom tells of the first read
+				return ""
+			}
+			return tui.Waiting(p.loaded, p.err, "There are no chat apps here.")
+		},
+		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
+		Free:    map[string]bool{"hub.refresh": true, "chatapps.people": true},
+		Hints:   func(_ *cards.List, i int) []wm.Hint { return p.hints(i) },
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": p.with(p.use),
+			"hub.refresh": func(*cards.List, int) tea.Cmd {
+				p.hub.Busy("Reading the chat apps…")
+				return p.load()
+			},
+			"chatapps.connect": p.with(p.connect),
+			"chatapps.turn":    p.with(p.turn),
+			"chatapps.people":  func(*cards.List, int) tea.Cmd { return p.people() },
+		},
+	})
+	p.list.ToggleDetail()
+	hub, cmd := p.kit.Show(Screen, p.list)
+	p.hub = hub
+	p.hub.OnClose(p.unwatch)
+	p.hub.Busy("Reading the chat apps…")
+	return tea.Batch(cmd, p.load(), p.watch())
+}
+
+// Lines above the rows: how many apps are connected, and what to do while none is turned on
+func (p *page) intro() []string {
+	if !p.loaded || p.err != nil {
+		return nil
+	}
+	t := p.kit.Env.Theme
+	on, connected := 0, 0
+	for _, a := range p.apps {
+		if a.GetState() != gatewayv1.State_STATE_OFF {
+			on++
+		}
+		if a.GetState() == gatewayv1.State_STATE_CONNECTED {
+			connected++
+		}
+	}
+	if on == 0 {
+		return []string{render.Dim("No chat app is turned on yet. Open one to set it up, and your agent answers there.", t)}
+	}
+	return []string{render.Dim(strs.Count(connected, "chat app")+" connected, of "+strs.Count(on, "app")+" turned on.", t)}
+}
+
+// Reads the chat apps again, the note under the list that says they are being read going once they are. An answer that comes after the
+// answer of a later read is dropped, and one that finds what the reads found before changes nothing, so a read every little while draws
+// nothing again while the apps stand as they did
+func (p *page) load() tea.Cmd {
+	p.asked++
+	asked, noted := p.asked, p.hub.Waiting()
+	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
+		listed, err := p.service.List(p.kit.Env.Ctx, &gatewayv1.ListRequest{Profile: p.profile})
+		return func() tea.Cmd {
+			if noted && p.hub.Waiting() {
+				p.hub.Quiet()
+			}
+			if asked < p.taken {
+				return nil
+			}
+			p.taken = asked
+			if p.take(listed.GetApps(), err) {
+				p.list.Refresh()
+			}
+			return nil
+		}
+	})
+}
+
+// Keeps what a read found, reporting whether it differs from what the reads found before
+func (p *page) take(apps []*gatewayv1.App, err error) bool {
+	same := p.loaded && (err == nil) == (p.err == nil)
+	switch {
+	case !same:
+	case err != nil:
+		same = tui.Reason(err) == tui.Reason(p.err)
+	default:
+		same = slices.EqualFunc(p.apps, apps, func(a, b *gatewayv1.App) bool { return proto.Equal(a, b) })
+	}
+	p.loaded, p.err = true, err
+	if same {
+		return false
+	}
+	if err == nil {
+		p.apps = apps
+	}
+	p.found++
+	return true
+}
+
+// Cells of the rows: made again only once what the reads found changed, the style changed or the clock moved on what the detail of an app
+// says, else the very cells made before, which the list takes as rows that did not change
+func (p *page) table() [][]string {
+	look, clock := p.kit.Env.Theme.ID(), p.clock()
+	d := &p.drawn
+	if d.ok && d.found == p.found && d.look == look && d.clock == clock {
+		return d.cells
+	}
+	p.rows = p.order()
+	cells := make([][]string, len(p.rows))
+	for i, a := range p.rows {
+		cells[i] = p.cells(a)
+	}
+	d.ok, d.found, d.look, d.clock, d.cells = true, p.found, look, clock, cells
+	return cells
+}
+
+// What the details of the apps say of the clock: how long each has been connected and when each that failed is tried again
+func (p *page) clock() string {
+	var said strings.Builder
+	for _, a := range p.apps {
+		if since := a.GetSince(); since != nil {
+			said.WriteString(render.Relative(since.AsTime()))
+		}
+		said.WriteByte(0)
+		if next := a.GetNext(); next != nil {
+			if until := time.Until(next.AsTime()); until > 0 {
+				said.WriteString(strs.About(until))
+			}
+		}
+		said.WriteByte(0)
+	}
+	return said.String()
+}
+
+// Reads the chat apps again every little while, while the list is in view: one chain of reads at a time, which ends once the list left the
+// screen, the list coming back into view starting another
+func (p *page) watch() tea.Cmd {
+	if p.watching {
+		return nil
+	}
+	p.watching = true
+	p.chains++
+	return p.tick(p.chains)
+}
+
+// The next read of a chain, which ends the chain once a newer chain took its place or the list left the screen
+func (p *page) tick(chain uint64) tea.Cmd {
+	return tui.Behind(func() func() tea.Cmd {
+		time.Sleep(refresh)
+		return func() tea.Cmd {
+			switch {
+			case chain != p.chains:
+				return nil
+			case !p.hub.Shown():
+				p.watching = false
+				return nil
+			case p.hub.Waiting():
+				return p.tick(chain)
+			}
+			return tea.Batch(p.load(), p.tick(chain))
+		}
+	})
+}
+
+// Ends the chain of reads as the list leaves the screen: a read of it still waiting ends itself, and the list coming back into view starts
+// another at once
+func (p *page) unwatch() tea.Cmd {
+	p.watching = false
+	p.chains++
+	return nil
+}
+
+// Rows once the apps are read: those that wait on the person, those turned on, then those turned off, each in the order the apps come
+func (p *page) order() []*gatewayv1.App {
+	if !p.loaded || p.err != nil {
+		return nil
+	}
+	rows := slices.Clone(p.apps)
+	slices.SortStableFunc(rows, func(a, b *gatewayv1.App) int { return cmp.Compare(rank(a), rank(b)) })
+	return rows
+}
+
+// Place of the heading an app is listed under: waiting for you, then on, then off
+func rank(a *gatewayv1.App) int {
+	switch {
+	case waits(a):
+		return 0
+	case a.GetState() == gatewayv1.State_STATE_OFF:
+		return 2
+	}
+	return 1
+}
+
+// How the app stands, in a word or two
+func (p *page) standing(a *gatewayv1.App) string {
+	t := p.kit.Env.Theme
+	switch a.GetState() {
+	case gatewayv1.State_STATE_CONNECTED:
+		if a.GetNote() != "" {
+			return render.Warm("Waits for you", t)
+		}
+		return render.Good("Connected", t)
+	case gatewayv1.State_STATE_CONNECTING:
+		if a.GetNote() != "" {
+			return render.Warm("Waits for you", t)
+		}
+		return render.Cool("Connecting", t)
+	case gatewayv1.State_STATE_FAILED:
+		return render.Warm("Not connected", t)
+	case gatewayv1.State_STATE_INCOMPLETE:
+		return render.Warm("Not set up", t)
+	case gatewayv1.State_STATE_ELSEWHERE:
+		return render.Dim("Run elsewhere", t)
+	}
+	return render.Dim("Off", t)
+}
+
+// Cells of a row: the app, how it stands, and what there is to know of that at a glance
+func (p *page) cells(a *gatewayv1.App) []string {
+	t := p.kit.Env.Theme
+	more := a.GetAbout()
+	switch a.GetState() {
+	case gatewayv1.State_STATE_CONNECTED:
+		if account := a.GetAccount(); account != "" {
+			more = "As " + account
+		}
+	case gatewayv1.State_STATE_FAILED:
+		more = strs.Clip(strs.Line(a.GetProblem()), 60)
+	}
+	if note := a.GetNote(); note != "" && a.GetState() != gatewayv1.State_STATE_OFF {
+		more = strs.Clip(strs.Line(note), 60)
+	}
+	return []string{a.GetTitle(), p.standing(a), render.Dim(more, t)}
+}
+
+// Lines under the list about the app in hand
+func (p *page) detail(a *gatewayv1.App) []string {
+	t := p.kit.Env.Theme
+	title := a.GetTitle()
+	var lines []string
+	if note := a.GetNote(); note != "" && a.GetState() != gatewayv1.State_STATE_OFF {
+		lines = append(lines, note)
+	}
+	switch a.GetState() {
+	case gatewayv1.State_STATE_CONNECTED:
+		said := title + " is connected"
+		if account := a.GetAccount(); account != "" {
+			said += " as " + account
+		}
+		if since := a.GetSince(); since != nil {
+			said += ", since " + render.Relative(since.AsTime())
+		}
+		lines = append(lines, said+".")
+	case gatewayv1.State_STATE_CONNECTING:
+		lines = append(lines, title+" is being connected.")
+	case gatewayv1.State_STATE_FAILED:
+		lines = append(lines, title+" is not connected. "+strs.Full(cmp.Or(a.GetProblem(), "The last try failed")))
+		if next := a.GetNext(); next != nil {
+			if until := time.Until(next.AsTime()); until > 0 {
+				lines = append(lines, render.Dim("It is tried again in "+strs.About(until)+". Connect it now once you put right what was wrong.", t))
+			}
+		}
+	case gatewayv1.State_STATE_INCOMPLETE:
+		lines = append(lines, title+" is turned on and lacks something it needs to connect.", render.Dim("Open its settings to fill in what is missing.", t))
+	case gatewayv1.State_STATE_ELSEWHERE:
+		lines = append(lines, title+" is set up. Another icebath of this computer keeps its connection.")
+	default:
+		lines = append(lines, strs.Full(cmp.Or(a.GetAbout(), title)), render.Dim("It is turned off. Open it to set it up.", t))
+	}
+	return lines
+}
+
+// Buttons for the app in hand
+func (p *page) hints(i int) []wm.Hint {
+	people := wm.Hint{Action: "chatapps.people"}
+	if i < 0 || i >= len(p.rows) {
+		return []wm.Hint{people}
+	}
+	switch p.rows[i].GetState() {
+	case gatewayv1.State_STATE_OFF:
+		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "turn on"}, people}
+	case gatewayv1.State_STATE_INCOMPLETE:
+		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+	case gatewayv1.State_STATE_ELSEWHERE:
+		return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+	}
+	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.connect", Label: "connect again"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+}
+
+// Action on the app in hand, nothing when no app is
+func (p *page) with(do func(a *gatewayv1.App) tea.Cmd) func(*cards.List, int) tea.Cmd {
+	return func(_ *cards.List, i int) tea.Cmd {
+		if i < 0 || i >= len(p.rows) {
+			return nil
+		}
+		return do(p.rows[i])
+	}
+}
+
+// Opens the settings of the app, where what it connects with is set
+func (p *page) settings(a *gatewayv1.App) tea.Cmd {
+	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, a.GetSection())))
+}
+
+// Opens the people of the chat apps
+func (p *page) people() tea.Cmd {
+	return tea.Batch(p.hub.Leave(), p.kit.Open(accessapp.Screen, profile.Join(p.profile, "")))
+}
+
+// What enter does on an app: an app that is off or lacks something opens its settings, any other offers what can be done with it
+func (p *page) use(a *gatewayv1.App) tea.Cmd {
+	switch a.GetState() {
+	case gatewayv1.State_STATE_OFF, gatewayv1.State_STATE_INCOMPLETE:
+		return p.settings(a)
+	}
+	choices := []tui.Choice{{ID: "settings", Title: "Settings", Detail: "What " + a.GetTitle() + " connects with, and who may write there"}}
+	if a.GetState() != gatewayv1.State_STATE_ELSEWHERE {
+		choices = append(choices, tui.Choice{ID: "connect", Title: "Connect again", Detail: "Drop the connection and make it anew"})
+	}
+	choices = append(choices, tui.Choice{ID: "people", Title: "People", Detail: "Who may write to your chat apps"},
+		tui.Choice{ID: "off", Title: "Turn off", Detail: "Stop answering there, keeping what is set up"})
+	return p.kit.PickFrom(p.hub, a.GetTitle(), p.detail(a)[:1], "Open", choices, "", func(choice tui.Choice) tea.Cmd {
+		switch choice.ID {
+		case "settings":
+			return p.settings(a)
+		case "connect":
+			return p.connect(a)
+		case "people":
+			return p.people()
+		}
+		return p.turn(a)
+	})
+}
+
+// Runs a change of an app. Once it is done the list is read again and says what was done
+func act[R any](p *page, busy string, call func() (R, error), said string) tea.Cmd {
+	p.hub.Busy(busy)
+	return tui.Call(p.hub, call, func(R) tea.Cmd {
+		return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(said), p.load())
+	})
+}
+
+// Makes the connection of the app again now
+func (p *page) connect(a *gatewayv1.App) tea.Cmd {
+	switch a.GetState() {
+	case gatewayv1.State_STATE_OFF:
+		return p.hub.Fail(a.GetTitle() + " is turned off. Turn it on first.")
+	case gatewayv1.State_STATE_INCOMPLETE:
+		return p.hub.Fail(a.GetTitle() + " lacks something it needs to connect. Open its settings to fill it in.")
+	}
+	return act(p, "Connecting "+a.GetTitle()+"…", func() (*gatewayv1.ReconnectResponse, error) {
+		return p.service.Reconnect(p.kit.Env.Ctx, &gatewayv1.ReconnectRequest{Profile: p.profile, App: a.GetName()})
+	}, a.GetTitle()+" is being connected again.")
+}
+
+// Turns the app on, or off after the question
+func (p *page) turn(a *gatewayv1.App) tea.Cmd {
+	set := func(on bool, busy, said string) tea.Cmd {
+		return act(p, busy, func() (*gatewayv1.TurnResponse, error) {
+			return p.service.Turn(p.kit.Env.Ctx, &gatewayv1.TurnRequest{Profile: p.profile, App: a.GetName(), On: on})
+		}, said)
+	}
+	if a.GetState() == gatewayv1.State_STATE_OFF {
+		return set(true, "Turning "+a.GetTitle()+" on…", a.GetTitle()+" is turned on.")
+	}
+	p.list.Confirm(cards.Question{Text: "Turn " + a.GetTitle() + " off? Your agent stops answering there. What you set up is kept.", Verb: "Turn off"},
+		func() tea.Cmd { return set(false, "Turning "+a.GetTitle()+" off…", a.GetTitle()+" is turned off.") })
+	return p.hub.PopTo(p.list)
+}

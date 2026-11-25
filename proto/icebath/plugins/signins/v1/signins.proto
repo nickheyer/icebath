@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package icebath.plugins.signins.v1;
+
+import "google/protobuf/struct.proto";
+
+service SignInService {
+  // Ways to sign the accounts of providers in that the extensions of the profile bring, each with the kinds of provider it signs in
+  rpc Methods(MethodsRequest) returns (MethodsResponse);
+  // Runs a sign-in in the extension that brings it, each step as it comes: what it says, the address to open and the code to type
+  // there, a question for the person, and once it is done what the account keeps or why it failed
+  rpc Start(StartRequest) returns (stream Step);
+  // Answers the question of a step, or hands a sign-in the address the browser ended on, for a browser that could not reach the server
+  rpc Answer(AnswerRequest) returns (AnswerResponse);
+  // Stops a sign-in
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+}
+
+message MethodsRequest {
+  // Profile whose extensions bring them, the window's when empty
+  string profile = 1;
+}
+
+message MethodsResponse {
+  repeated Method methods = 1;
+}
+
+// A way to sign in an extension brings: the extension, its name there, what a person calls it and what it is, and the kinds of provider
+// whose accounts it signs in
+message Method {
+  string extension = 1;
+  string name = 2;
+  string title = 3;
+  string about = 4;
+  repeated string providers = 5;
+}
+
+message StartRequest {
+  string profile = 1;
+  string extension = 2;
+  string method = 3;
+  // Kind of provider the account is of, and the provider's settings by their names below it
+  string provider = 4;
+  map<string, string> settings = 5;
+  // The person is on another computer than the server, so a browser there can't reach it
+  bool remote = 6;
+}
+
+// One step of a sign-in
+message Step {
+  // What the answers and the stop of the sign-in name it by
+  string id = 1;
+  repeated string say = 2;
+  // Address to open and the code to type there
+  string link = 3;
+  string code = 4;
+  // Question for the person, a secret one masked
+  string ask = 5;
+  bool secret = 6;
+  // Address the server waits for the browser at, which a person whose browser can't reach it pastes the address it ended on in place of
+  string redirect = 7;
+  // The sign-in ended: what the account keeps and who signed in, or why it failed
+  bool done = 8;
+  string error = 9;
+  google.protobuf.Struct fields = 10;
+  string identity = 11;
+  // Number of the question asked, which its answer names, so an answer to one no longer asked is let go of
+  int32 question = 12;
+}
+
+message AnswerRequest {
+  string profile = 1;
+  string id = 2;
+  // What the question asked for
+  string text = 3;
+  // The address the browser ended on
+  string pasted = 4;
+  // Number of the question answered
+  int32 question = 5;
+}
+
+message AnswerResponse {}
+
+message CancelRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message CancelResponse {}

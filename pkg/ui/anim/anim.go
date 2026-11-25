@@ -17,6 +17,12 @@ const (
 	DefaultDamping = 0.8
 	restPos        = 0.05
 	restVel        = 0.6
+	// Rest of a position in terminal cells: within half a cell it already shows its target, so its tail would only spend frames, and one
+	// that creeps the last cell late reads as a stutter
+	cellRestPos = 0.5
+	cellRestVel = 4.0
+	// Angular frequency of layout moves, settled in about a quarter second without overshoot, which in whole cells reads as a twitch
+	layoutFrequency = 16.0
 )
 
 // Response and bounce of a spring, named for the motion it gives
@@ -28,10 +34,8 @@ type Spring struct {
 var (
 	// Chrome that keeps up with the hand, settled in a quarter second without overshoot
 	Snappy = Spring{Frequency: 18, Damping: 1}
-	// Layout moves that land with a hint of overshoot
-	Smooth = Spring{Frequency: DefaultFrequency, Damping: DefaultDamping}
-	// Fades and veils that ease in without a bounce
-	Gentle = Spring{Frequency: 10, Damping: 1}
+	// Fades and veils that ease in without a bounce, quick enough that a fade over the whole screen takes few frames
+	Gentle = Spring{Frequency: 16, Damping: 1}
 	// Refusals that swing a few times before resting
 	Rattle = Spring{Frequency: 36, Damping: 0.2}
 )
@@ -89,16 +93,40 @@ func (v Value) Settled() bool {
 	return math.Abs(v.Pos-v.Target) < restPos && math.Abs(v.Vel) < restVel
 }
 
+// Advances a position in terminal cells by dt seconds, resting once it shows its target and has all but stopped, and reports whether it
+// is still moving
+func (v *Value) StepCells(dt float64) bool {
+	if v.Step(dt) && (math.Abs(v.Pos-v.Target) >= cellRestPos || math.Abs(v.Vel) >= cellRestVel) {
+		return true
+	}
+	v.Pos, v.Vel = v.Target, 0
+	return false
+}
+
+// Advances a value drawn in steps of a levels-th of a unit by dt seconds, such as a fade drawn in a few shades or a share of a slide drawn
+// in whole cells, resting once it shows the step of its target on its way there, and reports whether it is still moving. Meant for springs
+// that do not overshoot, which never leave the step of their target once they reach it, so the frames of a tail that draws nothing new are
+// not spent
+func (v *Value) StepLevels(dt, levels float64) bool {
+	if !v.Step(dt) {
+		return false
+	}
+	if gap := v.Target - v.Pos; math.Abs(gap)*levels < cellRestPos && v.Vel*gap >= 0 {
+		v.Pos, v.Vel = v.Target, 0
+		return false
+	}
+	return true
+}
+
 // Box whose edges animate independently, with size springs that never overshoot
 type Rect struct {
 	X, Y, W, H Value
 }
 
-// Builds a resting rectangle
+// Builds a resting rectangle in cells whose edges move critically damped, so a card never overshoots its place by a cell and comes back
 func NewRect(x, y, w, h float64) Rect {
-	r := Rect{X: NewValue(x), Y: NewValue(y), W: NewValue(w), H: NewValue(h)}
-	r.W.Damping, r.H.Damping = 1, 1
-	return r
+	layout := Spring{Frequency: layoutFrequency, Damping: 1}
+	return Rect{X: NewValueWith(x, layout), Y: NewValueWith(y, layout), W: NewValueWith(w, layout), H: NewValueWith(h, layout)}
 }
 
 // Retargets all four edges
@@ -117,12 +145,12 @@ func (r *Rect) Snap() {
 	r.H.Snap()
 }
 
-// Advances every edge by dt seconds and reports whether any is still moving
+// Advances every edge by dt seconds, each resting once it shows its target, and reports whether any is still moving
 func (r *Rect) Step(dt float64) bool {
-	x := r.X.Step(dt)
-	y := r.Y.Step(dt)
-	w := r.W.Step(dt)
-	h := r.H.Step(dt)
+	x := r.X.StepCells(dt)
+	y := r.Y.StepCells(dt)
+	w := r.W.StepCells(dt)
+	h := r.H.StepCells(dt)
 	return x || y || w || h
 }
 

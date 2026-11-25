@@ -1,0 +1,18 @@
+package app
+
+import (
+	"testing"
+
+	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
+	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+)
+
+// Diffs show unless the setting is off, a toggle written as ${NAME} coming as the text its variable holds
+func TestInlineDiffsReadTheValueInUse(t *testing.T) {
+	for value, want := range map[string]bool{"false": false, `"false"`: false, "true": true, `"true"`: true, "": true, "null": true,
+		`"maybe"`: true} {
+		if got := inline(toolsapp.Call{Settings: map[string]string{toolsconfig.InlineDiffs: value}}); got != want {
+			t.Errorf("with %q diffs show: %v", value, got)
+		}
+	}
+}

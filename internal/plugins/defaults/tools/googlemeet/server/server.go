@@ -1,0 +1,216 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/words"
+	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/internal/server"
+	googlemeetv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/googlemeet/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/googlemeet/v1/googlemeetv1connect"
+)
+
+type service struct {
+	config *config.Config
+	calls  *meet.Meet
+}
+
+func Register(registry *server.Registry, cfg *config.Config, calls *meet.Meet) {
+	registry.Register(&service{config: cfg, calls: calls})
+}
+
+func (s *service) Mount(services *connect.Server) {
+	googlemeetv1connect.RegisterMeetServiceHandler(services, s)
+}
+
+// Time as the screens take it, unset for none
+func stamp(at time.Time) *timestamppb.Timestamp {
+	if at.IsZero() {
+		return nil
+	}
+	return timestamppb.New(at)
+}
+
+// A call as the screens take it, its transcript's path that of this computer for one here
+func Call(cfg *config.Config, st meet.Status, here bool) *googlemeetv1.Call {
+	call := &googlemeetv1.Call{Id: st.ID, Url: st.URL, Mode: st.Mode, Name: st.Name, State: st.State,
+		DurationSeconds: int64(st.Duration / time.Second), Headed: st.Headed, Summary: st.Summary, Deliver: st.Deliver, Session: st.Session,
+		Kept: st.Kept, Asked: stamp(st.Asked), Joined: stamp(st.Joined), LastCaption: stamp(st.LastCaption), Ended: stamp(st.Ended),
+		Pid: int32(st.PID), Server: st.Server, Lines: int32(st.Lines), Captioning: st.Captioning, Announced: st.Announced, Mic: st.Mic,
+		SpeakReady: st.SpeakReady, Route: st.Route, Device: st.Device, Spoken: int32(st.Spoken), LastSpoke: stamp(st.LastSpoke),
+		BargedIn: stamp(st.BargedIn), Reason: st.Reason, Error: st.Error, Resumed: int32(st.Resumed), SummaryOwed: st.SummaryOwed,
+		SummarySaid: st.SummarySaid}
+	if here && st.ID != "" {
+		call.TranscriptPath = meet.TranscriptPath(cfg, st.ID)
+	}
+	return call
+}
+
+// How the bot of the profile stands, as the screens take it
+func Standing(standing meet.Standing) *googlemeetv1.Standing {
+	out := &googlemeetv1.Standing{SignedIn: standing.Signed, SignedAt: stamp(standing.SignedAt), Identity: standing.Identity,
+		Signing: standing.Signing, Launches: standing.Launches, DeviceMissing: standing.DeviceMissing, Unserved: standing.Unserved,
+		Driving: standing.Driving, FromChats: standing.FromChats, Peers: standing.Peers}
+	for _, followed := range standing.Followed {
+		out.Followed = append(out.Followed, &googlemeetv1.Followed{Peer: followed.Peer, Id: followed.ID, Url: followed.URL,
+			Asked: stamp(followed.Asked), Tried: stamp(followed.Tried), Problem: followed.Problem})
+	}
+	return out
+}
+
+// Failure of a verb as the service answers it: a call that is not there as not found, anything else as a failed precondition
+func refused(err error) error {
+	if _, missing := errors.AsType[*meet.Missing](err); missing {
+		return server.Refuse(connect.CodeNotFound, err)
+	}
+	return server.Refuse(connect.CodeFailedPrecondition, err)
+}
+
+func (s *service) Status(ctx context.Context, request *googlemeetv1.NodeRequest) (*googlemeetv1.StatusResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	told, err := s.calls.StatusAt(ctx, cfg, request.GetNode())
+	if err != nil {
+		return nil, refused(err)
+	}
+	response := &googlemeetv1.StatusResponse{Said: told.Said, Node: told.Node, Standing: Standing(s.calls.Standing(ctx, cfg))}
+	if told.Found {
+		response.Call = Call(cfg, told.Status, told.Node == "")
+	}
+	return response, nil
+}
+
+func (s *service) Join(ctx context.Context, request *googlemeetv1.JoinRequest) (*googlemeetv1.CallResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	joining := meet.Invite{URL: request.GetUrl(), Mode: request.GetMode(), Name: request.GetName(), Headed: request.Headed,
+		Summary: request.Summary, Deliver: request.GetDeliver(), Session: request.GetSession()}
+	switch text := request.GetDuration(); text {
+	case "":
+	case "none", "0":
+		joining.Duration = -1
+	default:
+		length, ok := runner.Interval(text)
+		if !ok {
+			return nil, server.Refuse(connect.CodeInvalidArgument, errors.New(text+" is no length of time. Give one such as 30m, 2h or 90s."))
+		}
+		joining.Duration = length
+	}
+	told, err := s.calls.JoinAt(ctx, cfg, request.GetNode(), joining)
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.CallResponse{Call: Call(cfg, told.Status, told.Node == ""), Said: told.Said, Node: told.Node}, nil
+}
+
+func (s *service) Leave(ctx context.Context, request *googlemeetv1.NodeRequest) (*googlemeetv1.CallResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	told, err := s.calls.LeaveAt(ctx, cfg, request.GetNode())
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.CallResponse{Call: Call(cfg, told.Status, told.Node == ""), Said: told.Said, Node: told.Node}, nil
+}
+
+func (s *service) Say(ctx context.Context, request *googlemeetv1.SayRequest) (*googlemeetv1.SaidResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	said, err := s.calls.SayAt(ctx, cfg, request.GetNode(), request.GetText())
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.SaidResponse{Said: said}, nil
+}
+
+func (s *service) Transcript(ctx context.Context, request *googlemeetv1.TranscriptRequest) (*googlemeetv1.TranscriptResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	out, node, err := s.calls.TranscriptAt(ctx, cfg, request.GetNode(), request.GetId(), max(int(request.GetLast()), 0))
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.TranscriptResponse{Id: out.ID, Lines: out.Lines, Total: int32(out.Total), Live: out.Live, Path: out.Path, Node: node},
+		nil
+}
+
+func (s *service) Calls(ctx context.Context, request *googlemeetv1.NodeRequest) (*googlemeetv1.CallsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	calls, node, err := s.calls.CallsAt(ctx, cfg, request.GetNode())
+	if err != nil {
+		return nil, refused(err)
+	}
+	response := &googlemeetv1.CallsResponse{Node: node}
+	for _, st := range calls {
+		response.Calls = append(response.Calls, Call(cfg, st, node == ""))
+	}
+	return response, nil
+}
+
+func (s *service) SignIn(ctx context.Context, request *googlemeetv1.ProfileRequest) (*googlemeetv1.SignInResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.calls.SignIn(ctx, cfg); err != nil {
+		return nil, refused(err)
+	}
+	signed, _ := meet.Signed(cfg)
+	return &googlemeetv1.SignInResponse{SignedIn: signed, Said: meet.SigningSaid, Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+}
+
+func (s *service) SignedIn(ctx context.Context, request *googlemeetv1.ProfileRequest) (*googlemeetv1.SignInResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	signed, err := s.calls.SignedIn(ctx, cfg)
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.SignInResponse{SignedIn: signed, Said: meet.SignedSaid(signed), Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+}
+
+func (s *service) SignOut(ctx context.Context, request *googlemeetv1.ProfileRequest) (*googlemeetv1.SignInResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.calls.SignOut(cfg); err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.SignInResponse{Said: meet.SignedOutSaid, Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
+}
+
+// Runs the words of /meet as typed in the app at this computer
+func (s *service) Command(ctx context.Context, request *googlemeetv1.CommandRequest) (*googlemeetv1.CommandResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	said, err := words.Run(ctx, s.calls, cfg, request.GetLine(), "tui", request.GetSession())
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &googlemeetv1.CommandResponse{Said: said}, nil
+}

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: nickheyer.icebath
 PackageVersion: "@VERSION@"
 PackageLocale: en-US
@@ -9,17 +9,35 @@ Author: Nicholas W. Heyer
 PackageName: icebath
 PackageUrl: https://icebath.app
 License: MIT
-LicenseUrl: https://github.com/nickheyer/icebath/blob/main/LICENSE
-Copyright: Copyright (c) 2026 Nicholas W. Heyer
-ShortDescription: Tiling agentic harness and netrunner toolkit
-Description: A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
+LicenseUrl: https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE
+Copyright: "@COPYRIGHT@"
+CopyrightUrl: https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE
+ShortDescription: A tiling agentic harness and netrunner toolkit
+Description: |-
+  A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
+  icebath runs coding and research agents in a terminal app of tiled windows, serves them to chat apps and other programs, and keeps
+  their sessions, schedules and memory on this computer.
 Moniker: icebath
 Tags:
-  - cli
-  - tui
   - agent
   - ai
+  - cli
+  - coding-agent
   - llm
+  - terminal
+  - tui
 ReleaseNotesUrl: https://github.com/nickheyer/icebath/releases/tag/@TAG@
+InstallationNotes: |-
+  Run icebath in a new terminal: its first start sets up a model.
+  What icebath keeps (settings, sessions, keys) stays when WinGet removes the program. /uninstall in icebath removes it too.
+Documentations:
+  - DocumentLabel: Site
+    DocumentUrl: https://icebath.app
+  - DocumentLabel: Source
+    DocumentUrl: https://github.com/nickheyer/icebath/tree/@TAG@
+Icons:
+  - IconUrl: https://raw.githubusercontent.com/nickheyer/icebath/@TAG@/assets/ICE_BATH_SQUARE_LOGO.png
+    IconFileType: png
+    IconSha256: "@ICON_SHA256@"
 ManifestType: defaultLocale
-ManifestVersion: 1.12.0
+ManifestVersion: 1.28.0

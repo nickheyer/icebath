@@ -1,0 +1,10 @@
+# Simplified Chinese words of the example plugin, the template every feature's translation follows
+"Example plugin": "示例插件"
+"Asking the example plugin for its greeting…": "正在向示例插件请求问候语…"
+"The example plugin did not answer. %s": "示例插件没有回应。%s"
+"Greeting": "问候语"
+"Shows how a plugin adds settings of its own": "展示插件如何添加自己的设置"
+"The text the example plugin shows.": "示例插件显示的文本。"
+"Show the example plugin's greeting": "显示示例插件的问候语"
+"Print the example plugin's greeting": "打印示例插件的问候语"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "打印示例插件的问候语。示例插件展示了插件如何为 icebath 添加命令、界面和设置。"

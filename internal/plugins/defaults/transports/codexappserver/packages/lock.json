@@ -1,0 +1,41 @@
+{
+  "packages": {
+    "codex": {
+      "artifacts": {
+        "darwin-arm64": {
+          "sha256": "bd121f8abd6b28b3fc476da04a348e25a83e89eda19d39107f68f8e966053092",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-aarch64-apple-darwin.tar.gz"
+        },
+        "darwin-x64": {
+          "sha256": "10a0972a1535206305e7b0ce2b096ddb4253542b4ac1599265b2d0c0898d278a",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-apple-darwin.tar.gz"
+        },
+        "linux-arm64": {
+          "sha256": "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-aarch64-unknown-linux-musl.tar.gz"
+        },
+        "linux-arm64-musl": {
+          "sha256": "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-aarch64-unknown-linux-musl.tar.gz"
+        },
+        "linux-x64": {
+          "sha256": "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz"
+        },
+        "linux-x64-musl": {
+          "sha256": "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-unknown-linux-musl.tar.gz"
+        },
+        "win32-arm64": {
+          "sha256": "47cbee9581170042bb8cbc946329459933a542abcf4060fa59246316744a60ac",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-aarch64-pc-windows-msvc.exe.zip"
+        },
+        "win32-x64": {
+          "sha256": "c4292fc0414fc78682e733ff570ddec377922ebe1a29925a6d5bcc5aeff43ea0",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-x86_64-pc-windows-msvc.exe.zip"
+        }
+      },
+      "version": "0.172.0"
+    }
+  }
+}

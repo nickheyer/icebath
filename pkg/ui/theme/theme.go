@@ -3,15 +3,20 @@ package theme
 
 import (
 	"image/color"
+	"math"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"charm.land/lipgloss/v2"
 )
 
 // Palette and border set that a deck paints with
 type Theme struct {
-	Name        string
+	Name string
+	// What the style looks like, in a few words
+	About       string
 	Bg          color.Color
 	Surface     color.Color
 	Text        color.Color
@@ -30,7 +35,34 @@ type Theme struct {
 	Plain       bool
 	// Sixteen ANSI colors programs in a terminal paint with, a nil entry leaving the host terminal color
 	Terminal [16]color.Color
+	// What a style file brings of its own beside its colors and marks, nothing for a style of the kit
+	Brand Brand
+	// Serial a source handed the style in under, zero for a style of the kit, so a style handed in again under its name is told apart
+	Serial uint64
 }
+
+// The words a style greets and parts with and its banner art, as alpha's skins have them
+type Brand struct {
+	// Line over the banner of a new chat, and line the app writes as it quits; empty for none
+	Welcome, Goodbye string
+	// Banner art written in text, drawn in place of icebath's backdrop: the wide art where a window has room across for it, else the
+	// stacked art; empty for none. A color is marked as [#rrggbb], [on #rrggbb] for the ground or a part of the style such as [accent],
+	// [#rrggbb on surface] for both, and [/] ends it
+	Logo, Hero string
+}
+
+// What tells one style from another: its name and the serial it was handed in under, so what is drawn with a style is drawn again once the
+// style of that name is another
+type ID struct {
+	Name   string
+	Serial uint64
+}
+
+// Identity of the style, for keeping what is drawn with it
+func (t Theme) ID() ID { return ID{Name: t.Name, Serial: t.Serial} }
+
+// Serials handed to the styles sources hand in, every style handed in taking the next
+var serials atomic.Uint64
 
 // Sixteen colors from their 24 bit values, dark then bright
 func palette(v ...uint32) [16]color.Color {
@@ -45,6 +77,7 @@ func palette(v ...uint32) [16]color.Color {
 func Blackwall() Theme {
 	return Theme{
 		Name:        "blackwall",
+		About:       "Near black with a red accent",
 		Bg:          Hex(0x05070a),
 		Surface:     Hex(0x0a0e13),
 		Text:        Hex(0xdfe9f2),
@@ -68,6 +101,7 @@ func Blackwall() Theme {
 func Light() Theme {
 	return Theme{
 		Name:        "light",
+		About:       "Light background",
 		Bg:          Hex(0xeef1f5),
 		Surface:     Hex(0xfafbfd),
 		Text:        Hex(0x141c26),
@@ -91,6 +125,7 @@ func Light() Theme {
 func Taro() Theme {
 	return Theme{
 		Name:        "taro",
+		About:       "Deep indigo with amber, cyan and magenta",
 		Bg:          Hex(0x070a12),
 		Surface:     Hex(0x0c1120),
 		Text:        Hex(0xd6def7),
@@ -114,6 +149,7 @@ func Taro() Theme {
 func Contrast() Theme {
 	return Theme{
 		Name:        "contrast",
+		About:       "High contrast black and white with thick borders",
 		Bg:          Hex(0x000000),
 		Surface:     Hex(0x000000),
 		Text:        Hex(0xffffff),
@@ -137,6 +173,7 @@ func Contrast() Theme {
 func Plain() Theme {
 	return Theme{
 		Name:        "plain",
+		About:       "16 colors and ASCII borders, for any terminal",
 		Bg:          lipgloss.Black,
 		Surface:     lipgloss.Black,
 		Text:        lipgloss.White,
@@ -160,6 +197,7 @@ func Plain() Theme {
 func Cyberpunk() Theme {
 	return Theme{
 		Name:        "cyberpunk",
+		About:       "Neon green on black",
 		Bg:          Hex(0x000a00),
 		Surface:     Hex(0x001200),
 		Text:        Hex(0x00e038),
@@ -182,6 +220,7 @@ func Cyberpunk() Theme {
 func Dracula() Theme {
 	return Theme{
 		Name:        "dracula",
+		About:       "Purple and pink on slate",
 		Bg:          Hex(0x282a36),
 		Surface:     Hex(0x21222c),
 		Text:        Hex(0xf8f8f2),
@@ -204,27 +243,159 @@ func Dracula() Theme {
 // DefaultName is the theme a session starts in, Light standing in for it on a light terminal
 const DefaultName = "blackwall"
 
-var themes = map[string]func() Theme{
-	"blackwall": Blackwall, "taro": Taro, "light": Light, "contrast": Contrast, "plain": Plain, "cyberpunk": Cyberpunk, "dracula": Dracula,
-}
+// Styles of the kit by name, made once and never changed, so no style an application adds can take the place of one of them
+var builtin = func() map[string]func() Theme {
+	out := map[string]func() Theme{}
+	for _, style := range []func() Theme{Blackwall, Taro, Light, Contrast, Plain, Cyberpunk, Dracula} {
+		out[style().Name] = style
+	}
+	return out
+}()
 
-// Theme by name, false for an unknown name
+// Style of the kit by name, false for an unknown name
 func Named(name string) (Theme, bool) {
-	fn, ok := themes[strings.ToLower(strings.TrimSpace(name))]
+	fn, ok := builtin[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
 		return Theme{}, false
 	}
 	return fn(), true
 }
 
-// Theme names sorted
+// Every style of the kit, sorted by name
+func All() []Theme {
+	out := make([]Theme, 0, len(builtin))
+	for _, name := range Names() {
+		out = append(out, builtin[name]())
+	}
+	return out
+}
+
+// Names of the styles of the kit, sorted
 func Names() []string {
-	out := make([]string, 0, len(themes))
-	for n := range themes {
-		out = append(out, n)
+	out := make([]string, 0, len(builtin))
+	for name := range builtin {
+		out = append(out, name)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Styles one surface draws with: those of the kit, and those it was handed by each source, such as the styles folder of a profile or its
+// extensions. Each surface keeps its own, so what one is handed never reaches another
+type Set struct {
+	mu      sync.RWMutex
+	sources map[string]map[string]Theme
+	// Sources in the order they first handed styles, an earlier one's style winning over a later one's of the same name, so the styles a
+	// person keeps, handed as the surface starts, win over those of extensions
+	order []string
+}
+
+func NewSet() *Set {
+	return &Set{sources: map[string]map[string]Theme{}}
+}
+
+// Puts the styles a source hands in place of those it handed before, one named like a style of the kit left out. Each style handed in takes
+// a serial of its own, so one handed in again is another style to whatever keeps what it drew
+func (s *Set) Replace(source string, styles []Theme) {
+	added := map[string]Theme{}
+	for _, style := range styles {
+		name := strings.ToLower(strings.TrimSpace(style.Name))
+		if _, kit := builtin[name]; kit || name == "" {
+			continue
+		}
+		style.Name, style.Serial = name, serials.Add(1)
+		added[name] = style
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, known := s.sources[source]; !known {
+		s.order = append(s.order, source)
+	}
+	s.sources[source] = added
+}
+
+// Style by name, one of the kit first, then that of the first source that handed one of the name; false for an unknown name
+func (s *Set) Named(name string) (Theme, bool) {
+	if look, ok := Named(name); ok {
+		return look, true
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, source := range s.order {
+		if look, ok := s.sources[source][name]; ok {
+			return look, true
+		}
+	}
+	return Theme{}, false
+}
+
+// Every style, a name once, sorted by name
+func (s *Set) All() []Theme {
+	out := All()
+	seen := map[string]bool{}
+	s.mu.RLock()
+	for _, source := range s.order {
+		for name, look := range s.sources[source] {
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, look)
+			}
+		}
+	}
+	s.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Names of every style, sorted
+func (s *Set) Names() []string {
+	var out []string
+	for _, look := range s.All() {
+		out = append(out, look.Name)
+	}
+	return out
+}
+
+// Contrast ratio between two colors as the eye takes it, from 1 for the same lightness to 21 for black on white
+func Ratio(a, b color.Color) float64 {
+	hi, lo := luminance(a), luminance(b)
+	if hi < lo {
+		hi, lo = lo, hi
+	}
+	return (hi + 0.05) / (lo + 0.05)
+}
+
+// Least contrast at which a color still reads as text on a background
+const legible = 3
+
+// Text color that reads on the background: that of the style, or its backdrop where the background is as light as the text
+func (t Theme) On(bg color.Color) color.Color {
+	if Ratio(t.Text, bg) >= Ratio(t.Bg, bg) {
+		return t.Text
+	}
+	return t.Bg
+}
+
+// The wanted color where it reads on the background, else the text color that does
+func (t Theme) Over(bg, want color.Color) color.Color {
+	if Ratio(want, bg) >= legible {
+		return want
+	}
+	return t.On(bg)
+}
+
+// How light a color is to the eye, from 0 for black to 1 for white
+func luminance(c color.Color) float64 {
+	r, g, b, _ := c.RGBA()
+	channel := func(v uint32) float64 {
+		s := float64(v) / 0xffff
+		if s <= 0.03928 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(r) + 0.7152*channel(g) + 0.0722*channel(b)
 }
 
 // Opaque color from a 24 bit RGB value
@@ -353,6 +524,7 @@ type Glyphs struct {
 	Notch     string
 	Grip      string
 	Back      string
+	Forward   string
 	Info      string
 	Success   string
 	Warn      string
@@ -393,7 +565,7 @@ func IcebathGlyphs() Glyphs {
 		Read: "◇", Write: "◆", Edit: "◈", Glob: "✶", Grep: "⚲", Shell: "⌁", Output: "⇩", Kill: "⊗", Fetch: "⇶", Spawn: "⟁", Record: "⌖", Plan: "≔", Server: "⇆", Tool: "⊳",
 		Steer: "⤷", Thinking: "∴", Compact: "⇊", Hook: "↯", Note: "◦", Error: "✘", Flag: "!", Ask: "?", Child: "⟁", Attach: "⎘", Cursor: "▍", Marked: "▮",
 		Live: "◉", Hollow: "○", Check: "✓", Skip: "⊠", Todo: "□", Done: "■", Active: "◈", Bullet: "▹", Mask: "∙", Fork: "⋔", Send: "➤", Voice: "∿", Speak: "♪",
-		Sep: "│", Ellipsis: "⋯", Close: "✕", Prompt: "$", Notch: "▍", Grip: "⊹", Back: "❮", Info: "◈", Success: "✓", Warn: "◬", Fail: "✘", Search: "⚲", None: "∅",
+		Sep: "│", Ellipsis: "⋯", Close: "✕", Prompt: "$", Notch: "▍", Grip: "⊹", Back: "❮", Forward: "❯", Info: "◈", Success: "✓", Warn: "◬", Fail: "✘", Search: "⚲", None: "∅",
 		Rule: "─", Dashed: "┈", Bar: "▎", Fill: "━", Slide: "┈", Thumb: "◆", SwitchOn: "━━●", SwitchOff: "●┈┈", Caret: "▎", Up: "⌃", Down: "⌄", Track: "┊", Heavy: "┃", Tick: "╂", HeavyTick: "╋", Hit: "◈", Full: "━", Empty: "─",
 		Ramp:    []rune("▁▂▃▄▅▆▇█"),
 		Spinner: []string{"⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"},
@@ -409,7 +581,7 @@ func ASCIIGlyphs() Glyphs {
 		Read: "r", Write: "w", Edit: "e", Glob: "*", Grep: "/", Shell: "$", Output: "v", Kill: "x", Fetch: "@", Spawn: "&", Record: "!", Plan: ":", Server: "=", Tool: ">",
 		Steer: "~", Thinking: ":", Compact: "v", Hook: "!", Note: "-", Error: "x", Flag: "!", Ask: "?", Child: "&", Attach: "+", Cursor: ">", Marked: "#",
 		Live: "*", Hollow: "o", Check: "+", Skip: "x", Todo: "_", Done: "#", Active: ">", Bullet: "-", Mask: "*", Fork: "Y", Send: ">", Voice: "~", Speak: "*",
-		Sep: "|", Ellipsis: "...", Close: "x", Prompt: "$", Notch: "|", Grip: "+", Back: "<", Info: "*", Success: "+", Warn: "!", Fail: "x", Search: "/", None: "-",
+		Sep: "|", Ellipsis: "...", Close: "x", Prompt: "$", Notch: "|", Grip: "+", Back: "<", Forward: ">", Info: "*", Success: "+", Warn: "!", Fail: "x", Search: "/", None: "-",
 		Rule: "-", Dashed: "-", Bar: "|", Fill: "=", Slide: "-", Thumb: "O", SwitchOn: "==O", SwitchOff: "O--", Caret: "|", Up: "^", Down: "v", Track: "|", Heavy: "#", Tick: "+", HeavyTick: "+", Hit: "*", Full: "#", Empty: "-",
 		Ramp:    []rune(".:-=+*#%"),
 		Spinner: []string{"|", "/", "-", "\\"},

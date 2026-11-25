@@ -1,0 +1,34 @@
+package app
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+)
+
+// Settings service that answers each key of each profile with the value it holds for use, as JSON
+type values struct {
+	configv1connect.ConfigServiceClient
+	held map[string]string
+}
+
+func (v values) Value(_ context.Context, request *configv1.ValueRequest) (*configv1.ValueResponse, error) {
+	if !request.GetRaw() {
+		return &configv1.ValueResponse{Found: true, Json: `"${SHOWN}"`}, nil
+	}
+	json, ok := v.held[request.GetProfile()+" "+request.GetKey()]
+	return &configv1.ValueResponse{Found: ok, Json: json}, nil
+}
+
+// The screens of a window switched to another profile hear each setting they follow as that profile has it for use
+func TestSwitchedScreensHearValuesInUse(t *testing.T) {
+	settings := values{held: map[string]string{"work terminal.shell": `"/bin/zsh"`, "home terminal.shell": `"/bin/bash"`,
+		"work terminal.scrollback": "5000"}}
+	got := followedOf(t.Context(), settings, []string{"terminal.shell", "terminal.scrollback"}, "work")
+	if want := map[string]string{"terminal.shell": `"/bin/zsh"`, "terminal.scrollback": "5000"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the screens hear %v", got)
+	}
+}

@@ -1,0 +1,198 @@
+package profile
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/profile/home"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/proc"
+)
+
+// What this process and the system say of the home: its variables, the user's folders, the working folder, the system, the container and
+// the image, the package manager that keeps the install, the user it runs as and the owner of the folder as it stands
+func facts(managed, folder string, imaged bool) home.Facts {
+	user, _ := os.UserHomeDir()
+	configured, _ := os.UserConfigDir()
+	cwd, _ := os.Getwd()
+	f := home.Facts{Getenv: os.Getenv, User: user, Config: configured, Cwd: cwd, Windows: runtime.GOOS == "windows", Contained: proc.Contained(),
+		Managed: managed, Imaged: imaged, UID: os.Geteuid(), OwnerUID: -1, OwnerGID: -1}
+	if folder != "" {
+		if uid, gid, ok := ownerIDs(folder); ok {
+			f.OwnerUID, f.OwnerGID = uid, gid
+		}
+	}
+	return f
+}
+
+// How the home stands for the settings, worked out now: the folder of icebath's settings and profiles, the mode its folders are made with
+// and who they are given to, and what of the variables is not taken, in words
+func Settled(cfg *config.Config) home.Home {
+	h, err := home.Resolve(facts(cfg.ManagedSystem(), cfg.Dir(), imaged()))
+	if err != nil {
+		h.Refused = append(h.Refused, err.Error())
+	}
+	return h
+}
+
+// The folders of the settings folder whose mode and owner the home decides: the settings folder, the folder of the profiles, each
+// profile's folder, and the folders right below each, as alpha made a home and its standard folders; never what a link names
+func folders(root string) []string {
+	out := []string{root}
+	var profiles []string
+	if entries, err := os.ReadDir(filepath.Join(root, "profiles")); err == nil {
+		out = append(out, filepath.Join(root, "profiles"))
+		for _, entry := range entries {
+			if entry.IsDir() && id.MatchString(entry.Name()) {
+				profiles = append(profiles, filepath.Join(root, "profiles", entry.Name()))
+			}
+		}
+	}
+	for _, dir := range append([]string{root}, profiles...) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() && entry.Name() != "profiles" {
+				out = append(out, filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+	return append(out, profiles...)
+}
+
+// Puts the home's mode on the folder and, for a process running as root, gives it to the home's owner: never through a link, nothing for
+// what is no folder; true when it changed anything
+func secure(h home.Home, dir string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	changed := false
+	if h.Kept == "" && Unlike(h, info.Mode()) {
+		if err := os.Chmod(dir, h.Mode); err != nil {
+			return false, err
+		}
+		changed = true
+	}
+	if h.Owned() && os.Geteuid() == 0 {
+		uid, gid, ok := ownerIDs(dir)
+		if ok && (h.UID >= 0 && uid != h.UID || h.GID >= 0 && gid != h.GID) {
+			if err := os.Lchown(dir, h.UID, h.GID); err != nil {
+				return changed, err
+			}
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+// Whether a folder's mode is not the one the home makes folders with: its permission, set-user, set-group and sticky bits
+func Unlike(h home.Home, mode fs.FileMode) bool {
+	kept := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+	return mode&kept != h.Mode&kept
+}
+
+// Folders of the settings folder whose mode is not the home's, at most the count given, for the doctor to name
+func Unsettled(cfg *config.Config, most int) []string {
+	h := Settled(cfg)
+	if h.Kept != "" {
+		return nil
+	}
+	var out []string
+	for _, dir := range folders(cfg.Dir()) {
+		if info, err := os.Lstat(dir); err == nil && info.IsDir() && Unlike(h, info.Mode()) {
+			out = append(out, dir)
+			if len(out) >= most {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Puts the home in force on the folders of the settings folder: each gets the mode, and a process running as root that the home names an
+// owner for gives them, and what is below them, to it. How many folders changed, and what went wrong, a sentence each
+func Settle(cfg *config.Config) (int, []string) {
+	h := Settled(cfg)
+	changed := 0
+	var problems []string
+	for _, dir := range folders(cfg.Dir()) {
+		did, err := secure(h, dir)
+		if err != nil {
+			problems = append(problems, "The folder "+dir+" did not take the mode or the owner the home asks: "+err.Error()+".")
+			continue
+		}
+		if did {
+			changed++
+		}
+	}
+	if h.Owned() && os.Geteuid() == 0 {
+		given, left, err := give(cfg.Dir(), h.UID, h.GID)
+		switch {
+		case err != nil:
+			problems = append(problems, "What is in "+cfg.Dir()+" was not given to the owner "+h.By+" names: "+err.Error())
+		case left != "":
+			problems = append(problems, "Of "+cfg.Dir()+", "+left)
+		}
+		changed += given
+	}
+	// An elevated run of Windows gives the user back the folders, so what it makes below them, which they pass on, the user unelevated
+	// can still use
+	if fsx.Elevated() {
+		for _, dir := range folders(cfg.Dir()) {
+			if err := fsx.Give(dir); err != nil {
+				problems = append(problems, "The folder "+dir+" was not given back to your user from this run as administrator: "+err.Error())
+			}
+		}
+	}
+	return changed, problems
+}
+
+// Works out the home as the settings are loaded and puts it in force on the folders, what of the variables is not taken said in the log
+func (p *Profiles) settle() {
+	h := Settled(p.config)
+	for _, refused := range h.Refused {
+		log.Warn().Msg(refused)
+	}
+	changed, problems := Settle(p.config)
+	for _, problem := range problems {
+		log.Warn().Msg(problem)
+	}
+	if changed > 0 {
+		log.Info().Int("entries", changed).Str("mode", home.Octal(h.Mode)).Msg("The folders of icebath took the mode and the owner its home asks")
+	}
+}
+
+// Puts the home in force on the folder of a profile made, imported or installed, and on the folders right below it
+func (p *Profiles) secureProfile(name string) {
+	h := Settled(p.config)
+	dir := p.config.ProfileDir(name)
+	paths := []string{filepath.Dir(dir), dir}
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				paths = append(paths, filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+	for _, path := range paths {
+		if _, err := secure(h, path); err != nil {
+			log.Warn().Err(err).Str("folder", path).Msg("A folder of a profile did not take the mode or the owner its home asks")
+		}
+		if err := fsx.Give(path); err != nil {
+			log.Warn().Err(err).Str("folder", path).Msg("A folder of a profile made by a run as administrator was not given back to the user")
+		}
+	}
+	if h.Owned() && os.Geteuid() == 0 {
+		if _, left, err := give(dir, h.UID, h.GID); err != nil || left != "" {
+			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("What is in a profile's folder was not all given to its owner")
+		}
+	}
+}

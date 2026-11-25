@@ -1,0 +1,170 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// Where the effort a session's model thinks with comes from, first to last as one wins over the next
+const (
+	// A subagent's own: the effort of its route, the one subagents are set to, or what it took of the session that delegated
+	effortSubagent = "subagent"
+	// What a run asks of its turn in a session it did not make
+	effortRun = "run"
+	// The session's own, set with /reasoning or a row of This chat
+	effortChat = "chat"
+	// Reasoning by model, for the model the session's next call takes
+	effortModel = "model"
+	// Reasoning effort of the profile
+	effortProfile = "profile"
+)
+
+// Effort the session's model thinks with, and where it comes from: a subagent's own, a run's own for its turn, the session's own, the
+// effort Reasoning by model gives the model the next call takes (a fallback's, a mixture's acting model's), the profile's Reasoning
+// effort; empty for the model's own default. For the turn running, what a run asks of it counts and the model is the one the call takes;
+// else the session's own settings and model
+func (a *Agent) effortOf(r *run, turn bool) (string, string) {
+	r.mu.Lock()
+	own, w := r.effort, r.wants
+	r.mu.Unlock()
+	if own != "" {
+		return own, effortSubagent
+	}
+	if !turn {
+		w = nil
+	}
+	settings := a.settingsWith(r, w)
+	if w != nil {
+		if _, asked := w.settings[agentconfig.ReasoningEffort]; asked {
+			if effort := settings.GetString(agentconfig.ReasoningEffort); effort != "" {
+				return effort, effortRun
+			}
+		}
+	}
+	if _, held := r.own()[agentconfig.ReasoningEffort]; held {
+		if effort := a.ownSettings(r).GetString(agentconfig.ReasoningEffort); effort != "" {
+			return effort, effortChat
+		}
+	}
+	model := a.effortModel(r, turn)
+	if effort, ok := a.providers.Overridden(settings, model); ok {
+		return effort, effortModel
+	}
+	if effort := settings.GetString(agentconfig.ReasoningEffort); effort != "" {
+		return effort, effortProfile
+	}
+	return "", ""
+}
+
+// Model the effort of the session is for: the one the next call takes for the turn running, else the one its own settings give; its
+// account glanced at, never renewed for this
+func (a *Agent) effortModel(r *run, turn bool) string {
+	if turn {
+		_, route, _ := a.currentBy(r, a.credentials.Glance)
+		return route.Model
+	}
+	_, route, _ := a.routeBy(r, a.ownSettings(r), a.credentials.Glance)
+	return route.Model
+}
+
+// Effort a subagent takes where neither its route nor the setting of subagents names one: what Reasoning by model gives the model it runs
+// on, else the effort of the session that delegated
+func (a *Agent) inheritedEffort(parent *run, model string) string {
+	if effort, ok := a.providers.Overridden(a.settings(parent), model); ok && model != "" {
+		return effort
+	}
+	return a.effort(parent)
+}
+
+// Where the effort of the session comes from, in words after the effort, such as "for this model, as Reasoning by model sets it"
+func (a *Agent) effortSaid(r *run) string {
+	switch _, from := a.effortOf(r, false); from {
+	case effortSubagent:
+		return "the subagent's own"
+	case effortRun:
+		return "for this run"
+	case effortChat:
+		return "this chat's own"
+	case effortModel:
+		return "for this model, as Reasoning by model sets it"
+	case effortProfile:
+		return "as Reasoning effort of the profile sets it"
+	}
+	return "the model's own"
+}
+
+// Effort Reasoning by model gives the model the session runs on, empty for none
+func (a *Agent) modelEffort(r *run) string {
+	effort, _ := a.providers.Overridden(a.ownSettings(r), a.effortModel(r, false))
+	return effort
+}
+
+// The effort of a model as Reasoning by model keeps it, refused when it is none of the ladder
+func levelValue(effort string) (string, error) {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if !slices.Contains(provider.Ladder, effort) {
+		return "", fmt.Errorf("Reasoning effort of a model must be %s.", strs.Or(provider.Ladder))
+	}
+	return effort, nil
+}
+
+// Sets how hard the model the session runs on thinks in every chat of the profile, as Reasoning by model keeps it, in the entry that names
+// the model already whatever spelling it writes, else under the model's id; with clear the model thinks as Reasoning effort says again,
+// every entry that names it let go of. The note the control gives
+func (a *Agent) SetModelEffort(ctx context.Context, id, effort string, clear bool) (string, error) {
+	r, err := a.run(id)
+	if err != nil {
+		return "", err
+	}
+	model := a.effortModel(r, false)
+	if model == "" {
+		return "", errors.New("This chat has no model yet, so there is no model to set the effort of. Pick one with /model.")
+	}
+	var value string
+	if !clear {
+		if value, err = levelValue(effort); err != nil {
+			return "", err
+		}
+	}
+	settings := a.config.In(r.profileName())
+	held, _ := settings.Get(agentconfig.ReasoningOverrides).(map[string]any)
+	table, order := maps.Clone(held), settings.Order(agentconfig.ReasoningOverrides)
+	if clear {
+		removed := 0
+		for {
+			key, _, ok := provider.OverriddenBy(model, table, order)
+			if !ok {
+				break
+			}
+			if err := settings.SetNamed(agentconfig.ReasoningOverrides, nil, key); err != nil {
+				return "", err
+			}
+			delete(table, key)
+			removed++
+		}
+		if removed == 0 {
+			return model + " has no reasoning effort of its own, so it thinks as Reasoning effort says.", nil
+		}
+		return model + " thinks as Reasoning effort says again, in every chat of the profile.", nil
+	}
+	key := model
+	if found, _, ok := provider.OverriddenBy(model, table, order); ok {
+		key = found
+	}
+	if err := settings.SetNamed(agentconfig.ReasoningOverrides, value, key); err != nil {
+		return "", err
+	}
+	said := "Reasoning effort of " + model + " is now " + effortWords(value) + " in every chat of the profile, as Reasoning by model keeps it."
+	if _, from := a.effortOf(r, false); from == effortChat || from == effortSubagent {
+		said += " This chat keeps its own, " + a.shownEffort(r) + ": /reasoning reset lets the model's take over."
+	}
+	return said, nil
+}

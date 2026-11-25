@@ -1,0 +1,89 @@
+package app
+
+import (
+	"cmp"
+	"os"
+	"path/filepath"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Keymap file /keys export writes where it is given no other, in the folder the window works in
+const keymapFile = "icebath-keys.yaml"
+
+// /keys edit: the keymap as a file in the person's editor, every action under where it works with its keys and what it does, in a terminal
+// window beside what the person works in, so the keys in force stay to be read while the file is edited; once the editor closes, the keys
+// the file gives are taken all at once and saved, or none of them, with each thing that can't be taken said
+func editKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient) tea.Cmd {
+	return kit.EditBeside("keys.yaml", string(kit.Env.Keys.File(false)), func(edited string, err error) tea.Cmd {
+		if err != nil {
+			return kit.WM.Toast("The keymap could not be opened in your editor. "+strs.Full(tui.Reason(err)), wm.Error, wm.DefaultToastTTL)
+		}
+		return takeKeymap(kit, settings, []byte(edited), "your editor")
+	})
+}
+
+// /keys export [file]: the keys that differ from their defaults written to a keymap file, which /keys import takes on another computer; to
+// icebath-keys.yaml in the folder the window works in where no file is named
+func exportKeys(kit *tui.Kit, named string) tea.Cmd {
+	path := keymapPath(kit, cmp.Or(named, keymapFile))
+	file := kit.Env.Keys.File(true)
+	return tui.Async(func() func() tea.Cmd {
+		err := fsx.Write(path, file, 0o600)
+		return func() tea.Cmd {
+			if err != nil {
+				return kit.WM.Toast("Your keys were not written to "+fsx.Tilde(path)+". "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
+			}
+			return kit.WM.Toast("Wrote the keys you changed to "+fsx.Tilde(path)+". /keys import with that file takes them on another computer.",
+				wm.Success, wm.DefaultToastTTL)
+		}
+	})
+}
+
+// /keys import <file>: the keys a keymap file gives taken all at once and saved, or none of them, with each thing that can't be taken said
+func importKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient, named string) tea.Cmd {
+	path := keymapPath(kit, named)
+	return tui.Async(func() func() tea.Cmd {
+		file, err := os.ReadFile(path)
+		return func() tea.Cmd {
+			if err != nil {
+				return kit.WM.Toast("The keymap "+fsx.Tilde(path)+" could not be read. "+strs.Full(err.Error()), wm.Error, wm.DefaultToastTTL)
+			}
+			return takeKeymap(kit, settings, file, fsx.Tilde(path))
+		}
+	})
+}
+
+// The file a keymap is written to or read from: from the home with ~, whole, or in the folder the window works in
+func keymapPath(kit *tui.Kit, named string) string {
+	path := fsx.ExpandHome(named)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(kit.Env.WorkDir(), path)
+	}
+	return path
+}
+
+// Takes the keys the keymap gives and saves them, saying what came of it: how many actions changed, or each thing that can't be taken
+func takeKeymap(kit *tui.Kit, settings configv1connect.ConfigServiceClient, file []byte, from string) tea.Cmd {
+	changed, err := kit.Env.Keys.Read(file)
+	switch {
+	case err != nil:
+		var wrong []string
+		for _, line := range strings.Split(err.Error(), "\n") {
+			wrong = append(wrong, strs.Full(strs.Capital(strings.TrimPrefix(line, "keys: "))))
+		}
+		return kit.WM.Toast("No key was changed, as the keymap from "+from+" has what can't be taken. "+strings.Join(wrong, " "), wm.Error,
+			wm.DefaultToastTTL)
+	case changed == 0:
+		return kit.WM.Toast("The keymap from "+from+" changed no key.", wm.Info, wm.DefaultToastTTL)
+	}
+	return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("Took the keys of "+strs.Count(changed, "action")+" from "+
+		from+".", wm.Success, wm.DefaultToastTTL))
+}

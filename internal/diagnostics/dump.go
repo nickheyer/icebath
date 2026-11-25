@@ -1,0 +1,300 @@
+package diagnostics
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/pprof"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	diagnosticsconfig "github.com/nickheyer/icebath/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/internal/install"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/proc"
+)
+
+// What wrote a dump
+type Trigger string
+
+const (
+	// A person asked for it with /heapdump, or Dump at start did
+	Manual Trigger = "manual"
+	// The memory watch at its high level
+	High Trigger = "high"
+	// The memory watch at its last level, before the process ended
+	Last Trigger = "last"
+)
+
+// Start and endings of the files of a dump: the heap profile and the memory facts written beside it
+const (
+	dumpPrefix    = "icebath-"
+	profileSuffix = ".pprof"
+	factsSuffix   = ".facts.json"
+)
+
+// Space the dumps may take where Dump space holds no positive number
+const spaceDefault = 2 << 30
+
+// One memory dump: the memory facts and the heap profile beside them, either missing where it was not written
+type Dump struct {
+	Facts, Profile string
+	At             time.Time
+	Trigger        Trigger
+	// Process that wrote it, and the bytes its files take
+	PID  int
+	Size int64
+}
+
+// File a person opens first of the dump: its heap profile, else its facts
+func (d Dump) Main() string {
+	return cmp.Or(d.Profile, d.Facts)
+}
+
+// Writes a dump of this process: the memory facts first, which explain a dump where the profile of a very large heap could not be written,
+// then the heap profile after a collection, so it shows what is live; an automatic dump writes the profile only while Heap profiles is on,
+// as profiles written at every level can fill a disk. The oldest dumps past Dump space go after it
+func (d *Diagnostics) Dump(trigger Trigger) (Dump, error) {
+	gathered := d.facts(trigger)
+	folder := d.Folder()
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return Dump{}, fmt.Errorf("The folder of the memory dumps, %s, could not be made: %w", folder, err)
+	}
+	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(gathered.Timestamp)
+	base := filepath.Join(folder, fmt.Sprintf("%s%s-%d-%s", dumpPrefix, stamp, gathered.PID, trigger))
+	dump := Dump{Facts: base + factsSuffix, At: gathered.at, Trigger: trigger, PID: gathered.PID}
+	body, err := json.MarshalIndent(gathered, "", "  ")
+	if err == nil {
+		err = fsx.Write(dump.Facts, append(body, '\n'), 0o600)
+	}
+	if err != nil {
+		return Dump{}, fmt.Errorf("The memory facts could not be written to %s: %w", dump.Facts, err)
+	}
+	if trigger == Manual || d.config.GetBool(diagnosticsconfig.DumpProfiles) {
+		if err := writeHeap(base + profileSuffix); err != nil {
+			d.prune(folder)
+			return dump, fmt.Errorf("The memory facts are in %s, but the heap profile could not be written: %w", dump.Facts, err)
+		}
+		dump.Profile = base + profileSuffix
+	}
+	for _, path := range []string{dump.Facts, dump.Profile} {
+		if info, err := os.Stat(path); path != "" && err == nil {
+			dump.Size += info.Size()
+		}
+	}
+	d.mu.Lock()
+	d.newest = dump
+	d.mu.Unlock()
+	d.prune(folder)
+	return dump, nil
+}
+
+// The newest dump this process wrote, the zero Dump for none
+func (d *Diagnostics) Newest() Dump {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.newest
+}
+
+// Writes the heap profile of the process after a collection, so it shows what is live rather than what waits to be swept
+func writeHeap(path string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	runtime.GC()
+	return errors.Join(pprof.WriteHeapProfile(file), file.Close())
+}
+
+// The dumps in the folder, every process's, newest first; a file icebath did not write is left out
+func (d *Diagnostics) Dumps() []Dump {
+	folder := d.Folder()
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil
+	}
+	byBase := map[string]*Dump{}
+	var order []string
+	for _, entry := range entries {
+		name := entry.Name()
+		base, profile := strings.CutSuffix(name, profileSuffix)
+		if !profile {
+			var ok bool
+			if base, ok = strings.CutSuffix(name, factsSuffix); !ok {
+				continue
+			}
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || !strings.HasPrefix(base, dumpPrefix) {
+			continue
+		}
+		dump, ok := byBase[base]
+		if !ok {
+			dump = parseDump(base)
+			byBase[base] = dump
+			order = append(order, base)
+		}
+		path := filepath.Join(folder, name)
+		if profile {
+			dump.Profile = path
+		} else {
+			dump.Facts = path
+		}
+		dump.Size += info.Size()
+		if dump.At.IsZero() || info.ModTime().After(dump.At) {
+			dump.At = info.ModTime()
+		}
+	}
+	dumps := make([]Dump, 0, len(order))
+	for _, base := range order {
+		dumps = append(dumps, *byBase[base])
+	}
+	slices.SortFunc(dumps, func(a, b Dump) int { return b.At.Compare(a.At) })
+	return dumps
+}
+
+// What the name of a dump says: icebath-<time>-<process>-<trigger>
+func parseDump(base string) *Dump {
+	dump := &Dump{}
+	parts := strings.Split(strings.TrimPrefix(base, dumpPrefix), "-")
+	if n := len(parts); n >= 2 {
+		dump.Trigger = Trigger(parts[n-1])
+		dump.PID, _ = strconv.Atoi(parts[n-2])
+	}
+	return dump
+}
+
+// Deletes the oldest files of the dumps of the folder until what is left fits Dump space, the newest dump always kept and every file
+// icebath did not write left alone. A file that does not go is passed over
+func (d *Diagnostics) prune(folder string) {
+	space := int64(d.config.GetInt(diagnosticsconfig.DumpSpace))
+	if space <= 0 {
+		space = spaceDefault
+	}
+	dumps := d.Dumps()
+	var total int64
+	for _, dump := range dumps {
+		total += dump.Size
+	}
+	for i := len(dumps) - 1; i > 0 && total > space; i-- {
+		for _, path := range []string{dumps[i].Profile, dumps[i].Facts} {
+			if path != "" && filepath.Dir(path) == folder {
+				os.Remove(path)
+			}
+		}
+		total -= dumps[i].Size
+	}
+}
+
+// Memory facts written beside a heap profile: the numbers that explain a dump, even one whose profile could not be written
+type memoryFacts struct {
+	Timestamp     string  `json:"timestamp"`
+	Trigger       Trigger `json:"trigger"`
+	Version       string  `json:"version"`
+	Platform      string  `json:"platform"`
+	GoVersion     string  `json:"goVersion"`
+	PID           int     `json:"pid"`
+	UptimeSeconds float64 `json:"uptimeSeconds"`
+	MemoryUsage   struct {
+		RSS         int64  `json:"rss"`
+		Anonymous   int64  `json:"anonymous,omitempty"`
+		HeapLive    int64  `json:"heapLive"`
+		HeapUsed    uint64 `json:"heapUsed"`
+		HeapTotal   uint64 `json:"heapTotal"`
+		HeapObjects uint64 `json:"heapObjects"`
+		Stacks      uint64 `json:"stacks"`
+		Runtime     uint64 `json:"runtime"`
+		Released    uint64 `json:"released"`
+	} `json:"memoryUsage"`
+	MemoryGrowthRate struct {
+		BytesPerSecond float64 `json:"bytesPerSecond"`
+		MBPerHour      float64 `json:"mbPerHour"`
+	} `json:"memoryGrowthRate"`
+	Goroutines          int   `json:"goroutines"`
+	OpenFileDescriptors int64 `json:"openFileDescriptors,omitempty"`
+	ResourceUsage       struct {
+		MaxRSS        int64 `json:"maxRSS,omitempty"`
+		UserCPUTime   int64 `json:"userCPUTime,omitempty"`
+		SystemCPUTime int64 `json:"systemCPUTime,omitempty"`
+	} `json:"resourceUsage"`
+	SmapsRollup string `json:"smapsRollup,omitempty"`
+	Collector   struct {
+		Cycles        uint32  `json:"cycles"`
+		PauseTotalNs  uint64  `json:"pauseTotalNs"`
+		CPUFraction   float64 `json:"cpuFraction"`
+		NextCycleHeap uint64  `json:"nextCycleHeap"`
+		Percent       int64   `json:"percent"`
+	} `json:"collector"`
+	Limits struct {
+		GoMemoryLimit int64  `json:"goMemoryLimit,omitempty"`
+		Memory        int64  `json:"memory,omitempty"`
+		HeapBudget    int64  `json:"heapBudget"`
+		BudgetSource  string `json:"budgetSource"`
+		WatchWarn     int64  `json:"watchWarn"`
+		WatchHigh     int64  `json:"watchHigh"`
+		WatchLast     int64  `json:"watchLast"`
+	} `json:"limits"`
+	Analysis struct {
+		PotentialLeaks []string `json:"potentialLeaks"`
+		Recommendation string   `json:"recommendation"`
+	} `json:"analysis"`
+	// When they were gathered
+	at time.Time
+}
+
+// Gathers the memory facts of the process for a dump, with the signs of a leak its numbers show
+func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	s, l, self, now := measured(), d.Levels(), proc.ReadSelf(), time.Now()
+	f := memoryFacts{Timestamp: now.UTC().Format("2006-01-02T15:04:05.000Z"), Trigger: trigger, Version: cmp.Or(install.Running().Shown(), "dev"),
+		Platform: runtime.GOOS + "/" + runtime.GOARCH, GoVersion: runtime.Version(), PID: os.Getpid(),
+		UptimeSeconds: now.Sub(d.started).Seconds(), Goroutines: runtime.NumGoroutine(), SmapsRollup: smapsRollup(), at: now}
+	u := &f.MemoryUsage
+	u.RSS, u.HeapLive, u.HeapUsed, u.HeapTotal = s.resident, s.heap, stats.HeapAlloc, stats.HeapSys-stats.HeapReleased
+	u.HeapObjects, u.Stacks, u.Runtime, u.Released = stats.HeapObjects, stats.StackSys, stats.Sys, stats.HeapReleased
+	u.Anonymous = max(self.Anonymous, 0)
+	f.OpenFileDescriptors = max(self.Files, 0)
+	f.ResourceUsage.MaxRSS = max(self.Peak, 0)
+	if self.User >= 0 && self.System >= 0 {
+		f.ResourceUsage.UserCPUTime, f.ResourceUsage.SystemCPUTime = int64(self.User*1e6), int64(self.System*1e6)
+	}
+	c := &f.Collector
+	c.Cycles, c.PauseTotalNs, c.CPUFraction, c.NextCycleHeap, c.Percent = stats.NumGC, stats.PauseTotalNs, stats.GCCPUFraction,
+		stats.NextGC, l.Percent
+	limits := &f.Limits
+	limits.GoMemoryLimit, limits.Memory, limits.HeapBudget, limits.BudgetSource = l.GoLimit, l.Memory, l.Budget, l.From
+	limits.WatchWarn, limits.WatchHigh, limits.WatchLast = l.Warn, l.High, l.Last
+	// Growth since the process started, never the average of the resident size over the uptime, which reads as growth for a steady
+	// process, and none before the process ran long enough for its start to stop weighing on the rate
+	if elapsed := now.Sub(d.baseline.at); !d.baseline.at.IsZero() && elapsed >= growthBase && d.baseline.resident > 0 {
+		f.MemoryGrowthRate.BytesPerSecond = float64(s.resident-d.baseline.resident) / elapsed.Seconds()
+		f.MemoryGrowthRate.MBPerHour = f.MemoryGrowthRate.BytesPerSecond * 3600 / (1 << 20)
+	}
+	leaks := []string{}
+	if f.Goroutines > 1000 {
+		leaks = append(leaks, fmt.Sprintf("%d goroutines, which may be goroutines that never end", f.Goroutines))
+	}
+	// Only memory no file backs is compared, as the pages of the program itself are resident without being held
+	if held := int64(stats.Sys - stats.HeapReleased); self.Anonymous > held && uint64(self.Anonymous-held) > stats.HeapAlloc {
+		leaks = append(leaks, "More memory outside the Go runtime than in its heap, which may be held by mappings or by C code")
+	}
+	if f.MemoryGrowthRate.MBPerHour > 100 {
+		leaks = append(leaks, fmt.Sprintf("Memory grows by %.1f MB an hour", f.MemoryGrowthRate.MBPerHour))
+	}
+	if f.OpenFileDescriptors > 500 {
+		leaks = append(leaks, fmt.Sprintf("%d files and connections open, which may be ones never closed", f.OpenFileDescriptors))
+	}
+	f.Analysis.PotentialLeaks = leaks
+	f.Analysis.Recommendation = "Nothing points to a leak. The heap profile shows what holds the memory."
+	if len(leaks) > 0 {
+		f.Analysis.Recommendation = fmt.Sprintf("%d signs of a leak, listed above. The heap profile shows what holds the memory.", len(leaks))
+	}
+	return f
+}

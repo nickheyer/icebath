@@ -3,14 +3,16 @@ package wm
 import (
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/pkg/strs"
 	"github.com/nickheyer/icebath/pkg/ui/anim"
+	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/theme"
 )
 
@@ -31,14 +33,6 @@ type Lane struct {
 	Signal Signal
 	// Text after the signal mark, such as the tool running and how long the run has taken
 	Detail string
-}
-
-// Card standing on the bar for the sessions it holds, naming its chip and what waits in it
-type Reporter interface {
-	// Chip of the workspace while the card is its lead, an empty name leaving the chip bare
-	Lane() Lane
-	// First item waiting on the person inside the card, false while nothing waits
-	Waiting() (text string, signal Signal, at time.Time, ok bool)
 }
 
 // Item waiting on the person, shown in the field until its action serves it
@@ -158,13 +152,13 @@ func (m *Model) chipParts(i int, l Lane, level int) []chipPart {
 		lead = chipPart{g.Notch, chipNotch}
 	}
 	parts := []chipPart{lead, {strconv.Itoa(i + 1), chipNumber}}
-	if name := strings.Join(strings.Fields(l.Name), " "); nameCols[level] > 0 && name != "" {
+	if name := strs.Line(l.Name); nameCols[level] > 0 && name != "" {
 		parts = append(parts, chipPart{" " + ansi.Truncate(name, nameCols[level], g.Ellipsis), chipName})
 	}
 	if mark := m.signalMark(l.Signal); mark != "" {
 		parts = append(parts, chipPart{" " + mark, chipMark})
 	}
-	if detail := strings.Join(strings.Fields(l.Detail), " "); level == 0 && detail != "" {
+	if detail := strs.Line(l.Detail); level == 0 && detail != "" {
 		parts = append(parts, chipPart{" " + ansi.Truncate(detail, detailCols, g.Ellipsis), chipDetail})
 	}
 	if i == m.active && len(m.spaces) > 1 {
@@ -221,17 +215,72 @@ func (m *Model) barStatus() Status {
 	return m.report()
 }
 
-// Fits chips, field and dials on the row, the field narrowing first and the mode dial leaving last
+// What the bar was last fitted from: the width and margin, the theme, the keys and the language its words come from, the spinner frame
+// while something works, the spaces in order with the lane of each, the waiting item, the dials as padded and how many the app reported,
+// the field an open palette wants, and the fit kept from the frame before
+type barFit struct {
+	ok                           bool
+	width, gap, active, reported int
+	look, keys, lang             uint64
+	spin                         int
+	spaces                       []*Workspace
+	lanes, now                   []Lane
+	notice                       Notice
+	dials                        []Segment
+	docked                       bool
+	want                         int
+	level, kept, field, compact  int
+}
+
+// Reports whether the bar was last fitted from what it would be fitted from now, the fit it kept included, else takes what it is fitted
+// from now as what it was fitted from
+func (f *barFit) holds(m *Model, st Status, dials []Segment) bool {
+	f.now = f.now[:0]
+	working := st.Notice.Signal == Working
+	for _, ws := range m.spaces {
+		l := st.Lanes[ws]
+		f.now = append(f.now, l)
+		working = working || l.Signal == Working
+	}
+	// The mark of a working lane is the spinner frame of the moment, whose width the chips are fitted with
+	spin := -1
+	if g := m.theme.Glyphs.Spinner; working && len(g) > 0 {
+		spin = int(m.phase*spinRate) % len(g)
+	}
+	want, docked := 0, m.docked()
+	if docked != nil {
+		want = docked.Wants()
+	}
+	keys, words := m.keys.Version(), lang.Version()
+	if f.ok && f.width == m.width && f.gap == m.gapOutX && f.active == m.active && f.reported == len(st.Dials) && f.look == m.look &&
+		f.keys == keys && f.lang == words && f.spin == spin && f.notice == st.Notice && f.docked == (docked != nil) && f.want == want &&
+		f.level == m.barLevel && f.kept == m.barKept && f.field == m.barField && f.compact == m.barCompact &&
+		slices.Equal(f.spaces, m.spaces) && slices.Equal(f.lanes, f.now) && slices.Equal(f.dials, dials) {
+		return true
+	}
+	f.ok, f.width, f.gap, f.active, f.reported, f.look, f.keys, f.lang, f.spin = true, m.width, m.gapOutX, m.active, len(st.Dials), m.look, keys, words, spin
+	f.notice, f.docked, f.want = st.Notice, docked != nil, want
+	f.level, f.kept, f.field, f.compact = m.barLevel, m.barKept, m.barField, m.barCompact
+	f.spaces, f.lanes, f.dials = append(f.spaces[:0], m.spaces...), append(f.lanes[:0], f.now...), append(f.dials[:0], dials...)
+	return false
+}
+
+// Fits chips, field and dials on the row, the field narrowing first and the mode dial leaving last, fitted again only when something it
+// fits from changed
 func (m *Model) layoutBar() {
 	st := m.withSheets(m.barStatus())
 	m.notice = st.Notice
-	var dials []Segment
+	dials := m.barDials[:0]
 	for _, d := range st.Dials {
 		if d.Text != "" {
 			dials = append(dials, d)
 		}
 	}
+	m.barDials = dials
 	dials = m.steadyDials(dials)
+	if m.fitted.holds(m, st, dials) {
+		return
+	}
 	level, kept, fw := m.fitBar(m.width, st.Lanes, dials)
 	// The bar gives room back only once it fits with some to spare, so a clock or a counter growing a cell never makes it shuffle
 	if compact := level*len(st.Dials) + len(dials) - kept; compact < m.barCompact {
@@ -251,26 +300,47 @@ func (m *Model) layoutBar() {
 // Columns the bar keeps free before it gives room back
 const barSlack = 4
 
-// Dials padded to the widest each has been while shown, so their texts changing width never moves what stands beside them
+// What tells a dial from the others from frame to frame: its action, else its style and its place counted from the right
+type dialKey struct {
+	action string
+	style  SegmentStyle
+	from   int
+}
+
+// Widest a dial has been while shown, its text as last padded to that width, and the count of the fit that last saw it
+type dialWidth struct {
+	w            int
+	text, padded string
+	seen         uint64
+}
+
+// Dials padded to the widest each has been while shown, so their texts changing width never moves what stands beside them. A dial whose
+// text stayed the same keeps the text it was padded to, so a frame pads nothing again
 func (m *Model) steadyDials(dials []Segment) []Segment {
 	if m.dialWidths == nil {
-		m.dialWidths = map[string]int{}
+		m.dialWidths = map[dialKey]dialWidth{}
 	}
-	seen := map[string]bool{}
-	out := make([]Segment, len(dials))
+	m.dialGen++
+	out := m.steadied[:0]
 	for i, d := range dials {
-		key := d.Action
-		if key == "" {
-			key = strconv.Itoa(int(d.Style)) + ":" + strconv.Itoa(len(dials)-i)
+		key := dialKey{action: d.Action}
+		if d.Action == "" {
+			key = dialKey{style: d.Style, from: len(dials) - i}
 		}
-		seen[key] = true
-		w := max(ansi.StringWidth(d.Text), m.dialWidths[key])
-		m.dialWidths[key] = w
-		d.Text += strings.Repeat(" ", w-ansi.StringWidth(d.Text))
-		out[i] = d
+		was, known := m.dialWidths[key]
+		if !known || was.text != d.Text {
+			tw := ansi.StringWidth(d.Text)
+			was.w = max(tw, was.w)
+			was.text, was.padded = d.Text, d.Text+strings.Repeat(" ", was.w-tw)
+		}
+		was.seen = m.dialGen
+		m.dialWidths[key] = was
+		d.Text = was.padded
+		out = append(out, d)
 	}
-	for key := range m.dialWidths {
-		if !seen[key] {
+	m.steadied = out
+	for key, was := range m.dialWidths {
+		if was.seen != m.dialGen {
 			delete(m.dialWidths, key)
 		}
 	}
@@ -393,9 +463,14 @@ func (m *Model) placeField(fw int) {
 	}
 }
 
-// Box of the field while a palette types into it, three fifths of the bar centered on it
+// Box of the field while a palette types into it, centered on the bar: three fifths of it, more where the rows of the palette need
+// more to show whole and the bar has it
 func (m *Model) openField() (int, int) {
-	w := max(min(max(m.width*3/5, 44), m.width-2*m.gapOutX-2), 1)
+	want := max(m.width*3/5, 44)
+	if p := m.docked(); p != nil {
+		want = max(want, p.Wants()+2*m.padX)
+	}
+	w := max(min(want, m.width-2*m.gapOutX-2), 1)
 	return (m.width - w) / 2, w
 }
 
@@ -424,18 +499,37 @@ type fieldText struct {
 	keyTint color.Color
 }
 
-// Waiting item the app raised, else the palette with the key that opens it
+// Words, count and key of the closed field as last made, with the waiting item and the versions of the keys and the language they were
+// made from
+type fieldWords struct {
+	ok          bool
+	notice      Notice
+	keys, words uint64
+	text, more  string
+	key         string
+}
+
+// Waiting item the app raised, else the empty field of the palette with the key that opens it. Its mark and tint follow the moment, the
+// spinner and the pulse; its words, count and key are made again only once the item, the keys or the language changed
 func (m *Model) closedField() fieldText {
 	t := m.theme
-	if n := m.notice; n.Text != "" {
-		ft := fieldText{mark: m.signalMark(n.Signal), tint: m.signalColor(n.Signal), words: strings.Join(strings.Fields(n.Text), " "), key: m.keys.Display(n.Action)}
-		if n.More > 0 {
-			ft.more = "+" + strconv.Itoa(n.More)
+	n := m.notice
+	c := &m.fieldWords
+	if keys, words := m.keys.Version(), lang.Version(); !c.ok || c.notice != n || c.keys != keys || c.words != words {
+		c.ok, c.notice, c.keys, c.words, c.more = true, n, keys, words, ""
+		if n.Text != "" {
+			c.text, c.key = strs.Line(n.Text), m.keys.Display(n.Action)
+			if n.More > 0 {
+				c.more = "+" + strconv.Itoa(n.More)
+			}
+		} else {
+			c.text, c.key = lang.T("Search commands"), m.keys.Display("palette")
 		}
-		return ft
 	}
-	palette, _ := m.keys.Action("palette")
-	return fieldText{mark: t.Glyphs.Prompt, tint: t.Accent, words: palette.LabelText(), key: m.keys.Display("palette"), keyTint: t.TextDim}
+	if n.Text != "" {
+		return fieldText{mark: m.signalMark(n.Signal), tint: m.signalColor(n.Signal), words: c.text, more: c.more, key: c.key}
+	}
+	return fieldText{mark: t.Glyphs.Prompt, tint: t.Accent, words: c.text, key: c.key, keyTint: t.TextDim}
 }
 
 // Columns the closed field wants for its text and key, within its bounds
@@ -492,7 +586,7 @@ func (m *Model) stepBar(dt float64) bool {
 			v.Snap()
 			continue
 		}
-		moving = v.Step(dt/m.motion) || moving
+		moving = v.StepCells(dt/m.motion) || moving
 	}
 	return moving
 }
@@ -519,21 +613,34 @@ func segmentColor(t theme.Theme, s SegmentStyle) color.Color {
 	return t.Text
 }
 
+// Colors the chips are painted in this frame, mixed once for all their cells: the wash of the highlight, the raised surface under the
+// pointer, the half lit names and the beat of an urgent chip
+type chipInks struct {
+	tint, raised, name, beat color.Color
+}
+
+// Colors the chips are painted in this frame
+func (m *Model) chipColors() chipInks {
+	t := m.theme
+	return chipInks{tint: m.chipTint(), raised: theme.Mix(t.Bg, t.Steel, 0.4), name: theme.Mix(t.TextDim, t.Text, 0.5),
+		beat: theme.Mix(t.TextDim, t.Pulse, m.beat())}
+}
+
 // Style of one chip piece, lit on the highlight, pulsing when urgent and raised under the pointer
-func (m *Model) chipStyle(i int, c chip, role chipRole, lit bool) uv.Style {
+func (m *Model) chipStyle(i int, c chip, role chipRole, lit bool, inks chipInks) uv.Style {
 	t := m.theme
 	ws := c.ws
 	hot := m.hot == barSpot{kind: barChip, i: i}
 	st := uv.Style{Fg: t.TextDim, Bg: t.Bg}
 	switch {
 	case lit:
-		st = uv.Style{Fg: t.Text, Bg: m.chipTint()}
+		st = uv.Style{Fg: t.Text, Bg: inks.tint}
 	case ws.urgent:
-		st = uv.Style{Fg: theme.Mix(t.TextDim, t.Pulse, m.beat()), Bg: t.Bg, Attrs: uv.AttrBold}
+		st = uv.Style{Fg: inks.beat, Bg: t.Bg, Attrs: uv.AttrBold}
 	case hot:
 		st.Fg = t.Text
 		if !t.Plain {
-			st.Bg = theme.Mix(t.Bg, t.Steel, 0.4)
+			st.Bg = inks.raised
 		}
 	}
 	switch role {
@@ -546,7 +653,7 @@ func (m *Model) chipStyle(i int, c chip, role chipRole, lit bool) uv.Style {
 		}
 	case chipName:
 		if !lit && !ws.urgent && !hot {
-			st.Fg = theme.Mix(t.TextDim, t.Text, 0.5)
+			st.Fg = inks.name
 		}
 	case chipMark:
 		st.Attrs |= uv.AttrBold
@@ -604,13 +711,14 @@ func (m *Model) paintBar(buf screen) {
 	buf.FillArea(&uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: t.Bg}}, uv.Rect(0, 0, m.width, barHeight))
 	hx := int(math.Round(m.chipX.Pos))
 	hw := int(math.Round(m.chipW.Pos))
+	inks := m.chipColors()
 	for x := max(hx, 0); x < hx+hw && x < m.width; x++ {
-		m.put(buf, x, 0, " ", uv.Style{Bg: m.chipTint()})
+		m.put(buf, x, 0, " ", uv.Style{Bg: inks.tint})
 	}
 	for i, c := range m.chips {
 		x := c.x
 		for _, p := range c.parts {
-			x = m.write(buf, x, 0, p.text, func(cx int) uv.Style { return m.chipStyle(i, c, p.role, cx >= hx && cx < hx+hw) })
+			x = m.write(buf, x, 0, p.text, func(cx int) uv.Style { return m.chipStyle(i, c, p.role, cx >= hx && cx < hx+hw, inks) })
 		}
 	}
 	newFg, newBg := t.TextDim, t.Bg
@@ -723,9 +831,34 @@ func (m *Model) paintInput(buf screen, p *Palette, left, right int, bg color.Col
 	if right <= x {
 		return
 	}
-	text, caret := p.Input(right-x, bg)
-	uv.NewStyledString(text).Draw(buf, uv.Rect(x, 0, ansi.StringWidth(text), 1))
-	m.caret = x + caret
+	c := &m.typed
+	key := inputKey{p: p, look: p.look, w: right - x, bg: bg, placeholder: p.Placeholder, query: p.Query(), cursor: p.input.Cursor(),
+		whole: p.input.Whole()}
+	if c.row.stale(key) {
+		text, caret := p.Input(key.w, bg)
+		c.row.set(m, key, text, ansi.StringWidth(text))
+		c.caret = caret
+	}
+	c.row.draw(buf, x, 0)
+	m.caret = x + c.caret
+}
+
+// What the text in the field of an open palette is drawn from: the palette and its theme, the columns and surface of the field, the
+// placeholder or the query with its caret, and whether it is all selected
+type inputKey struct {
+	p                  *Palette
+	look               uint64
+	w                  int
+	bg                 color.Color
+	placeholder, query string
+	cursor             int
+	whole              bool
+}
+
+// Text of the field of the open palette as last drawn, and the column of its caret
+type laidInput struct {
+	row   strip[inputKey]
+	caret int
 }
 
 // Piece of text with its style
@@ -742,25 +875,10 @@ func spansWidth(ss []span) int {
 	return w
 }
 
-// Text at the right of the open field, the match count of a picker or the keys a prompt or a question answers
+// Text at the right of the open field, the match count of a picker
 func (m *Model) inputTail(p *Palette, bg color.Color) []span {
-	t := m.theme
-	if len(p.items) > 0 && !p.Asking() {
-		return []span{{p.Tally(), uv.Style{Fg: t.TextDim, Bg: bg}}}
+	if len(p.items) == 0 || p.Tally() == "" {
+		return nil
 	}
-	var out []span
-	for _, h := range p.Hints() {
-		key, label := m.hintText(h)
-		if key == "" {
-			continue
-		}
-		if len(out) > 0 {
-			out = append(out, span{m.dialSep(), uv.Style{Fg: t.Steel, Bg: bg}})
-		}
-		out = append(out, span{key, uv.Style{Fg: t.Ice, Bg: bg}})
-		if label != "" {
-			out = append(out, span{" " + label, uv.Style{Fg: t.TextDim, Bg: bg}})
-		}
-	}
-	return out
+	return []span{{p.Tally(), uv.Style{Fg: m.theme.TextDim, Bg: bg}}}
 }

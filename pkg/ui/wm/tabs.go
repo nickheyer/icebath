@@ -9,9 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickheyer/icebath/pkg/ui/keys"
-	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/txt"
 )
 
 // Rows above the active card, the strip and the blank row under it
@@ -26,6 +24,18 @@ type Tabs struct {
 	theme  theme.Theme
 	spans  []int
 	first  int
+	// Count of the themes put on, and the strip as last drawn with what it was drawn from, so a frame the active card changes in does not
+	// style the strip again
+	look  uint64
+	drawn struct {
+		ok        bool
+		look      uint64
+		w, active int
+		titles    []string
+		text      string
+		spans     []int
+		first     int
+	}
 }
 
 // Builds a tab group under a title and glyph holding the cards in order
@@ -34,7 +44,10 @@ func NewTabs(t theme.Theme, title, glyph string, cards ...Card) *Tabs {
 }
 
 // Replaces the palette the strip paints with
-func (g *Tabs) SetTheme(t theme.Theme) { g.theme = t }
+func (g *Tabs) SetTheme(t theme.Theme) {
+	g.theme = t
+	g.look++
+}
 
 func (g *Tabs) Title() string { return g.title }
 func (g *Tabs) Glyph() string { return g.glyph }
@@ -139,15 +152,16 @@ func (g *Tabs) Selectable() bool {
 // Takes every key as typed while the active tab does
 func (g *Tabs) Raw() bool { return raw(g.current()) }
 
-// Keeps the frame clock running while any tab needs it
-func (g *Tabs) Awake() bool {
-	for _, c := range g.cards {
-		if wakes(c) {
-			return true
-		}
+// Whether the shown tab has a use for the action
+func (g *Tabs) Answers(action string) bool {
+	if shown := g.current(); shown != nil {
+		return answers(shown, action)
 	}
-	return false
+	return true
 }
+
+// Keeps the frame clock running while the tab in front needs it, the tabs behind it showing nothing and moving on whenever the clock runs
+func (g *Tabs) Awake() bool { return wakes(g.current()) }
 
 // Lets the keys the active tab passes reach the manager while it takes keys raw
 func (g *Tabs) Passes(k tea.KeyPressMsg) bool { return passes(g.current(), k) }
@@ -315,6 +329,36 @@ func (g *Tabs) scrollFor(w int) int {
 }
 
 func (g *Tabs) View(w, h int) string {
+	row := g.head(w)
+	if h <= tabHead || len(g.cards) == 0 {
+		return row
+	}
+	return row + "\n\n" + g.cards[g.active].View(w, h-tabHead)
+}
+
+// Strip of the tabs at the width, drawn again only when the theme, the width, the tab in front or a title changed
+func (g *Tabs) head(w int) string {
+	d := &g.drawn
+	same := d.ok && d.look == g.look && d.w == w && d.active == g.active && len(d.titles) == len(g.cards)
+	for i := 0; same && i < len(g.cards); i++ {
+		same = d.titles[i] == g.cards[i].Title()
+	}
+	if same {
+		g.spans, g.first = append(g.spans[:0], d.spans...), d.first
+		return d.text
+	}
+	text := g.draw(w)
+	d.ok, d.look, d.w, d.active, d.text, d.first = true, g.look, w, g.active, text, g.first
+	d.titles = d.titles[:0]
+	for _, c := range g.cards {
+		d.titles = append(d.titles, c.Title())
+	}
+	d.spans = append(d.spans[:0], g.spans...)
+	return text
+}
+
+// Draws the strip of the tabs at the width, the tab in front lit, recording the column each tab starts at and the first one shown
+func (g *Tabs) draw(w int) string {
 	t := g.theme
 	g.spans = g.spans[:0]
 	var sb strings.Builder
@@ -348,10 +392,7 @@ func (g *Tabs) View(w, h int) string {
 	if x < w {
 		sb.WriteString(lipgloss.NewStyle().Foreground(t.Steel).Render(strings.Repeat(t.Glyphs.Rule, w-x)))
 	}
-	if h <= tabHead || len(g.cards) == 0 {
-		return sb.String()
-	}
-	return sb.String() + "\n\n" + g.cards[g.active].View(w, h-tabHead)
+	return sb.String()
 }
 
 // Keeps every tab's own motion in step, reporting whether the shown one moved
@@ -369,7 +410,5 @@ func (g *Tabs) Animate(dt float64) bool {
 	return moved
 }
 
-// Actions of the active tab, then the tab switching one that reaches the manager even past a raw tab
-func (g *Tabs) Hints() []Hint {
-	return append(append([]Hint(nil), hintsOf(g.current())...), Hint{Action: "tabs.cycle", Label: lang.T(txt.KitHintNextTab)})
-}
+// Buttons of the active tab
+func (g *Tabs) Hints() []Hint { return hintsOf(g.current()) }

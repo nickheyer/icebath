@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package icebath.security.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service SecurityService {
+  // Audits the installation now as the profile has it, keeps the report and answers it
+  rpc Audit(AuditRequest) returns (AuditResponse);
+  // The report of the last audit of the profile, without auditing again
+  rpc Report(ReportRequest) returns (ReportResponse);
+  // Puts right the findings icebath can put right, then audits again
+  rpc Repair(RepairRequest) returns (RepairResponse);
+  // Dismisses findings the person chose to keep, or takes them back
+  rpc Dismiss(DismissRequest) returns (DismissResponse);
+}
+
+message Finding {
+  // Name of its check and its key, a slash between them, which a repair or a dismissal names
+  string id = 1;
+  string check = 2;
+  string check_title = 3;
+  // critical, high, medium, low or unknown
+  string severity = 4;
+  // What is unsafe
+  string title = 5;
+  // Why it is unsafe
+  string about = 6;
+  // What to do about it
+  string fix = 7;
+  // What a repair does, empty when only the person can put it right
+  string repairs = 8;
+  // The person chose to keep it: listed, and counting for nothing
+  bool dismissed = 9;
+  // Its check looks at this computer or at what every profile shares
+  bool global = 10;
+}
+
+message Check {
+  string name = 1;
+  string title = 2;
+  // What it said it looked at, such as how many packages it asked about
+  string looked = 3;
+  // Why it could not look, empty when it did
+  string failure = 4;
+  // Why it was left out, empty when it ran
+  string skipped = 5;
+  int32 findings = 6;
+  bool global = 7;
+  // It asks a service over the network
+  bool online = 8;
+}
+
+message Report {
+  string profile = 1;
+  google.protobuf.Timestamp at = 2;
+  // Findings that stand most serious first, then the dismissed ones
+  repeated Finding findings = 3;
+  // Every check in the order the features registered them
+  repeated Check checks = 4;
+  // A finding that stands is at least as serious as fail_on asked, critical when it asked none: what programs read as the audit failing
+  bool failed = 5;
+}
+
+message AuditRequest {
+  // Profile audited, the one in use when empty
+  string profile = 1;
+  // Checks left out besides those the profile skips, each by its name or the start of names before a dot
+  repeated string skip = 2;
+  // Leaves out the checks that ask a service over the network
+  bool offline = 3;
+  // Least severity of a standing finding that makes the report fail, critical when empty
+  string fail_on = 4;
+}
+
+message AuditResponse {
+  Report report = 1;
+}
+
+message ReportRequest {
+  string profile = 1;
+  string fail_on = 2;
+}
+
+message ReportResponse {
+  // Unset when the profile was never audited
+  Report report = 1;
+}
+
+message RepairRequest {
+  string profile = 1;
+  // Ids of the findings to put right, every one icebath can put right when empty
+  repeated string ids = 2;
+  string fail_on = 3;
+}
+
+message Repaired {
+  string id = 1;
+  string title = 2;
+  // What the repair did
+  string said = 3;
+  // Why it failed, empty when it did not
+  string failure = 4;
+}
+
+message RepairResponse {
+  repeated Repaired repaired = 1;
+  // The audit after the repairs
+  Report report = 2;
+}
+
+message DismissRequest {
+  string profile = 1;
+  repeated string ids = 2;
+  // Takes the dismissals of the ids back
+  bool restore = 3;
+  string fail_on = 4;
+}
+
+message DismissResponse {
+  Report report = 1;
+}

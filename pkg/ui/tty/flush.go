@@ -2,6 +2,7 @@ package tty
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,13 +47,19 @@ type FrameStat struct {
 	// Time the terminal took to accept the bytes
 	Write time.Duration
 	Bytes int
+	// The frame erased the whole screen and wrote it anew, pixel images with it
+	Erased bool
 }
 
 // Whole time the frame took from the model's view to the last byte written
 func (s FrameStat) Total() time.Duration { return s.View + s.Compose + s.Write }
 
-// Writes whatever the terminal lacks, returning how long until a probe deadline wants another write, zero for none
+// Writes whatever the terminal lacks, returning how long until a probe deadline wants another write, zero for none. The bytes are worked
+// out under the renderer's lock and written without it: a terminal slow to take a large frame holds only the frame loop, never the event
+// loop, which hands over the next view, takes a new size or a terminal answer meanwhile without waiting
 func (r *Renderer) Flush(now time.Time) time.Duration {
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	r.mu.Lock()
 	if r.held || r.awaitView {
 		r.mu.Unlock()
@@ -68,30 +75,52 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 	if onFrame != nil {
 		composed = time.Now()
 	}
-	var gone error
+	// The time the model took for the view this frame shows goes with this frame, a view handed over while the frame is written keeping
+	// its own
+	viewTook := r.viewTook
+	if len(b) > 0 {
+		r.viewTook = 0
+	}
+	r.mu.Unlock()
+	var failed error
 	wrote := 0
 	if len(b) > 0 {
 		if _, err := r.out.Write(b); err != nil {
-			if r.err == nil {
-				r.err = err
-			}
-			if r.fails++; r.fails == deadWriteLimit {
-				gone = err
-			}
+			failed = err
 		} else {
-			r.fails, wrote = 0, len(b)
+			wrote = len(b)
 		}
 	}
-	stat := FrameStat{View: r.viewTook, Bytes: wrote}
+	r.mu.Lock()
+	var gone error
+	switch {
+	case failed != nil:
+		if r.err == nil {
+			r.err = failed
+		}
+		if r.fails++; r.fails == deadWriteLimit {
+			gone = failed
+		}
+		// A frame the terminal did not take is told to no listener, so the time of its view waits for the frame that is taken
+		if r.viewTook == 0 {
+			r.viewTook = viewTook
+		}
+	case wrote > 0:
+		r.fails = 0
+	}
+	stat := FrameStat{View: viewTook, Bytes: wrote, Erased: r.erased && wrote > 0}
+	if wrote > 0 {
+		r.erased = false
+	}
 	if onFrame != nil && wrote > 0 {
 		stat.At = time.Now()
 		stat.Compose, stat.Write = composed.Sub(began), stat.At.Sub(composed)
-		r.viewTook = 0
 	}
 	if r.onRestore != nil {
-		if rb := r.undo(nil); string(rb) != string(r.restore) {
-			r.restore = rb
-			r.onRestore(rb)
+		r.undone = r.undo(r.undone[:0])
+		if string(r.undone) != string(r.restore) {
+			r.restore = append(r.restore[:0], r.undone...)
+			r.onRestore(r.restore)
 		}
 	}
 	onDead := r.onDead
@@ -145,11 +174,18 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	r.shown = &m
 	s := r.scr
 	s.out = s.out[:0]
+	// The table of the links shown so far is full: it starts over, the view parsed again into cells that name its links anew and the
+	// whole screen written again, as the cells the screen holds name links by numbers that are gone
+	if r.parse.links.full() {
+		r.parse.links.reset()
+		r.parse.forget()
+		r.parsed, r.repaint = false, true
+	}
 	if r.repaint {
 		s.setPen(Style{}, 0)
 		s.eraseScreen()
 		r.prev = nil
-		r.repaint = false
+		r.repaint, r.erased = false, true
 	}
 	if len(r.pass) > 0 {
 		s.raw(string(r.pass))
@@ -161,22 +197,29 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 		r.parsed = true
 	}
 	waiting := r.shaking && now.Sub(r.shakeAt) < handshakeLimit
-	if r.shaking && !waiting && !r.answered {
-		r.silent = true
+	if r.shaking && !waiting && !r.answered && !r.silent {
+		r.silent, r.retarget = true, true
 	}
-	need := r.target(now)
+	need, built := r.target(now)
 	r.sendProbes(need, now)
 	end := cursor{x: 0, y: 0}
 	if c := m.cursor; c != nil {
 		end = cursor{x: min(max(c.X, 0), r.w-1), y: min(max(c.Y, 0), r.h-1), xok: true, yok: true}
 	}
+	// The terminal already shows every row as the target wants it when no row was built again and nothing touched the rows since a paint
+	// left them so: only the cursor may have to move
+	still := r.synced && built == 0 && !s.touched
 	if !waiting {
 		save := end.xok && s.xok && s.yok && s.cx == end.x && s.cy == end.y
-		r.pl.paint(s, r.tgt, end, save)
+		if !still {
+			r.pl.paint(s, r.tgt, end, save)
+		}
 		if end.xok && !save {
 			s.moveTo(end.x, end.y)
 		}
 	}
+	r.synced = !waiting && !slices.Contains(r.settled, false)
+	s.touched = false
 	body := s.out
 	show := m.cursor != nil && !waiting
 	if len(body) > 0 || show != r.visibleCur {
@@ -521,27 +564,48 @@ func apcEffect(body []byte) effect {
 	return effect{}
 }
 
-// Fills the target from the frame in the widths the terminal was measured to give, returning the probes still needed
-func (r *Renderer) target(now time.Time) []probeKey {
+// Fills the target from the frame in the widths the terminal was measured to give, returning the probes still needed and how many rows were
+// built again. A row whose frame row did not change and whose target was whole, every width known and none written blind, keeps its target
+// until a width is learned or forgotten
+func (r *Renderer) target(now time.Time) ([]probeKey, int) {
 	w, h := r.w, r.h
 	if cap(r.tgt) < w*h {
 		r.tgt = make([]want, w*h)
 	}
 	r.tgt = r.tgt[:w*h]
+	kept := r.prev != nil && len(r.prev) == w*h
+	if len(r.settled) != h {
+		r.settled = make([]bool, h)
+	}
+	if !kept {
+		r.retarget = true
+	}
+	r.pl.sizeHashes(h)
 	var need []probeKey
-	seen := map[probeKey]bool{}
+	var seen map[probeKey]bool
 	ask := func(k probeKey) {
-		if !seen[k] && !r.silent {
-			seen[k] = true
-			if _, sent := r.widths.pending[k]; !sent {
-				need = append(need, k)
-			}
+		if seen[k] || r.silent {
+			return
+		}
+		if seen == nil {
+			seen = map[probeKey]bool{}
+		}
+		seen[k] = true
+		if _, sent := r.widths.pending[k]; !sent {
+			need = append(need, k)
 		}
 	}
+	changed := r.parse.changed
+	built := 0
 	for y := 0; y < h; y++ {
+		if !r.retarget && r.settled[y] && !(y < len(changed) && changed[y]) {
+			continue
+		}
+		built++
 		trow := r.tgt[y*w : (y+1)*w]
-		if !r.reconcileRow(r.frame.Row(y), trow, ask, now) {
-			if r.prev != nil && len(r.prev) == w*h {
+		ready, blind := r.reconcileRow(r.frame.Row(y), trow, ask, now)
+		if !ready {
+			if kept {
 				copy(trow, r.prev[y*w:(y+1)*w])
 			} else {
 				for x := range trow {
@@ -549,13 +613,22 @@ func (r *Renderer) target(now time.Time) []probeKey {
 				}
 			}
 		}
+		r.settled[y] = ready && !blind
+		r.pl.forgetRow(y)
+		if kept {
+			copy(r.prev[y*w:(y+1)*w], trow)
+		}
 	}
-	if cap(r.prev) < w*h {
-		r.prev = make([]want, w*h)
+	clear(changed)
+	r.retarget = false
+	if !kept {
+		if cap(r.prev) < w*h {
+			r.prev = make([]want, w*h)
+		}
+		r.prev = r.prev[:w*h]
+		copy(r.prev, r.tgt)
 	}
-	r.prev = r.prev[:w*h]
-	copy(r.prev, r.tgt)
-	return need
+	return need, built
 }
 
 // Width of a form, asking for a probe when it is unknown, with ok false while an answer is awaited
@@ -570,10 +643,11 @@ func (r *Renderer) widthOf(k probeKey, ask func(probeKey), now time.Time) (n int
 	return 0, false, false
 }
 
-// Builds one target row from a frame row, false when a width it needs is still being measured
-func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), now time.Time) bool {
+// Builds one target row from a frame row, false when a width it needs is still being measured, and whether a cluster went in blind past
+// the wait for its width
+func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), now time.Time) (ready, blind bool) {
 	w := len(frow)
-	ready := true
+	ready = true
 	for x := range trow {
 		trow[x] = want{Cell: blankCell}
 	}
@@ -592,6 +666,7 @@ func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), no
 		switch {
 		case late:
 			put(trow, x, want{Cell: c, blind: true}, m)
+			blind = true
 		case !ok:
 			ready = false
 		case t == m:
@@ -610,7 +685,7 @@ func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), no
 		}
 		x += m
 	}
-	return ready
+	return ready, blind
 }
 
 // Places a target cluster over m columns, its own width first and covered columns after
@@ -711,8 +786,11 @@ func (r *Renderer) sendProbes(need []probeKey, now time.Time) {
 	s.unsplit(y, x, min(x+reach, r.w))
 }
 
-// Undoes everything the session set and tells the guard nothing is left to undo, the renderer ready to enter again
+// Undoes everything the session set and tells the guard nothing is left to undo, the renderer ready to enter again. A frame on its way
+// to the terminal is written whole first
 func (r *Renderer) Release() {
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	b := append(r.flush[:0], r.pass...)
@@ -745,6 +823,7 @@ func (r *Renderer) undo(b []byte) []byte {
 	}
 	b = append(b, ansi.ResetModifyOtherKeys...)
 	b = append(b, ansi.PopKittyKeyboard(1)...)
+	b = append(b, ansi.ResetModeLightDark...)
 	b = append(b, "\x1b[m\x1b]8;;\a\x1b(B\x1b[?7h"...)
 	b = cup(b, 0, max(r.h-1, 0))
 	if m.alt {

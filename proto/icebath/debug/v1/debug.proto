@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package icebath.debug.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service DebugService {
+  // Collects the debug report of the profile as it will leave this computer, every secret in it masked, kept by a token for the share that
+  // uploads it, with what a person is told before it leaves
+  rpc Collect(CollectRequest) returns (CollectResponse);
+  // Uploads exactly what a collect gave, under its token, to the first paste service that takes each part
+  rpc Share(ShareRequest) returns (ShareResponse);
+  // Deletes pastes by their addresses
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  // Pastes shared that are kept to be deleted, with when
+  rpc Pending(PendingRequest) returns (PendingResponse);
+}
+
+// One text of a report as it is uploaded
+message Part {
+  string title = 1;
+  string text = 2;
+}
+
+message CollectRequest {
+  // Profile the report is of, the one in use when empty
+  string profile = 1;
+  // Lines of the end of each log, the settings' count when zero
+  int32 lines = 2;
+  // The report alone, without the logs shared whole beside it
+  bool alone = 3;
+}
+
+message CollectResponse {
+  string token = 1;
+  // The report first, then each log shared whole
+  repeated Part parts = 2;
+  // Where it goes, what it may hold that no masking takes out, who can read it, and what becomes of it
+  string notice = 3;
+}
+
+// A paste a report was shared as
+message Link {
+  string title = 1;
+  string address = 2;
+  // Service it is on, as a person calls it
+  string service = 3;
+  // When it is deleted, or dropped by a service that can't delete it; unset for a paste kept for good
+  google.protobuf.Timestamp until = 4;
+  // It is deleted when its time is up, rather than dropped by the service
+  bool deletes = 5;
+}
+
+message ShareRequest {
+  // Profile the report is of, the one in use when empty
+  string profile = 1;
+  string token = 2;
+}
+
+message ShareResponse {
+  repeated Link links = 1;
+  // Parts no service took, each with why
+  repeated string failures = 2;
+}
+
+message DeleteRequest {
+  // Profile whose environment the deletes go through, the one in use when empty
+  string profile = 1;
+  repeated string addresses = 2;
+}
+
+// What came of deleting one paste
+message Deleted {
+  string address = 1;
+  bool done = 2;
+  string said = 3;
+}
+
+message DeleteResponse {
+  repeated Deleted deleted = 1;
+}
+
+message PendingRequest {}
+
+message PendingResponse {
+  repeated Link links = 1;
+}

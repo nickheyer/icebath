@@ -2,7 +2,6 @@ package cards
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,21 +13,26 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/pkg/fsx"
 	"github.com/nickheyer/icebath/pkg/term"
 	"github.com/nickheyer/icebath/pkg/ui/clip"
 	"github.com/nickheyer/icebath/pkg/ui/field"
 	"github.com/nickheyer/icebath/pkg/ui/keys"
 	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/txt"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/wheel"
 	"github.com/nickheyer/icebath/pkg/ui/wm"
 )
 
-// Rows the mouse wheel scrolls by
-const wheelRows = 3
-
 // Pause after output arrives before the window draws it, so bursts coalesce into one frame
 const termFrame = 8 * time.Millisecond
+
+// Least time between two takes of output while it keeps coming, so a program that writes fast reaches the UI loop once a frame
+const termPace = time.Second / 30
+
+// Time the size of a window rests before a size that keeps changing, such as through a drag, reaches the program and reflows the scrollback
+const resizeQuiet = 120 * time.Millisecond
 
 // Window for a second or third click to extend a selection to the word or the row
 const clickSpan = 400 * time.Millisecond
@@ -49,6 +53,8 @@ type Terminal struct {
 	title string
 	// Rows scrolled back into the scrollback, zero for the live screen
 	scroll int
+	// How the steps of the mouse wheel over the window have come, which how far the next scrolls goes by; nil before the first
+	turns *wheel.Wheel
 	// Rows ever scrolled out as of the last frame, so the view keeps its place while output flows
 	scrolled  uint64
 	sel       *term.Selection
@@ -61,21 +67,42 @@ type Terminal struct {
 	locked    bool
 	searching bool
 	// Text searched for, edited with the keys every field shares
-	query    *field.Field
+	query *field.Field
+	// Matches of the query in the order of their rows, the one in hand, and the top row of the screen when they were found, the rows above it
+	// having scrolled out unchanged since
 	matches  []term.Match
 	current  int
-	spans    map[uint64][]term.Span
+	found    uint64
 	exit     *term.Exit
 	starting bool
 	closed   bool
+	// When the program began to start and the frame of the spinner last drawn meanwhile, with the name the window says it starts
+	startAt time.Time
+	spun    int
+	program string
+	// Directory a saved layout asks the next shell to start in, the usual one taken when it is no longer a directory
+	saved string
+	// Paints made as of the output last taken and when it was taken: output taken with no paint since says the window is out of sight, so it
+	// parks, taking no more output until it is drawn again
+	woke   uint64
+	wokeAt time.Time
+	parked bool
+	// Columns and rows the program was last told, and when the window last changed size, a size that keeps changing told once it rests
+	cols, rows int
+	sized      time.Time
+	fitting    bool
+	// Progress the program reported as of the output last taken, state zero when none is shown
+	progress, percent int
+	// Working directory as the status line shows it and the directory it was made from
+	shown, shownOf string
 	// Line to type once the shell is up again
 	pending string
 	paste   bool
 	w, h    int
 	// Last frame painted, shown again while the program holds a synchronized update
 	frame *uv.Buffer
-	// Theme the emulator answers color queries with
-	themed string
+	// Theme the emulator answers color queries with, a style handed in again under its name told apart
+	themed theme.ID
 	// Command line the window runs in place of an interactive shell, empty for the shell
 	line string
 	// Program and arguments the window runs directly in place of a shell, empty for the shell or a command line
@@ -85,6 +112,17 @@ type Terminal struct {
 	ended bool
 	// Reading mode over the scrollback and the screen, made on first use
 	reader *Reader
+	// Paints made so far, whether anything the window paints changed since the last, and the theme of the last: a window drawn again
+	// with nothing new, such as for a message every card takes, copies its last frame instead of drawing the screen again
+	paints uint64
+	dirty  bool
+	look   look
+	// The last frame as text for a window drawn from text, and the paint it was made from
+	text   string
+	textOf uint64
+	textOK bool
+	// Working directory of the shell as read off the UI loop with the last output, empty before any
+	cwd string
 }
 
 // How the program of a window ended, the text it left on screen and in the scrollback and its exit, nil when it never got to exit
@@ -101,6 +139,8 @@ type TerminalEnd struct {
 type termWakeMsg struct {
 	t *Terminal
 	s *term.Session
+	// Working directory of the shell as it stood then, read off the UI loop
+	cwd string
 }
 
 func (m termWakeMsg) Addressee() wm.Card { return m.t }
@@ -119,9 +159,20 @@ type termStartMsg struct {
 	t   *Terminal
 	s   *term.Session
 	err error
+	// Directory the program started in when a saved layout chose it, empty otherwise
+	dir string
+	// Columns and rows the program started with
+	cols, rows int
 }
 
 func (m termStartMsg) Addressee() wm.Card { return m.t }
+
+// Time for a terminal to look whether the size of its window rested
+type termFitMsg struct {
+	t *Terminal
+}
+
+func (m termFitMsg) Addressee() wm.Card { return m.t }
 
 // Builds terminal number id starting its shell in dir, the agent shell directory when empty
 func NewTerminal(env *Env, id int, dir string) *Terminal {
@@ -139,6 +190,9 @@ func NewTerminalArgv(env *Env, id int, dir string, argv []string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir, argv: append([]string(nil), argv...)}
 }
 
+// The program in the terminal lays out its own screen, which a window drawn right to left keeps as the program drew it
+func (t *Terminal) KeepsOrder() bool { return true }
+
 func (t *Terminal) Title() string {
 	if t.title != "" {
 		return render.Truncate(t.title, 40, t.env.Theme)
@@ -149,7 +203,7 @@ func (t *Terminal) Title() string {
 	if t.line != "" {
 		return render.Truncate(t.line, 40, t.env.Theme)
 	}
-	return "TERMINAL " + strconv.Itoa(t.id)
+	return lang.T("Terminal %s", lang.Window().Number(t.id))
 }
 
 func (t *Terminal) Glyph() string       { return t.env.Theme.Glyphs.Terminal }
@@ -165,10 +219,17 @@ func (t *Terminal) Raw() bool { return t.live() && !t.searching && !t.reading() 
 // Whether reading mode holds the keys
 func (t *Terminal) reading() bool { return t.reader != nil && t.reader.Active() }
 
-// Lets the window manager have an alt or command key only while a global window key holds it, every other key going to the program, so readline's
-// meta keys reach the shell; nothing passes while the keys are locked
+// Lets the window manager have the leader key, and an alt or command key only while a global window key holds it, every other key going to
+// the program, so readline's meta keys reach the shell and the leader pressed twice reaches it as itself; nothing passes while the keys are
+// locked
 func (t *Terminal) Passes(k tea.KeyPressMsg) bool {
-	if t.locked || (k.Mod&(tea.ModAlt|tea.ModSuper|tea.ModHyper|tea.ModMeta) == 0 && !keys.OptionAlt(k)) {
+	if t.locked {
+		return false
+	}
+	if t.env.Keys.Leads(k) {
+		return true
+	}
+	if k.Mod&(tea.ModAlt|tea.ModSuper|tea.ModHyper|tea.ModMeta) == 0 && !keys.OptionAlt(k) {
 		return false
 	}
 	return len(t.env.Keys.Lookup([]string{keys.Global}, k)) > 0
@@ -196,33 +257,43 @@ type terminalState struct {
 	Dir string `json:"dir,omitempty"`
 }
 
-// Directory of the shell for the next run
-func (t *Terminal) State() any { return terminalState{Dir: t.Cwd()} }
+// Directory of the shell for the next run; none for a window that runs one command, which does not come back
+func (t *Terminal) State() any {
+	if t.line != "" || len(t.argv) > 0 {
+		return nil
+	}
+	return terminalState{Dir: t.Cwd()}
+}
 
-// Starts the next shell in the saved directory when it still exists
+// Starts the next shell in the saved directory when it still exists, which the start looks at off the UI loop
 func (t *Terminal) SetState(raw json.RawMessage) error {
 	var st terminalState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
 	}
-	if info, err := os.Stat(st.Dir); err == nil && info.IsDir() {
-		t.dir = st.Dir
-	}
+	t.saved = st.Dir
 	return nil
 }
 
-// Working directory of the shell, what it announced, else what the kernel reports, else where it started
+// Working directory of the shell, what it announced, else what the kernel reported, as the last output found them, read off the UI loop
+// since the frame asks for it every time it is drawn; else where it started
 func (t *Terminal) Cwd() string {
-	if t.sess != nil {
-		if dir := t.sess.Cwd(); dir != "" {
-			return dir
-		}
+	if t.sess != nil && t.cwd != "" {
+		return t.cwd
 	}
 	return t.startDir()
 }
 
-// Directory a fresh shell starts in
+// Directory a fresh shell starts in: the one a saved layout asked for, else its own
 func (t *Terminal) startDir() string {
+	if t.saved != "" {
+		return t.saved
+	}
+	return t.ownDir()
+}
+
+// Directory the window was given, else that of the agent shell
+func (t *Terminal) ownDir() string {
 	if t.dir != "" {
 		return t.dir
 	}
@@ -232,22 +303,69 @@ func (t *Terminal) startDir() string {
 	return t.env.Root
 }
 
-// Command the configured shell runs, the login shell when none is configured
-func (t *Terminal) command() term.Command {
-	cmd := term.DefaultShell()
-	if line := t.setting("terminal_shell"); line != "" {
-		if words, err := ShellWords(line); err == nil && len(words) > 0 {
-			cmd = term.Command{Path: words[0], Args: words[1:]}
+// What starting the program needs of the window and the app, read on the UI loop so the start off it reads neither
+type launch struct {
+	// Shell the settings name, empty for the default one, which is looked for off the UI loop as that reads the disk
+	shell term.Command
+	line  string
+	argv  []string
+	// Directory to start in, and the one taken instead when that is no longer a directory, empty for none
+	dir, fallback string
+	// Variables the app adds over the environment of this process, and the version the shells are told
+	env     []string
+	version string
+}
+
+// What the program of the window starts from, as the window and the app stand as it starts
+func (t *Terminal) plan() launch {
+	l := launch{line: t.line, argv: t.argv, dir: t.startDir(), version: t.env.Version}
+	if len(t.argv) == 0 {
+		if own, named := t.env.OwnShell(); named {
+			l.shell = own
 		}
 	}
-	if t.line != "" {
-		cmd = lineCommand(cmd, t.line)
+	if t.saved != "" {
+		l.fallback = t.ownDir()
 	}
-	if len(t.argv) > 0 {
-		cmd = term.Command{Path: t.argv[0], Args: t.argv[1:]}
+	if t.env.ShellEnv != nil {
+		l.env = t.env.ShellEnv()
 	}
-	cmd.Dir = t.startDir()
-	cmd.Env = append(term.Environ(os.Environ(), t.env.Version), "ICEBATH=1")
+	return l
+}
+
+// Name of the program as the window says it is starting, empty while the default shell is still to be looked for
+func (l launch) name() string {
+	switch {
+	case len(l.argv) > 0:
+		return filepath.Base(l.argv[0])
+	case l.shell.Path != "":
+		return filepath.Base(l.shell.Path)
+	}
+	return ""
+}
+
+// Command the window runs: the program given, else the shell, on its own or running the line, in the directory to start in or the one
+// taken instead once that is gone, with the environment of this process and the terminal variables. It reads the disk, so it runs off the UI
+// loop
+func (l launch) command() term.Command {
+	var cmd term.Command
+	if len(l.argv) > 0 {
+		cmd = term.Command{Path: l.argv[0], Args: l.argv[1:]}
+	} else {
+		cmd = l.shell
+		if cmd.Path == "" {
+			cmd = term.DefaultShell()
+		}
+		if l.line != "" {
+			cmd = lineCommand(cmd, l.line)
+		}
+	}
+	cmd.Dir = l.dir
+	if l.fallback != "" && !fsx.IsDir(cmd.Dir) {
+		cmd.Dir = l.fallback
+	}
+	cmd.Env = append(term.Environ(os.Environ(), l.version), l.env...)
+	cmd.Env = append(cmd.Env, "ICEBATH=1")
 	return cmd
 }
 
@@ -275,19 +393,20 @@ func (t *Terminal) setting(key string) string {
 
 // Rows of scrollback the settings ask for
 func (t *Terminal) scrollback() int {
-	if n, err := strconv.Atoi(t.setting("terminal_scrollback")); err == nil && n >= 0 {
+	if n, err := strconv.Atoi(t.setting(TerminalScrollback)); err == nil && n >= 0 {
 		return n
 	}
 	return DefaultScrollback
 }
 
-// Starts the shell off the event loop at the size the window has
+// Starts the shell off the event loop at the size the window has, the window turning a spinner meanwhile: the program, its folder and its
+// environment are looked for there too, as that reads the disk
 func (t *Terminal) start() tea.Cmd {
 	if t.starting {
 		return nil
 	}
-	t.starting = true
-	cmd := t.command()
+	l := t.plan()
+	t.starting, t.startAt, t.spun, t.program, t.saved = true, time.Now(), 0, l.name(), ""
 	th := t.env.Theme
 	opts := term.Options{Scrollback: t.scrollback(), Fg: th.Text, Bg: th.Surface, Cursor: th.Ice, Version: "icebath(" + t.env.Version + ")"}
 	cols, rows := t.w, t.h
@@ -295,43 +414,68 @@ func (t *Terminal) start() tea.Cmd {
 		cols, rows = termCols, termRows
 	}
 	return func() tea.Msg {
+		cmd := l.command()
 		s, err := term.Open(cmd, cols, rows, opts)
-		return termStartMsg{t: t, s: s, err: err}
+		msg := termStartMsg{t: t, s: s, err: err, cols: cols, rows: rows}
+		if l.fallback != "" {
+			msg.dir = cmd.Dir
+		}
+		return msg
 	}
 }
 
-// Ends the shell off the event loop and starts it again in its directory
+// Ends the shell off the event loop and starts it again in its directory, the new one starting while the old one ends
 func (t *Terminal) restart() tea.Cmd {
 	if t.starting {
 		return nil
 	}
 	old := t.sess
 	if old != nil {
-		t.dir = t.Cwd()
+		// The folder the shell was last in wins over one a saved layout asked for, which the start otherwise takes
+		if t.cwd != "" {
+			t.dir, t.saved = t.cwd, ""
+		}
+		go old.Close()
 	}
 	t.sess, t.exit, t.err = nil, nil, nil
 	t.sel, t.scroll, t.scrolled = nil, 0, 0
-	t.title = ""
-	start := t.start()
-	return func() tea.Msg {
-		if old != nil {
-			old.Close()
-		}
-		return start()
-	}
+	t.title, t.cwd = "", ""
+	t.matches, t.current, t.found = nil, 0, 0
+	t.progress, t.percent, t.parked = 0, 0, false
+	return t.start()
 }
 
-// Waits for output or the end of the program off the event loop
-func (t *Terminal) wait(s *term.Session) tea.Cmd {
+// Waits off the event loop for output, then lets a frame pass before the window takes it, and while output keeps coming at least a frame
+// past the last take, so a burst draws once and a program that writes fast reaches the UI loop once a frame however fast it writes. The
+// end of the program is for finish to tell
+func (t *Terminal) wait(s *term.Session, last time.Time) tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case <-s.Wake():
-			time.Sleep(termFrame)
-			return termWakeMsg{t: t, s: s}
 		case <-s.Done():
-			return termExitMsg{t: t, s: s, exit: s.Exit()}
+			return nil
 		}
+		time.Sleep(max(termFrame, termPace-time.Since(last)))
+		return termWakeMsg{t: t, s: s, cwd: s.Cwd()}
 	}
+}
+
+// Waits off the event loop for the program to end, which the window hears of even while it is out of sight and takes no output
+func (t *Terminal) finish(s *term.Session) tea.Cmd {
+	return func() tea.Msg {
+		<-s.Done()
+		return termExitMsg{t: t, s: s, exit: s.Exit()}
+	}
+}
+
+// Takes up the output left untaken while the window was out of sight, as it is drawn again, then waits for more
+func (t *Terminal) unpark() {
+	t.parked = false
+	if !t.live() {
+		return
+	}
+	t.woke, t.wokeAt = t.paints, time.Now()
+	t.env.run(tea.Batch(t.drain(), t.wait(t.sess, t.wokeAt)))
 }
 
 // Text the program left in the scrollback and on the screen, soft wrapped rows joined and blank rows at the end dropped
@@ -347,12 +491,13 @@ func (t *Terminal) Output() string {
 	return strings.TrimRight(text, " \n")
 }
 
-// Hands how the program ended to the owner once
+// Hands how the program ended to the owner once, the text it left read only when there is an owner to hand it to
 func (t *Terminal) end(e TerminalEnd) tea.Cmd {
 	if t.ended || t.OnEnd == nil {
 		return nil
 	}
 	t.ended = true
+	e.Output = t.Output()
 	return t.OnEnd(e)
 }
 
@@ -375,11 +520,29 @@ func (t *Terminal) Run(line string) tea.Cmd {
 		return t.restart()
 	}
 	t.sess.Input([]byte(line + "\r"))
-	t.scroll = 0
+	t.scroll, t.dirty = 0, true
 	return nil
 }
 
+// Counts a message before the window takes it: what it paints changes with the program and with what the person does in the window, and
+// how the program ended and messages the window does not take may change what other cards show. A pointer moving over the window changes
+// what it paints only while it drags a selection, which motion marks itself
+func (t *Terminal) count(msg tea.Msg) {
+	switch msg.(type) {
+	case termWakeMsg, wm.ActionMsg, SettingChangedMsg, keys.ChangedMsg, tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg, tea.MouseClickMsg,
+		tea.MouseReleaseMsg, tea.MouseWheelMsg:
+		t.dirty = true
+	case termStartMsg, termExitMsg, wm.ClosedMsg:
+		t.dirty = true
+		Stir()
+	case wm.FocusMsg, tea.FocusMsg, tea.BlurMsg, tea.KeyReleaseMsg, tea.MouseMotionMsg, termFitMsg:
+	default:
+		Stir()
+	}
+}
+
 func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	t.count(msg)
 	switch msg := msg.(type) {
 	case termStartMsg:
 		if msg.t != t {
@@ -390,16 +553,40 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if msg.s != t.sess {
 			return t, nil
 		}
-		return t, tea.Batch(t.drain(), t.wait(msg.s))
+		t.cwd = msg.cwd
+		drained := t.drain()
+		// A line waiting for the shell goes in once its prompt is out, so the line is echoed once and after the prompt
+		if t.pending != "" {
+			msg.s.Input([]byte(t.pending + "\r"))
+			t.pending = ""
+		}
+		if t.exit != nil {
+			return t, drained
+		}
+		// Output taken with no paint since says the window is out of sight: it takes no more until it is drawn again, costing nothing
+		// meanwhile, while finish still hears of the end of the program
+		if t.paints == t.woke && t.env.Send != nil {
+			t.parked = true
+			return t, drained
+		}
+		t.woke, t.wokeAt = t.paints, time.Now()
+		return t, tea.Batch(drained, t.wait(msg.s, t.wokeAt))
+	case termFitMsg:
+		if wait := resizeQuiet - time.Since(t.sized); wait > 0 {
+			return t, t.settle(wait)
+		}
+		t.fitting = false
+		t.resize()
+		return t, nil
 	case termExitMsg:
 		if msg.s != t.sess || t.exit != nil {
 			return t, nil
 		}
 		exit := msg.exit
 		t.exit = &exit
-		t.sel, t.drag = nil, false
+		t.sel, t.drag, t.parked = nil, false, false
 		drained := t.drain()
-		ended := t.end(TerminalEnd{Output: t.Output(), Exit: &exit, Closed: t.closed})
+		ended := t.end(TerminalEnd{Exit: &exit, Closed: t.closed})
 		if t.closed {
 			return t, tea.Batch(drained, ended)
 		}
@@ -409,9 +596,9 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			level = wm.Warn
 		}
 		if failed && len(t.argv) > 0 {
-			return t, tea.Batch(drained, ended, wm.Notify(t.Title()+": "+t.endedText(), level))
+			return t, tea.Batch(drained, ended, wm.Notify(lang.T("%s: %s", t.Title(), t.endedText()), level))
 		}
-		return t, tea.Batch(drained, ended, wm.Notify(t.Title()+": "+t.endedText(), level), wm.RequestClose(t))
+		return t, tea.Batch(drained, ended, wm.Notify(lang.T("%s: %s", t.Title(), t.endedText()), level), wm.RequestClose(t))
 	case wm.FocusMsg:
 		t.focused = msg.Focused
 		if t.live() {
@@ -426,15 +613,21 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		return t, nil
 	case wm.ClosedMsg:
 		t.closed = true
-		ended := t.end(TerminalEnd{Output: t.Output(), Exit: t.exit, Err: t.err, Closed: t.exit == nil})
+		ended := t.end(TerminalEnd{Exit: t.exit, Err: t.err, Closed: t.exit == nil})
 		if s := t.sess; s != nil {
 			go s.Close()
 		}
 		return t, ended
 	case wm.ActionMsg:
 		return t, t.act(msg.ID)
+	case ReaderFound:
+		if t.reader != nil {
+			t.reader.Found(msg)
+			t.dirty = true
+		}
+		return t, nil
 	case SettingChangedMsg:
-		if msg.Key == "terminal_scrollback" && t.sess != nil {
+		if msg.Key == TerminalScrollback && t.sess != nil {
 			t.sess.Emu.SetScrollback(t.scrollback())
 			t.scroll = min(t.scroll, t.sess.Emu.ScrollbackLen())
 		}
@@ -483,48 +676,53 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 // Adopts the started session, typing the line waiting for it, or keeps the error that stopped it
 func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 	t.starting = false
+	if msg.dir != "" {
+		t.dir = msg.dir
+	}
 	if msg.err != nil {
 		t.err = msg.err
-		return tea.Batch(t.end(TerminalEnd{Err: msg.err}), wm.Notify("terminal: "+msg.err.Error(), wm.Error))
+		// A program its owner runs here with no shell is said by the owner, who is handed why it did not start
+		if len(t.argv) > 0 && t.OnEnd != nil {
+			return t.end(TerminalEnd{Err: msg.err})
+		}
+		return tea.Batch(t.end(TerminalEnd{Err: msg.err}), wm.Notify(lang.T("The shell did not start: %s", lang.Error(msg.err)), wm.Error))
 	}
 	if t.closed {
 		go msg.s.Close()
 		return nil
 	}
 	t.sess, t.exit, t.err = msg.s, nil, nil
+	t.cols, t.rows = msg.cols, msg.rows
 	t.scrolled = msg.s.Emu.Scrolled()
-	if t.w > 0 && t.h > 0 {
-		msg.s.Resize(t.w, t.h)
-	}
-	if t.pending != "" {
-		msg.s.Input([]byte(t.pending + "\r"))
-		t.pending = ""
+	t.parked, t.woke, t.wokeAt = false, t.paints, time.Time{}
+	if !t.resize() && t.searched() != "" {
+		t.find(false)
 	}
 	if t.focused {
 		msg.s.Input(msg.s.Emu.Focus(t.hostFocus))
 	}
-	return t.wait(msg.s)
+	return tea.Batch(t.wait(msg.s, t.wokeAt), t.finish(msg.s))
 }
 
-// Takes the events the program raised and keeps the view in place as rows scroll out
+// Takes the events the program raised and keeps the view in place as rows scroll out, reading the emulator once
 func (t *Terminal) drain() tea.Cmd {
 	if t.sess == nil {
 		return nil
 	}
-	e := t.sess.Emu
-	scrolled := e.Scrolled()
-	if t.scroll > 0 && scrolled > t.scrolled {
-		t.scroll = min(t.scroll+int(scrolled-t.scrolled), e.ScrollbackLen())
+	c := t.sess.Emu.Take()
+	if t.scroll > 0 && c.Scrolled > t.scrolled {
+		t.scroll = min(t.scroll+int(c.Scrolled-t.scrolled), c.Scrollback)
 	}
-	t.scrolled = scrolled
-	if e.AltScreen() {
+	t.scrolled = c.Scrolled
+	if c.Alt {
 		t.scroll = 0
 	}
+	t.progress, t.percent = c.Progress, c.Percent
 	if t.searched() != "" {
-		t.find(false)
+		t.refind()
 	}
 	var cmds []tea.Cmd
-	for _, ev := range e.Events() {
+	for _, ev := range c.Events {
 		switch ev.Kind {
 		case term.EventBell:
 			if !t.focused || !t.hostFocus {
@@ -602,14 +800,14 @@ func (t *Terminal) pasteText(text string) tea.Cmd {
 // Carries out a keymap action
 func (t *Terminal) act(id string) tea.Cmd {
 	switch {
-	case id == "view.start" || id == "view.find":
+	case id == "view.start":
 		if t.sess == nil {
 			return nil
 		}
 		if t.reader == nil {
 			t.reader = NewReader(t, t.env.Keys)
 		}
-		t.reader.Start(id == "view.find")
+		t.reader.Start(false)
 		return nil
 	case t.reading():
 		cmd, _ := t.reader.Action(id)
@@ -656,14 +854,17 @@ func (t *Terminal) act(id string) tea.Cmd {
 	case "terminal.lock":
 		t.locked = !t.locked
 		if t.locked {
-			return wm.Notify("keys locked to the shell, "+t.env.keyed("terminal.lock", "unlocks"), wm.Info)
+			if key := t.env.key("terminal.lock"); key != "" {
+				return wm.Notify(lang.T("Every key now goes to the shell. %s gives them back.", key), wm.Info)
+			}
+			return wm.Notify(lang.T("Every key now goes to the shell."), wm.Info)
 		}
-		return wm.Notify("window keys unlocked", wm.Info)
+		return wm.Notify(lang.T("Window keys work again."), wm.Info)
 	case "terminal.clear":
 		if t.sess != nil {
 			t.sess.Emu.ClearScrollback()
 			t.scroll, t.sel = 0, nil
-			t.matches, t.spans = nil, nil
+			t.find(false)
 		}
 	case "terminal.restart":
 		return t.restart()
@@ -704,7 +905,7 @@ func (t *Terminal) jumpPrompt(d int) tea.Cmd {
 	}
 	row, ok := t.sess.Emu.Prompt(t.top(), d)
 	if !ok {
-		return wm.Notify("no prompt that way, shells mark prompts with OSC 133", wm.Info)
+		return wm.Notify(lang.T("No more prompts. Moving between prompts needs shell integration."), wm.Info)
 	}
 	t.show(row)
 	return nil
@@ -734,10 +935,10 @@ func (t *Terminal) copy() tea.Cmd {
 	}
 	text := e.Text(*sel)
 	if strings.TrimSpace(text) == "" {
-		return wm.Notify("nothing to copy", wm.Info)
+		return wm.Notify(lang.T("Nothing to copy."), wm.Info)
 	}
 	n := strings.Count(text, "\n") + 1
-	return tea.Batch(clip.Copy(text), wm.Notify("copied "+render.Count(n, "line"), wm.Success))
+	return tea.Batch(clip.Copy(text), wm.Notify(lang.N(n, "Copied %d line.", "Copied %d lines.", n), wm.Success))
 }
 
 // Position of a content cell in absolute rows
@@ -835,6 +1036,7 @@ func (t *Terminal) motion(msg tea.MouseMotionMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
 	if t.drag && mo.Button == tea.MouseLeft {
 		t.extend(t.posAt(mo.X, mo.Y))
+		t.dirty = true
 		return nil
 	}
 	t.track(mo, term.MouseMotion)
@@ -874,23 +1076,31 @@ func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	if !up && msg.Button != tea.MouseWheelDown {
 		return nil
 	}
+	// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held
+	if t.turns == nil {
+		t.turns = wheel.New()
+	}
+	dir := 1
+	if up {
+		dir = -1
+	}
+	rows := t.turns.Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now()) * dir
+	if rows <= 0 {
+		return nil
+	}
 	if t.live() && t.sess.Emu.AltScroll() {
 		code := rune(tea.KeyDown)
 		if up {
 			code = tea.KeyUp
 		}
 		var b []byte
-		for i := 0; i < wheelRows; i++ {
+		for range rows {
 			b = append(b, t.sess.Emu.Key(term.Key{Code: code})...)
 		}
 		t.sess.Input(b)
 		return nil
 	}
-	if up {
-		t.scrollBy(wheelRows)
-	} else {
-		t.scrollBy(-wheelRows)
-	}
+	t.scrollBy(-rows * dir)
 	return nil
 }
 
@@ -901,7 +1111,7 @@ func (t *Terminal) searchAction(id string) tea.Cmd {
 		t.searching = false
 	case "search.close":
 		t.searching = false
-		t.query, t.matches, t.spans = nil, nil, nil
+		t.query, t.matches = nil, nil
 	case "search.next":
 		t.step(1)
 	case "search.prev":
@@ -926,17 +1136,13 @@ func (t *Terminal) searched() string {
 	return t.query.Value()
 }
 
-// Finds the query again, moving to the match nearest the view when asked
+// Finds the query again in every row, moving to the match nearest the view when asked
 func (t *Terminal) find(move bool) {
 	if t.sess == nil || t.searched() == "" {
-		t.matches, t.spans = nil, nil
+		t.matches = nil
 		return
 	}
-	t.matches = t.sess.Emu.Find(t.searched())
-	t.spans = make(map[uint64][]term.Span, len(t.matches))
-	for _, m := range t.matches {
-		t.spans[m.Row] = append(t.spans[m.Row], term.Span{From: m.From, To: m.To})
-	}
+	t.matches, _, t.found = t.sess.Emu.Refind(t.searched(), nil, 0)
 	if len(t.matches) == 0 {
 		t.current = 0
 		return
@@ -953,6 +1159,14 @@ func (t *Terminal) find(move bool) {
 		t.reveal()
 	}
 	t.current = min(t.current, len(t.matches)-1)
+}
+
+// Brings the matches up to date with the output since they were found, searching only the rows that may have changed since, the match in
+// hand keeping its place as older ones go
+func (t *Terminal) refind() {
+	matches, gone, since := t.sess.Emu.Refind(t.searched(), t.matches, t.found)
+	t.matches, t.found = matches, since
+	t.current = min(max(t.current-gone, 0), max(len(t.matches)-1, 0))
 }
 
 // Moves to the next or previous match, wrapping around
@@ -978,40 +1192,81 @@ func (t *Terminal) reveal() {
 	t.show(row - uint64(min(int(row-(t.sess.Emu.Base()-uint64(t.sess.Emu.ScrollbackLen()))), t.h/2)))
 }
 
-// Resizes the program to the window and forgets what the old width placed
+// Takes the size the window is drawn at, telling the program at once when the size had rested and else once it rests again, so a drag
+// through many sizes reflows the scrollback for the size it ends at rather than for every size on the way
 func (t *Terminal) fit(w, h int) {
 	if w == t.w && h == t.h {
 		return
 	}
-	t.w, t.h = w, h
-	if t.sess == nil || w <= 0 || h <= 0 {
+	now := time.Now()
+	rested := now.Sub(t.sized) >= resizeQuiet
+	t.w, t.h, t.sized = w, h, now
+	if rested || t.sess == nil || t.env.Send == nil {
+		t.resize()
 		return
 	}
-	t.sess.Resize(w, h)
+	if !t.fitting {
+		t.fitting = true
+		t.env.run(t.settle(resizeQuiet))
+	}
+}
+
+// Asks again once the wait is over whether the size of the window rested
+func (t *Terminal) settle(wait time.Duration) tea.Cmd {
+	return tea.Tick(wait, func(time.Time) tea.Msg { return termFitMsg{t: t} })
+}
+
+// Tells the program the size of the window when it differs from the one it was told, forgetting what the old width placed, and reports
+// whether it did
+func (t *Terminal) resize() bool {
+	if t.sess == nil || t.closed || t.w <= 0 || t.h <= 0 || (t.w == t.cols && t.h == t.rows) {
+		return false
+	}
+	t.cols, t.rows = t.w, t.h
+	t.sess.Resize(t.w, t.h)
 	e := t.sess.Emu
-	t.sel, t.drag = nil, false
+	t.sel, t.drag, t.dirty = nil, false, true
 	t.scroll = min(t.scroll, e.ScrollbackLen())
 	t.scrolled = e.Scrolled()
 	if t.searched() != "" {
 		t.find(false)
 	}
+	return true
 }
 
-// Paints the screen with the search, selection, scrollbar and exit banner over it
+// Whether the last frame painted still shows the window: nothing it paints changed since, at the same size and in the same theme
+func (t *Terminal) kept(w, h int, look look) bool {
+	return !t.dirty && t.sess != nil && t.frame != nil && t.frame.Width() == w && t.frame.Height() == h && t.look == look
+}
+
+// Paints the screen with the search, selection, scrollbar and exit banner over it, the last frame copied while it still shows the window. A
+// window parked out of sight takes up its output again here, as being drawn says it is in sight
 func (t *Terminal) Paint(buf *uv.Buffer) {
 	w, h := buf.Width(), buf.Height()
 	t.fit(w, h)
+	if t.parked {
+		t.unpark()
+	}
 	th := t.env.Theme
+	look := lookOf(th)
+	if t.kept(w, h, look) {
+		copyBuffer(buf, t.frame)
+		return
+	}
+	t.dirty, t.look = false, look
+	t.paints++
 	if t.sess == nil {
 		t.paintText(buf, h/2, t.startText())
 		return
 	}
 	e := t.sess.Emu
-	if th.Name != t.themed {
+	if th.ID() != t.themed {
 		e.SetDefaults(th.Text, th.Surface, th.Ice)
-		t.themed = th.Name
+		t.themed = th.ID()
 	}
 	if e.Synchronized() && t.frame != nil && t.frame.Width() == w && t.frame.Height() == h {
+		// The screen held back is still owed, so the next paint looks again, as the hold ends by itself once it ran too long
+		t.dirty = true
 		copyBuffer(buf, t.frame)
 		return
 	}
@@ -1023,7 +1278,7 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	e.Draw(buf, term.View{
 		Scroll: t.scroll, Colors: th.Terminal, Fg: th.Text, Bg: th.Surface,
 		SelFg: th.Bg, SelBg: th.Ice, Selection: t.sel,
-		Matches: t.spans, MatchFg: th.Text, MatchBg: th.SteelBright, Current: current, CurFg: th.Bg, CurBg: th.Accent,
+		Matches: t.matches, MatchFg: th.On(th.SteelBright), MatchBg: th.SteelBright, Current: current, CurFg: th.Bg, CurBg: th.Accent,
 	})
 	if t.scroll > 0 {
 		t.paintScrollbar(buf)
@@ -1052,24 +1307,47 @@ func copyBuffer(dst, src *uv.Buffer) {
 	}
 }
 
-// Text shown before the shell is up
+// Text shown before the shell is up, beside a spinner while it starts
 func (t *Terminal) startText() string {
 	th := t.env.Theme
 	if t.err != nil {
-		return lipgloss.NewStyle().Foreground(th.Alarm).Render(th.Glyphs.Fail+" "+t.err.Error()) + lipgloss.NewStyle().Foreground(th.TextDim).Render(", "+lang.T(txt.KitTerminalEnterRestarts))
+		return lipgloss.NewStyle().Foreground(th.Alarm).Render(th.Glyphs.Fail+" "+lang.Error(t.err)) + lipgloss.NewStyle().Foreground(th.TextDim).Render(", "+lang.T("Press enter to restart the shell"))
 	}
-	return render.Dim("starting "+filepath.Base(t.command().Path), th)
+	said := lang.T("Starting the shell")
+	if t.program != "" {
+		said = lang.T("Starting %s", t.program)
+	}
+	if !t.starting {
+		return render.Dim(said, th)
+	}
+	return Spinning(said, t.startAt, th)
 }
+
+// Turns the spinner while the program starts, the window drawn again only when its frame moved
+func (t *Terminal) Animate(float64) bool {
+	if !t.Awake() {
+		return false
+	}
+	frame := SpinFrame(t.startAt)
+	if frame == t.spun {
+		return false
+	}
+	t.spun, t.dirty = frame, true
+	return true
+}
+
+// Keeps the frames coming while the program starts, for the spinner
+func (t *Terminal) Awake() bool { return t.starting && t.sess == nil }
 
 // Plain words of how the program ended, for the notice the window leaves as it closes
 func (t *Terminal) endedText() string {
 	switch {
 	case t.exit.Err != nil:
-		return t.exit.Err.Error()
+		return lang.Error(t.exit.Err)
 	case t.exit.Signal != "":
 		return t.exit.Signal
 	}
-	return "exit " + strconv.Itoa(t.exit.Code)
+	return lang.T("exit %d", t.exit.Code)
 }
 
 // Banner naming how the shell ended and how to start it again
@@ -1079,20 +1357,20 @@ func (t *Terminal) exitText() string {
 	var state string
 	switch {
 	case t.err != nil:
-		state = base.Foreground(th.Alarm).Render(" " + th.Glyphs.Fail + " " + t.err.Error() + " ")
+		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + lang.Error(t.err) + " ")
 	case t.exit.Err != nil:
-		state = base.Foreground(th.Alarm).Render(" " + th.Glyphs.Fail + " " + t.exit.Err.Error() + " ")
+		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + lang.Error(t.exit.Err) + " ")
 	case t.exit.Signal != "":
-		state = base.Foreground(th.Alarm).Render(" " + th.Glyphs.Fail + " " + t.exit.Signal + " ")
+		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + t.exit.Signal + " ")
 	case t.exit.Code != 0:
-		state = base.Foreground(th.Alarm).Render(fmt.Sprintf(" %s exit %d ", th.Glyphs.Fail, t.exit.Code))
+		state = base.Foreground(th.Over(th.Steel, th.Alarm)).Render(" " + th.Glyphs.Fail + " " + lang.T("exit %d", t.exit.Code) + " ")
 	default:
-		state = base.Foreground(th.Alive).Render(" " + th.Glyphs.Success + " exit 0 ")
+		state = base.Foreground(th.Over(th.Steel, th.Alive)).Render(" " + th.Glyphs.Success + " " + lang.T("exit %d", 0) + " ")
 	}
 	if t.ended {
-		return state + base.Foreground(th.TextDim).Render(" "+lang.T(txt.KitTerminalEnterCloses)+" ")
+		return state + base.Foreground(th.Over(th.Steel, th.TextDim)).Render(" "+lang.T("Press enter to close")+" ")
 	}
-	return state + base.Foreground(th.TextDim).Render(" "+lang.T(txt.KitTerminalEnterRestarts)+" ")
+	return state + base.Foreground(th.Over(th.Steel, th.TextDim)).Render(" "+lang.T("Press enter to restart the shell")+" ")
 }
 
 // Writes styled text on one row of the buffer, from the left edge
@@ -1108,10 +1386,10 @@ func (t *Terminal) paintSearch(buf *uv.Buffer) {
 	th := t.env.Theme
 	w := buf.Width()
 	base := lipgloss.NewStyle().Background(th.Steel)
-	right := base.Foreground(th.TextDim).Render(" " + t.searchCount() + " ")
+	right := base.Foreground(th.Over(th.Steel, th.TextDim)).Render(" " + t.searchCount() + " ")
 	room := max(w-ansi.StringWidth(right)-4, 1)
 	query, _ := t.input().Line(room)
-	left := base.Foreground(th.Accent).Render(" "+th.Glyphs.Search+" ") + base.Foreground(th.Text).Render(query)
+	left := base.Foreground(th.Over(th.Steel, th.Accent)).Render(" "+th.Glyphs.Search+" ") + base.Foreground(th.Over(th.Steel, th.Text)).Render(query)
 	pad := max(w-ansi.StringWidth(left)-ansi.StringWidth(right), 0)
 	line := left + base.Render(strings.Repeat(" ", pad)) + right
 	uv.NewStyledString(ansi.Truncate(line, w, "")).Draw(cells{buf}, uv.Rect(0, buf.Height()-1, w, 1))
@@ -1120,9 +1398,9 @@ func (t *Terminal) paintSearch(buf *uv.Buffer) {
 // Count of the matches with the one in view, or that there is none
 func (t *Terminal) searchCount() string {
 	if n := len(t.matches); n > 0 {
-		return fmt.Sprintf("%d/%d", t.current+1, n)
+		return lang.Window().Number(t.current+1) + "/" + lang.Window().Number(n)
 	}
-	return lang.T(txt.KitWmNoMatch)
+	return lang.T("Nothing matches.")
 }
 
 // Draws a scrollbar in the last column showing where the view sits in the scrollback
@@ -1132,10 +1410,10 @@ func (t *Terminal) paintScrollbar(buf *uv.Buffer) {
 	if w < 2 || h < 2 {
 		return
 	}
-	e := t.sess.Emu
-	total := e.ScrollbackLen() + h
+	n := t.sess.Emu.ScrollbackLen()
+	total := n + h
 	size := max(h*h/total, 1)
-	start := (e.ScrollbackLen() - t.scroll) * (h - size) / max(e.ScrollbackLen(), 1)
+	start := (n - t.scroll) * (h - size) / max(n, 1)
 	track := uv.Cell{Content: th.Glyphs.Track, Width: 1, Style: uv.Style{Fg: th.Steel}}
 	thumb := uv.Cell{Content: th.Glyphs.Heavy, Width: 1, Style: uv.Style{Fg: th.Ice}}
 	for y := 0; y < h; y++ {
@@ -1150,17 +1428,21 @@ func (t *Terminal) paintScrollbar(buf *uv.Buffer) {
 	}
 }
 
-// Screen as a string, for frames composed from text
+// Screen as a string, for frames composed from text, made again only from a frame painted since the last
 func (t *Terminal) View(w, h int) string {
+	if t.textOK && t.textOf == t.paints && t.kept(w, h, lookOf(t.env.Theme)) {
+		return t.text
+	}
 	buf := uv.NewBuffer(w, h)
 	t.Paint(buf)
-	return buf.Render()
+	t.text, t.textOf, t.textOK = buf.Render(), t.paints, true
+	return t.text
 }
 
 // Cursor of the shell, or of the search bar while it is open, none while scrolled back or ended
 func (t *Terminal) Cursor() *tea.Cursor {
 	if t.reading() {
-		if _, caret := t.reader.Line(t.w, t.env.Theme); caret >= 0 {
+		if caret := t.reader.Caret(t.w); caret >= 0 {
 			return tea.NewCursor(min(caret, max(t.w-1, 0)), max(t.h-1, 0))
 		}
 		return nil
@@ -1191,44 +1473,44 @@ func (t *Terminal) Cursor() *tea.Cursor {
 	return out
 }
 
-// Directory, scroll position, lock and how the shell ended
+// Directory, progress as the output last taken left it, scroll position, lock and how the shell ended, the directory shortened only when it
+// moved
 func (t *Terminal) Status() string {
 	th := t.env.Theme
 	var parts []string
 	if dir := t.Cwd(); dir != "" {
-		parts = append(parts, homed(dir))
-	}
-	if t.sess != nil {
-		if state, value := t.sess.Emu.Progress(); state != 0 {
-			parts = append(parts, strconv.Itoa(value)+"%")
+		if dir != t.shownOf {
+			t.shown, t.shownOf = fsx.Tilde(dir), dir
 		}
+		parts = append(parts, t.shown)
+	}
+	if t.sess != nil && t.progress != 0 {
+		parts = append(parts, lang.T("%s%%", lang.Window().Number(t.percent)))
 	}
 	if t.scroll > 0 {
-		parts = append(parts, th.Glyphs.Up+" "+strconv.Itoa(t.scroll))
+		parts = append(parts, th.Glyphs.Up+" "+lang.Window().Number(t.scroll))
 	}
 	if t.locked {
-		parts = append(parts, "locked")
+		parts = append(parts, lang.T("locked"))
 	}
 	switch {
 	case t.err != nil, t.exit != nil && t.exit.Err != nil:
-		parts = append(parts, "failed")
+		parts = append(parts, lang.T("failed"))
 	case t.exit != nil:
-		parts = append(parts, "exit "+strconv.Itoa(t.exit.Code))
+		parts = append(parts, lang.T("exit %d", t.exit.Code))
 	}
 	return strings.Join(parts, " "+th.Glyphs.Sep+" ")
 }
 
-// Actions worth a reminder
+// Buttons while the scrollback is read or the shell has ended. A running shell takes every key and shows none
 func (t *Terminal) Hints() []wm.Hint {
 	switch {
 	case t.reading():
 		return t.reader.Hints()
-	case t.searching:
-		return []wm.Hint{{Action: "search.accept"}, {Action: "search.next", Pair: "search.prev", Label: lang.T(txt.KitHintMatches)}, {Action: "search.close"}}
-	case !t.live():
-		return []wm.Hint{{Action: "terminal.restart"}, {Action: "terminal.copy"}}
+	case t.searching || t.live():
+		return nil
 	}
-	return []wm.Hint{{Action: "terminal.copy"}, {Action: "terminal.paste"}, {Action: "terminal.search"}, {Action: "terminal.scroll.up", Pair: "terminal.scroll.down", Label: lang.T(txt.KitHintScroll)}, {Action: "terminal.lock"}}
+	return []wm.Hint{{Action: "terminal.restart"}, {Action: "terminal.copy"}}
 }
 
 // Absolute row of the oldest row the scrollback keeps
@@ -1254,6 +1536,19 @@ func (t *Terminal) ReadRow(i int) string {
 	return t.sess.Emu.Text(term.Selection{Anchor: term.Pos{Row: row}, Head: term.Pos{Row: row, Col: max(t.w-1, 0)}, Mode: term.SelLines})
 }
 
+// Rows the scrollback and the screen hold with a reading of each counted from the oldest kept as they are taken, both taken on the UI loop,
+// the reading going through the emulator alone so a search over a long scrollback runs away from the UI loop
+func (t *Terminal) ReadAll() (int, func(i int) string) {
+	if t.sess == nil {
+		return 0, func(int) string { return "" }
+	}
+	e, first, last := t.sess.Emu, t.firstRow(), max(t.w-1, 0)
+	return t.ReadRows(), func(i int) string {
+		row := first + uint64(i)
+		return e.Text(term.Selection{Anchor: term.Pos{Row: row}, Head: term.Pos{Row: row, Col: last}, Mode: term.SelLines})
+	}
+}
+
 // First row in view counted from the oldest one kept, and the rows of the window
 func (t *Terminal) ReadWindow() (int, int) {
 	if t.sess == nil {
@@ -1268,7 +1563,7 @@ func (t *Terminal) ReadScroll(top int) {
 		return
 	}
 	n := t.sess.Emu.ScrollbackLen()
-	t.scroll = min(max(n-top, 0), n)
+	t.scroll, t.dirty = min(max(n-top, 0), n), true
 }
 
 // Row of the shell prompt before or after a row, for shells that mark their prompts

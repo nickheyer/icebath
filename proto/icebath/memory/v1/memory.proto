@@ -1,0 +1,184 @@
+syntax = "proto3";
+
+package icebath.memory.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// What the agent keeps between sessions: its notes, the outside memory services, the writes waiting for approval and the journey of what
+// the agent learned
+service MemoryService {
+  // The notes of each file, the writes waiting and the outside services
+  rpc State(StateRequest) returns (StateResponse);
+  // Adds an entry to a file of the notes
+  rpc Add(AddRequest) returns (ChangeResponse);
+  // Puts new text in place of an entry, an empty text removing it
+  rpc Edit(EditRequest) returns (ChangeResponse);
+  rpc Remove(RemoveRequest) returns (ChangeResponse);
+  // Applies or drops a write waiting for approval
+  rpc Approve(PendingRequest) returns (ChangeResponse);
+  rpc Reject(PendingRequest) returns (ChangeResponse);
+  // What the agent learned, newest first: the skills it wrote or uses and the entries of its notes, with how they tie together
+  rpc Journey(JourneyRequest) returns (JourneyResponse);
+  // The whole text of one thing of the journey, puts new text in its place, or removes it: an entry of the notes, or a skill archived
+  rpc Node(NodeRequest) returns (NodeResponse);
+  rpc EditNode(EditNodeRequest) returns (ChangeResponse);
+  rpc DeleteNode(NodeRequest) returns (ChangeResponse);
+}
+
+message StateRequest {
+  string profile = 1;
+  // Whether a person reads the writes waiting now, which Doctor counts as the queue looked at
+  bool looked = 2;
+}
+
+// One file of the notes
+message Target {
+  // memory or user
+  string name = 1;
+  string path = 2;
+  repeated string entries = 3;
+  int64 used = 4;
+  int64 limit = 5;
+  bool enabled = 6;
+  // Name of the file as a person reads it, and what it holds
+  string title = 7;
+  string about = 8;
+  // When each entry was written, by its place in entries; the Unix epoch for one whose writing no record holds
+  repeated google.protobuf.Timestamp written = 9;
+}
+
+// One change a write waiting makes to an entry: the entry before, empty for one it adds, and after, empty for one it removes
+message Change {
+  string before = 1;
+  string after = 2;
+}
+
+// A write waiting for approval
+message Staged {
+  string id = 1;
+  string target = 2;
+  repeated Change changes = 3;
+  // agent, or review for one the user did not ask for
+  string origin = 4;
+  google.protobuf.Timestamp created = 5;
+}
+
+// An outside memory service
+message Service {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  string site = 4;
+  // What it lacks to run, empty when it can
+  string lacks = 5;
+  repeated string settings = 6;
+  repeated string tools = 7;
+  // Package of the program it runs, which installs from Programs; empty for none
+  string program = 8;
+}
+
+message StateResponse {
+  repeated Target targets = 1;
+  repeated Staged pending = 2;
+  repeated Service services = 3;
+  // Service the profile uses, empty for none
+  string service = 4;
+  bool approval = 5;
+}
+
+message AddRequest {
+  string profile = 1;
+  string target = 2;
+  string text = 3;
+}
+
+message EditRequest {
+  string profile = 1;
+  string target = 2;
+  string entry = 3;
+  string text = 4;
+}
+
+message RemoveRequest {
+  string profile = 1;
+  string target = 2;
+  string entry = 3;
+}
+
+message PendingRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message ChangeResponse {
+  // What became of it, as a person reads it
+  string message = 1;
+}
+
+message JourneyRequest {
+  string profile = 1;
+}
+
+// One thing the agent learned
+message Node {
+  string id = 1;
+  // skill or memory
+  string kind = 2;
+  string name = 3;
+  string detail = 4;
+  // Category of a skill, the file of an entry
+  string category = 5;
+  // active, stale or archived for a skill
+  string state = 6;
+  google.protobuf.Timestamp when = 7;
+  int64 uses = 8;
+  bool pinned = 9;
+  // Names of the skills it is tied to
+  repeated string related = 10;
+  string path = 11;
+}
+
+// How many skills of a category the journey has
+message Category {
+  string name = 1;
+  int64 count = 2;
+}
+
+// One thing that happened on the journey, a mark on its timeline
+message JourneyEvent {
+  google.protobuf.Timestamp at = 1;
+  // remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the person, or
+  // the curator's work on a skill
+  string kind = 2;
+  // Node it is of, empty for a skill the journey no longer holds
+  string node = 3;
+  // Name of the skill, or the first line of the entry
+  string name = 4;
+  // What happened, a sentence a person reads
+  string what = 5;
+}
+
+message JourneyResponse {
+  repeated Node nodes = 1;
+  int64 edges = 2;
+  repeated Category categories = 3;
+  // What happened along the way, oldest first
+  repeated JourneyEvent events = 4;
+}
+
+message NodeRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message NodeResponse {
+  string text = 1;
+  // A skill, whose whole SKILL.md the text is, else an entry of the notes
+  bool skill = 2;
+}
+
+message EditNodeRequest {
+  string profile = 1;
+  string id = 2;
+  string text = 3;
+}

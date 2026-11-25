@@ -1,0 +1,23 @@
+# Icebath MCP catalog entry.
+# Presence in this directory = approval. Merged via PR review.
+manifest_version: 1
+
+name: alltrails
+description: 'AllTrails: find hikes and trails with reviews and ratings.'
+source: https://www.alltrails.com/mcp
+
+# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# process for this entry). No authentication required (verified live:
+# initialize succeeds anonymously).
+
+transport:
+  type: http
+  url: https://www.alltrails.com/mcp
+
+auth:
+  type: none
+
+post_install: >-
+  Its 5 tools have long schemas, about 24K tokens in all. If you look up
+  trails only now and then, turn it off on its page in /mcp until you need
+  it, or turn some tools off under Tools there.

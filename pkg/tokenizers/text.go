@@ -2,156 +2,181 @@ package tokenizers
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
 )
 
-// text is a normalized string that remembers how much of its head maps to the first byte of the input
+// A byte range of the text given to encode
+type span struct{ a, b int }
+
+// A string as the pipeline rewrote it with, for each of its bytes, the range of the input it came from, so every token of it says where in
+// the input it stands
 type text struct {
-	s      string
-	origin bool
-	zero   int
+	s     string
+	align []span
 }
 
+// The input as it was given, each byte standing for itself
 func newText(s string) text {
-	t := text{s: s, origin: true}
-	if s != "" {
-		t.zero = 1
+	align := make([]span, len(s))
+	for i := range align {
+		align[i] = span{i, i + 1}
 	}
-	return t
+	return text{s: s, align: align}
 }
 
-// Byte length of the head runes that map to input offset zero
-func (t text) zeroBytes() int {
-	n := 0
-	for i := 0; i < t.zero && n < len(t.s); i++ {
-		_, w := utf8.DecodeRuneInString(t.s[n:])
-		n += w
-	}
-	return n
-}
-
-// The byte range a to b as its own text, at the origin only when it starts on a head rune
+// The byte range a to b as its own text
 func (t text) slice(a, b int) text {
-	if a == b {
-		return text{origin: t.origin && a == 0}
-	}
-	head := t.zeroBytes()
-	if !t.origin || a >= head {
-		return text{s: t.s[a:b]}
-	}
-	return text{s: t.s[a:b], origin: true, zero: utf8.RuneCountInString(t.s[a:min(b, head)])}
+	return text{s: t.s[a:b], align: t.align[a:b]}
 }
 
-// rewrite rebuilds a text run by run while counting the head runes that still map to input offset zero
-type rewrite struct {
-	src  text
-	out  strings.Builder
-	pos  int
-	zero int
+// Where in the input the text starts, -1 for no text
+func (t text) origin() int {
+	if len(t.align) == 0 {
+		return -1
+	}
+	return t.align[0].a
 }
 
-// Replaces the next old runes with s, every new rune sharing the first old one when joined
-func (w *rewrite) put(old int, s string, joined bool) {
+// The range of the input bytes a to b of the text came from; an empty range at where a stands
+func (t text) spanOf(a, b int) span {
+	if len(t.align) == 0 {
+		return span{}
+	}
+	if a >= b {
+		if a < len(t.align) {
+			return span{t.align[a].a, t.align[a].a}
+		}
+		end := t.align[len(t.align)-1].b
+		return span{end, end}
+	}
+	out := t.align[a]
+	for _, s := range t.align[a+1 : b] {
+		out.a, out.b = min(out.a, s.a), max(out.b, s.b)
+	}
+	return out
+}
+
+// Writes a rewritten text, each piece aligned to the range of the input it replaces
+type builder struct {
+	out   strings.Builder
+	align []span
+}
+
+func (w *builder) add(s string, at span) {
 	w.out.WriteString(s)
-	if w.pos < w.src.zero || (old == 0 && w.pos == 0) {
-		head := min(w.src.zero-w.pos, old)
-		n := utf8.RuneCountInString(s)
-		if old == 0 || joined || head == old {
-			w.zero += n
-		} else {
-			w.zero += min(n, head)
+	for range len(s) {
+		w.align = append(w.align, at)
+	}
+}
+
+// Keeps bytes a to b of the source as they were
+func (w *builder) keep(t text, a, b int) {
+	w.out.WriteString(t.s[a:b])
+	w.align = append(w.align, t.align[a:b]...)
+}
+
+func (w *builder) done() text { return text{s: w.out.String(), align: w.align} }
+
+// Each rune replaced by what f makes of it, aligned to where the rune came from
+func (t text) mapRunes(f func(r rune) string) text {
+	var w builder
+	w.out.Grow(len(t.s))
+	for i, r := range t.s {
+		size := utf8.RuneLen(r)
+		if size < 0 {
+			size = 1
 		}
+		repl := f(r)
+		if repl == string(r) {
+			w.keep(t, i, i+size)
+			continue
+		}
+		w.add(repl, t.spanOf(i, i+size))
 	}
-	w.pos += old
+	return w.done()
 }
 
-func (w *rewrite) keep(s string) {
-	if s != "" {
-		w.put(utf8.RuneCountInString(s), s, false)
-	}
-}
-
-func (w *rewrite) done() text { return text{s: w.out.String(), origin: w.src.origin, zero: w.zero} }
-
+// The runes keep allows
 func (t text) filter(keep func(rune) bool) text {
-	var b strings.Builder
-	zero, i := t.zero, 0
-	for _, r := range t.s {
+	return t.mapRunes(func(r rune) string {
 		if keep(r) {
-			b.WriteRune(r)
-		} else if i < t.zero {
-			zero--
+			return string(r)
 		}
-		i++
-	}
-	return text{s: b.String(), origin: t.origin, zero: zero}
+		return ""
+	})
 }
 
-func (t text) mapRunes(f func(rune) rune) text {
-	return text{s: strings.Map(f, t.s), origin: t.origin, zero: t.zero}
-}
-
-// Lowercase of every rune by the full Unicode mapping, where only U+0130 grows to two runes
+// Lowercase of every rune by the full Unicode mapping, where U+0130 grows to two runes
 func (t text) lower() text {
-	var b strings.Builder
-	zero, i := t.zero, 0
-	for _, r := range t.s {
+	return t.mapRunes(func(r rune) string {
 		if r == 0x130 {
-			b.WriteString("i̇")
-			if i < t.zero {
-				zero++
-			}
-		} else {
-			b.WriteRune(unicode.ToLower(r))
+			return "i̇"
 		}
-		i++
-	}
-	return text{s: b.String(), origin: t.origin, zero: zero}
+		return string(unicode.ToLower(r))
+	})
 }
 
+// The text in a normal form, each normalization segment aligned to the input of the segment it came from
 func (t text) normalForm(f norm.Form) text {
-	zero := 0
-	if t.zero > 0 {
-		zero = utf8.RuneCountInString(f.String(t.s[:t.zeroBytes()]))
+	if f.IsNormalString(t.s) {
+		return t
 	}
-	return text{s: f.String(t.s), origin: t.origin, zero: zero}
+	var w builder
+	for at := 0; at < len(t.s); {
+		n := f.NextBoundaryInString(t.s[at:], true)
+		if n <= 0 {
+			n = len(t.s) - at
+		}
+		segment := t.s[at : at+n]
+		if out := f.String(segment); out == segment {
+			w.keep(t, at, at+n)
+		} else {
+			w.add(out, t.spanOf(at, at+n))
+		}
+		at += n
+	}
+	return w.done()
 }
 
+// The text with p before it, aligned to its first rune
 func (t text) prepend(p string) text {
 	if t.s == "" {
 		return t
 	}
-	zero := t.zero
-	if zero > 0 {
-		zero += utf8.RuneCountInString(p)
-	}
-	return text{s: p + t.s, origin: t.origin, zero: zero}
+	_, size := utf8.DecodeRuneInString(t.s)
+	var w builder
+	w.add(p, t.spanOf(0, size))
+	w.keep(t, 0, len(t.s))
+	return w.done()
 }
 
-// Every match of the pattern replaced by content
-func (t text) replace(p pattern, content string) (text, error) {
+// Every match of the pattern replaced by content, aligned to what it replaced
+func (t text) replace(p finder, content string) (text, error) {
 	matches, err := p.find(t.s)
 	if err != nil || len(matches) == 0 {
 		return t, err
 	}
-	w := rewrite{src: t}
+	var w builder
 	last := 0
 	for _, m := range matches {
-		w.keep(t.s[last:m[0]])
-		w.put(utf8.RuneCountInString(t.s[m[0]:m[1]]), content, true)
+		w.keep(t, last, m[0])
+		w.add(content, t.spanOf(m[0], m[1]))
 		last = m[1]
 	}
-	w.keep(t.s[last:])
+	w.keep(t, last, len(t.s))
 	return w.done(), nil
 }
 
-// pattern reports the byte ranges of its matches in order without overlap
-type pattern interface {
+// What reports the byte ranges of its matches in a string, in order and without overlap
+type finder interface {
 	find(s string) ([][2]int, error)
 }
 
@@ -187,269 +212,25 @@ func (p literalPattern) find(s string) ([][2]int, error) {
 type regexPattern struct{ re *regexp2.Regexp }
 
 func (p regexPattern) find(s string) ([][2]int, error) {
-	found, err := p.re.FindAllStringIndex(s, -1)
+	return pattern.Find(p.re, s)
+}
+
+func compileRegex(expr string, dialect pattern.Dialect) (finder, error) {
+	re, err := pattern.Compile(expr, dialect)
 	if err != nil {
-		return nil, fmt.Errorf("tokenizers: pattern %s: %w", p.re.String(), err)
-	}
-	out := make([][2]int, len(found))
-	for i, m := range found {
-		out[i] = [2]int{m[0], m[1]}
-	}
-	return out, nil
-}
-
-// Length of the regular expression atom that starts at i, an escape, a class, or one rune
-func atomLen(expr string, i int) int {
-	switch expr[i] {
-	case '\\':
-		if i+1 >= len(expr) {
-			return 1
-		}
-		_, w := utf8.DecodeRuneInString(expr[i+1:])
-		n := 1 + w
-		if c := expr[i+1]; (c == 'p' || c == 'P' || c == 'x' || c == 'k' || c == 'g') && i+n < len(expr) && (expr[i+n] == '{' || expr[i+n] == '<') {
-			if end := strings.IndexAny(expr[i+n:], "}>"); end >= 0 {
-				n += end + 1
-			}
-		}
-		return n
-	case '[':
-		j := i + 1
-		if j < len(expr) && expr[j] == '^' {
-			j++
-		}
-		if j < len(expr) && expr[j] == ']' {
-			j++
-		}
-		for depth := 1; j < len(expr) && depth > 0; j++ {
-			switch expr[j] {
-			case '\\':
-				j++
-			case '[':
-				depth++
-			case ']':
-				depth--
-			}
-		}
-		return min(j, len(expr)) - i
-	}
-	_, w := utf8.DecodeRuneInString(expr[i:])
-	return w
-}
-
-const (
-	wordSet = `\p{L}\p{M}\p{Nd}\p{Pc}`
-	hexSet  = `0-9a-fA-F`
-)
-
-var posixSets = map[string]string{
-	"alnum": `\p{L}\p{M}\p{Nd}`, "alpha": `\p{L}\p{M}`, "digit": `\p{Nd}`, "space": `\s`, "upper": `\p{Lu}`, "lower": `\p{Ll}`,
-	"punct": `\p{P}`, "xdigit": hexSet, "word": wordSet, "blank": `\p{Zs}\t`, "cntrl": `\p{Cc}`,
-}
-
-// An Oniguruma character class as a regexp2 class, intersections with a negated class becoming subtractions
-func translateClass(cls string) (string, error) {
-	body := cls[1 : len(cls)-1]
-	negated := strings.HasPrefix(body, "^")
-	if negated {
-		body = body[1:]
-	}
-	var items strings.Builder
-	complement, minus := "", ""
-	for i := 0; i < len(body); {
-		switch {
-		case body[i] == '\\' && i+1 < len(body):
-			switch body[i+1] {
-			case 'w':
-				items.WriteString(wordSet)
-			case 'h':
-				items.WriteString(hexSet)
-			case 'W', 'H':
-				if complement != "" {
-					return "", fmt.Errorf("tokenizers: class %s negates two sets at once", cls)
-				}
-				complement = map[byte]string{'W': wordSet, 'H': hexSet}[body[i+1]]
-			default:
-				n := atomLen(body, i)
-				items.WriteString(body[i : i+n])
-				i += n
-				continue
-			}
-			i += 2
-		case strings.HasPrefix(body[i:], "[:"):
-			end := strings.Index(body[i:], ":]")
-			if end < 0 {
-				return "", fmt.Errorf("tokenizers: class %s opens a bracket name it never closes", cls)
-			}
-			set, ok := posixSets[body[i+2:i+end]]
-			if !ok {
-				return "", fmt.Errorf("tokenizers: class %s names the bracket set %q", cls, body[i+2:i+end])
-			}
-			items.WriteString(set)
-			i += end + 2
-		case strings.HasPrefix(body[i:], "&&[^"):
-			n := atomLen(body, i+2)
-			inner, err := translateClass(body[i+2 : i+2+n])
-			if err != nil {
-				return "", err
-			}
-			if i+2+n != len(body) || minus != "" || strings.Contains(inner, "-[") {
-				return "", fmt.Errorf("tokenizers: class %s intersects more than one negated class", cls)
-			}
-			minus = "[" + inner[2:]
-			i += 2 + n
-		case strings.HasPrefix(body[i:], "&&"):
-			return "", fmt.Errorf("tokenizers: class %s intersects with something other than a negated class", cls)
-		case body[i] == '[':
-			n := atomLen(body, i)
-			inner, err := translateClass(body[i : i+n])
-			if err != nil {
-				return "", err
-			}
-			if strings.HasPrefix(inner, "[^") || strings.Contains(inner, "-[") {
-				return "", fmt.Errorf("tokenizers: class %s nests a negated class", cls)
-			}
-			items.WriteString(inner[1 : len(inner)-1])
-			i += n
-		case body[i] == ']':
-			items.WriteString(`\]`)
-			i++
-		default:
-			_, w := utf8.DecodeRuneInString(body[i:])
-			items.WriteString(body[i : i+w])
-			i += w
-		}
-	}
-	set := items.String()
-	if complement == "" {
-		out := "["
-		if negated {
-			out += "^"
-		}
-		out += set
-		if minus != "" {
-			out += "-" + minus
-		}
-		return out + "]", nil
-	}
-	if minus != "" {
-		return "", fmt.Errorf("tokenizers: class %s both negates a set and intersects", cls)
-	}
-	rest := "[" + complement + "]"
-	if set != "" {
-		rest = "[" + complement + "-[" + set + "]]"
-	}
-	if negated {
-		return rest, nil
-	}
-	return `[\s\S-` + rest + "]", nil
-}
-
-// Length of a counted repetition such as {2,5} at the head of s, zero when s opens none
-func intervalLen(s string) int {
-	i := 1
-	for i < len(s) && (s[i] >= '0' && s[i] <= '9' || s[i] == ',') {
-		i++
-	}
-	if i < len(s) && i > 1 && s[i] == '}' {
-		return i + 1
-	}
-	return 0
-}
-
-// An Oniguruma expression in the syntax regexp2 compiles, possessive quantifiers becoming atomic groups
-func translateRegex(expr string) (string, error) {
-	var out strings.Builder
-	var groups []int
-	atom := -1
-	wrap := func(open, shut string) {
-		whole := out.String()
-		out.Reset()
-		out.WriteString(whole[:atom] + open + whole[atom:] + shut)
-	}
-	for i := 0; i < len(expr); {
-		c := expr[i]
-		switch {
-		case c == '(':
-			groups = append(groups, out.Len())
-			out.WriteByte(c)
-			atom = -1
-			i++
-		case c == ')':
-			out.WriteByte(c)
-			atom = -1
-			if n := len(groups); n > 0 {
-				atom = groups[n-1]
-				groups = groups[:n-1]
-			}
-			i++
-		case (c == '?' || c == '*' || c == '+') && atom >= 0:
-			if i+1 < len(expr) && expr[i+1] == '+' {
-				wrap("(?>", string(c)+")")
-				i += 2
-				continue
-			}
-			out.WriteByte(c)
-			i++
-		case c == '{' && atom >= 0 && intervalLen(expr[i:]) > 0:
-			n := intervalLen(expr[i:])
-			if i+n < len(expr) && expr[i+n] == '+' {
-				wrap("(?:", expr[i:i+n]+")+")
-				i += n + 1
-				continue
-			}
-			out.WriteString(expr[i : i+n])
-			i += n
-		case c == '|' || c == '^' || c == '$':
-			out.WriteByte(c)
-			atom = -1
-			i++
-		default:
-			n := atomLen(expr, i)
-			part := expr[i : i+n]
-			switch {
-			case part == `\w`:
-				part = "[" + wordSet + "]"
-			case part == `\W`:
-				part = "[^" + wordSet + "]"
-			case part == `\h`:
-				part = "[" + hexSet + "]"
-			case part == `\H`:
-				part = "[^" + hexSet + "]"
-			case c == '[' && n > 1 && part[n-1] == ']':
-				var err error
-				if part, err = translateClass(part); err != nil {
-					return "", err
-				}
-			}
-			atom = out.Len()
-			out.WriteString(part)
-			i += n
-		}
-	}
-	return out.String(), nil
-}
-
-func compileRegex(expr string) (pattern, error) {
-	translated, err := translateRegex(expr)
-	if err != nil {
-		return nil, err
-	}
-	re, err := regexp2.Compile(translated, regexp2.Multiline)
-	if err != nil {
-		return nil, fmt.Errorf("tokenizers: pattern %q: %w", expr, err)
+		return nil, fmt.Errorf("tokenizers: %w", err)
 	}
 	return regexPattern{re}, nil
 }
 
-// span is one stretch of a string, marked when the pattern matched it
-type span struct {
+// One stretch of a string, marked when the pattern matched it
+type stretch struct {
 	a, b  int
 	match bool
 }
 
-// The whole string as alternating unmatched and matched spans, marks flipped when inverted
-func partition(s string, p pattern, invert bool) ([]span, error) {
+// The whole string as alternating stretches the pattern did and did not match, marks flipped when inverted
+func partition(s string, p finder, invert bool) ([]stretch, error) {
 	if s == "" {
 		return nil, nil
 	}
@@ -457,101 +238,111 @@ func partition(s string, p pattern, invert bool) ([]span, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []span
+	var out []stretch
 	last := 0
 	for _, m := range matches {
-		if last != m[0] {
-			out = append(out, span{last, m[0], invert})
+		if m[0] == m[1] {
+			continue
 		}
-		out = append(out, span{m[0], m[1], !invert})
+		if last != m[0] {
+			out = append(out, stretch{last, m[0], invert})
+		}
+		out = append(out, stretch{m[0], m[1], !invert})
 		last = m[1]
 	}
 	if last != len(s) {
-		out = append(out, span{last, len(s), invert})
+		out = append(out, stretch{last, len(s), invert})
 	}
 	return out, nil
 }
 
-// Pieces of the text around the pattern matches, the matches treated as the split behavior names
-func (t text) split(p pattern, invert bool, behavior string) ([]text, error) {
-	spans, err := partition(t.s, p, invert)
+// How a split treats what its pattern matched
+type behavior int
+
+const (
+	removed behavior = iota
+	isolated
+	contiguous
+	mergedWithPrevious
+	mergedWithNext
+)
+
+// The split behavior a tokenizer.json names, in the current and the lowercase spelling
+func behaviorOf(name string) (behavior, error) {
+	switch strings.ToLower(strings.ReplaceAll(name, "_", "")) {
+	case "removed":
+		return removed, nil
+	case "isolated":
+		return isolated, nil
+	case "contiguous":
+		return contiguous, nil
+	case "mergedwithprevious":
+		return mergedWithPrevious, nil
+	case "mergedwithnext":
+		return mergedWithNext, nil
+	}
+	return 0, fmt.Errorf("tokenizers: split behavior %q is not one the format defines", name)
+}
+
+// Pieces of the text around the pattern's matches, the matches treated as the behavior says
+func (t text) split(p finder, invert bool, how behavior) ([]text, error) {
+	stretches, err := partition(t.s, p, invert)
 	if err != nil {
 		return nil, err
 	}
-	var keep []span
-	switch behavior {
-	case "Removed":
-		for _, sp := range spans {
-			if !sp.match {
-				keep = append(keep, sp)
+	var keep []stretch
+	switch how {
+	case removed:
+		for _, s := range stretches {
+			if !s.match {
+				keep = append(keep, s)
 			}
 		}
-	case "Isolated":
-		keep = spans
-	case "Contiguous":
+	case isolated:
+		keep = stretches
+	case contiguous:
 		previous := false
-		for _, sp := range spans {
-			if sp.match == previous && len(keep) > 0 {
-				keep[len(keep)-1].b = sp.b
+		for _, s := range stretches {
+			if s.match && previous && len(keep) > 0 {
+				keep[len(keep)-1].b = s.b
 			} else {
-				keep = append(keep, sp)
+				keep = append(keep, s)
 			}
-			previous = sp.match
+			previous = s.match
 		}
-	case "MergedWithPrevious":
+	case mergedWithPrevious:
 		previous := false
-		for _, sp := range spans {
-			if sp.match && !previous && len(keep) > 0 {
-				keep[len(keep)-1].b = sp.b
+		for _, s := range stretches {
+			if s.match && !previous && len(keep) > 0 {
+				keep[len(keep)-1].b = s.b
 			} else {
-				keep = append(keep, sp)
+				keep = append(keep, s)
 			}
-			previous = sp.match
+			previous = s.match
 		}
-	case "MergedWithNext":
+	case mergedWithNext:
 		previous := false
-		for i := len(spans) - 1; i >= 0; i-- {
-			sp := spans[i]
-			if sp.match && !previous && len(keep) > 0 {
-				keep[len(keep)-1].a = sp.a
+		for i := len(stretches) - 1; i >= 0; i-- {
+			s := stretches[i]
+			if s.match && !previous && len(keep) > 0 {
+				keep[len(keep)-1].a = s.a
 			} else {
-				keep = append(keep, sp)
+				keep = append(keep, s)
 			}
-			previous = sp.match
+			previous = s.match
 		}
-		for i, j := 0, len(keep)-1; i < j; i, j = i+1, j-1 {
-			keep[i], keep[j] = keep[j], keep[i]
-		}
-	default:
-		return nil, fmt.Errorf("tokenizers: split behavior %q is not one the format defines", behavior)
+		slices.Reverse(keep)
 	}
 	out := make([]text, 0, len(keep))
-	for _, sp := range keep {
-		out = append(out, t.slice(sp.a, sp.b))
+	for _, s := range keep {
+		out = append(out, t.slice(s.a, s.b))
 	}
 	return out, nil
-}
-
-// Split behavior names of tokenizer.json, both the current and the lowercase spelling
-func behaviorName(name string) string {
-	switch strings.ToLower(strings.ReplaceAll(name, "_", "")) {
-	case "removed":
-		return "Removed"
-	case "isolated":
-		return "Isolated"
-	case "contiguous":
-		return "Contiguous"
-	case "mergedwithprevious":
-		return "MergedWithPrevious"
-	case "mergedwithnext":
-		return "MergedWithNext"
-	}
-	return name
 }
 
 func isSpace(r rune) bool { return unicode.IsSpace(r) }
 
-// Punctuation as the format reads it, every ASCII symbol and the Unicode punctuation categories
+// Punctuation as the format reads it: every ASCII symbol and the Unicode punctuation categories
 func isPunct(r rune) bool {
 	if r < 128 {
 		return r >= '!' && r <= '/' || r >= ':' && r <= '@' || r >= '[' && r <= '`' || r >= '{' && r <= '~'
@@ -559,7 +350,7 @@ func isPunct(r rune) bool {
 	return unicode.IsPunct(r)
 }
 
-// A word rune of Unicode regular expressions, alphabetic, mark, decimal digit, connector or join control
+// A word rune of Unicode regular expressions: alphabetic, mark, decimal digit, connector or join control
 func isWord(r rune) bool {
 	if r < 128 {
 		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_'
@@ -569,7 +360,7 @@ func isWord(r rune) bool {
 		unicode.Is(unicode.Other_Uppercase, r) || r == 0x200C || r == 0x200D
 }
 
-// The character each byte becomes under byte level tokenization, printable bytes themselves and the rest from U+0100 up
+// The character each byte becomes under byte level tokenization: printable bytes themselves and the rest from U+0100 up
 var byteRunes = func() (table [256]rune) {
 	n := rune(0)
 	for b := 0; b < 256; b++ {
@@ -591,12 +382,56 @@ var runeBytes = func() map[rune]byte {
 	return m
 }()
 
-// Every byte of the text as its byte level character
+// Every byte of the text as its byte level character, aligned to the byte
 func (t text) byteLevel() text {
-	var b strings.Builder
-	b.Grow(len(t.s) * 2)
+	var w builder
+	w.out.Grow(len(t.s) * 2)
 	for i := 0; i < len(t.s); i++ {
-		b.WriteRune(byteRunes[t.s[i]])
+		w.add(string(byteRunes[t.s[i]]), t.align[i])
 	}
-	return text{s: b.String(), origin: t.origin, zero: t.zeroBytes()}
+	return w.done()
+}
+
+// Combining marks of Unicode releases after 9, which the format's StripAccents and BertNormalizer keep as Unicode 9 did; from
+// tokenizers' tk-encode/src/utils/unicode.rs MARKS_ONLY_IN_UNICODE_17
+var newerMarks = [][2]rune{{0x7FD, 0x7FD}, {0x897, 0x89F}, {0x8CA, 0x8D3}, {0x9FE, 0x9FE}, {0xAFA, 0xAFF}, {0xB55, 0xB55}, {0xC04, 0xC04},
+	{0xC3C, 0xC3C}, {0xCF3, 0xCF3}, {0xD00, 0xD00}, {0xD3B, 0xD3C}, {0xD81, 0xD81}, {0xEBA, 0xEBA}, {0xECE, 0xECE}, {0x1715, 0x1715},
+	{0x180F, 0x180F}, {0x1ABF, 0x1ADD}, {0x1AE0, 0x1AEB}, {0x1CF7, 0x1CF7}, {0x1DF6, 0x1DFA}, {0xA82C, 0xA82C}, {0xA8FF, 0xA8FF},
+	{0x10D24, 0x10D27}, {0x10D69, 0x10D6D}, {0x10EAB, 0x10EAC}, {0x10EFA, 0x10EFF}, {0x10F46, 0x10F50}, {0x10F82, 0x10F85},
+	{0x11070, 0x11070}, {0x11073, 0x11074}, {0x110C2, 0x110C2}, {0x11145, 0x11146}, {0x111C9, 0x111C9}, {0x111CE, 0x111CF},
+	{0x11241, 0x11241}, {0x1133B, 0x1133B}, {0x113B8, 0x113C0}, {0x113C2, 0x113C2}, {0x113C5, 0x113C5}, {0x113C7, 0x113CA},
+	{0x113CC, 0x113D0}, {0x113D2, 0x113D2}, {0x113E1, 0x113E2}, {0x1145E, 0x1145E}, {0x1182C, 0x1183A}, {0x11930, 0x11935},
+	{0x11937, 0x11938}, {0x1193B, 0x1193E}, {0x11940, 0x11940}, {0x11942, 0x11943}, {0x119D1, 0x119D7}, {0x119DA, 0x119E0},
+	{0x119E4, 0x119E4}, {0x11A01, 0x11A0A}, {0x11A33, 0x11A39}, {0x11A3B, 0x11A3E}, {0x11A47, 0x11A47}, {0x11A51, 0x11A5B},
+	{0x11A8A, 0x11A99}, {0x11B60, 0x11B67}, {0x11D31, 0x11D36}, {0x11D3A, 0x11D3A}, {0x11D3C, 0x11D3D}, {0x11D3F, 0x11D45},
+	{0x11D47, 0x11D47}, {0x11D8A, 0x11D8E}, {0x11D90, 0x11D91}, {0x11D93, 0x11D97}, {0x11EF3, 0x11EF6}, {0x11F00, 0x11F01},
+	{0x11F03, 0x11F03}, {0x11F34, 0x11F3A}, {0x11F3E, 0x11F42}, {0x11F5A, 0x11F5A}, {0x13440, 0x13440}, {0x13447, 0x13455},
+	{0x1611E, 0x1612F}, {0x16F4F, 0x16F4F}, {0x16F7F, 0x16F87}, {0x16FE4, 0x16FE4}, {0x16FF0, 0x16FF1}, {0x1CF00, 0x1CF2D},
+	{0x1CF30, 0x1CF46}, {0x1E08F, 0x1E08F}, {0x1E130, 0x1E136}, {0x1E2AE, 0x1E2AE}, {0x1E2EC, 0x1E2EF}, {0x1E4EC, 0x1E4EF},
+	{0x1E5EE, 0x1E5EF}, {0x1E6E3, 0x1E6E3}, {0x1E6E6, 0x1E6E6}, {0x1E6EE, 0x1E6EF}, {0x1E6F5, 0x1E6F5}}
+
+func newer(r rune) bool {
+	i, _ := slices.BinarySearchFunc(newerMarks, r, func(m [2]rune, r rune) int {
+		switch {
+		case m[1] < r:
+			return -1
+		case m[0] > r:
+			return 1
+		}
+		return 0
+	})
+	return i < len(newerMarks) && newerMarks[i][0] <= r && r <= newerMarks[i][1]
+}
+
+// A combining mark as Unicode 9 has it, which StripAccents removes
+func combining(r rune) bool {
+	if r == 0x1CF2 || r == 0x1CF3 {
+		return true
+	}
+	return unicode.Is(unicode.M, r) && !newer(r)
+}
+
+// A nonspacing mark as Unicode 9 has it, which BertNormalizer's accent stripping removes
+func nonspacing(r rune) bool {
+	return unicode.Is(unicode.Mn, r) && !newer(r)
 }

@@ -1,0 +1,19 @@
+package backup
+
+import (
+	"github.com/nickheyer/icebath/internal/backup"
+	"github.com/nickheyer/icebath/internal/config"
+	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
+)
+
+type kept struct{}
+
+func Register(registry *backup.Registry) {
+	registry.Register(kept{})
+}
+
+// What the Codex app keeps of the profile: the index of the Codex threads its sessions were bound to, which finds the thread of a session
+// deleted since in Codex's folder, kept with the sessions it speaks of; the threads themselves are Codex's, in Codex's own folder
+func (kept) Keeps(*config.Config) []backup.Kept {
+	return []backup.Kept{{Path: codexappconfig.Kept, Kind: backup.State}}
+}

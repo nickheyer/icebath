@@ -1,0 +1,10 @@
+# Hungarian words of the example plugin, the template every feature's translation follows
+"Example plugin": "Példabővítmény"
+"Asking the example plugin for its greeting…": "A példabővítmény köszöntésének lekérése…"
+"The example plugin did not answer. %s": "A példabővítmény nem válaszolt. %s"
+"Greeting": "Köszöntés"
+"Shows how a plugin adds settings of its own": "Megmutatja, hogyan ad hozzá egy bővítmény saját beállításokat"
+"The text the example plugin shows.": "A szöveg, amelyet a példabővítmény mutat."
+"Show the example plugin's greeting": "A példabővítmény köszöntésének megjelenítése"
+"Print the example plugin's greeting": "A példabővítmény köszöntésének kiírása"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "Kiírja a példabővítmény köszöntését. A példabővítmény megmutatja, hogyan ad egy bővítmény parancsot, képernyőt és beállításokat az icebathhoz."

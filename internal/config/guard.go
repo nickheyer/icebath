@@ -1,0 +1,159 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Owner of the keys under a prefix, which every write a person asks for of them goes through, such as a plugin whose settings name things
+// it keeps or go together. Each is handed the full key as the settings keep it, the parts icebath declares spelled as declared and the names
+// a person gives as they were written, and the value read, nil putting the default back
+type Guard struct {
+	// Why a value kept under the key can't be used, nil when it can: what a write of it would refuse. Nil takes every value
+	Check func(cfg *Config, key string, value any) error
+	// Checks a write as Check does and makes it itself, true when it did; false leaves it to the generic one, which a refusal stops. Nil
+	// leaves every write Check takes to the generic one
+	Write func(cfg *Config, key string, value any) (bool, error)
+	// Checks that the entry under the key may be given the name to, and gives it that name itself, true when it did, such as an owner that
+	// keeps more than the settings under the name; false leaves it to the generic rename, which a refusal stops. Nil checks the entry under
+	// its new name with Check, as it reads once it is renamed, and leaves the rename to the generic one
+	Rename func(cfg *Config, key, to string) (bool, error)
+}
+
+// Hands the writes a person asks for of the key and every key under it to the guard, the guard of the longest prefix taking a key. The
+// prefix is a key icebath declares, which a key answers to in any case
+func (c *Config) Guard(prefix string, guard Guard) {
+	c.guardMu.Lock()
+	defer c.guardMu.Unlock()
+	if c.guards == nil {
+		c.guards = map[string]Guard{}
+	}
+	c.guards[strings.TrimSpace(prefix)] = guard
+}
+
+// Guard of the key, false when none owns it
+func (c *Config) guard(key string) (Guard, bool) {
+	c.guardMu.RLock()
+	defer c.guardMu.RUnlock()
+	var longest string
+	var owner Guard
+	found := false
+	for prefix, guard := range c.guards {
+		if (same(prefix, key, spelled) || below(key, prefix, spelled)) && len(prefix) > len(longest) {
+			longest, owner, found = prefix, guard, true
+		}
+	}
+	return owner, found
+}
+
+// Why the owner of the key refuses the value, nil when it takes it or no guard owns the key. Asked through a reading, the owner is handed
+// the settings as they are, what the reading kept dropped first
+func (c *Config) Refused(key string, value any) error {
+	c.readAgain()
+	key = c.Key(key)
+	guard, ok := c.guard(key)
+	if !ok || guard.Check == nil {
+		return nil
+	}
+	return guard.Check(c, key, value)
+}
+
+// Saves the value as everything kept under the prefix, in one write, so that no reader sees half of a change of several keys under it; a
+// view made Within writes it only while the prefix is kept
+func (v View) Replace(value any) error {
+	if v.config == nil || v.bare {
+		return errors.New("config: nothing to keep under " + v.prefix)
+	}
+	return v.config.write(v.within, v.prefix, value)
+}
+
+// Gives the entry under the key the name to, the last part of the key put in its place, as a person asks for it: through the guard that
+// owns the key, which checks it and may make the rename itself, else checked under its new name by the guard's Check and made as Move makes
+// it. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the settings as they are
+func (c *Config) Rename(key, to string) error {
+	c.readAgain()
+	defer c.readAgain()
+	key = c.Key(key)
+	if err := KeyName(to); err != nil {
+		return err
+	}
+	if guard, ok := c.guard(key); ok {
+		switch {
+		case guard.Rename != nil:
+			if done, err := guard.Rename(c, key, to); done || err != nil {
+				return err
+			}
+		case guard.Check != nil:
+			if err := guard.Check(c, key[:strings.LastIndex(key, ".")+1]+to, c.Get(key)); err != nil {
+				return err
+			}
+		}
+	}
+	return c.Move(key, to)
+}
+
+// Gives the entry under the key the name to in the settings of its scope, in place, past the guard of the key as Set writes, which is how
+// the owner of a key makes a rename it checked itself, and as the layer keeps it: a config.yaml keeps the entry's place, its comments, its
+// formatting, its anchor and every reference in it, Remote Config moves it in one change. Refused as Set refuses a write of either name: a
+// lock of either, the administrator pinning anything under the old name, which would stay under it, and a config.yaml that does not read
+// or parse; and refused when another entry holds the new name already. Nothing for an entry the settings hold nothing under. A rename
+// through a reading is decided by the settings as they are, what the reading kept dropped before and after it
+func (c *Config) Move(key, to string) error {
+	c.readAgain()
+	defer c.readAgain()
+	look := c.planner()
+	path := look.path(key)
+	if err := writableKey(path); err != nil {
+		return err
+	}
+	if err := KeyName(to); err != nil {
+		return err
+	}
+	if len(path.parts) < 2 {
+		return fmt.Errorf("%s can't be renamed, as it is no entry of a table.", path.String())
+	}
+	target := keyPath{parts: slices.Clone(path.parts), match: slices.Clone(path.match)}
+	target.parts[len(target.parts)-1] = to
+	for _, each := range []keyPath{path, target} {
+		if locked := c.lock(look, each); locked != nil {
+			return locked
+		}
+	}
+	if _, pinned := c.pinnedAt(path); pinned {
+		return c.pinLock(path.String(), false)
+	}
+	if _, pinned := c.pinnedAt(target); pinned {
+		return c.pinLock(target.String(), false)
+	}
+	store, err := c.store(path.String())
+	if err != nil {
+		return err
+	}
+	return store.rename(path, to, look.schema())
+}
+
+// Saves a value a person asked for under the key, nil removing it: through the guard that owns the key, which checks it and may make the
+// write itself, else as Set does. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the
+// settings as they are
+func (c *Config) Change(key string, value any) error {
+	c.readAgain()
+	defer c.readAgain()
+	key = c.Key(key)
+	guard, ok := c.guard(key)
+	if !ok {
+		return c.Set(key, value)
+	}
+	switch {
+	case guard.Write != nil:
+		if done, err := guard.Write(c, key, value); done || err != nil {
+			return err
+		}
+	case guard.Check != nil:
+		if err := guard.Check(c, key, value); err != nil {
+			return err
+		}
+	}
+	return c.Set(key, value)
+}

@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package icebath.plugins.spotify.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service SpotifyService {
+  // How the Spotify account of the profile stands: signed in or not, as whom, with which permissions, and what a sign-in needs
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // What plays on the account now, and on which device
+  rpc Player(PlayerRequest) returns (PlayerResponse);
+  // The Spotify Connect devices of the account
+  rpc Devices(DevicesRequest) returns (DevicesResponse);
+  // Changes what plays: play, pause, toggle, next, previous, volume, shuffle, repeat, seek, or a move to another device
+  rpc Control(ControlRequest) returns (ControlResponse);
+  // Signs the profile in to Spotify in a browser: the link to open first, then how it ended
+  rpc SignIn(SignInRequest) returns (stream SignInEvent);
+  // Hands a sign-in the address the browser ended on, for a browser that could not reach the server
+  rpc Paste(PasteRequest) returns (PasteResponse);
+  // Stops a sign-in still waiting
+  rpc CancelSignIn(CancelSignInRequest) returns (CancelSignInResponse);
+  // Forgets the sign-in of the profile
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  // Runs words of /spotify and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+message StatusRequest {
+  // Profile whose account it is, the window's when empty
+  string profile = 1;
+}
+
+message StatusResponse {
+  bool signed_in = 1;
+  // Who signed in: the user id and the name the account shows
+  string user = 2;
+  string name = 3;
+  // Permissions the sign-in holds, and those the tools use that it does not
+  repeated string scopes = 4;
+  repeated string missing = 5;
+  // When its access token expires; it renews by itself while renewing holds
+  google.protobuf.Timestamp expires = 6;
+  bool renews = 7;
+  // Why Spotify refused to renew it for good, empty while it renews
+  string refused = 8;
+  // What a sign-in needs before it can start, such as the Client ID of an app, empty when it has it
+  string unready = 9;
+  // Client ID and redirect address a sign-in uses
+  string client_id = 10;
+  string redirect = 11;
+  // Id of a sign-in running now, empty for none
+  string signing = 12;
+}
+
+message PlayerRequest {
+  string profile = 1;
+}
+
+// A track or an episode
+message Item {
+  // track or episode
+  string kind = 1;
+  string name = 2;
+  // Who made it: the artists of a track, the show of an episode
+  string by = 3;
+  string album = 4;
+  string uri = 5;
+  int64 duration_ms = 6;
+}
+
+// A Spotify Connect device
+message Device {
+  string id = 1;
+  string name = 2;
+  // Computer, Smartphone, Speaker and the like, as Spotify names them
+  string type = 3;
+  bool active = 4;
+  bool restricted = 5;
+  bool private = 6;
+  // Volume in percent, -1 for a device that does not say
+  int32 volume = 7;
+}
+
+message PlayerResponse {
+  // Spotify is open on a device, so something can play
+  bool active = 1;
+  bool playing = 2;
+  Item item = 3;
+  int64 progress_ms = 4;
+  Device device = 5;
+  bool shuffle = 6;
+  // off, track or context
+  string repeat = 7;
+  // Album, playlist, artist or show it plays from, empty for none
+  string context = 8;
+}
+
+message DevicesRequest {
+  string profile = 1;
+}
+
+message DevicesResponse {
+  repeated Device devices = 1;
+}
+
+message ControlRequest {
+  string profile = 1;
+  // play, pause, toggle, next, previous, volume, shuffle, repeat, seek or transfer
+  string verb = 2;
+  // What the verb takes: a volume, on or off, a way to repeat, a time to seek to, or what to play
+  string value = 3;
+  // Device to act on, the active one when empty; the device to move to for transfer
+  string device = 4;
+}
+
+message ControlResponse {
+  // What was done, a sentence
+  string said = 1;
+}
+
+message SignInRequest {
+  string profile = 1;
+}
+
+message SignInEvent {
+  string id = 1;
+  // Link to open, and the address the browser comes back to
+  string link = 2;
+  string redirect = 3;
+  bool done = 4;
+  // Why it failed or stopped, empty for one that signed in
+  string error = 5;
+  // Who signed in
+  string name = 6;
+}
+
+message PasteRequest {
+  string profile = 1;
+  string id = 2;
+  string pasted = 3;
+}
+
+message PasteResponse {}
+
+message CancelSignInRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message CancelSignInResponse {}
+
+message SignOutRequest {
+  string profile = 1;
+}
+
+message SignOutResponse {
+  // A sign-in was there to forget
+  bool removed = 1;
+}
+
+message CommandRequest {
+  string profile = 1;
+  string line = 2;
+}
+
+message CommandResponse {
+  string said = 1;
+}

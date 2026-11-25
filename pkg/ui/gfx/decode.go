@@ -1,0 +1,443 @@
+package gfx
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"math"
+	"sync"
+
+	"golang.org/x/image/bmp"
+	"golang.org/x/image/draw"
+	"golang.org/x/image/tiff"
+	"golang.org/x/image/webp"
+)
+
+// Working memory one decode may take, that of a 40 megapixel image at four bytes a pixel
+const maxDecodeBytes = 4 * 40_000_000
+
+// Serialises decodes, so the working memory of several pictures laid out at once never stacks
+var decoding sync.Mutex
+
+// What a picture could not be decoded for
+var (
+	errFormat  = errors.New("These bytes are no image icebath draws: PNG, JPEG, GIF, WebP, BMP, TIFF or ICO.")
+	errEmpty   = errors.New("The image has no pixels.")
+	errTooBig  = errors.New("The image is larger than the 40 megapixels a picture is drawn from.")
+	errNoIcon  = errors.New("The icon file holds no picture.")
+	errIconCut = errors.New("The icon file is cut short.")
+)
+
+// Container of image bytes by their first bytes, empty for none known
+func format(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return "png"
+	case bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}):
+		return "jpeg"
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		return "gif"
+	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "webp"
+	case bytes.HasPrefix(data, []byte("BM")):
+		return "bmp"
+	case bytes.HasPrefix(data, []byte("II*\x00")), bytes.HasPrefix(data, []byte("MM\x00*")):
+		return "tiff"
+	case bytes.HasPrefix(data, []byte{0, 0, 1, 0}):
+		return "ico"
+	}
+	return ""
+}
+
+// Largest picture of an icon file, its payload and whether that is a PNG rather than a bitmap
+func iconLargest(data []byte) ([]byte, bool, error) {
+	if len(data) < 6 {
+		return nil, false, errIconCut
+	}
+	count := int(binary.LittleEndian.Uint16(data[4:]))
+	best := -1
+	var payload []byte
+	for i := range count {
+		entry := 6 + 16*i
+		if entry+16 > len(data) {
+			break
+		}
+		w, h := int(data[entry]), int(data[entry+1])
+		if w == 0 {
+			w = 256
+		}
+		if h == 0 {
+			h = 256
+		}
+		size, off := int(binary.LittleEndian.Uint32(data[entry+8:])), int(binary.LittleEndian.Uint32(data[entry+12:]))
+		if off < 0 || size <= 0 || off+size > len(data) || w*h <= best {
+			continue
+		}
+		best, payload = w*h, data[off:off+size]
+	}
+	if payload == nil {
+		return nil, false, errNoIcon
+	}
+	return payload, bytes.HasPrefix(payload, []byte("\x89PNG\r\n\x1a\n")), nil
+}
+
+// Picture of an icon bitmap: its colour rows decoded as a bitmap file, its transparency from the alpha bytes or the rows of its mask
+func iconBitmap(dib []byte) (image.Image, error) {
+	if len(dib) < 40 {
+		return nil, errIconCut
+	}
+	le := binary.LittleEndian
+	headerLen, width, doubled, depth := int(le.Uint32(dib)), int(int32(le.Uint32(dib[4:]))), int(int32(le.Uint32(dib[8:]))), int(le.Uint16(dib[14:]))
+	height := doubled / 2
+	if headerLen < 40 || headerLen > len(dib) || width <= 0 || height <= 0 {
+		return nil, errFormat
+	}
+	colors := 0
+	if depth <= 8 {
+		if colors = int(le.Uint32(dib[32:])); colors == 0 {
+			colors = 1 << depth
+		}
+	}
+	pixels := headerLen + 4*colors
+	stride := (width*depth + 31) / 32 * 4
+	if pixels+stride*height > len(dib) {
+		return nil, errIconCut
+	}
+	file := make([]byte, 14, 14+pixels+stride*height)
+	file[0], file[1] = 'B', 'M'
+	le.PutUint32(file[2:], uint32(14+pixels+stride*height))
+	le.PutUint32(file[10:], uint32(14+pixels))
+	file = append(file, dib[:pixels+stride*height]...)
+	le.PutUint32(file[14+8:], uint32(height))
+	le.PutUint32(file[14+20:], uint32(stride*height))
+	decoded, err := bmp.Decode(bytes.NewReader(file))
+	if err != nil {
+		return nil, err
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(out, out.Rect, decoded, decoded.Bounds().Min, draw.Src)
+	rows := dib[pixels:]
+	mask := rows[stride*height:]
+	maskStride := (width + 31) / 32 * 4
+	for y := range height {
+		from := height - 1 - y
+		for x := range width {
+			alpha := uint8(0xff)
+			switch {
+			case depth == 32:
+				alpha = rows[from*stride+4*x+3]
+			case len(mask) >= maskStride*height && mask[from*maskStride+x/8]&(0x80>>(x%8)) != 0:
+				alpha = 0
+			}
+			out.Pix[out.PixOffset(x, y)+3] = alpha
+		}
+	}
+	return out, nil
+}
+
+// First frame of an animated WebP as a still file of its own, the bytes unchanged when they hold no animation
+func webpFirstFrame(data []byte) []byte {
+	if len(data) < 30 || string(data[12:16]) != "VP8X" || data[20]&0x02 == 0 {
+		return data
+	}
+	for off := 12; off+8 <= len(data); {
+		kind, size := string(data[off:off+4]), int(binary.LittleEndian.Uint32(data[off+4:]))
+		body := off + 8
+		if size < 0 || body+size > len(data) {
+			break
+		}
+		if kind == "ANMF" && size > 16 {
+			frame := data[body+16 : body+size]
+			still := make([]byte, 12, 12+len(frame))
+			copy(still, "RIFF")
+			binary.LittleEndian.PutUint32(still[4:], uint32(4+len(frame)))
+			copy(still[8:], "WEBP")
+			return append(still, frame...)
+		}
+		off = body + size + size%2
+	}
+	return data
+}
+
+// Pixel size of an image as its file holds it, and the bytes each pixel takes while it decodes
+func configOf(kind string, data []byte) (width, height int, cost float64, err error) {
+	cost = 4
+	var cfg image.Config
+	switch kind {
+	case "png":
+		cfg, err = png.DecodeConfig(bytes.NewReader(data))
+	case "jpeg":
+		if cfg, err = jpeg.DecodeConfig(bytes.NewReader(data)); err == nil {
+			cost = jpegCost(data)
+		}
+	case "gif":
+		cfg, err = gif.DecodeConfig(bytes.NewReader(data))
+	case "webp":
+		cfg, err = webp.DecodeConfig(bytes.NewReader(webpFirstFrame(data)))
+	case "bmp":
+		cfg, err = bmp.DecodeConfig(bytes.NewReader(data))
+	case "tiff":
+		cfg, err = tiff.DecodeConfig(bytes.NewReader(data))
+	case "ico":
+		payload, isPNG, iconErr := iconLargest(data)
+		switch {
+		case iconErr != nil:
+			err = iconErr
+		case isPNG:
+			cfg, err = png.DecodeConfig(bytes.NewReader(payload))
+		case len(payload) < 12:
+			err = errIconCut
+		default:
+			cfg.Width = int(int32(binary.LittleEndian.Uint32(payload[4:])))
+			cfg.Height = int(int32(binary.LittleEndian.Uint32(payload[8:]))) / 2
+		}
+	default:
+		err = errFormat
+	}
+	if err == nil && (cfg.Width <= 0 || cfg.Height <= 0) {
+		err = errEmpty
+	}
+	if cfg.ColorModel == color.RGBA64Model || cfg.ColorModel == color.NRGBA64Model {
+		cost = 8
+	}
+	return cfg.Width, cfg.Height, cost, err
+}
+
+// Bytes a pixel of a JPEG takes while it decodes: its sample planes, and the coefficients a progressive scan keeps
+func jpegCost(data []byte) float64 {
+	for off := 2; off+4 <= len(data); {
+		if data[off] != 0xff {
+			return 4
+		}
+		marker, size := data[off+1], int(binary.BigEndian.Uint16(data[off+2:]))
+		if marker == 0xda || size < 2 || off+2+size > len(data) {
+			return 4
+		}
+		if marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc {
+			seg := data[off+4 : off+2+size]
+			if len(seg) < 6 || len(seg) < 6+3*int(seg[5]) {
+				return 4
+			}
+			maxH, maxV, samples := 1, 1, 0.0
+			for i := range int(seg[5]) {
+				maxH, maxV = max(maxH, int(seg[7+3*i]>>4)), max(maxV, int(seg[7+3*i]&0x0f))
+			}
+			for i := range int(seg[5]) {
+				samples += float64(int(seg[7+3*i]>>4)*int(seg[7+3*i]&0x0f)) / float64(maxH*maxV)
+			}
+			if marker == 0xc2 {
+				return samples * 5
+			}
+			return samples
+		}
+		off += 2 + size
+	}
+	return 4
+}
+
+// Orientation tag of a TIFF block, one when it carries none
+func tiffOrientation(block []byte) int {
+	if len(block) < 8 {
+		return 1
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if string(block[:2]) == "MM" {
+		order = binary.BigEndian
+	} else if string(block[:2]) != "II" {
+		return 1
+	}
+	dir := int(order.Uint32(block[4:]))
+	if dir < 0 || dir+2 > len(block) {
+		return 1
+	}
+	for i := range int(order.Uint16(block[dir:])) {
+		entry := dir + 2 + 12*i
+		if entry+12 > len(block) {
+			return 1
+		}
+		if order.Uint16(block[entry:]) == 0x0112 {
+			if value := int(order.Uint16(block[entry+8:])); value >= 1 && value <= 8 {
+				return value
+			}
+			return 1
+		}
+	}
+	return 1
+}
+
+// Orientation the metadata of an image asks for, one for an upright image or one whose file says nothing
+func orientation(kind string, data []byte) int {
+	exif := func(block []byte) int { return tiffOrientation(bytes.TrimPrefix(block, []byte("Exif\x00\x00"))) }
+	switch kind {
+	case "tiff":
+		return tiffOrientation(data)
+	case "jpeg":
+		for off := 2; off+4 <= len(data) && data[off] == 0xff; {
+			marker, size := data[off+1], int(binary.BigEndian.Uint16(data[off+2:]))
+			if marker == 0xda || size < 2 || off+2+size > len(data) {
+				break
+			}
+			if seg := data[off+4 : off+2+size]; marker == 0xe1 && bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
+				return exif(seg)
+			}
+			off += 2 + size
+		}
+	case "png":
+		for off := 8; off+12 <= len(data); {
+			size := int(binary.BigEndian.Uint32(data[off:]))
+			if size < 0 || off+12+size > len(data) {
+				break
+			}
+			switch string(data[off+4 : off+8]) {
+			case "eXIf":
+				return exif(data[off+8 : off+8+size])
+			case "IDAT", "IEND":
+				return 1
+			}
+			off += 12 + size
+		}
+	case "webp":
+		for off := 12; off+8 <= len(data); {
+			size := int(binary.LittleEndian.Uint32(data[off+4:]))
+			if size < 0 || off+8+size > len(data) {
+				break
+			}
+			if string(data[off:off+4]) == "EXIF" {
+				return exif(data[off+8 : off+8+size])
+			}
+			off += 8 + size + size%2
+		}
+	}
+	return 1
+}
+
+// Whole picture of image bytes, the first frame of an animation
+func decodeKind(kind string, data []byte) (image.Image, error) {
+	switch kind {
+	case "png":
+		return png.Decode(bytes.NewReader(data))
+	case "jpeg":
+		return jpeg.Decode(bytes.NewReader(data))
+	case "gif":
+		return gif.Decode(bytes.NewReader(data))
+	case "webp":
+		return webp.Decode(bytes.NewReader(webpFirstFrame(data)))
+	case "bmp":
+		return bmp.Decode(bytes.NewReader(data))
+	case "tiff":
+		return tiff.Decode(bytes.NewReader(data))
+	case "ico":
+		payload, isPNG, err := iconLargest(data)
+		if err != nil {
+			return nil, err
+		}
+		if isPNG {
+			return png.Decode(bytes.NewReader(payload))
+		}
+		return iconBitmap(payload)
+	}
+	return nil, errFormat
+}
+
+// Copy of a picture resampled to w by h pixels with straight alpha
+func resampled(src image.Image, w, h int) *image.NRGBA {
+	scaled := image.NewRGBA(image.Rect(0, 0, w, h))
+	if b := src.Bounds(); b.Dx() == w && b.Dy() == h {
+		draw.Draw(scaled, scaled.Rect, src, b.Min, draw.Src)
+	} else {
+		draw.CatmullRom.Scale(scaled, scaled.Rect, src, b, draw.Src, nil)
+	}
+	out := image.NewNRGBA(scaled.Rect)
+	draw.Draw(out, out.Rect, scaled, image.Point{}, draw.Src)
+	return out
+}
+
+// Picture turned upright from the orientation its metadata gave
+func upright(img *image.NRGBA, turn int) *image.NRGBA {
+	if turn <= 1 || turn > 8 {
+		return img
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	ow, oh := w, h
+	if turn >= 5 {
+		ow, oh = h, w
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, ow, oh))
+	for y := range oh {
+		for x := range ow {
+			var sx, sy int
+			switch turn {
+			case 2:
+				sx, sy = w-1-x, y
+			case 3:
+				sx, sy = w-1-x, h-1-y
+			case 4:
+				sx, sy = x, h-1-y
+			case 5:
+				sx, sy = y, x
+			case 6:
+				sx, sy = y, h-1-x
+			case 7:
+				sx, sy = w-1-y, h-1-x
+			case 8:
+				sx, sy = w-1-y, x
+			}
+			copy(out.Pix[out.PixOffset(x, y):out.PixOffset(x, y)+4], img.Pix[img.PixOffset(sx, sy):img.PixOffset(sx, sy)+4])
+		}
+	}
+	return out
+}
+
+// Pixels across and down an image shows upright, read from its file's head alone, and why it can't be drawn when it can't
+func Dimensions(data []byte) (int, int, error) {
+	kind := format(data)
+	width, height, cost, err := configOf(kind, data)
+	if err != nil {
+		return 0, 0, err
+	}
+	if float64(width)*float64(height)*cost > maxDecodeBytes {
+		return 0, 0, errTooBig
+	}
+	if orientation(kind, data) >= 5 {
+		width, height = height, width
+	}
+	return width, height, nil
+}
+
+// The image upright with straight alpha, fitted within w by h pixels with its proportions kept and never grown past its own size: the
+// first frame of an animation, the largest picture of an icon. Decodes one image at a time, refusing one past 40 megapixels
+func Decode(data []byte, w, h int) (*image.NRGBA, error) {
+	kind := format(data)
+	width, height, cost, err := configOf(kind, data)
+	if err != nil {
+		return nil, err
+	}
+	if float64(width)*float64(height)*cost > maxDecodeBytes {
+		return nil, errTooBig
+	}
+	turn := orientation(kind, data)
+	swapped := turn >= 5
+	if swapped {
+		width, height = height, width
+	}
+	decoding.Lock()
+	defer decoding.Unlock()
+	decoded, err := decodeKind(kind, data)
+	if err != nil {
+		return nil, err
+	}
+	fw, fh := width, height
+	if w > 0 && h > 0 && (fw > w || fh > h) {
+		f := min(float64(w)/float64(fw), float64(h)/float64(fh))
+		fw, fh = max(int(math.Round(float64(fw)*f)), 1), max(int(math.Round(float64(fh)*f)), 1)
+	}
+	if swapped {
+		fw, fh = fh, fw
+	}
+	return upright(resampled(decoded, fw, fh), turn), nil
+}

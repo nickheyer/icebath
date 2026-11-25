@@ -1,0 +1,139 @@
+package app
+
+import (
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	debugv1 "github.com/nickheyer/icebath/pkg/gen/icebath/debug/v1"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/clip"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// The reports shared and kept online, each with when it is deleted
+type pastes struct {
+	r      *report
+	list   *cards.List
+	links  []*debugv1.Link
+	loaded bool
+	err    error
+}
+
+// Shows the reports kept online over the report
+func (r *report) pastes() tea.Cmd {
+	p := r.pasteList()
+	return tea.Batch(r.hub.Push(p.list), p.load())
+}
+
+// Opens on the reports kept online
+func (r *report) openPastes() tea.Cmd {
+	p := r.pasteList()
+	hub, cmd := r.kit.Show(Screen, p.list)
+	r.hub = hub
+	return tea.Batch(cmd, p.load())
+}
+
+// Opens on the reports kept online and deletes the pastes at the addresses
+func (r *report) deleteNow(addresses []string) tea.Cmd {
+	p := r.pasteList()
+	hub, cmd := r.kit.Show(Screen, p.list)
+	r.hub = hub
+	return tea.Batch(cmd, p.remove(addresses))
+}
+
+func (r *report) pasteList() *pastes {
+	p := &pastes{r: r}
+	t := r.kit.Env.Theme
+	p.list = cards.NewList(r.kit.Env, cards.ListSpec{
+		Title:   "Shared reports",
+		Glyph:   t.Glyphs.Send,
+		Key:     Screen + ".pastes",
+		Context: cards.HubContext,
+		Shared:  []string{pastesContext},
+		Primary: "debug.address",
+		Columns: []render.Column{{Max: 24}, {Flex: 1}, {}},
+		Rows: func() [][]string {
+			rows := make([][]string, len(p.links))
+			for i, link := range p.links {
+				rows[i] = []string{link.GetTitle(), link.GetAddress(), render.Dim(until(link), t)}
+			}
+			return rows
+		},
+		Empty: func() string {
+			return tui.Waiting(p.loaded, p.err, "No shared report is kept online.")
+		},
+		Free: map[string]bool{"hub.refresh": true},
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			if i < 0 || i >= len(p.links) {
+				return []wm.Hint{{Action: "hub.refresh", Label: "again"}}
+			}
+			return []wm.Hint{{Action: "debug.address", Label: "copy"}, {Action: "debug.delete", Label: "delete"},
+				{Action: "hub.refresh", Label: "again"}}
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"debug.address": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(p.links) {
+					return nil
+				}
+				return tea.Batch(clip.Copy(p.links[i].GetAddress()), r.hub.Done("Copied the address."))
+			},
+			"debug.delete": func(l *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(p.links) {
+					return nil
+				}
+				link := p.links[i]
+				l.Confirm(cards.Question{Text: "Delete " + link.GetAddress() + " now?", Verb: "Delete", Deletes: true}, func() tea.Cmd {
+					return p.remove([]string{link.GetAddress()})
+				})
+				return nil
+			},
+			"hub.refresh": func(*cards.List, int) tea.Cmd { return p.load() },
+		},
+	})
+	return p
+}
+
+// Reads the reports kept online again
+func (p *pastes) load() tea.Cmd {
+	r := p.r
+	r.hub.Busy("Reading the reports kept online…")
+	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
+		listed, err := r.service.Pending(r.kit.Env.Ctx, &debugv1.PendingRequest{})
+		return func() tea.Cmd {
+			r.hub.Quiet()
+			p.loaded, p.err = true, err
+			if err == nil {
+				p.links = listed.GetLinks()
+			}
+			p.list.Refresh()
+			if err != nil {
+				return r.hub.Fail(tui.Reason(err))
+			}
+			return nil
+		}
+	})
+}
+
+// Deletes the pastes at the addresses, then reads the reports kept online again
+func (p *pastes) remove(addresses []string) tea.Cmd {
+	r := p.r
+	r.hub.Busy("Deleting…")
+	return tui.Call(r.hub, func() (*debugv1.DeleteResponse, error) {
+		return r.service.Delete(r.kit.Env.Ctx, &debugv1.DeleteRequest{Profile: r.profile, Addresses: addresses})
+	}, func(response *debugv1.DeleteResponse) tea.Cmd {
+		var failed []string
+		for _, deleted := range response.GetDeleted() {
+			if !deleted.GetDone() {
+				failed = append(failed, deleted.GetAddress()+": "+deleted.GetSaid())
+			}
+		}
+		if len(failed) > 0 {
+			return tea.Batch(r.hub.Fail(strings.Join(failed, " ")), p.load())
+		}
+		return tea.Batch(r.hub.Done(strs.Count(len(response.GetDeleted()), "paste")+" deleted."), p.load())
+	})
+}

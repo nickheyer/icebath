@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/base64"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/nickheyer/icebath/pkg/proc"
 )
 
 // Longest a clipboard tool or the tmux buffer load may take before a copy goes on without it
@@ -42,9 +43,15 @@ type Start func(ctx context.Context, cmd string, args []string, stdin *string) b
 // Environment lookup of the shape of os.LookupEnv
 type Lookup func(string) (string, bool)
 
-// Runs a clipboard writer, piping the text to its stdin when given, true on a zero exit
+// Variables of this machine's desktop a clipboard writer reaches it through, beside those every helper gets, and those that tell tmux the
+// server and pane the buffer is loaded into, a server on a socket of its own included
+var desktop = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WSL_INTEROP", "WSL_DISTRO_NAME",
+	"WSLENV", "TMUX", "TMUX_PANE", "TMUX_TMPDIR"}
+
+// Runs a clipboard writer with the variables of this machine and its desktop alone, piping the text to its stdin when given, true on a
+// zero exit
 func StartCommand(ctx context.Context, cmd string, args []string, stdin *string) bool {
-	c := exec.CommandContext(ctx, cmd, args...)
+	c := proc.Helper(ctx, desktop, append([]string{cmd}, args...)...)
 	if stdin != nil {
 		c.Stdin = strings.NewReader(*stdin)
 	}
@@ -94,8 +101,11 @@ func WriteTextWith(ctx context.Context, text, platform string, start Start, env 
 	return false
 }
 
-// Writes text to the host clipboard
+// Writes text to the host clipboard, giving up on the clipboard tools once they took as long as a copy waits for one, so a tool that never
+// returns leaves nothing waiting on it
 func WriteText(ctx context.Context, text string) bool {
+	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
+	defer cancel()
 	return WriteTextWith(ctx, text, runtime.GOOS, StartCommand, os.Getenv)
 }
 

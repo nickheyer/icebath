@@ -7,7 +7,7 @@ import (
 	"hash/crc32"
 )
 
-// PNG writer for three byte pixels, rows filtered against the row above and packed at the fastest zlib level
+// PNG writer for three byte pixels, or four with straight alpha, rows filtered against the row above and packed at the fastest zlib level
 type pngEncoder struct {
 	zw   *zlib.Writer
 	idat bytes.Buffer
@@ -15,15 +15,21 @@ type pngEncoder struct {
 	line []byte
 }
 
-// PNG of the w by h pixels, valid until the next encode
-func (e *pngEncoder) encode(raw []byte, w, h int) []byte {
+// PNG of the w by h pixels of three bytes, valid until the next encode
+func (e *pngEncoder) encode(raw []byte, w, h int) []byte { return e.write(raw, w, h, 3) }
+
+// PNG of the w by h pixels of four bytes, the fourth their straight alpha, valid until the next encode
+func (e *pngEncoder) encodeAlpha(raw []byte, w, h int) []byte { return e.write(raw, w, h, 4) }
+
+// PNG of the w by h pixels of so many bytes each, three for RGB and four for RGBA
+func (e *pngEncoder) write(raw []byte, w, h, channels int) []byte {
 	e.idat.Reset()
 	if e.zw == nil {
 		e.zw, _ = zlib.NewWriterLevel(&e.idat, zlib.BestSpeed)
 	} else {
 		e.zw.Reset(&e.idat)
 	}
-	stride := w * 3
+	stride := w * channels
 	if cap(e.line) < stride+1 {
 		e.line = make([]byte, stride+1)
 	}
@@ -48,6 +54,9 @@ func (e *pngEncoder) encode(raw []byte, w, h int) []byte {
 	binary.BigEndian.PutUint32(hdr[0:], uint32(w))
 	binary.BigEndian.PutUint32(hdr[4:], uint32(h))
 	hdr[8], hdr[9] = 8, 2
+	if channels == 4 {
+		hdr[9] = 6
+	}
 	e.chunk("IHDR", hdr[:])
 	e.chunk("IDAT", e.idat.Bytes())
 	e.chunk("IEND", nil)

@@ -35,7 +35,8 @@ type tile struct {
 // Serial of shared memory objects made by this process
 var shmSerial atomic.Uint64
 
-// Packs a frame of three byte pixels for a box of cells, nil without a protocol or whole pixels
+// Packs a frame of three byte pixels for a box of cells, nil without a protocol or whole pixels. It compresses or encodes every pixel and may
+// write a shared memory object, so it runs off the UI loop, which then hands the packet to Emit
 func (s *Surface) Pack(rgb []byte, w, h, cols, rows int) *Packet {
 	if s.proto == None || w <= 0 || h <= 0 || cols <= 0 || rows <= 0 || len(rgb) < w*h*3 {
 		return nil
@@ -141,15 +142,38 @@ func frameChunks(z []byte, tmux bool) (first, rest []byte) {
 	return first, rest
 }
 
-// iTerm2 inline image of a PNG scaled by the terminal over cols by rows cells, leaving the cursor still
+// Most bytes iTerm2 takes in one sequence, past which an image goes in the multipart form of iTerm2 3.5 and later: MultipartFile with the
+// arguments, FilePart sequences of its base64, then FileEnd
+const itermLimit = 1_048_576
+
+// iTerm2 inline image of a PNG scaled by the terminal over cols by rows cells, leaving the cursor still: one File sequence, or the multipart
+// form for an image past what one sequence holds
 func itermSeq(png []byte, cols, rows int) []byte {
-	head := "\x1b]1337;File=inline=1;size=" + strconv.Itoa(len(png)) + ";width=" + strconv.Itoa(cols) + ";height=" + strconv.Itoa(rows) + ";preserveAspectRatio=0;doNotMoveCursor=1:"
-	n := base64.StdEncoding.EncodedLen(len(png))
-	out := make([]byte, len(head)+n+1)
-	copy(out, head)
-	base64.StdEncoding.Encode(out[len(head):], png)
-	out[len(out)-1] = '\a'
-	return out
+	args := "inline=1;size=" + strconv.Itoa(len(png)) + ";width=" + strconv.Itoa(cols) + ";height=" + strconv.Itoa(rows) +
+		";preserveAspectRatio=0;doNotMoveCursor=1"
+	enc := base64.StdEncoding
+	n := enc.EncodedLen(len(png))
+	if head := "\x1b]1337;File=" + args + ":"; len(head)+n+1 <= itermLimit {
+		out := make([]byte, len(head)+n+1)
+		copy(out, head)
+		enc.Encode(out[len(head):], png)
+		out[len(out)-1] = '\a'
+		return out
+	}
+	const part = "\x1b]1337;FilePart="
+	// Raw bytes of one part, whole base64 quads that keep its sequence within the limit
+	chunk := (itermLimit - len(part) - 1) / 4 * 3
+	out := make([]byte, 0, n+len(args)+64+(len(png)/chunk+1)*(len(part)+1))
+	out = append(out, "\x1b]1337;MultipartFile="+args+"\a"...)
+	for off := 0; off < len(png); off += chunk {
+		piece := png[off:min(off+chunk, len(png))]
+		out = append(out, part...)
+		at := len(out)
+		out = out[:at+enc.EncodedLen(len(piece))]
+		enc.Encode(out[at:], piece)
+		out = append(out, '\a')
+	}
+	return append(out, "\x1b]1337;FileEnd\a"...)
 }
 
 // Sequence wrapped for tmux passthrough, the same bytes outside tmux

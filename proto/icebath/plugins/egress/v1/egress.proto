@@ -1,0 +1,153 @@
+syntax = "proto3";
+
+package icebath.plugins.egress.v1;
+
+// The iron-proxy egress firewall: sandbox traffic routed through a local TLS intercepting proxy that swaps tokens for the real provider keys
+service EgressService {
+  // How the proxy stands: settings, program, files, process, token mappings and the providers it can't cover
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it; each step told as it goes
+  // and how it ended last
+  rpc Turn(TurnRequest) returns (stream TurnEvent);
+  // Starts the proxy, refusing when the key source can't give it the keys
+  rpc Start(StartRequest) returns (StartResponse);
+  // Stops the proxy
+  rpc Stop(StopRequest) returns (StopResponse);
+  // Reloads the running proxy's rules from proxy.yaml, keeping its connections
+  rpc Reload(ReloadRequest) returns (ReloadResponse);
+  // Status as plain lines, what /egress shows
+  rpc Text(TextRequest) returns (TextResponse);
+}
+
+message StatusRequest {
+  // Profile whose proxy is read, the one in use when empty
+  string profile = 1;
+}
+
+// One provider key the proxy swaps for a token of its own
+message Mapping {
+  string token = 1;
+  string env = 2;
+  repeated string hosts = 3;
+  repeated string headers = 4;
+  repeated string aliases = 5;
+}
+
+message StatusResponse {
+  bool enabled = 1;
+  string binary = 2;
+  string version = 3;
+  // proxy.yaml and the certificate, empty while not generated
+  string config = 4;
+  string authority = 5;
+  int32 port = 6;
+  // Process of the running proxy, 0 when it does not run, and whether it listens
+  int32 pid = 7;
+  bool listening = 8;
+  string credential_source = 9;
+  bool enforce = 10;
+  repeated Mapping mappings = 11;
+  // Provider variables set that the proxy can't swap, whose real credentials stay visible inside sandboxes
+  repeated string uncovered = 12;
+}
+
+message TurnRequest {
+  string profile = 1;
+  // Hide the keys, else stop hiding them
+  bool on = 2;
+  // Set the proxy up again though it is set up, making tokens for providers added since
+  bool again = 3;
+  // Port given for the tunnel, 0 for the one the settings have
+  int32 tunnel_port = 4;
+  // Names of the provider keys come from Bitwarden rather than the environment, or from the environment again after Bitwarden
+  bool from_bitwarden = 5;
+  bool no_bitwarden = 6;
+  // Makes a new token for every provider, so running sandboxes must restart
+  bool rotate = 7;
+  // Leaves the proxy stopped once it is set up
+  bool stopped = 8;
+}
+
+// How a step of a turn went, as a line is shown
+enum Tone {
+  TONE_UNSPECIFIED = 0;
+  // The heading of a step
+  TONE_STEP = 1;
+  TONE_GOOD = 2;
+  TONE_WARN = 3;
+  TONE_BAD = 4;
+  // Said by the way, such as where a file is
+  TONE_DIM = 5;
+}
+
+message TurnLine {
+  string text = 1;
+  Tone tone = 2;
+}
+
+// Tokens a setup made, and the provider variables the proxy can't cover
+message Minted {
+  repeated Mapping mappings = 1;
+  repeated string uncovered = 2;
+}
+
+message TurnDone {
+  // Whether it did what was asked
+  bool ok = 1;
+  // What happened, or why it could not, in one or two sentences
+  string note = 2;
+  // Whether the keys are hidden now, and the proxy that hides them runs, as which process and on which port
+  bool on = 3;
+  bool running = 4;
+  int32 pid = 5;
+  int32 port = 6;
+}
+
+message TurnEvent {
+  oneof kind {
+    TurnLine line = 1;
+    Minted minted = 2;
+    TurnDone done = 3;
+  }
+}
+
+message StartRequest {
+  string profile = 1;
+  // Started by setup with what it just wrote: no key source checks, the program installed when the settings allow
+  bool setup = 2;
+}
+
+message StartResponse {
+  int32 pid = 1;
+  int32 port = 2;
+  bool listening = 3;
+  // Why the proxy was not started, with what to do about it
+  string refusal = 4;
+  string hint = 5;
+  // Lines said of the key source before it started
+  repeated string notes = 6;
+}
+
+message StopRequest {
+  string profile = 1;
+}
+
+message StopResponse {
+  // It was running
+  bool stopped = 1;
+}
+
+message ReloadRequest {
+  string profile = 1;
+}
+
+message ReloadResponse {}
+
+message TextRequest {
+  string profile = 1;
+  bool show_tokens = 2;
+}
+
+message TextResponse {
+  string text = 1;
+}

@@ -1,20 +1,30 @@
 name: winget
 
+# Submits a stable release to the WinGet community repository: its manifests rendered from the release's own checksums and date, checked
+# against the WinGet schemas and against the release, and proposed to microsoft/winget-pkgs from the fork nickheyer/winget-pkgs
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag to submit, the latest release when empty
-        type: string
   workflow_call:
     inputs:
       tag:
+        description: Stable release tag to submit
         type: string
         required: true
+    secrets:
+      WINGET_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to submit, the latest release when empty
+        type: string
 
 permissions:
   contents: read
   actions: read
+
+concurrency:
+  group: winget-${{ inputs.tag || 'latest' }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -24,36 +34,53 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Resolve the release tag
+      - name: Resolve the release
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           tag=${INPUT_TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
-          case $tag in
-            v[0-9]*) ;;
-            *) echo "::error::'$tag' is not a release tag"; exit 1 ;;
-          esac
+          [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to WinGet"; exit 1; }
+          facts=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,publishedAt \
+            -q '"\(.isDraft) \(.isPrerelease) \(.publishedAt)"')
+          read -r draft prerelease published <<< "$facts"
+          [ "$draft" = false ] && [ "$prerelease" = false ] \
+            || { echo "::error::$tag is a draft or a prerelease, and only published stable releases go to WinGet"; exit 1; }
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Require a green release run for the tag
+          echo "PUBLISHED=$published" >> "$GITHUB_ENV"
+      - name: Require a release run of the tag that succeeded
         if: github.event_name == 'workflow_dispatch'
         run: |
-          green=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -b "$TAG" --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
-          [ "$green" -ge 1 ] || { echo "::error::no release workflow run for $TAG has succeeded, rerun its failed jobs first"; exit 1; }
+          green=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -b "$TAG" --json conclusion \
+            -q '[.[] | select(.conclusion == "success")] | length')
+          [ "$green" -ge 1 ] || { echo "::error::no release run of $TAG succeeded; run its failed jobs again first"; exit 1; }
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
-      - name: Render the manifests from the release checksums and publish date
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check the checksums of the release against their signature
         run: |
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -D "$RUNNER_TEMP" --clobber
-          published=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json publishedAt -q .publishedAt)
-          packaging/winget/render.sh "$TAG" "$RUNNER_TEMP/checksums.txt" "${published%%T*}" "$RUNNER_TEMP/winget"
-      - name: Validate the manifests against the WinGet schemas of the version they declare
+          dir=$RUNNER_TEMP/release
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt -D "$dir" --clobber
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p checksums.txt.sig -D "$dir" --clobber \
+            || echo "The release $TAG carries no checksums.txt.sig."
+          RELEASE_TAG=$TAG RELEASE_PUBLISHED=$PUBLISHED RELEASE_DIR=$dir go run ./packaging/internal/checksums
+      - name: Render the manifests from the release
+        run: sh packaging/winget/render.sh "$TAG" "$RUNNER_TEMP/release/checksums.txt" "${PUBLISHED%%T*}" "$RUNNER_TEMP/winget"
+      - name: Check the manifests against the WinGet schemas and against the release
         run: |
           pipx install check-jsonschema
-          packaging/winget/validate.sh "$RUNNER_TEMP/winget"
+          sh packaging/winget/validate.sh "$RUNNER_TEMP/winget"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winget-${{ env.TAG }}
+          path: ${{ runner.temp }}/winget
+          if-no-files-found: error
       - name: Submit the manifests to microsoft/winget-pkgs
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        run: packaging/winget/submit.sh "$RUNNER_TEMP/winget"
+        run: sh packaging/winget/submit.sh "$RUNNER_TEMP/winget"

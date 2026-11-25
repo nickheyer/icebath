@@ -1,0 +1,275 @@
+syntax = "proto3";
+
+package icebath.backup.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Backups of the installation: signed archives of every profile or some, quick snapshots of what icebath can't work without, their
+// verification and their restore into this installation, and the check of every database the features keep
+service BackupService {
+  // Archives in the folder of archives, the newest first, with where they are kept and how the schedule stands
+  rpc Archives(ArchivesRequest) returns (ArchivesResponse);
+  // Takes a full backup into one signed archive, telling how it goes and ending with the archive
+  rpc Create(CreateRequest) returns (stream Event);
+  // Checks an archive or a snapshot: who signed it, every file against its digest and every database against its check
+  rpc Verify(VerifyRequest) returns (stream Event);
+  // Writes an archive or a snapshot back into this installation, a snapshot of what it writes over taken first
+  rpc Restore(RestoreRequest) returns (stream Event);
+  // Removes an archive icebath made
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  // Removes the oldest archives past those kept
+  rpc Prune(PruneRequest) returns (PruneResponse);
+  // Quick snapshots, the newest first
+  rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse);
+  // Takes a quick snapshot of every profile and what they share
+  rpc Snapshot(SnapshotRequest) returns (SnapshotResponse);
+  // Removes a snapshot
+  rpc RemoveSnapshot(RemoveSnapshotRequest) returns (RemoveSnapshotResponse);
+  // Removes the oldest snapshots past those kept
+  rpc PruneSnapshots(PruneSnapshotsRequest) returns (PruneSnapshotsResponse);
+  // What a full backup would hold now, by what the features call each part, with its size
+  rpc Contents(ContentsRequest) returns (ContentsResponse);
+  // Checks every database the features keep; asked to mend, restores each damaged one from the newest snapshot holding a good copy
+  rpc Check(CheckRequest) returns (stream Event);
+}
+
+message Archive {
+  string path = 1;
+  string name = 2;
+  // Bytes of the archive
+  int64 size = 3;
+  google.protobuf.Timestamp made = 4;
+  // Why it was taken: hand, schedule or update
+  string reason = 5;
+  // Profiles whose folders it holds, and whether what every profile shares and keys and passwords
+  repeated string profiles = 6;
+  bool shared = 7;
+  bool secrets = 8;
+  // Files it holds, and their bytes
+  int32 files = 9;
+  int64 bytes = 10;
+  // Who signed it: own, trusted, other, unsigned or forged
+  string signer = 11;
+  // Files it could not take, each with why, and the titles the settings left out
+  repeated string failed = 12;
+  repeated string left = 13;
+  // Why it does not read, empty when it does
+  string problem = 14;
+  // Version of the icebath and the computer that took it, and the key that signed it
+  string version = 15;
+  string host = 16;
+  string key = 17;
+}
+
+message Snapshot {
+  string id = 1;
+  string label = 2;
+  google.protobuf.Timestamp made = 3;
+  // Why it was taken: snapshot (a person asked), schedule, update or restore
+  string reason = 4;
+  int32 files = 5;
+  int64 bytes = 6;
+  // Files it could not take, each with why, and files left out for their size
+  repeated string failed = 7;
+  repeated string skipped = 8;
+  // Who signed it: own, trusted, other, unsigned or forged
+  string signer = 9;
+  // Why it does not read, empty when it does
+  string problem = 10;
+  // Profiles whose files it holds, and whether what every profile shares
+  repeated string profiles = 11;
+  bool shared = 12;
+}
+
+// What the schedule took last
+message Last {
+  google.protobuf.Timestamp at = 1;
+  // snapshot or full
+  string what = 2;
+  // Id of the snapshot or path of the archive
+  string taken = 3;
+  // Why it took nothing, empty when it did
+  string failure = 4;
+}
+
+// A database a feature keeps that failed its check, and what came of mending it
+message Damage {
+  // Profile it is of, empty for one every profile shares
+  string profile = 1;
+  string title = 2;
+  string path = 3;
+  string problem = 4;
+  // Snapshot a good copy was restored from, empty when none was
+  string restored = 5;
+  // Why it could not be restored
+  string failure = 6;
+  // Newest snapshot holding a good copy of it, which a repair restores; empty when none does
+  string copy = 7;
+}
+
+// What a long task tells as it goes, and how it ended
+message Event {
+  oneof kind {
+    // A line of what happened
+    string line = 1;
+    // How far it got of the files
+    Progress progress = 2;
+    // How it ended
+    Done done = 3;
+  }
+}
+
+message Progress {
+  int32 done = 1;
+  int32 total = 2;
+}
+
+message Done {
+  // The archive written or checked
+  Archive archive = 1;
+  // Who signed what was checked or restored: own, trusted, other, unsigned or forged
+  string signer = 2;
+  // What a verification found wrong, or what a restore could not write, each a sentence
+  repeated string problems = 3;
+  // Files a restore wrote, and those it left as this computer keeps them, each with why
+  int32 written = 4;
+  repeated string kept = 5;
+  // Snapshot of what a restore wrote over, which restores it as it was
+  string undo = 6;
+  // Stores that hold fewer records after a restore, each a sentence
+  repeated string fewer = 7;
+  // Windows working on the profiles of a restore, which stopped it with nothing done until asked again with others
+  int32 windows = 8;
+  // A restore stopped for who signed the backup, nothing done until asked again with trust: the key that signed it, empty for none
+  bool untrusted = 9;
+  string key = 10;
+  // Databases a check found damaged, and what came of mending them
+  repeated Damage damage = 11;
+  // Archives a backup removed past those kept
+  repeated string pruned = 12;
+}
+
+message ArchivesRequest {}
+
+message ArchivesResponse {
+  repeated Archive archives = 1;
+  // Folder of archives
+  string folder = 2;
+  // What the schedule takes: off, snapshot or full; when next, unset while it is off; and what it took last, unset when nothing yet
+  string schedule = 3;
+  google.protobuf.Timestamp next = 4;
+  Last last = 5;
+  // Public key this installation signs its backups with, empty before the first
+  string key = 6;
+}
+
+message CreateRequest {
+  // Profiles whose folders the archive holds, every profile when none
+  repeated string profiles = 1;
+  // What every profile shares is left out
+  bool alone = 2;
+  // Keys and passwords are left out whatever the settings say
+  bool bare = 3;
+  // File or folder the archive is written to, the folder of archives when empty
+  string output = 4;
+}
+
+message VerifyRequest {
+  // Path of an archive, or id of a snapshot
+  string path = 1;
+  string snapshot = 2;
+}
+
+message RestoreRequest {
+  // Path of an archive, or id of a snapshot
+  string path = 1;
+  string snapshot = 2;
+  // Profiles of the backup written back, every one it holds when none
+  repeated string profiles = 3;
+  // What every profile shares is left as it is
+  bool alone = 4;
+  // The one profile asked for is written back under this name
+  string as = 5;
+  // The person confirmed restoring a backup another installation signed, or none signed
+  bool trust = 6;
+  // The windows working on the profiles may go on while their files are written over
+  bool others = 7;
+  // Only what every profile shares is written back, no profile's folder
+  bool common = 8;
+}
+
+message RemoveRequest {
+  string path = 1;
+}
+
+message RemoveResponse {}
+
+message PruneRequest {
+  // Archives kept of each reason, those the settings keep when zero
+  int32 keep = 1;
+}
+
+message PruneResponse {
+  repeated string removed = 1;
+}
+
+message SnapshotsRequest {}
+
+message SnapshotsResponse {
+  repeated Snapshot snapshots = 1;
+  // How many the settings keep
+  int32 kept = 2;
+}
+
+message SnapshotRequest {
+  string label = 1;
+}
+
+message SnapshotResponse {
+  // The snapshot taken, unset when there was nothing to take
+  Snapshot snapshot = 1;
+}
+
+message RemoveSnapshotRequest {
+  string id = 1;
+}
+
+message RemoveSnapshotResponse {}
+
+message PruneSnapshotsRequest {
+  // Snapshots kept, those the settings keep when zero
+  int32 keep = 1;
+}
+
+message PruneSnapshotsResponse {
+  int32 removed = 1;
+}
+
+message ContentsRequest {
+  repeated string profiles = 1;
+  bool alone = 2;
+  bool bare = 3;
+}
+
+message ContentsResponse {
+  repeated Part parts = 1;
+  int32 files = 2;
+  int64 bytes = 3;
+  // Titles the settings leave out
+  repeated string left = 4;
+}
+
+// What a full backup holds of one thing the features keep
+message Part {
+  // What the features call it, or the part of the installation it is in
+  string title = 1;
+  // data, state or secret
+  string kind = 2;
+  int32 files = 3;
+  int64 bytes = 4;
+}
+
+message CheckRequest {
+  // Restore each damaged database from the newest snapshot holding a good copy
+  bool mend = 1;
+}

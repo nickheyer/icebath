@@ -1,0 +1,16 @@
+package export
+
+import (
+	guard "github.com/nickheyer/icebath/internal/prompt"
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+)
+
+// Notices of what the scanner of injected instructions found in a tool result, as the chat shows them beside it. The host of the prompt is
+// imported as the guard, since this package has a prompt of its own: one the user sent
+func flagged(m *sessionsv1.Message) []string {
+	var notices []string
+	for _, injection := range m.GetInjections() {
+		notices = append(notices, guard.Found{From: injection.GetFrom(), Threats: injection.GetThreats(), Did: injection.GetDid()}.Notice())
+	}
+	return notices
+}

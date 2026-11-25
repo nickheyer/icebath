@@ -1,0 +1,329 @@
+syntax = "proto3";
+
+package icebath.runner.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service RunnerService {
+  // Runs nobody types into going on now in every icebath, oldest first, and those that ended last, newest first
+  rpc List(ListRequest) returns (ListResponse);
+  // Stops a run going on, in this icebath or another
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  // Places results can be delivered to
+  rpc Targets(TargetsRequest) returns (TargetsResponse);
+  // Says what is wrong with a comma list of delivery addresses
+  rpc Check(CheckRequest) returns (CheckResponse);
+  // The services of this icebath and of every other icebath of this computer that uses the same settings folder, how each stands
+  rpc Services(ServicesRequest) returns (ServicesResponse);
+  // Brings a service up, takes it down, runs it once or starts it again
+  rpc Control(ControlRequest) returns (ControlResponse);
+  // Waits until services are up, ready or down, or the time given passed
+  rpc Wait(WaitRequest) returns (WaitResponse);
+  // The ledger: every attempt of the runs and every try of the deliveries of a profile, of one run or one origin, newest first
+  rpc Attempts(AttemptsRequest) returns (AttemptsResponse);
+  // Results of a profile waiting to be delivered, given up, or of unknown arrival, newest first
+  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse);
+  // Sends again a result given up or of unknown arrival, a place that does not refuse it a second time perhaps getting it twice
+  rpc Resend(ResendRequest) returns (ResendResponse);
+  // Gives up a result waiting to be delivered, so it is never sent
+  rpc Drop(DropRequest) returns (DropResponse);
+}
+
+// Work an icebath keeps going on its own while it runs, such as the chat apps or the scheduled jobs
+message Service {
+  // Name a person controls it by, what a person calls it and what it does
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Icebath it runs in: its process, whether that is icebath server, and whether it is another icebath than the one asked
+  int32 pid = 4;
+  bool server = 5;
+  bool elsewhere = 6;
+  // It is wanted up, and a person took it down, which every icebath of this computer keeps until they bring it up
+  bool wanted = 7;
+  bool held = 8;
+  // A run of it goes on, and since when it is up or down
+  bool up = 9;
+  google.protobuf.Timestamp since = 10;
+  // It was asked to stop and its run has not ended yet, and it went past the time it may take to stop
+  bool stopping = 11;
+  bool late = 12;
+  // It does what it is for, since when, or why not
+  bool ready = 13;
+  google.protobuf.Timestamp ready_since = 14;
+  string unready = 15;
+  // It is not started again once its run ends
+  bool once = 16;
+  // Why it stays down until a person brings it up, as it said; empty when it does not
+  string gone = 17;
+  // Runs started in its icebath, runs that died, and how many in a row died before they lasted ten seconds
+  int32 starts = 18;
+  int32 deaths = 19;
+  int32 failing = 20;
+  // How its last run ended, unset before one did
+  End last = 21;
+  // When it is started next, unset for no start to come
+  google.protobuf.Timestamp next = 22;
+  // Profiles whose schedules it works on there, for a service that works on those alone
+  repeated string profiles = 23;
+  // How it stands in words, and why it is not well, empty when it is
+  string said = 24;
+  string unwell = 25;
+  // Longest it takes to stop once asked
+  google.protobuf.Duration limit = 26;
+}
+
+// How a run of a service ended
+message End {
+  google.protobuf.Timestamp at = 1;
+  // How long it ran
+  google.protobuf.Duration ran = 2;
+  // stopped, returned, failed, panicked or down
+  string kind = 3;
+  // Why, a sentence
+  string cause = 4;
+}
+
+message ServicesRequest {}
+
+message ServicesResponse {
+  // This icebath's first, in the order they were registered, then every other icebath's
+  repeated Service services = 1;
+}
+
+message ControlRequest {
+  string name = 1;
+  // up, down, once or restart
+  string verb = 2;
+  // Process of the icebath the verb is for, the one asked when 0; up and down hold for every icebath of this computer
+  int32 pid = 3;
+}
+
+message ControlResponse {
+  // What was done, a sentence
+  string done = 1;
+}
+
+message WaitRequest {
+  // Services waited for, every one of the icebath when empty
+  repeated string names = 1;
+  // up, ready or down
+  string until = 2;
+  // Any of them is enough, rather than every one
+  bool any = 3;
+  // Longest it waits, a minute when unset and ten minutes at most
+  google.protobuf.Duration limit = 4;
+  // Process of the icebath whose services are waited for, the one asked when 0
+  int32 pid = 5;
+}
+
+message WaitResponse {
+  // The services reached what was waited for within the time
+  bool met = 1;
+  repeated Service services = 2;
+}
+
+message Run {
+  string id = 1;
+  // What started it, and what a person calls that
+  string source = 2;
+  string source_title = 3;
+  string title = 4;
+  // Session it runs in, empty before one is made
+  string session = 5;
+  // waiting, running, left (cut off as its icebath ended, waiting to be taken up), done, failed, stopped or interrupted
+  string state = 6;
+  google.protobuf.Timestamp started = 7;
+  google.protobuf.Timestamp ended = 8;
+  string failure = 9;
+  // Start of the reply
+  string reply = 10;
+  // Where it delivers
+  string deliver = 11;
+  // How the result went to each place, in the order they were tried
+  repeated Sending sent = 12;
+  // It runs in another icebath of this computer, which stops it within a few seconds of a cancel
+  bool elsewhere = 13;
+  // Its number among the attempts of the run, more than 1 for a run taken up again after icebath stopped
+  int32 attempt = 14;
+}
+
+message Sending {
+  string address = 1;
+  int32 tries = 2;
+  // Why the last try failed, empty once it went
+  string error = 3;
+  // When the next try goes, unset when none is to come
+  google.protobuf.Timestamp next = 4;
+  bool delivered = 5;
+  // Id of the result at the place, which Resend and Drop name
+  string id = 6;
+  // Whether it reached the place is not known: icebath ended while it was being sent, and it was not sent again
+  bool unknown = 7;
+  // Why it waits without being tried, such as icebath being paused; empty when it does not
+  string held = 8;
+  // It tells why the run failed
+  bool failure = 9;
+}
+
+// One attempt of a run or one try of a delivery, as the ledger keeps it
+message Attempt {
+  string id = 1;
+  // run or delivery
+  string kind = 2;
+  // Run it is of, empty for a delivery of no run, what started that, what of it, and what a person calls it
+  string run = 3;
+  string source = 4;
+  string origin = 5;
+  string title = 6;
+  // Its number among the attempts of its run, or the tries of its delivery
+  int32 number = 7;
+  // Process that made it
+  int32 pid = 8;
+  // claimed, running, completed, failed, cancelled, interrupted, unknown or missed
+  string status = 9;
+  // Occurrence of a schedule it is of, unset for none
+  google.protobuf.Timestamp scheduled = 10;
+  google.protobuf.Timestamp claimed = 11;
+  google.protobuf.Timestamp started = 12;
+  google.protobuf.Timestamp finished = 13;
+  // When it last showed it moved
+  google.protobuf.Timestamp progress = 14;
+  string error = 15;
+  // Why the host stopped it, and the kind of the provider's failure that ended it
+  string halt = 16;
+  string cause = 17;
+  // Code the program a run was exited with, when it ran one
+  bool exited = 18;
+  int32 exit = 19;
+  int64 input_tokens = 20;
+  int64 output_tokens = 21;
+  double cost = 22;
+  string session = 23;
+  // Place a try was sent to, and the result it is a try of
+  string address = 24;
+  string delivery = 25;
+  // delivered, waiting, given up or unknown; for a run, how its results came out
+  string outcome = 26;
+}
+
+message AttemptsRequest {
+  // Profile whose ledger is read, the one in use when empty
+  string profile = 1;
+  // Attempts of one run, of one source and origin, of one kind, empty for any
+  string run = 2;
+  string source = 3;
+  string origin = 4;
+  string kind = 5;
+  // Attempts taken before this time alone, for the page after one read
+  google.protobuf.Timestamp before = 6;
+  // Most read, 100 when 0 and 500 at most
+  int32 limit = 7;
+}
+
+message AttemptsResponse {
+  repeated Attempt attempts = 1;
+}
+
+// One result for one place, as the queue keeps it
+message Queued {
+  string id = 1;
+  string run = 2;
+  string source = 3;
+  string origin = 4;
+  string title = 5;
+  string address = 6;
+  // It tells why the run failed, and the place refuses it a second time
+  bool failure = 7;
+  bool keyed = 8;
+  // waiting, sending, delivered, failed or unknown
+  string state = 9;
+  int32 tries = 10;
+  google.protobuf.Timestamp next = 11;
+  string error = 12;
+  // Why it waits without being tried now, empty when it does not
+  string held = 13;
+  google.protobuf.Timestamp created = 14;
+  google.protobuf.Timestamp updated = 15;
+}
+
+message DeliveriesRequest {
+  // Profile whose results are read, the one in use when empty
+  string profile = 1;
+  // Results of one run alone, of every run when empty
+  string run = 2;
+  // States read, every one when empty
+  repeated string states = 3;
+  // Most read, 100 when 0 and 500 at most
+  int32 limit = 4;
+}
+
+message DeliveriesResponse {
+  repeated Queued deliveries = 1;
+}
+
+message ResendRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message ResendResponse {
+  // What was done, a sentence
+  string done = 1;
+}
+
+message DropRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message DropResponse {
+  // What was done, a sentence
+  string done = 1;
+}
+
+message ListRequest {
+  // Profile whose runs are listed, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Run live = 1;
+  repeated Run recent = 2;
+}
+
+message CancelRequest {
+  // Profile of the run, the one in use when empty
+  string profile = 1;
+  string id = 2;
+}
+
+message CancelResponse {}
+
+message Target {
+  string kind = 1;
+  string title = 2;
+  string about = 3;
+  // What follows the kind and a colon, empty for a kind that takes nothing after it
+  string rest = 4;
+}
+
+message TargetsRequest {
+  // Profile the places are of, the one in use when empty
+  string profile = 1;
+}
+
+message TargetsResponse {
+  repeated Target targets = 1;
+}
+
+message CheckRequest {
+  string profile = 1;
+  string addresses = 2;
+}
+
+message CheckResponse {
+  // What is wrong, empty when every address names a place there is
+  string problem = 1;
+}

@@ -4,6 +4,9 @@ import (
 	"image/color"
 	"io"
 	"os"
+	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +57,12 @@ type Options struct {
 
 // Longest a synchronized update may hold the picture before frames show again
 const syncLimit = time.Second
+
+// Bytes of output parsed under one hold of the lock, so a host drawing the grid waits for one slice at most and never for a whole burst
+const parseSlice = 1 << 10
+
+// Events a host may leave untaken before the oldest go, as a host out of sight takes none for as long as it stays so
+const maxEvents = 64
 
 // Mode flags the program sets and resets
 type modes struct {
@@ -155,13 +164,22 @@ func defaultModes() modes {
 	return modes{autowrap: true, showCursor: true, blinkCursor: true, noEcho: true, allowWide: true}
 }
 
-// Feeds program output through the parser
+// Feeds program output through the parser a slice at a time, letting the lock go between slices for a host waiting to draw
 func (e *Emulator) Write(p []byte) (int, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.parser.Parse(p)
-	e.gen++
-	return len(p), nil
+	n := len(p)
+	for len(p) > 0 {
+		k := min(len(p), parseSlice)
+		e.mu.Lock()
+		e.parser.Parse(p[:k])
+		e.gen++
+		e.mu.Unlock()
+		p = p[k:]
+		if len(p) > 0 {
+			// A host the unlock woke takes the lock before the next slice does
+			runtime.Gosched()
+		}
+	}
+	return n, nil
 }
 
 // Feeds program output given as a string
@@ -245,7 +263,43 @@ func (e *Emulator) Events() []Event {
 	return out
 }
 
-func (e *Emulator) emit(ev Event) { e.events = append(e.events, ev) }
+// What a host reads once output arrived, taken under one hold of the lock
+type Changes struct {
+	// Rows that ever scrolled above the screen, the dropped ones included
+	Scrolled uint64
+	// Rows the scrollback holds
+	Scrollback int
+	// Whether the alternate screen shows
+	Alt bool
+	// Progress the program reported through OSC 9;4, state zero when none is shown
+	Progress, Percent int
+	// Events queued since the last take
+	Events []Event
+}
+
+// Takes the events queued since the last take with where the grid stands as they are taken
+func (e *Emulator) Take() Changes {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c := Changes{Scrolled: e.base(), Scrollback: e.back.n, Alt: e.modes.alt, Progress: e.progress.state, Percent: e.progress.value, Events: e.events}
+	e.events = nil
+	return c
+}
+
+// Queues an event for the host. A bell, title, directory or progress replaces one of its kind still queued, as only the last of those says
+// anything, and past the most kept the oldest go
+func (e *Emulator) emit(ev Event) {
+	switch ev.Kind {
+	case EventBell, EventTitle, EventCwd, EventProgress:
+		if i := slices.IndexFunc(e.events, func(q Event) bool { return q.Kind == ev.Kind }); i >= 0 {
+			e.events = slices.Delete(e.events, i, i+1)
+		}
+	}
+	e.events = append(e.events, ev)
+	if over := len(e.events) - maxEvents; over > 0 {
+		e.events = slices.Delete(e.events, 0, over)
+	}
+}
 
 // Title the program set, empty when it set none
 func (e *Emulator) Title() string {
@@ -264,13 +318,16 @@ func (e *Emulator) Cwd() string {
 	return e.cwd
 }
 
+// Name of this machine, read once, as every burst of output asks where the shell is
+var hostname = sync.OnceValues(os.Hostname)
+
 // Reports whether a file URL host names this machine, an empty host counting as local
 func localHost(host string) bool {
 	switch host {
 	case "", "localhost", "127.0.0.1", "[::1]":
 		return true
 	}
-	name, err := os.Hostname()
+	name, err := hostname()
 	if err != nil {
 		return false
 	}
@@ -285,38 +342,12 @@ func (e *Emulator) AltScreen() bool {
 	return e.modes.alt
 }
 
-// Reports whether the program tracks the mouse in any mode
-func (e *Emulator) MouseTracking() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.tracking()
-}
-
+// Whether the program tracks the mouse in any mode
 func (e *Emulator) tracking() bool {
 	return e.modes.x10Mouse || e.modes.mouseNormal || e.modes.mouseButton || e.modes.mouseAny
 }
 
-// Reports whether the program asked for bracketed paste
-func (e *Emulator) BracketedPaste() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.modes.bracketedPaste
-}
-
-// Reports whether the program asked to hear about focus changes
-func (e *Emulator) FocusEvents() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.modes.focus
-}
-
 // Kitty keyboard flags in force on the shown screen
-func (e *Emulator) KittyFlags() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.kittyFlags()
-}
-
 func (e *Emulator) kittyFlags() int {
 	if n := len(e.scr.kitty); n > 0 {
 		return e.scr.kitty[n-1]
@@ -427,6 +458,21 @@ func (e *Emulator) pushBack(l Line) {
 	}
 }
 
+// Moves a row leaving the top of the main screen into the scrollback as it is, handing back as many cells for its place on the screen:
+// those of the oldest row when the scrollback let go of one, so a screen scrolling on reuses the rows it lets go of instead of making new ones
+func (e *Emulator) scrollOut(l Line) []uv.Cell {
+	w := len(l.Cells)
+	gone, dropped := e.back.evict(l)
+	if !dropped {
+		return newLine(w).Cells
+	}
+	e.first++
+	if len(gone.Cells) == w {
+		return gone.Cells
+	}
+	return newLine(w).Cells
+}
+
 // Ring of rows keeping the newest cap rows
 type ring struct {
 	buf   []Line
@@ -438,17 +484,24 @@ func newRing(capacity int) ring { return ring{buf: make([]Line, capacity)} }
 
 // Adds a row, reporting whether the oldest was dropped to make room
 func (r *ring) push(l Line) bool {
+	_, dropped := r.evict(l)
+	return dropped
+}
+
+// Adds a row, handing back the oldest when it was dropped to make room, or the row itself when the ring keeps none
+func (r *ring) evict(l Line) (Line, bool) {
 	if len(r.buf) == 0 {
-		return true
+		return l, true
 	}
 	if r.n == len(r.buf) {
+		old := r.buf[r.start]
 		r.buf[r.start] = l
 		r.start = (r.start + 1) % len(r.buf)
-		return true
+		return old, true
 	}
 	r.buf[(r.start+r.n)%len(r.buf)] = l
 	r.n++
-	return false
+	return Line{}, false
 }
 
 // Row i counted from the oldest
@@ -504,19 +557,24 @@ type View struct {
 	// Highlight colors of selected cells
 	SelFg, SelBg color.Color
 	Selection    *Selection
-	// Spans lit as search matches, by absolute row
-	Matches map[uint64][]Span
+	// Matches lit as search matches, in the order of their rows
+	Matches []Match
 	MatchFg color.Color
 	MatchBg color.Color
-	// Span lit as the current match
+	// Match lit as the current one
 	Current *Match
 	CurFg   color.Color
 	CurBg   color.Color
 }
 
-// Columns from through to inclusive on one row
-type Span struct {
-	From, To int
+// Matches on one row out of matches in the order of their rows
+func rowMatches(ms []Match, row uint64) []Match {
+	i := sort.Search(len(ms), func(i int) bool { return ms[i].Row >= row })
+	j := i
+	for j < len(ms) && ms[j].Row == row {
+		j++
+	}
+	return ms[i:j]
 }
 
 // Paints the rows in view into the buffer, the scrollback above the screen when scrolled
@@ -569,8 +627,8 @@ func (e *Emulator) light(out uv.Line, abs uint64, l *Line, v View) {
 			c.Style.Attrs &^= uv.AttrReverse
 		}
 	}
-	for _, sp := range v.Matches[abs] {
-		paint(sp.From, sp.To, v.MatchFg, v.MatchBg)
+	for _, m := range rowMatches(v.Matches, abs) {
+		paint(m.From, m.To, v.MatchFg, v.MatchBg)
 	}
 	if v.Current != nil && v.Current.Row == abs {
 		paint(v.Current.From, v.Current.To, v.CurFg, v.CurBg)

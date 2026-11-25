@@ -1,0 +1,10 @@
+# Turkish words of the example plugin, the template every feature's translation follows
+"Example plugin": "Örnek eklenti"
+"Asking the example plugin for its greeting…": "Örnek eklentiden selamı isteniyor…"
+"The example plugin did not answer. %s": "Örnek eklenti yanıt vermedi. %s"
+"Greeting": "Selam"
+"Shows how a plugin adds settings of its own": "Bir eklentinin kendi ayarlarını nasıl eklediğini gösterir"
+"The text the example plugin shows.": "Örnek eklentinin gösterdiği metin."
+"Show the example plugin's greeting": "Örnek eklentinin selamını göster"
+"Print the example plugin's greeting": "Örnek eklentinin selamını yazdır"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "Örnek eklentinin selamını yazdırır. Örnek eklenti, bir eklentinin icebath'e nasıl komut, ekran ve ayar eklediğini gösterir."

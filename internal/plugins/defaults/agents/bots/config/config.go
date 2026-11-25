@@ -1,0 +1,18 @@
+package config
+
+// Settings of the bots, read of the profile whose Bot Chat a message goes into
+const (
+	Key = "bots"
+	// The Bot Chat of the profile, when it is a bot, is told who its teammates are and may message them
+	Teammates = Key + ".teammates"
+	// Longest a message of another bot waits behind what goes on in the Bot Chat before it is given up as not delivered
+	QueueWait = Key + ".queue_wait"
+	// Messages of other bots into the Bot Chat are counted, and refused for a while once there are too many
+	LoopGuard = Key + ".loop_guard"
+	// Most messages of other bots within the window, the window, and how long they are refused once the guard stopped them
+	LoopMessages = Key + ".loop_messages"
+	LoopWindow   = Key + ".loop_window"
+	LoopPause    = Key + ".loop_pause"
+	// The session is a Bot Chat: set among the session's own settings as it is made, never in a profile's
+	Chat = Key + ".chat"
+)

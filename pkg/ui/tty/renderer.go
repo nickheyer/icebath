@@ -3,6 +3,7 @@ package tty
 import (
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -35,8 +36,11 @@ const (
 
 // Turns views into terminal bytes for one terminal, measuring the widths it draws before trusting them
 type Renderer struct {
-	mu  sync.Mutex
-	out io.Writer
+	// Held by whoever writes to the terminal from before it works out its bytes until they are written, so no two writes mix and a hold
+	// waits for the frame on its way out. Taken before mu, never after it
+	writing sync.Mutex
+	mu      sync.Mutex
+	out     io.Writer
 
 	parse  *parser
 	scr    *screen
@@ -45,6 +49,13 @@ type Renderer struct {
 	frame  Frame
 	tgt    []want
 	prev   []want
+	// Rows whose target was built whole from the frame row as it is, every width known and none written blind; every row is built again
+	// once a width is learned or forgotten. Synced holds while the terminal shows every row as its target wants it after the last paint
+	settled  []bool
+	retarget bool
+	synced   bool
+	// Bytes that undo the session as it stands, built each frame to see whether the guard must hear of them
+	undone []byte
 
 	view       *tea.View
 	content    string
@@ -55,6 +66,8 @@ type Renderer struct {
 	entered    bool
 	repaint    bool
 	visibleCur bool
+	// The screen was erased whole since the last frame the terminal took, which that frame's listener hears
+	erased bool
 
 	shaking        bool
 	shakeAt        time.Time
@@ -73,6 +86,8 @@ type Renderer struct {
 	err       error
 	held      bool
 	awaitView bool
+	// Mirror of awaitView the event loop reads without the lock
+	waiting   atomic.Bool
 	restore   []byte
 	onRestore func([]byte)
 	// Failed writes since the last one the terminal took
@@ -111,12 +126,17 @@ func (r *Renderer) render(v tea.View, took time.Duration) {
 	r.view = &v
 	r.viewTook = took
 	r.awaitView = false
+	r.waiting.Store(false)
 	if v.Content != r.content {
 		r.content, r.parsed = v.Content, false
 	}
 	r.mu.Unlock()
 	r.poke()
 }
+
+// Reports whether the renderer holds no view it may draw, as after a resize, so the next view is wanted at once. Read without the lock,
+// which a write to a slow terminal may hold for a while
+func (r *Renderer) awaiting() bool { return r.waiting.Load() }
 
 // Takes bytes another writer meant for the terminal, written ahead of the next frame, noting the queries among them
 func (r *Renderer) Write(p []byte) (int, error) {
@@ -158,6 +178,7 @@ func (r *Renderer) SetProfile(p colorprofile.Profile) {
 		r.profile = p
 		r.parse.profile = p
 		clear(r.parse.colors)
+		r.parse.forget()
 		r.parsed = false
 	}
 	r.mu.Unlock()
@@ -173,14 +194,18 @@ func (r *Renderer) Resize(w, h int) {
 		r.prev = nil
 		r.parsed = false
 		r.awaitView = true
+		r.waiting.Store(true)
 	}
 	r.repaint = true
 	r.mu.Unlock()
 	r.poke()
 }
 
-// Stops writing frames until Unhold, the terminal belonging to someone else meanwhile
+// Stops writing frames until Unhold, the terminal belonging to someone else meanwhile. A frame on its way to the terminal is written
+// whole first, so nothing of it follows once the hold is in force
 func (r *Renderer) Hold() {
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	r.mu.Lock()
 	r.held = true
 	r.mu.Unlock()
@@ -253,6 +278,7 @@ func (r *Renderer) cursorReport(x, y int) bool {
 	if y != p.y {
 		n = -1
 	}
+	r.retarget = true
 	switch p.what {
 	case probeREP:
 		r.pl.rep = n == 3
@@ -289,6 +315,11 @@ func (r *Renderer) handshake(b []byte, now time.Time) []byte {
 	b = append(b, ansi.RequestModeSynchronizedOutput...)
 	b = append(b, ansi.RequestModeUnicodeCore...)
 	b = append(b, ansi.SetModeUnicodeCore...)
+	// A terminal that tells of its light or dark look as it changes does so from now on, and says the one it has now
+	b = append(b, ansi.SetModeLightDark...)
+	b = append(b, ansi.RequestLightDarkReport...)
+	// The terminal's name and version, by which one built on xterm.js is told, whose mouse wheel comes at another pace
+	b = append(b, ansi.RequestNameVersion...)
 	y := r.scratchRow()
 	x := r.scratchCol()
 	b = cup(b, x, y)

@@ -308,6 +308,10 @@ func sgrCost(from Style, known bool, to Style) int {
 	return len(appendSGR(buf[:0], from, known, to))
 }
 
+// Most colors whose nearest in the terminal's profile is kept: more than a screen shows at once even where it is all pictures drawn in
+// cells, each cell of which has two colors of its own, so a row of a picture parsed again finds its colors kept
+const colorsKept = 1 << 16
+
 // Style the profile can show, colors mapped to the nearest the terminal has
 func convertStyle(s Style, p colorprofile.Profile, cache map[Color]Color) Style {
 	switch p {
@@ -327,6 +331,10 @@ func convertStyle(s Style, p colorprofile.Profile, cache map[Color]Color) Style 
 			return v
 		}
 		v := ColorOf(p.Convert(c.Std()))
+		// Colors that fade through many shades would grow what is kept without end over a long run, so it starts over once it is full
+		if len(cache) >= colorsKept {
+			clear(cache)
+		}
 		cache[c] = v
 		return v
 	}
@@ -364,6 +372,20 @@ func (t *linkTable) id(url, params string) uint32 {
 	t.list = append(t.list, k)
 	t.ids[k] = id
 	return id
+}
+
+// Most links the table holds before it starts over: every link ever shown is kept by its number, which the cells drawn name it by, so a
+// long run that shows link after link would grow it without end
+const linksKept = 1 << 16
+
+// Whether the table holds as many links as it keeps
+func (t *linkTable) full() bool { return len(t.list) > linksKept }
+
+// Starts the table over with the no link entry alone. The numbers handed out before name nothing after it, so whoever holds cells
+// that name links by them lets go of those cells first
+func (t *linkTable) reset() {
+	clear(t.ids)
+	t.list = append(t.list[:0:0], linkKey{})
 }
 
 // OSC 8 sequence that opens the link, or closes any link for id zero

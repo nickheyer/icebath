@@ -4,8 +4,5 @@ package tty
 
 import "golang.org/x/sys/unix"
 
-// Termios ioctl requests of this platform
-const (
-	ioctlGetTermios = unix.TIOCGETA
-	ioctlSetTermios = unix.TIOCSETA
-)
+// Termios ioctl request of this platform that reads the modes
+const ioctlGetTermios = unix.TIOCGETA

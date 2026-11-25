@@ -1,0 +1,1021 @@
+package app
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
+	roomsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/nickheyer/icebath/pkg/slashmatch"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// What the empty message box of a room says, and what it says once the room takes no more messages
+const (
+	messageHint = "Message the room · @handle asks one member"
+	closedHint  = "This room takes no more messages"
+)
+
+// Words of a log that is gone with its disbanded room
+const logGone = "That room was disbanded and its log is gone."
+
+// Lines between the log and the message box at most, the last saying how many more there are when they run past it
+const bandRows = 8
+
+// Window of one room: its log as read so far drawn above what the members do now and what waits on the person, and a message box that
+// sends to the room with the files attached to it. It reads the room again every second while its space is shown
+type room struct {
+	d  *desk
+	id string
+	// Name the room had as its window opened, until the first read names it
+	name string
+	// The room as last read with how its work stands, nil before the first read
+	found *roomsv1.Room
+	// Events of the log read so far, oldest first, the seq of the newest, and the count of the times they changed
+	events []*roomsv1.Event
+	cursor int64
+	ver    int
+	// Files the messages of the events read so far carry
+	filed int
+	// Count of the changes of the members, so the log is drawn again with the names they have now
+	cast int
+	// Count of the changes of what the room shows, which its page follows
+	gen    int
+	loaded bool
+	// Why the last read failed, nil once one went through, and why the room can no longer be read, empty while it can
+	err  error
+	gone string
+	// A read of the room and of its newest events is under way, and one of the events before those read
+	reading, older bool
+	// The chain that reads the room every second runs, and the window closed, which ends it
+	ticking, closed bool
+	composer        *cards.Composer
+	// Files kept in the room for the next message, the names of those being read and kept, and the messages on their way
+	attached  []*roomsv1.File
+	attaching []string
+	sending   int
+	// The log as last drawn, the first of its lines in view, the rows they take, the row the message box starts at, whether the view
+	// follows the newest line, and where it is held while earlier events come in above it
+	drawn  painting
+	top    int
+	rows   int
+	prompt int
+	follow bool
+	pin    anchor
+	// Scrollbar beside the log as last drawn, its column, 0 while the window is too narrow for one, and one past the row of its thumb held
+	// through a drag, 0 between drags
+	bar  cards.Scrollbar
+	barX int
+	held int
+	// A reply came while the window was not in hand
+	unseen bool
+	// When the spinners of the window began to turn, and their frame as last drawn
+	since time.Time
+	spun  int
+	// Page of the room open over the window, nil while none is
+	sheet *sheet
+}
+
+// The log as last drawn and what it was drawn for: the width, the look, the day its times are told from, the events and the members; its
+// lines, the event each line is part of, the first line of each event, the lines that start a message of the person, and the lines of each
+// event as drawn at that width
+type painting struct {
+	ok          bool
+	w           int
+	look        theme.ID
+	day         string
+	ver, cast   int
+	more, older bool
+	lines       []string
+	owners      []int64
+	starts      map[int64]int
+	marks       []int
+	each        map[int64][]string
+}
+
+// Line of the log the view is held on while earlier events come in above it: the event it is part of and its place from the first line of
+// that event
+type anchor struct {
+	seq int64
+	off int
+}
+
+func newRoom(d *desk, id, name string) *room {
+	kit := d.kit
+	r := &room{d: d, id: id, name: name, follow: true, since: time.Now(),
+		composer: cards.NewComposer(kit.Env.Theme, kit.Env.Keys, "", func() string { return kit.Env.WorkDir() })}
+	r.composer.SessionID = r.Key()
+	r.composer.Literal = true
+	r.composer.History = kit.History
+	r.composer.Hint = messageHint
+	r.composer.Apply = r.take
+	// The message box reads what the kit holds of its settings, such as whether the message put aside comes back after a send
+	r.composer.Settings = kit.Env.Settings
+	return r
+}
+
+func (r *room) Title() string       { return cmp.Or(r.found.GetName(), r.name, "Room") }
+func (r *room) Key() string         { return roomKey(r.id) }
+func (r *room) Kind() string        { return "Room" }
+func (r *room) Glyph() string       { return r.d.kit.Env.Theme.Glyphs.Agent }
+func (r *room) Selectable() bool    { return true }
+func (r *room) MinSize() (int, int) { return 40, 10 }
+
+func (r *room) Init() tea.Cmd {
+	return tea.Batch(r.load(), r.watch(), r.d.limits())
+}
+
+// The room takes messages: it was not disbanded and can still be read
+func (r *room) live() bool {
+	return r.gone == "" && r.found.GetDisbanded() == nil
+}
+
+// Why the room takes no more messages
+func (r *room) shut() string {
+	if r.gone != "" {
+		return r.gone
+	}
+	return "This room was disbanded, so it takes no more messages."
+}
+
+// How many things wait on the person in the room: approvals, and replies or the preparation of the room to try again or let go
+func (r *room) waiting() int {
+	return int(r.found.GetStatus().GetWaiting())
+}
+
+// What the bar shows of the window: the room waits on the person, it stalled, it holds a reply the person has not read, or it works
+func (r *room) signal() wm.Signal {
+	status := r.found.GetStatus()
+	switch {
+	case !r.live():
+		return wm.Idle
+	case status.GetWaiting() > 0:
+		return wm.Blocked
+	case status.GetStalled():
+		return wm.Failed
+	case r.unseen:
+		return wm.Fresh
+	case status.GetWorking():
+		return wm.Working
+	}
+	return wm.Idle
+}
+
+// What the first thing that waits on the person in the room says
+func (r *room) asking() string {
+	status := r.found.GetStatus()
+	if asks := status.GetApprovals(); len(asks) > 0 {
+		return asked(r.who(asks[0].GetMember()), asks[0])
+	}
+	if pending := status.GetPending(); len(pending) > 0 {
+		return waited(r.who(pending[0].GetMember()), pending[0], status.GetError())
+	}
+	return strs.Count(r.waiting(), "thing") + " waiting"
+}
+
+// The discussion that paused may be let go on: it paused, and it was let go on fewer times than it may be
+func (r *room) resumable() bool {
+	pause := r.found.GetStatus().GetPause()
+	return r.live() && pause.GetPaused() && pause.GetGrants() < pause.GetMost()
+}
+
+// Reads the room and the events of its log after the newest read so far, the newest page of the log at the first read, then shows what
+// came. A read asked while one is under way, once the window closed or once the room can no longer be read asks nothing
+func (r *room) load() tea.Cmd {
+	if r.reading || r.closed || r.gone != "" {
+		return nil
+	}
+	r.reading = true
+	ctx, id, after, first := r.d.kit.Env.Ctx, r.id, r.cursor, len(r.events) == 0
+	return tui.AsyncTo(r, func() func() tea.Cmd {
+		state, err := r.d.service.State(ctx, &roomsv1.StateRequest{Room: id, Disbanded: true})
+		var fresh []*roomsv1.Event
+		if err == nil {
+			request := &roomsv1.LogRequest{Room: id, After: after, Disbanded: true}
+			if first {
+				request.Newest, request.Limit = true, logPage
+			}
+			for {
+				page, failed := r.d.service.Log(ctx, request)
+				if failed != nil {
+					err = failed
+					break
+				}
+				fresh = append(fresh, page.GetEvents()...)
+				if !page.GetMore() || len(page.GetEvents()) == 0 || page.GetCursor() <= request.GetAfter() {
+					break
+				}
+				request = &roomsv1.LogRequest{Room: id, After: page.GetCursor(), Disbanded: true}
+			}
+		}
+		return func() tea.Cmd {
+			r.reading = false
+			return r.took(state.GetRoom(), fresh, err)
+		}
+	})
+}
+
+// Takes in what a read of the room found: the room as it stands, the events after those read so far, or why it could not be read. The
+// page of the room shows it as it is now; a reply that came while the window was not in hand is marked unread
+func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.Cmd {
+	was, first := r.found, !r.loaded
+	changed := first || (err == nil) != (r.err == nil)
+	r.loaded, r.err = true, err
+	if found != nil && !proto.Equal(found, was) {
+		if !slices.EqualFunc(found.GetMembers(), was.GetMembers(), func(a, b *roomsv1.Member) bool { return proto.Equal(a, b) }) ||
+			found.GetName() != was.GetName() {
+			r.cast++
+		}
+		r.found, changed = found, true
+	}
+	if err != nil && found == nil && connect.CodeOf(err) == connect.CodeNotFound {
+		r.gone, r.err = tui.Reason(err), nil
+		if was.GetDisbanded() != nil {
+			r.gone = logGone
+		}
+	}
+	if !r.live() {
+		r.composer.Hint = closedHint
+	}
+	added := r.keep(fresh)
+	changed = changed || len(added) > 0
+	focused := r.d.kit.Focused() == wm.Card(r)
+	var cmds []tea.Cmd
+	if !first && !focused && slices.ContainsFunc(added, func(e *roomsv1.Event) bool { return e.GetKind() == kindReply }) {
+		r.unseen = true
+	}
+	// The window glows while the room stalled or waits on the person and the window is not in hand, which the field of the bar goes to
+	status := r.found.GetStatus()
+	urgency := r.d.kit.WM.UrgencyOf(r)
+	switch {
+	case first || focused:
+	case status.GetStalled() && urgency != wm.Alarm:
+		cmds = append(cmds, r.d.kit.WM.Attention(r, wm.Alarm))
+	case status.GetWaiting() > 0 && !status.GetStalled() && urgency == wm.Calm:
+		cmds = append(cmds, r.d.kit.WM.Attention(r, wm.Pulse))
+	}
+	if changed {
+		r.gen++
+		if r.sheet != nil {
+			r.sheet.show()
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// Keeps the events read after those read so far, oldest first, and hands back those it kept
+func (r *room) keep(fresh []*roomsv1.Event) []*roomsv1.Event {
+	var added []*roomsv1.Event
+	for _, e := range fresh {
+		if e.GetSeq() > r.cursor {
+			added = append(added, e)
+			r.cursor = e.GetSeq()
+			r.filed += len(carried(e))
+		}
+	}
+	if len(added) > 0 {
+		r.events = append(r.events, added...)
+		r.ver++
+	}
+	return added
+}
+
+// Reads the events before the oldest read so far, a page of them, kept above them with the view held on the line it showed. Events that
+// came short of the oldest read are dropped, so the log never shows a gap; a read that failed is said
+func (r *room) earlier() tea.Cmd {
+	if r.older || r.closed || len(r.events) == 0 || r.events[0].GetSeq() <= 1 {
+		return nil
+	}
+	r.older = true
+	ctx, id, oldest := r.d.kit.Env.Ctx, r.id, r.events[0].GetSeq()
+	return tui.AsyncTo(r, func() func() tea.Cmd {
+		var got []*roomsv1.Event
+		var err error
+		for after := max(oldest-1-logPage, 0); after < oldest-1; {
+			page, failed := r.d.service.Log(ctx, &roomsv1.LogRequest{Room: id, After: after, Limit: int32(min(logPage, oldest-1-after)),
+				Disbanded: true})
+			if failed != nil {
+				err = failed
+				break
+			}
+			if len(page.GetEvents()) == 0 || page.GetCursor() <= after {
+				break
+			}
+			got = append(got, page.GetEvents()...)
+			after = page.GetCursor()
+		}
+		return func() tea.Cmd {
+			r.older = false
+			return r.prepend(got, err)
+		}
+	})
+}
+
+// Keeps the events read before the oldest read so far above them, the view held on the line it showed
+func (r *room) prepend(got []*roomsv1.Event, err error) tea.Cmd {
+	if len(r.events) == 0 {
+		return nil
+	}
+	oldest := r.events[0].GetSeq()
+	var before []*roomsv1.Event
+	for _, e := range got {
+		if e.GetSeq() < oldest {
+			before = append(before, e)
+		}
+	}
+	if len(before) > 0 && before[len(before)-1].GetSeq() == oldest-1 {
+		r.hold()
+		for _, e := range before {
+			r.filed += len(carried(e))
+		}
+		r.events = append(before, r.events...)
+		r.ver++
+		r.gen++
+		if r.sheet != nil {
+			r.sheet.show()
+		}
+	}
+	if err != nil {
+		return wm.Notify("The earlier messages of "+r.Title()+" could not be read. "+strs.Full(tui.Reason(err)), wm.Error)
+	}
+	return nil
+}
+
+// Holds the view on the line it shows, unless it follows the newest line
+func (r *room) hold() {
+	owners := r.drawn.owners
+	if r.follow || len(owners) == 0 {
+		return
+	}
+	top := min(max(r.top, 0), len(owners)-1)
+	seq := owners[top]
+	if seq == 0 {
+		at := slices.IndexFunc(owners, func(owner int64) bool { return owner != 0 })
+		if at < 0 {
+			return
+		}
+		seq = owners[at]
+	}
+	r.pin = anchor{seq: seq, off: top - r.drawn.starts[seq]}
+}
+
+// Reads the room every second while the window is open, while its space is the one shown. Only the tick ends the chain, once the window
+// closed
+func (r *room) watch() tea.Cmd {
+	if r.ticking {
+		return nil
+	}
+	r.ticking = true
+	return r.tick()
+}
+
+func (r *room) tick() tea.Cmd {
+	return tui.After(r.d.kit.Env.Ctx, roomEvery, func() tea.Cmd {
+		if r.closed {
+			r.ticking = false
+			return nil
+		}
+		if space := r.d.kit.WM.WorkspaceOf(r); space == nil || space != r.d.kit.WM.Active() {
+			return r.tick()
+		}
+		return tea.Batch(r.tick(), r.load())
+	})
+}
+
+func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	switch msg := msg.(type) {
+	case wm.ClosedMsg:
+		r.closed = true
+		r.d.rooms = slices.DeleteFunc(r.d.rooms, func(open *room) bool { return open == r })
+		return r, nil
+	case wm.FocusMsg:
+		if msg.Focused {
+			r.unseen = false
+		}
+		return r, r.composer.SetFocus(msg.Focused)
+	case wm.ActionMsg:
+		return r, r.action(msg.ID)
+	case tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg:
+		cmd := r.composer.Update(msg)
+		r.complete()
+		return r, cmd
+	case cards.ComposerMsg:
+		// What the message box read off the UI loop, such as the clipboard, which it takes when it is its own
+		return r, r.composer.Update(msg)
+	case cards.SubmitMsg:
+		if msg.Session == r.Key() {
+			return r, r.submit(msg.Text)
+		}
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			return r, r.scroll(-3)
+		case tea.MouseWheelDown:
+			return r, r.scroll(3)
+		}
+	case tea.MouseClickMsg:
+		switch {
+		case msg.Button != tea.MouseLeft:
+		case msg.Y >= 0 && msg.Y < r.rows && r.barX > 0 && msg.X >= r.barX:
+			return r, r.press(msg.Y)
+		case msg.Y >= r.prompt:
+			if cmd, took := r.composer.Click(msg.X, msg.Y-r.prompt); took {
+				// The send button sends the files attached on their own while nothing is typed, which the box itself would not send
+				if cmd == nil && strings.TrimSpace(r.composer.Value()) == "" && len(r.attached) > 0 {
+					return r, r.send("")
+				}
+				return r, cmd
+			}
+		}
+	case tea.MouseMotionMsg:
+		if r.held > 0 {
+			return r, r.scrollTo(r.bar.DragTo(msg.Y, r.held-1))
+		}
+	case tea.MouseReleaseMsg:
+		r.held = 0
+	case tui.ThemeMsg:
+		r.composer.SetTheme(r.d.kit.Env.Theme)
+	case keys.ChangedMsg:
+		r.composer.Rebind()
+	}
+	return r, nil
+}
+
+// Keymap contexts of the window: the suggestions while they show, the keys of the room, then those of a message box and of text
+func (r *room) Contexts() []string {
+	// The panel of the messages put aside takes its keys ahead of the room's while it is open
+	if r.composer.Stashing() {
+		return []string{keys.Stash, roomContext, keys.Session, keys.Text}
+	}
+	if r.composer.Completing() {
+		return []string{keys.Complete, roomContext, keys.Session, keys.Text}
+	}
+	return []string{roomContext, keys.Session, keys.Text}
+}
+
+// Actions of the keys of a chat the window has a use for: the message box, the suggestions, the text and the scrolling of the log, never
+// what only a chat with the agent does, such as folding the output of tools
+func (r *room) Answers(id string) bool {
+	switch {
+	case id == "session.stop", strings.HasPrefix(id, "session.scroll."), strings.HasPrefix(id, "complete."):
+		return true
+	case strings.HasPrefix(id, "composer."):
+		return id != "composer.attachments.clear"
+	}
+	action, known := r.d.kit.Env.Keys.Action(id)
+	return !known || action.Context != keys.Session
+}
+
+func (r *room) Cursor() *tea.Cursor {
+	cursor := r.composer.Cursor()
+	if cursor != nil {
+		cursor.Y += r.prompt
+	}
+	return cursor
+}
+
+// A press on the track of the scrollbar takes hold of its thumb, the drag then moving it rather than sweeping text
+func (r *room) Grabs(x, y int) bool {
+	return y >= 0 && y < r.rows && r.barX > 0 && x >= r.barX && r.bar.OnTrack(y)
+}
+
+// Buttons of the window: send and attach while the room takes messages, its page, named for answering while something waits on the person,
+// the files of the log while it holds some, and Continue and Stop while they apply
+func (r *room) Hints() []wm.Hint {
+	page := wm.Hint{Action: "rooms.room.page", Label: "room"}
+	if r.waiting() > 0 {
+		page.Label = "answer"
+	}
+	var hints []wm.Hint
+	if r.live() {
+		hints = append(hints, wm.Hint{Action: "composer.send", Label: "send"}, wm.Hint{Action: "rooms.room.attach"})
+	}
+	hints = append(hints, page)
+	if r.filed > 0 {
+		hints = append(hints, wm.Hint{Action: "rooms.room.files"})
+	}
+	if !r.live() {
+		return hints
+	}
+	if r.resumable() {
+		hints = append(hints, wm.Hint{Action: "rooms.room.continue"})
+	}
+	if status := r.found.GetStatus(); status.GetWorking() || status.GetBlocked() {
+		hints = append(hints, wm.Hint{Action: "rooms.room.stop"})
+	}
+	return hints
+}
+
+// Trailer of the window: how the work of the room stands, the messages on their way, the files attached to the next one and where the
+// message box is in its history
+func (r *room) Status() string {
+	parts := glance(r.found)
+	if r.sending > 0 {
+		parts = append(parts, "sending…")
+	}
+	if n := len(r.attached); n > 0 {
+		parts = append(parts, strs.Count(n, "file")+" attached")
+	}
+	if status := r.composer.Status(); status != "" {
+		parts = append(parts, status)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Turns the spinners of the window, drawing it again only for a frame that moved them
+func (r *room) Animate(float64) bool {
+	if !r.spinning() {
+		return false
+	}
+	frame := cards.SpinFrame(r.since)
+	if frame == r.spun {
+		return false
+	}
+	r.spun = frame
+	return true
+}
+
+// Keeps the frames coming while a spinner turns
+func (r *room) Awake() bool { return r.spinning() }
+
+// A spinner turns in the window: the room is read the first time, a file is being attached, or a member answers; never in a look without
+// spinner frames
+func (r *room) spinning() bool {
+	if render.Spinner(0, r.d.kit.Env.Theme) == "" {
+		return false
+	}
+	if (!r.loaded && r.gone == "") || len(r.attaching) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(r.found.GetStatus().GetTasks(), func(task *roomsv1.Task) bool { return task.GetStatus() == running })
+}
+
+func (r *room) action(id string) tea.Cmd {
+	page := max(r.rows-2, 1)
+	switch id {
+	case "rooms.room.page":
+		return r.page(r.landing(), nil)
+	case "rooms.room.files":
+		return r.page("file:", nil)
+	case "rooms.room.attach":
+		return r.choose(nil)
+	case "rooms.room.detach":
+		return r.detach()
+	case "rooms.room.continue":
+		return r.resume(nil)
+	case "rooms.room.stop":
+		if !r.live() {
+			return wm.Notify(r.shut(), wm.Warn)
+		}
+		return r.page("", func(s *sheet) tea.Cmd { return s.stop() })
+	case "session.scroll.up":
+		return r.scroll(-page)
+	case "session.scroll.down":
+		return r.scroll(page)
+	case "session.scroll.top":
+		return r.scrollTo(0)
+	case "session.scroll.end":
+		r.follow = true
+		return nil
+	case "session.stop":
+		if r.composer.Searching() {
+			return r.composer.Action(id)
+		}
+		r.composer.ClearSelection()
+		r.composer.BackToDraft()
+		return nil
+	case "complete.start":
+		if r.composer.Searching() {
+			return r.composer.Action(id)
+		}
+		r.complete()
+		return nil
+	case "composer.send":
+		// Files attached with nothing typed go on their own, which the box itself would not send
+		if strings.TrimSpace(r.composer.Value()) == "" && len(r.attached) > 0 && !r.composer.Searching() && !r.composer.Completing() {
+			return r.send("")
+		}
+	}
+	before := r.composer.Value()
+	cmd := r.composer.Action(id)
+	if r.composer.Value() != before {
+		r.complete()
+	}
+	return cmd
+}
+
+// Offers the handles of the members for a word after @ at the end of what is typed, and @all, which every member answers. Nothing is
+// offered while the cursor stands before the end, as taking an offer puts it at the end
+func (r *room) complete() {
+	value := r.composer.Value()
+	if r.composer.Searching() || r.composer.Offset() != utf8.RuneCountInString(value) {
+		return
+	}
+	// A line that names a command is offered what a line of the room runs, found anywhere in a name, an alias or what each does
+	if typed, slashed := strings.CutPrefix(value, "/"); slashed && !strings.ContainsAny(typed, " \t\n") {
+		r.composer.Offer(value, r.commands(typed), 0)
+		return
+	}
+	start := strings.LastIndexAny(value, " \t\n") + 1
+	typed, mention := strings.CutPrefix(value[start:], "@")
+	if !mention {
+		return
+	}
+	typed = strings.ToLower(typed)
+	var offers []cards.Offer
+	for _, member := range r.found.GetMembers() {
+		if handle := member.GetHandle(); strings.HasPrefix(strings.ToLower(handle), typed) {
+			offers = append(offers, cards.Offer{Text: "@" + handle + " ", Display: "@" + handle, Meta: label(member)})
+		}
+	}
+	if strings.HasPrefix("all", typed) {
+		offers = append(offers, cards.Offer{Text: "@all ", Display: "@all", Meta: "every member answers"})
+	}
+	r.composer.Offer(value, offers, utf8.RuneCountInString(value[:start]))
+}
+
+// What a line of the room starting with a slash runs, ranked as the slash list ranks commands: /attach, then the screens a slash opens,
+// each name once, an alias found said with the command it stands for
+func (r *room) commands(typed string) []cards.Offer {
+	items := []slashmatch.Item{{Name: "attach", About: "Attach a file to your next message, or pick one"}}
+	seen := map[string]bool{"attach": true}
+	for _, screen := range r.d.kit.Screens() {
+		if len(screen.Slash) > 0 && !seen[screen.Slash[0]] {
+			seen[screen.Slash[0]] = true
+			items = append(items, slashmatch.Item{Name: screen.Slash[0], Aliases: screen.Slash[1:], About: screen.Short})
+		}
+	}
+	var offers []cards.Offer
+	for _, hit := range slashmatch.Rank(items, typed) {
+		name, about := hit.Name, hit.About
+		if hit.Alias != "" {
+			name, about = hit.Alias, strings.TrimSpace("Same as /"+hit.Name+". "+about)
+		}
+		offers = append(offers, cards.Offer{Text: "/" + name + " ", Display: "/" + name, Meta: about})
+	}
+	return offers
+}
+
+// Puts an offer taken in place of the word it was offered for
+func (r *room) take(text string, replace int) tea.Cmd {
+	typed := []rune(r.composer.Value())
+	return r.composer.SetValue(string(typed[:min(replace, len(typed))]) + text)
+}
+
+// Adds @handle of a member to the end of what is typed
+func (r *room) mention(handle string) tea.Cmd {
+	value := r.composer.Value()
+	if value != "" && !strings.HasSuffix(value, " ") && !strings.HasSuffix(value, "\n") {
+		value += " "
+	}
+	return r.composer.SetValue(value + "@" + handle + " ")
+}
+
+// Takes a line sent from the message box: /attach with a path attaches the file, words of a screen open it, anything else goes to the room
+func (r *room) submit(text string) tea.Cmd {
+	r.follow = true
+	if rest, ok := strings.CutPrefix(text, "/attach"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
+		if path := strings.TrimSpace(rest); path != "" {
+			return r.attach(path)
+		}
+		return r.choose(nil)
+	}
+	if strings.HasPrefix(text, "/") {
+		if cmd, ok := r.d.kit.Slash(text); ok {
+			return cmd
+		}
+	}
+	return r.send(text)
+}
+
+// Sends a message to the room with the files attached to it, which then belong to it. A message that did not go is put back in the empty
+// message box with its files attached again, and why is said
+func (r *room) send(text string) tea.Cmd {
+	if !r.live() {
+		back, _ := r.restore(text)
+		return tea.Batch(back, wm.Notify(r.shut(), wm.Warn))
+	}
+	files := r.attached
+	r.attached = nil
+	r.sending++
+	r.gen++
+	r.show()
+	request := &roomsv1.SendRequest{Room: r.id, Text: text, Files: files, Id: "message:" + strs.Random(16)}
+	ctx := r.d.kit.Env.Ctx
+	return tui.AsyncTo(r, func() func() tea.Cmd {
+		_, err := r.d.service.Send(ctx, request)
+		return func() tea.Cmd {
+			r.sending--
+			if err == nil {
+				return r.load()
+			}
+			r.attached = append(files, r.attached...)
+			r.gen++
+			r.show()
+			said := "Your message was not sent. " + strs.Full(tui.Reason(err))
+			back, put := r.restore(text)
+			if put {
+				said += " It is back in the message box."
+			}
+			return tea.Batch(back, wm.Notify(said, wm.Error))
+		}
+	})
+}
+
+// Puts text that was not sent back in the message box while it is empty, and whether it did: not while the box holds text, nor for none
+func (r *room) restore(text string) (tea.Cmd, bool) {
+	if text == "" || strings.TrimSpace(r.composer.Value()) != "" {
+		return nil, false
+	}
+	return r.composer.SetValue(text), true
+}
+
+// Shows what changed on the page of the room while it is open
+func (r *room) show() {
+	if r.sheet != nil {
+		r.sheet.show()
+	}
+}
+
+// Lets the discussion that paused go on, saying what came of it on the hub, or as a toast for none
+func (r *room) resume(hub *cards.Hub) tea.Cmd {
+	pause := r.found.GetStatus().GetPause()
+	switch {
+	case !r.live():
+		return say(hub, r.shut(), wm.Warn)
+	case !pause.GetPaused():
+		return say(hub, "No discussion of "+r.Title()+" paused.", wm.Info)
+	case pause.GetGrants() >= pause.GetMost():
+		return say(hub, "The discussion went on "+strs.Count(int(pause.GetGrants()), "time")+" already, as often as it may. "+
+			"A new message starts another.", wm.Warn)
+	}
+	return r.d.resume(hub, r.id, pause.GetDiscussion(), r.load)
+}
+
+// Row of the page the cursor lands on: what waits on the person first, else the first row
+func (r *room) landing() string {
+	if r.waiting() > 0 || r.resumable() {
+		return "wait:"
+	}
+	return ""
+}
+
+func (r *room) scroll(rows int) tea.Cmd {
+	return r.scrollTo(r.top + rows)
+}
+
+// Shows the log from the line, following its end once that is the last line it can start at; the first line reads the events before
+// those read so far, when there are some
+func (r *room) scrollTo(top int) tea.Cmd {
+	last := max(len(r.drawn.lines)-r.rows, 0)
+	r.top = min(max(top, 0), last)
+	r.follow = r.top == last
+	if r.top == 0 {
+		return r.earlier()
+	}
+	return nil
+}
+
+// Pages for a click on a cap of the scrollbar, and takes hold of its thumb for one on its track, the log moving to where it is
+func (r *room) press(y int) tea.Cmd {
+	page := max(r.rows-2, 1)
+	switch hit, _ := r.bar.Hit(y); hit {
+	case cards.ScrollPageUp:
+		return r.scroll(-page)
+	case cards.ScrollPageDown:
+		return r.scroll(page)
+	case cards.ScrollJump:
+		r.held = r.bar.Grab(y) + 1
+		return r.scrollTo(r.bar.DragTo(y, r.held-1))
+	}
+	return nil
+}
+
+func (r *room) View(w, h int) string {
+	t := r.d.kit.Env.Theme
+	r.composer.Fit(w)
+	prompt := min(r.composer.Height(), max(h-3, 1))
+	band := r.band(w)
+	band = band[:min(len(band), max(h-prompt-3, 0))]
+	r.rows = max(h-prompt-1-len(band), 1)
+	r.prompt = r.rows + len(band) + 1
+	// The log keeps its last two columns for its scrollbar where it is wide enough for one
+	inner := w
+	if w >= cards.ScrollbarWidth {
+		inner = w - 2
+	}
+	lines := r.paint(inner)
+	last := max(len(lines)-r.rows, 0)
+	if r.pin.seq != 0 {
+		if start, drawn := r.drawn.starts[r.pin.seq]; drawn {
+			r.top, r.follow = start+r.pin.off, false
+		}
+		r.pin = anchor{}
+	}
+	if r.follow {
+		r.top = last
+	}
+	r.top = min(max(r.top, 0), last)
+	body := make([]string, r.rows)
+	for i := range body {
+		if r.top+i < len(lines) {
+			body[i] = lines[r.top+i]
+		}
+	}
+	if len(lines) == 0 {
+		body[0] = render.Dim(r.empty(), t)
+	}
+	r.barX = 0
+	if inner < w {
+		r.barX = inner
+		km := r.d.kit.Env.Keys
+		r.bar = cards.Scrollbar{Height: r.rows, Total: len(lines), Offset: r.top, Visible: r.rows, Marks: r.drawn.marks,
+			Up: km.First("session.scroll.up"), Down: km.First("session.scroll.down")}
+		column := r.bar.Column(t)
+		for i := range body {
+			cell := ""
+			if i < len(column) {
+				cell = column[i]
+			}
+			body[i] = render.Fit(body[i], inner, t) + " " + cell
+		}
+	}
+	above := cards.OverlayPopup(append(append(body, band...), ""), r.composer.Popup(w))
+	return strings.Join(append(above, r.composer.View(w, prompt)), "\n")
+}
+
+// What the log says while it shows no event
+func (r *room) empty() string {
+	switch {
+	case r.gone != "":
+		return r.gone
+	case !r.loaded:
+		return "Reading the room…"
+	}
+	return "No messages yet. Say something to start the discussion."
+}
+
+// Lines of the log read so far at the width, drawn again only once the events, the members, the width, the look or the day changed, and
+// each event drawn again only once the members, the width, the look or the day did: a message says the time it came for today and the day
+// before that. While the log holds earlier events, its first line says they show as the view scrolls up
+func (r *room) paint(w int) []string {
+	t := r.d.kit.Env.Theme
+	look, day := t.ID(), time.Now().Format(time.DateOnly)
+	p := &r.drawn
+	more := len(r.events) > 0 && r.events[0].GetSeq() > 1
+	if p.ok && p.w == w && p.look == look && p.day == day && p.ver == r.ver && p.cast == r.cast && p.more == more && p.older == r.older {
+		return p.lines
+	}
+	if !p.ok || p.w != w || p.look != look || p.day != day || p.cast != r.cast {
+		p.each = map[int64][]string{}
+	}
+	var lines []string
+	var owners []int64
+	starts := map[int64]int{}
+	var marks []int
+	if more {
+		hint := "Earlier messages show as you scroll up."
+		if r.older {
+			hint = "Reading earlier messages…"
+		}
+		lines, owners = append(lines, render.Dim(hint, t)), append(owners, 0)
+	}
+	for _, e := range r.events {
+		seq := e.GetSeq()
+		said, kept := p.each[seq]
+		if !kept {
+			said = r.said(e, w)
+			p.each[seq] = said
+		}
+		if len(said) == 0 {
+			continue
+		}
+		starts[seq] = len(lines)
+		if e.GetKind() == kindMessage {
+			marks = append(marks, len(lines))
+		}
+		for range said {
+			owners = append(owners, seq)
+		}
+		lines = append(lines, said...)
+	}
+	p.ok, p.w, p.look, p.day, p.ver, p.cast, p.more, p.older = true, w, look, day, r.ver, r.cast, more, r.older
+	p.lines, p.owners, p.starts, p.marks = lines, owners, starts, marks
+	return lines
+}
+
+// Lines between the log and the message box: why the room is not read, what waits on the person, the discussion that paused, what the
+// members do now, then the files attached to the next message. Past bandRows the lines before the files end in one that says how many
+// more there are and the key of the page that shows them all; the files are always said
+func (r *room) band(w int) []string {
+	t := r.d.kit.Env.Theme
+	km := r.d.kit.Env.Keys
+	keyed := func(text, action, does string) string {
+		if key := km.Display(action); key != "" {
+			return text + render.Dim(" · "+key+" "+does, t)
+		}
+		return text
+	}
+	var lines, own []string
+	if len(r.attaching) > 0 {
+		own = append(own, cards.Spinning("Attaching "+strs.And(r.attaching)+"…", r.since, t))
+	}
+	if len(r.attached) > 0 {
+		names := make([]string, len(r.attached))
+		for i, file := range r.attached {
+			names[i] = file.GetName() + " · " + render.Bytes(file.GetSize())
+		}
+		own = append(own, keyed(render.Warm(t.Glyphs.Attach+" "+strings.Join(names, ", "), t), "rooms.room.detach", "drops them"))
+	}
+	status := r.found.GetStatus()
+	switch {
+	case r.gone != "":
+		lines = append(lines, render.Bad(r.gone, t))
+	case !r.loaded:
+		lines = append(lines, cards.Spinning("Reading the room…", r.since, t))
+	case r.err != nil && r.found == nil:
+		lines = append(lines, render.Warm("The room could not be read. "+strs.Full(tui.Reason(r.err))+" It is read again every second.", t))
+	case r.err != nil:
+		lines = append(lines, render.Warm("The room could not be read again, so it shows what it held before. "+
+			strs.Full(tui.Reason(r.err)), t))
+	}
+	if r.found.GetDisbanded() != nil && r.gone == "" {
+		lines = append(lines, render.Dim("This room was disbanded for good. Its log stays readable for a while.", t))
+	}
+	if status.GetStalled() {
+		text := "The members could not be given their replies"
+		if why := strs.Line(status.GetError()); why != "" {
+			text += ": " + why
+		}
+		lines = append(lines, keyed(render.Bad(text, t), "rooms.room.page", "to retry"))
+	}
+	for _, ask := range status.GetApprovals() {
+		text := render.Warm(asked(r.who(ask.GetMember()), ask), t)
+		if ask.GetChoice() != "" {
+			lines = append(lines, text+render.Dim(" · answered", t))
+			continue
+		}
+		lines = append(lines, keyed(text, "rooms.room.page", "to answer"))
+	}
+	for _, wait := range status.GetPending() {
+		if wait.GetStatus() == stalled {
+			continue
+		}
+		does := "to retry or discard"
+		if !wait.GetRetry() {
+			does = "to discard"
+		}
+		lines = append(lines, keyed(render.Warm(waited(r.who(wait.GetMember()), wait, status.GetError()), t), "rooms.room.page", does))
+	}
+	if pause := status.GetPause(); pause.GetPaused() && r.live() {
+		if left := int(pause.GetMost() - pause.GetGrants()); left > 0 {
+			counted := render.Dim(" "+strconv.Itoa(left)+" of "+strconv.Itoa(int(pause.GetMost()))+" left", t)
+			lines = append(lines, keyed(render.Warm("The discussion paused. Continue lets it go on.", t)+counted, "rooms.room.continue",
+				"continues"))
+		} else {
+			lines = append(lines, render.Warm("The discussion paused, and it went on as often as it may. A new message starts another.", t))
+		}
+	}
+	spinner := render.Spinner(cards.SpinFrame(r.since), t)
+	for _, task := range status.GetTasks() {
+		words := doing(task.GetStatus(), r.who(task.GetMember()))
+		switch task.GetStatus() {
+		case running:
+			if spinner != "" {
+				words = render.Cool(spinner, t) + " " + render.Cool(words, t)
+			} else {
+				words = render.Cool(words, t)
+			}
+		case queued:
+			words = render.Dim(words, t)
+		case stopping:
+			words = render.Warm(words, t)
+		default:
+			// A reply put off or whose outcome is not known is said above, with what it waits on the person for
+			continue
+		}
+		lines = append(lines, words)
+	}
+	if fit := max(bandRows-len(own), 1); len(lines) > fit {
+		more := len(lines) - fit + 1
+		lines = append(lines[:fit-1], keyed(render.Dim("and "+strconv.Itoa(more)+" more", t), "rooms.room.page", "shows them all"))
+	}
+	lines = append(lines, own...)
+	for i, line := range lines {
+		lines[i] = render.Fit(" "+line, w, t)
+	}
+	return lines
+}
