@@ -2,9 +2,12 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
+	"compress/flate"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,13 +120,7 @@ func writeWheel(out, version, script string, program []byte, tags []string, lice
 	}
 	zw := zip.NewWriter(f)
 	for _, m := range members {
-		header := &zip.FileHeader{Name: m.name, Method: zip.Deflate, Modified: epoch}
-		header.SetMode(m.mode)
-		w, err := zw.CreateHeader(header)
-		if err == nil {
-			_, err = w.Write(m.data)
-		}
-		if err != nil {
+		if err := writeMember(zw, m); err != nil {
 			f.Close()
 			return "", fmt.Errorf("The wheel %s could not be written: %v.", path, err)
 		}
@@ -133,4 +130,34 @@ func writeWheel(out, version, script string, program []byte, tags []string, lice
 		return "", err
 	}
 	return path, f.Close()
+}
+
+// Version of the ZIP format a member compressed with deflate takes to read, 2.0, which is also the version the member says made it
+const zipVersion = 20
+
+// Writes one member with its checksum and its sizes in the header before its bytes. A member compressed as it is written has them in a
+// data descriptor after its bytes instead, and PyPI takes no archive that holds one (https://docs.pypi.org/archives)
+func writeMember(zw *zip.Writer, m member) error {
+	var packed bytes.Buffer
+	deflater, err := flate.NewWriter(&packed, flate.DefaultCompression)
+	if err != nil {
+		return err
+	}
+	if _, err := deflater.Write(m.data); err != nil {
+		return err
+	}
+	if err := deflater.Close(); err != nil {
+		return err
+	}
+	header := &zip.FileHeader{Name: m.name, Method: zip.Deflate, ReaderVersion: zipVersion, CRC32: crc32.ChecksumIEEE(m.data),
+		CompressedSize64: uint64(packed.Len()), UncompressedSize64: uint64(len(m.data))}
+	header.SetModTime(epoch)
+	header.SetMode(m.mode)
+	header.CreatorVersion = header.CreatorVersion&0xff00 | zipVersion
+	w, err := zw.CreateRaw(header)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(packed.Bytes())
+	return err
 }
