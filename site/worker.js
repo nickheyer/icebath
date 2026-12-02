@@ -113,8 +113,8 @@ async function page(request, env) {
   headers.set('Vary', 'User-Agent, Accept')
   headers.set(
     'Content-Security-Policy',
-    `default-src 'none'; img-src 'self'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; ` +
-      "frame-ancestors 'none'",
+    `default-src 'none'; img-src 'self' data:; style-src 'nonce-${nonce}' https://fonts.googleapis.com; ` +
+      `font-src https://fonts.gstatic.com; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   )
   headers.set('X-Frame-Options', 'DENY')
   headers.set('Cross-Origin-Opener-Policy', 'same-origin')
