@@ -32,12 +32,8 @@ Linux, macOS, WSL and Termux:
 curl -fsSL https://icebath.app | sh
 ```
 
-Windows, in PowerShell, or `scripts\install.cmd` in the Command Prompt:
+Windows, in PowerShell:
 
 ```powershell
 irm https://icebath.app | iex
 ```
-
-Options go after `sh -s --`, such as `curl -fsSL https://icebath.app | sh -s -- --channel main`, and `--help` lists them; in PowerShell
-`& ([scriptblock]::Create((irm https://icebath.app))) -Channel main`. From a source checkout, `./setup-icebath.sh` (`.\setup-icebath.ps1`
-on Windows) builds icebath and puts the command `icebath` on your PATH. To remove icebath, open it and type `/uninstall`.

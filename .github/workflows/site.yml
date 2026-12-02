@@ -27,21 +27,6 @@ on:
       tag:
         description: Stable release tag the site is built for, the latest release when empty
         type: string
-  schedule:
-    - cron: "17 */6 * * *"
-  push:
-    branches: [main]
-    paths:
-      - site/**
-      - assets/**
-      - internal/models/model-catalog.json
-      - internal/extensions/extension-catalog.json
-      - internal/plugins/defaults/modelproviders/llamacpp/catalog/local-runtime-catalog.json
-      - internal/plugins/defaults/skills/optional/skills/optional.tar.zst
-      - internal/plugins/defaults/skills/skills/skills/**
-      - internal/install/keys.go
-      - internal/mcp/oauth.go
-      - .github/workflows/site.yml
 
 permissions:
   contents: read
