@@ -1,0 +1,822 @@
+syntax = "proto3";
+
+package icebath.plugins.rooms.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service RoomsService {
+  // What the rooms of this computer keep at most, how their discussions are set, and the profiles a new room may seat
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
+  // Rooms, the one that changed last first, each with how its work stands at a glance
+  rpc List(ListRequest) returns (ListResponse);
+  // One room: its members, how its work stands, the replies not over yet and what waits on the person
+  rpc State(StateRequest) returns (StateResponse);
+  // Events of the log of a room after a cursor, oldest first, or its newest ones
+  rpc Log(LogRequest) returns (LogResponse);
+  // Makes a room that seats profiles of this computer; the room that is there already when it is the same one
+  rpc Create(CreateRequest) returns (CreateResponse);
+  // Gives the room another name
+  rpc Rename(RenameRequest) returns (RenameResponse);
+  // Disbands the room for good: its work stops, its log stays readable for a time and its id is never used again
+  rpc Disband(DisbandRequest) returns (DisbandResponse);
+  // Posts a message of the person, which starts a discussion among the members
+  rpc Send(SendRequest) returns (SendResponse);
+  // Keeps a file in the room for a message that is sent next
+  rpc Upload(UploadRequest) returns (UploadResponse);
+  // The bytes of a file of a message
+  rpc Download(DownloadRequest) returns (DownloadResponse);
+  // Stops the work of the room: the reply that runs, those that wait, and every discussion started so far
+  rpc Stop(StopRequest) returns (StopResponse);
+  // Lets a discussion that paused at the most rounds or replies it may take go on for as many again
+  rpc Continue(ContinueRequest) returns (ContinueResponse);
+  // Has a reply that was put off tried again, or the preparation of a room that stalled
+  rpc Retry(RetryRequest) returns (RetryResponse);
+  // Lets go of a reply that was put off or whose outcome is not known, so the discussion goes on without it
+  rpc Discard(DiscardRequest) returns (DiscardResponse);
+  // Answers an approval the reply of a member waits on
+  rpc Approve(ApproveRequest) returns (ApproveResponse);
+  // Runs words of /rooms and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+  // The peers of the profile a room may be shared with or seat members of, and the peers a room is shared with
+  rpc Peers(PeersRequest) returns (PeersResponse);
+  // Shares a room this icebath hosts with a peer, which keeps a copy its people read and act on
+  rpc Share(ShareRequest) returns (ShareResponse);
+  // Stops sharing a room with a peer, which drops its copy at the next sync
+  rpc Unshare(UnshareRequest) returns (UnshareResponse);
+  // How the copy kept here of a room another icebath hosts stands: how far it is synced, the changes queued for its home and those
+  // it refused
+  rpc ReplicaState(ReplicaStateRequest) returns (ReplicaStateResponse);
+  // Continues the copy kept here of a room another icebath hosts as a room this icebath hosts, at the next epoch
+  rpc Promote(PromoteRequest) returns (PromoteResponse);
+  // Who hosted a room from its start, and what each host was doing in it as it last told
+  rpc Work(WorkRequest) returns (WorkResponse);
+}
+
+// One seat of a room: the profile of this computer that answers from it, or a profile of another icebath, and what it is called in the
+// room
+message Member {
+  // Id of the seat in its room, made from the handle when empty as a room is created
+  string id = 1;
+  // Profile of this computer that answers, empty for a member of another icebath
+  string profile = 2;
+  // Name it is addressed by with an @ before it, the name of the profile when empty as a room is created
+  string handle = 3;
+  // What a person reads for it, its handle when empty
+  string name = 4;
+  // A member of another icebath: the peer it is seated through as the profile that seated it names it, or as a room to make names the
+  // peer to seat it at; the profile there, the peer's own when empty as a room is created; and the id of that icebath
+  string peer = 5;
+  string peer_profile = 6;
+  string installation = 7;
+  // How the room reaches a member of another icebath: ready, unavailable or reauthorize, and why it was last not reached
+  string link = 8;
+  string link_error = 9;
+}
+
+message Room {
+  string id = 1;
+  string name = 2;
+  repeated Member members = 3;
+  // Icebath that hosts it, the only one that writes its log, and how often it changed hands, from 1
+  string authority = 4;
+  int64 epoch = 5;
+  // How often its name or its standing changed, from 1
+  int64 revision = 6;
+  // Seq of the newest event of its log, 0 for an empty one
+  int64 latest = 7;
+  google.protobuf.Timestamp created = 8;
+  google.protobuf.Timestamp updated = 9;
+  // When it was disbanded, unset while it lives
+  google.protobuf.Timestamp disbanded = 10;
+  // This icebath hosts it
+  bool here = 11;
+  // How its work stands at a glance, as a list of rooms gives it
+  Status status = 12;
+  // A copy kept here of a room another icebath hosts and shares with this one, what that icebath calls itself, and when it last synced
+  bool replica = 13;
+  string home = 14;
+  google.protobuf.Timestamp synced = 15;
+  // Changes queued on the copy for its home that it did not make yet
+  int32 queued = 16;
+  // Peers the room is shared with, of a room this icebath hosts
+  repeated Share shares = 17;
+}
+
+// A room this icebath hosts shared with a peer of one of its profiles
+message Share {
+  // Peer it is shared with, as the profile that shared it names it, and that profile
+  string peer = 1;
+  string profile = 2;
+  // Seq of the newest event the peer keeps
+  int64 pushed = 3;
+  // The peer is to drop its copy, after which the share goes
+  bool removing = 4;
+  // Why the last sync failed, empty when it went through
+  string error = 5;
+  google.protobuf.Timestamp synced = 6;
+}
+
+// Another icebath a profile reaches, as a room may be shared with it or seat members of it
+message Peer {
+  string name = 1;
+  string url = 2;
+  // Profile there the peer stands for, empty for the one its server runs on
+  string profile = 3;
+  string note = 4;
+  // A key is kept for it
+  bool keyed = 5;
+}
+
+// One span of the hosts of a room: the icebath that hosted it at an epoch, from which event of its log on
+message Span {
+  string authority = 1;
+  int64 epoch = 2;
+  int64 from = 3;
+}
+
+// What the host of a room was doing in it under one epoch, as it last told
+message Evidence {
+  string authority = 1;
+  int64 epoch = 2;
+  // How often it changed under its epoch, the newest event of the log it follows, and when it was taken
+  int64 revision = 3;
+  int64 through = 4;
+  google.protobuf.Timestamp captured = 5;
+  // Why it lists nothing, empty for one that tells the work whole
+  string partial = 6;
+  // Replies not over or whose outcome was not in the log, and runs of members of other icebaths, each as one line
+  repeated EvidenceTask tasks = 7;
+  repeated EvidenceRun runs = 8;
+  // Seq and id of the stop asked last, 0 for none
+  int64 stop_seq = 9;
+  string stop = 10;
+  // What a record does not tell
+  repeated string limits = 11;
+}
+
+message EvidenceTask {
+  string task = 1;
+  string member = 2;
+  // Who answers it: a profile of this computer, or a profile of another icebath
+  string answers = 3;
+  string status = 4;
+  int64 generation = 5;
+  int64 source = 6;
+}
+
+message EvidenceRun {
+  string task = 1;
+  int64 generation = 2;
+  string member = 3;
+  string installation = 4;
+  string profile = 5;
+  string run = 6;
+}
+
+// A change queued on a copy for its home
+message Queued {
+  string id = 1;
+  // send, rename, stop, continue, approve, retry, discard, disband or fetch
+  string op = 2;
+  google.protobuf.Timestamp queued = 3;
+  // Why the home refused it, empty while it waits
+  string error = 4;
+}
+
+// One reply a member owes that is not over, or what became of one
+message Task {
+  string id = 1;
+  string room = 2;
+  string thread = 3;
+  // Id of the reply in its thread
+  string turn = 4;
+  string member = 5;
+  // queued, running, stopping, indeterminate, deferred, settled, failed or cancelled
+  string status = 6;
+  // How often it was started, and how often a stop of it was asked: what Retry and Discard are fenced on
+  int64 generation = 7;
+  int64 cancels = 8;
+  // Seq of the message of the person it answers
+  int64 source = 9;
+  google.protobuf.Timestamp created = 10;
+  google.protobuf.Timestamp updated = 11;
+  // When it last started, when it ended or was put off, and when it was found lost, each unset for never
+  google.protobuf.Timestamp started = 12;
+  google.protobuf.Timestamp ended = 13;
+  google.protobuf.Timestamp lost = 14;
+  // Why it waits or what kind of failure it was, and why it failed
+  string reason = 15;
+  string error = 16;
+  // The person may have it tried again
+  bool retryable = 17;
+}
+
+// An approval the reply of a member waits on
+message Approval {
+  string member = 1;
+  // Task and try the reply that asked is, and the id the prompt is answered by: what Approve carries back
+  string task = 2;
+  int64 generation = 3;
+  string request = 4;
+  // What would run or change, what it was flagged as, and the heading of a prompt that is no approval of a command
+  string command = 5;
+  string reason = 6;
+  string title = 7;
+  // Answers it takes
+  repeated string choices = 8;
+  google.protobuf.Timestamp asked = 9;
+  // When it stops waiting, unset for never
+  google.protobuf.Timestamp deadline = 10;
+  // Answer given that the reply has not taken up yet, empty while it waits
+  string choice = 11;
+}
+
+// A reply, or the preparation of the room, that waits on the person
+message Pending {
+  // What Retry and Discard take: the id of a task, or prepare: and a seq for the preparation of a room that stalled
+  string task = 1;
+  // Member whose reply it is, empty for the preparation of the room
+  string member = 2;
+  // deferred, indeterminate or stalled
+  string status = 3;
+  // Why it waits
+  string reason = 4;
+  // Which of Retry and Discard it takes
+  bool retry = 5;
+  bool discard = 6;
+  // What Retry and Discard are fenced on
+  int64 generation = 7;
+  int64 cancels = 8;
+  google.protobuf.Timestamp since = 9;
+}
+
+// How the discussion that came to rest last stands for letting it go on
+message Pause {
+  // Id of the discussion Continue takes, and the thread it is on
+  string discussion = 1;
+  string thread = 2;
+  // Times it was let go on already, and the most times a discussion is
+  int32 grants = 3;
+  int32 most = 4;
+  // It rests at the most rounds or replies it may take, and nothing stopped or replaced it since
+  bool paused = 5;
+}
+
+// How the work of a room stands
+message Status {
+  // Some icebath runs the replies of the room now
+  bool running = 1;
+  // A member is answering or waits to
+  bool working = 2;
+  // A reply whose outcome is not known, or one that is being stopped, holds the next ones up
+  bool blocked = 3;
+  // Its preparation failed too often, and is left alone until the person sends a message or has it tried again
+  bool stalled = 4;
+  // How many things wait on the person: approvals, and replies to try again or let go
+  int32 waiting = 5;
+  // Replies of each standing
+  map<string, int32> counts = 6;
+  // Why its preparation failed last, empty when it went well
+  string error = 7;
+  // Replies that are not over, in the order they go. Left out of a list of rooms, as are the three below
+  repeated Task tasks = 8;
+  repeated Approval approvals = 9;
+  repeated Pending pending = 10;
+  Pause pause = 11;
+}
+
+// Who wrote an event
+message Actor {
+  // user, member, host or system
+  string kind = 1;
+  // Id of the member, of the icebath that hosts the room, or local for the person at this computer
+  string id = 2;
+  // What a person reads for it, and the profile a member answers as or a message was sent from
+  string name = 3;
+  string profile = 4;
+}
+
+// One file of a message as its event lists it
+message File {
+  // Id the room gave it as it was uploaded
+  string id = 1;
+  // image, pdf or file
+  string kind = 2;
+  string name = 3;
+  int64 size = 4;
+  // Media type, such as image/png
+  string mime = 5;
+}
+
+// Where a reply stands in the discussion it is part of
+message Coordinates {
+  // Id of the event of the message of the person the discussion answers, and the thread that message is on
+  string discussion = 1;
+  string thread = 2;
+  // Member whose reply it is, its place among the members that answer in its round and the round, both from 0
+  string member = 3;
+  int32 index = 4;
+  int32 round = 5;
+  // Task that runs the reply, and the id of the reply in its thread
+  string task = 6;
+  string turn = 7;
+}
+
+// A message of the person: message.user
+message Message {
+  string thread = 1;
+  string text = 2;
+  repeated File files = 3;
+}
+
+// A reply a member posted: message.member
+message Reply {
+  Coordinates coordinates = 1;
+  string text = 2;
+  repeated File files = 3;
+  // Members its files are for, every member when none is named
+  repeated string to = 4;
+}
+
+// The host started a member on a reply: turn.started
+message Start {
+  Coordinates coordinates = 1;
+  // Which try at the reply this is, from 1
+  int64 generation = 2;
+}
+
+// A member ended its reply: turn.settled
+message Settlement {
+  Coordinates coordinates = 1;
+  // Seq of the newest event the member had read
+  int64 seen = 2;
+  // Id of the event of the reply it posted, empty when it passed
+  string reply = 3;
+  bool passed = 4;
+}
+
+// A reply failed: turn.failed
+message Failure {
+  Coordinates coordinates = 1;
+  int64 seen = 2;
+  string error = 3;
+  // What kind of failure it was
+  string reason = 4;
+}
+
+// A reply was stopped before it ended: turn.cancelled
+message Cancellation {
+  Coordinates coordinates = 1;
+  int64 seen = 2;
+  string reason = 3;
+}
+
+// A reply waits for the person to have it tried again or let go: turn.deferred
+message Deferral {
+  Coordinates coordinates = 1;
+  int64 seen = 2;
+  // Try at the reply that is put off, from 1
+  int64 generation = 3;
+  string reason = 4;
+}
+
+// The room was made: room.created
+message Creation {
+  string name = 1;
+  // Ids of the members it seats
+  repeated string members = 2;
+}
+
+// The room was given another name: room.renamed
+message Renaming {
+  string name = 1;
+}
+
+// The room was disbanded: room.disbanded
+message Disbanding {}
+
+// The work of the room was stopped, which ends every discussion started before it: room.stop_requested
+message Halt {
+  // Id the stop was asked under
+  string cancel = 1;
+}
+
+// A discussion came to rest: room.activity
+message Activity {
+  string discussion = 1;
+  string thread = 2;
+  // settled when every member had its say, bounded when it paused at the most rounds or replies it may take
+  string status = 3;
+  // Word for why
+  string reason = 4;
+}
+
+// The person let a discussion that paused go on: room.continued
+message Continuation {
+  string discussion = 1;
+  string thread = 2;
+  // Which time this is for the discussion, from 1
+  int32 grant = 3;
+}
+
+// The members could not be given their replies: member.unavailable
+message Outage {
+  string error = 1;
+  // Word for what went wrong
+  string reason = 2;
+}
+
+// This icebath took the room over from the one that hosted it: authority.claimed
+message Claim {
+  // Icebath that hosted it, and the one that hosts it from this event on at the epoch
+  string previous = 1;
+  string authority = 2;
+  int64 epoch = 3;
+  // It was a copy kept here of the room hosted there
+  bool promoted = 4;
+  string reason = 5;
+}
+
+// Another icebath took the room over from this one: authority.lost
+message Loss {
+  string previous = 1;
+  string authority = 2;
+  int64 epoch = 3;
+}
+
+// One event of the log of a room
+message Event {
+  string room = 1;
+  // Its place in the log, from 1 with no gaps
+  int64 seq = 2;
+  string id = 3;
+  // Kind of event, which names the payload it holds
+  string kind = 4;
+  Actor actor = 5;
+  // Epoch the room was hosted at as it was written
+  int64 epoch = 6;
+  google.protobuf.Timestamp at = 7;
+  oneof payload {
+    Message message = 10;
+    Reply reply = 11;
+    Start start = 12;
+    Settlement settlement = 13;
+    Failure failure = 14;
+    Cancellation cancellation = 15;
+    Deferral deferral = 16;
+    Creation creation = 17;
+    Renaming renaming = 18;
+    Disbanding disbanding = 19;
+    Halt halt = 20;
+    Activity activity = 21;
+    Continuation continuation = 22;
+    Outage outage = 23;
+    Claim claim = 24;
+    Loss loss = 25;
+  }
+}
+
+message CapabilitiesRequest {
+  // Profile asking, the one in use when empty
+  string profile = 1;
+}
+
+message CapabilitiesResponse {
+  // Id of this icebath as the host of rooms
+  string authority = 1;
+  // Fewest and most members a room made here seats
+  int32 least_members = 2;
+  int32 most_members = 3;
+  // Most rounds and most replies a discussion takes before it pauses, as the settings have them, and the most times one is let go on
+  int32 max_rounds = 4;
+  int32 max_messages = 5;
+  int32 max_continues = 6;
+  // Most events one read of a log gives, and most rooms one list does
+  int32 page_limit = 7;
+  // Most bytes of one file, and most files and bytes of one message
+  int64 file_bytes = 8;
+  int32 message_files = 9;
+  int64 message_bytes = 10;
+  // Profiles a new room may seat
+  repeated string profiles = 11;
+  // Most characters of the name of a room
+  int32 name_chars = 12;
+}
+
+message ListRequest {
+  string profile = 1;
+  // Disbanded rooms whose logs are kept too
+  bool disbanded = 2;
+  // Most rooms given, as many as one list gives for 0, and how many of the first to pass over
+  int32 limit = 3;
+  int32 offset = 4;
+}
+
+message ListResponse {
+  repeated Room rooms = 1;
+  // There are more rooms after these
+  bool more = 2;
+}
+
+message StateRequest {
+  string profile = 1;
+  string room = 2;
+  // A disbanded room whose log is kept too
+  bool disbanded = 3;
+}
+
+message StateResponse {
+  Room room = 1;
+}
+
+message LogRequest {
+  string profile = 1;
+  string room = 2;
+  // Seq the events come after, 0 for the start of the log
+  int64 after = 3;
+  // Most events given, as many as one read gives for 0
+  int32 limit = 4;
+  // The newest events of the log rather than those after a seq
+  bool newest = 5;
+  // Of a disbanded room whose log is kept too
+  bool disbanded = 6;
+}
+
+message LogResponse {
+  repeated Event events = 1;
+  // Seq of the last event given, which the next read comes after, and of the newest event of the log
+  int64 cursor = 2;
+  int64 latest = 3;
+  // The log holds more after the cursor
+  bool more = 4;
+  // Icebath that hosts the room, and the epoch it does at
+  string authority = 5;
+  int64 epoch = 6;
+}
+
+message CreateRequest {
+  string profile = 1;
+  // Id of the room, one made for it when empty. Making the same room again under its id gives the room that is there
+  string id = 2;
+  string name = 3;
+  repeated Member members = 4;
+}
+
+message CreateResponse {
+  Room room = 1;
+  // The room was there already
+  bool existed = 2;
+}
+
+message RenameRequest {
+  string profile = 1;
+  string room = 2;
+  string name = 3;
+  // Id of this renaming, one made for it when empty. Renaming again under it changes nothing
+  string id = 4;
+}
+
+message RenameResponse {
+  Room room = 1;
+  Event event = 2;
+  // It was renamed so under that id before
+  bool existed = 3;
+}
+
+message DisbandRequest {
+  string profile = 1;
+  string room = 2;
+}
+
+message DisbandResponse {
+  string room = 1;
+  google.protobuf.Timestamp disbanded = 2;
+  // Its log was removed already, and nothing but its id is kept
+  bool expired = 3;
+  // Event that says it was disbanded, unset once its log was removed
+  Event event = 4;
+  // It was disbanded before
+  bool existed = 5;
+  // Replies that were stopped with it
+  int32 stopped = 6;
+}
+
+message SendRequest {
+  string profile = 1;
+  string room = 2;
+  string text = 3;
+  // Files uploaded for this message, as Upload gave them
+  repeated File files = 4;
+  // Id of this message, one made for it when empty. Sending again under it gives the message that was sent
+  string id = 5;
+  // Thread it goes on, the main one when empty
+  string thread = 6;
+  // What the room calls its sender, the name of the profile when empty
+  string name = 7;
+}
+
+message SendResponse {
+  Event event = 1;
+  // It was sent under that id before
+  bool existed = 2;
+}
+
+message UploadRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of this upload, which uploading the same bytes again under it gives the file kept the first time
+  string upload = 3;
+  // Name of the file, with no folder before it
+  string name = 4;
+  // Media type it is said to be, worked out from its bytes when empty
+  string mime = 5;
+  bytes data = 6;
+}
+
+message UploadResponse {
+  File file = 1;
+}
+
+message DownloadRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of the file
+  string file = 3;
+}
+
+message DownloadResponse {
+  File file = 1;
+  bytes data = 2;
+}
+
+message StopRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of this stop, one made for it when empty. Stopping again under it changes nothing
+  string id = 3;
+}
+
+message StopResponse {
+  Event event = 1;
+  // Replies that were stopped or are being stopped
+  int32 stopped = 2;
+  // The work was stopped under that id before
+  bool existed = 3;
+}
+
+message ContinueRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of the discussion, the one that came to rest last when empty
+  string discussion = 3;
+}
+
+message ContinueResponse {
+  Event event = 1;
+}
+
+message RetryRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of the task, or prepare: and a seq for the preparation of a room that stalled, as Pending gives it
+  string task = 3;
+  // Try and stops the task stood at when it was shown, as it stands for 0
+  int64 generation = 4;
+  int64 cancels = 5;
+}
+
+message RetryResponse {
+  // The task as it stands after, unset for the preparation of the room
+  Task task = 1;
+}
+
+message DiscardRequest {
+  string profile = 1;
+  string room = 2;
+  string task = 3;
+  // Try and stops the task stood at when it was shown, as it stands for 0
+  int64 generation = 4;
+  int64 cancels = 5;
+}
+
+message DiscardResponse {
+  Task task = 1;
+}
+
+message ApproveRequest {
+  string profile = 1;
+  string room = 2;
+  string member = 3;
+  // Task, try and prompt the approval was shown for
+  string task = 4;
+  int64 generation = 5;
+  string request = 6;
+  // One of the answers it takes
+  string choice = 7;
+}
+
+message ApproveResponse {
+  Approval approval = 1;
+}
+
+message CommandRequest {
+  string profile = 1;
+  // What follows /rooms
+  string words = 2;
+  // Session of the window it was typed in
+  string session = 3;
+}
+
+message CommandResponse {
+  // The words ran, rather than being refused
+  bool ok = 1;
+  // What they answered, or why they did not run
+  string output = 2;
+}
+
+message PeersRequest {
+  string profile = 1;
+  // Room whose shares are given too, none when empty
+  string room = 2;
+}
+
+message PeersResponse {
+  // Peers of the profile
+  repeated Peer peers = 1;
+  // Peers the room is shared with
+  repeated Share shares = 2;
+  // Address other icebaths reach this one at, empty when none is set
+  string reached_at = 3;
+}
+
+message ShareRequest {
+  string profile = 1;
+  string room = 2;
+  // Peer of the profile to share it with
+  string peer = 3;
+}
+
+message ShareResponse {
+  Share share = 1;
+}
+
+message UnshareRequest {
+  string profile = 1;
+  string room = 2;
+  string peer = 3;
+}
+
+message UnshareResponse {
+  Share share = 1;
+}
+
+message ReplicaStateRequest {
+  string profile = 1;
+  string room = 2;
+}
+
+message ReplicaStateResponse {
+  Room room = 1;
+  // Icebath that hosts the room, what it calls itself and where it is reached, the newest event it keeps and the newest kept here
+  string authority = 2;
+  string home = 3;
+  string url = 4;
+  int64 known = 5;
+  int64 kept = 6;
+  google.protobuf.Timestamp synced = 7;
+  // Profile of this computer the home shares it through
+  string through = 8;
+  // Changes queued for the home, those that wait and those it refused
+  repeated Queued queued = 9;
+  // What the home was doing in the room as it last told
+  Evidence work = 10;
+}
+
+message PromoteRequest {
+  string profile = 1;
+  string room = 2;
+  // Why the room is continued here, which its log keeps
+  string reason = 3;
+}
+
+message PromoteResponse {
+  Room room = 1;
+  // Icebath that hosted it, and the epoch this one hosts it at
+  string previous = 2;
+  int64 epoch = 3;
+  // Changes queued on the copy that were made here as it was continued, and those that failed with why
+  int32 applied = 4;
+  repeated string failed = 5;
+}
+
+message WorkRequest {
+  string profile = 1;
+  string room = 2;
+}
+
+message WorkResponse {
+  // Hosts of the room from its start
+  repeated Span spans = 1;
+  // What each host was doing, the host now first
+  repeated Evidence records = 2;
+}

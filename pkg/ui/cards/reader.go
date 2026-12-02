@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/render"
 	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/txt"
 	"github.com/nickheyer/icebath/pkg/ui/wm"
 )
 
@@ -34,6 +34,24 @@ type Readable interface {
 	// Rows from and up to of the message or command output that holds the row
 	ReadBlock(row int) (int, int)
 }
+
+// Text a search reads away from the UI loop, such as a long scrollback: the count of its rows and a reading of one row, both taken on the
+// UI loop, the reading safe to call from another goroutine. The text is a card of the window manager, which the matches are addressed to
+type Searchable interface {
+	wm.Card
+	ReadAll() (rows int, row func(i int) string)
+}
+
+// Matches a search of a Searchable text found away from the UI loop, addressed to the card that is the text, which hands them to the
+// Found of its reader on the UI loop
+type ReaderFound struct {
+	reader *Reader
+	card   wm.Card
+	search int
+	hits   []readHit
+}
+
+func (m ReaderFound) Addressee() wm.Card { return m.card }
 
 // Match of a search in one row, its cell columns from and up to
 type readHit struct {
@@ -55,9 +73,13 @@ type Reader struct {
 	// Whether the search typed or last run goes upward
 	back  bool
 	query string
-	hits  []readHit
+	// Matches in the order of their rows
+	hits []readHit
 	// Match the cursor last moved to
 	hit int
+	// Count of the searches run, which tells the matches of the last from those of one before it, and whether its matches are awaited
+	search  int
+	finding bool
 }
 
 // Reader over a text, not reading yet
@@ -85,6 +107,7 @@ func (r *Reader) Start(find bool) {
 // Stops reading, the search and selection dropped
 func (r *Reader) Stop() {
 	r.on, r.typing, r.anchor, r.query, r.hits = false, nil, -1, "", nil
+	r.search, r.finding = r.search+1, false
 }
 
 // Keymap contexts while reading: the search bar and the field keys while a query is typed, else the reading keys
@@ -133,8 +156,7 @@ func (r *Reader) Action(id string) (tea.Cmd, bool) {
 		case "search.accept":
 			r.query = strings.TrimSpace(r.typing.Value())
 			r.typing = nil
-			r.find()
-			r.step(1)
+			return r.find(), true
 		case "search.close":
 			r.typing = nil
 		default:
@@ -172,7 +194,7 @@ func (r *Reader) Action(id string) (tea.Cmd, bool) {
 		}
 		row, ok := r.src.ReadPrompt(r.cursor, d)
 		if !ok {
-			return wm.Notify(lang.T(txt.KitReaderNoPrompt), wm.Info), true
+			return wm.Notify(lang.T("No more prompts."), wm.Info), true
 		}
 		r.cursor = row
 		r.src.ReadScroll(row)
@@ -197,6 +219,7 @@ func (r *Reader) Action(id string) (tea.Cmd, bool) {
 			r.anchor = -1
 		case r.query != "":
 			r.query, r.hits = "", nil
+			r.search, r.finding = r.search+1, false
 		default:
 			r.Stop()
 		}
@@ -206,25 +229,65 @@ func (r *Reader) Action(id string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// Finds every match of the query in the text, case folded
-func (r *Reader) find() {
+// Finds every match of the query in the text, case folded, the cursor going to the first in the direction of the search: a text that can
+// be read away from the UI loop is searched there, the command carrying its matches back, and any other here
+func (r *Reader) find() tea.Cmd {
 	r.hits, r.hit = nil, -1
+	r.search, r.finding = r.search+1, false
 	q := strings.ToLower(r.query)
 	if q == "" {
+		return nil
+	}
+	if s, ok := r.src.(Searchable); ok {
+		rows, row := s.ReadAll()
+		search := r.search
+		r.finding = true
+		return func() tea.Msg { return ReaderFound{reader: r, card: s, search: search, hits: matches(q, rows, row)} }
+	}
+	r.hits = matches(q, r.src.ReadRows(), r.src.ReadRow)
+	r.step(1)
+	return nil
+}
+
+// Takes the matches a search found away from the UI loop, unless reading stopped or another search began since, the cursor going to the
+// first of them unless a new query is being typed
+func (r *Reader) Found(msg ReaderFound) {
+	if msg.reader != r || msg.search != r.search || !r.finding {
 		return
 	}
-	for row := range r.src.ReadRows() {
-		text := strings.ToLower(r.src.ReadRow(row))
+	r.hits, r.finding = msg.hits, false
+	if r.typing == nil {
+		r.step(1)
+	}
+}
+
+// Matches of the lower case query in the rows, case folded, in the order of their rows
+func matches(q string, rows int, row func(i int) string) []readHit {
+	var hits []readHit
+	width := ansi.StringWidth(q)
+	for i := range rows {
+		text := strings.ToLower(row(i))
 		for at := 0; ; {
-			i := strings.Index(text[at:], q)
-			if i < 0 {
+			n := strings.Index(text[at:], q)
+			if n < 0 {
 				break
 			}
-			from := ansi.StringWidth(text[:at+i])
-			r.hits = append(r.hits, readHit{row: row, from: from, to: from + ansi.StringWidth(q)})
-			at += i + len(q)
+			from := ansi.StringWidth(text[:at+n])
+			hits = append(hits, readHit{row: i, from: from, to: from + width})
+			at += n + len(q)
 		}
 	}
+	return hits
+}
+
+// Matches on the row, from the first up to one past the last, found by halving as the matches run in the order of their rows
+func (r *Reader) onRow(row int) (int, int) {
+	from, _ := slices.BinarySearchFunc(r.hits, row, func(h readHit, row int) int { return cmp.Compare(h.row, row) })
+	to := from
+	for to < len(r.hits) && r.hits[to].row == row {
+		to++
+	}
+	return from, to
 }
 
 // Moves to the next match in the direction of the search, or against it for a negative step, wrapping around
@@ -275,10 +338,7 @@ func (r *Reader) copy() tea.Cmd {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	label := lang.T(txt.KitWmCopiedLine)
-	if n := len(lines); n > 1 {
-		label = lang.T(txt.KitWmCopiedLines, n)
-	}
+	label := lang.N(len(lines), "Copied %d line.", "Copied %d lines.", len(lines))
 	return tea.Batch(clip.Copy(text), wm.Notify(label, wm.Success))
 }
 
@@ -292,12 +352,10 @@ func (r *Reader) Mark(row int, line string, t theme.Theme) string {
 	if !r.on {
 		return line
 	}
-	for i := len(r.hits) - 1; i >= 0; i-- {
+	from, to := r.onRow(row)
+	for i := to - 1; i >= from; i-- {
 		h := r.hits[i]
-		if h.row != row {
-			continue
-		}
-		st := lipgloss.NewStyle().Background(t.SteelBright).Foreground(t.Text)
+		st := lipgloss.NewStyle().Background(t.SteelBright).Foreground(t.On(t.SteelBright))
 		if i == r.hit {
 			st = lipgloss.NewStyle().Background(t.Accent).Foreground(t.Bg)
 		}
@@ -324,11 +382,10 @@ func (r *Reader) MarkBuffer(buf *uv.Buffer, top int, t theme.Theme) {
 	w, h := buf.Width(), buf.Height()
 	for y := range h {
 		row := top + y
-		for i, hit := range r.hits {
-			if hit.row != row {
-				continue
-			}
-			bg, fg := t.SteelBright, t.Text
+		from, to := r.onRow(row)
+		for i := from; i < to; i++ {
+			hit := r.hits[i]
+			bg, fg := t.SteelBright, t.On(t.SteelBright)
 			if i == r.hit {
 				bg, fg = t.Accent, t.Bg
 			}
@@ -353,6 +410,15 @@ func (r *Reader) MarkBuffer(buf *uv.Buffer, top int, t theme.Theme) {
 	}
 }
 
+// Column of the caret of the query on the line at width w while one is typed, -1 while none is, told without painting the line
+func (r *Reader) Caret(w int) int {
+	if r.typing == nil {
+		return -1
+	}
+	_, caret := r.typing.Line(max(w-3, 1))
+	return 2 + caret
+}
+
 // Line naming the mode with the place of the cursor, the search and the keys that matter, the query with its caret while one is typed
 func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 	base := lipgloss.NewStyle().Background(t.Steel)
@@ -362,20 +428,24 @@ func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 			lead = "?"
 		}
 		text, caret := r.typing.Line(max(w-3, 1))
-		line := base.Foreground(t.Accent).Bold(true).Render(" "+lead) + base.Foreground(t.Text).Render(text)
+		line := base.Foreground(t.Over(t.Steel, t.Accent)).Bold(true).Render(" "+lead) + base.Foreground(t.Over(t.Steel, t.Text)).Render(text)
 		return render.Fit(line+base.Render(strings.Repeat(" ", max(w-ansi.StringWidth(line), 0))), w, t), 2 + caret
 	}
-	parts := []string{lang.T(txt.KitReaderMode), lang.T(txt.KitReaderAt, r.cursor+1, r.src.ReadRows())}
-	if r.query != "" {
+	parts := []string{lang.T("READING"), lang.T("line %d of %d", r.cursor+1, r.src.ReadRows())}
+	switch {
+	case r.query != "" && r.finding:
+		parts = append(parts, lang.T("searching for \"%s\"…", r.query))
+	case r.query != "":
 		n := len(r.hits)
 		at := 0
 		if r.hit >= 0 {
 			at = r.hit + 1
 		}
-		parts = append(parts, lang.T(txt.KitReaderMatches, r.query, at, n))
+		parts = append(parts, lang.T("\"%s\" %d of %d", r.query, at, n))
 	}
 	if r.anchor >= 0 {
-		parts = append(parts, lang.T(txt.KitReaderSelecting, max(r.anchor, r.cursor)-min(r.anchor, r.cursor)+1))
+		selected := max(r.anchor, r.cursor) - min(r.anchor, r.cursor) + 1
+		parts = append(parts, lang.N(selected, "%d line selected", "%d lines selected", selected))
 	}
 	var legend []string
 	for _, id := range []string{"view.search", "view.prompt.prev", "view.select", "view.copy", "view.leave"} {
@@ -384,8 +454,8 @@ func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 			legend = append(legend, k+" "+a.LabelText())
 		}
 	}
-	left := base.Foreground(t.Accent).Bold(true).Render(" "+parts[0]) + base.Foreground(t.Text).Render(" · "+strings.Join(parts[1:], " · "))
-	right := base.Foreground(t.TextDim).Render(strings.Join(legend, " · ") + " ")
+	left := base.Foreground(t.Over(t.Steel, t.Accent)).Bold(true).Render(" "+parts[0]) + base.Foreground(t.Over(t.Steel, t.Text)).Render(" · "+strings.Join(parts[1:], " · "))
+	right := base.Foreground(t.Over(t.Steel, t.TextDim)).Render(strings.Join(legend, " · ") + " ")
 	if ansi.StringWidth(left)+ansi.StringWidth(right)+1 > w {
 		right = ""
 	}
@@ -393,12 +463,12 @@ func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 	return render.Fit(left+base.Render(strings.Repeat(" ", pad))+right, w, t), -1
 }
 
-// Keys worth a reminder while reading
+// Buttons while reading, none while a search is typed
 func (r *Reader) Hints() []wm.Hint {
 	if r.typing != nil {
-		return []wm.Hint{{Action: "search.accept"}, {Action: "search.close"}}
+		return nil
 	}
-	return []wm.Hint{{Action: "view.down", Pair: "view.up"}, {Action: "view.prompt.next", Pair: "view.prompt.prev"}, {Action: "view.search"}, {Action: "view.copy"}, {Action: "view.leave"}}
+	return []wm.Hint{{Action: "view.copy"}, {Action: "view.select"}, {Action: "view.search"}, {Action: "view.leave"}}
 }
 
 // Row the cursor is on

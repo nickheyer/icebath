@@ -1,0 +1,244 @@
+package provider
+
+import (
+	"cmp"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// One window of a provider's rate limits, such as its requests or its input tokens
+type Bucket struct {
+	// What the window counts, as a person reads it
+	Name      string
+	Limit     int
+	Remaining int
+	// Seconds until the window resets, as the provider said when it answered; 0 when it said nothing of it
+	Reset    float64
+	Captured time.Time
+}
+
+// What the window has used, never below zero
+func (b Bucket) Used() int {
+	return max(b.Limit-b.Remaining, 0)
+}
+
+// Share of the window used, in percent, 0 without a limit
+func (b Bucket) Percent() float64 {
+	if b.Limit <= 0 {
+		return 0
+	}
+	return float64(b.Used()) / float64(b.Limit) * 100
+}
+
+// Seconds left until the window resets, counted from when it was captured
+func (b Bucket) Left(now time.Time) float64 {
+	return max(b.Reset-now.Sub(b.Captured).Seconds(), 0)
+}
+
+// Rate limits a provider's answer stated in its headers, whichever vendor's they are
+type RateLimits struct {
+	// Windows the answer stated, in the order they are shown
+	Buckets  []Bucket
+	Captured time.Time
+	// Provider that answered, by its name in the profile
+	Provider string
+}
+
+// Windows of rate limits vendors state in the headers of their answers, each by what it counts and the names of its limit, remaining and
+// reset headers, as each vendor's documentation names them (fetched Dec 1, 2026):
+//   - OpenAI, and Azure OpenAI the same way: x-ratelimit-limit-requests, x-ratelimit-reset-tokens "6m0s", x-ratelimit-limit-project-tokens
+//     (developers.openai.com/api/docs/guides/rate-limits); Azure's resets are counts of seconds, "10" and "300"
+//     (learn.microsoft.com/azure/foundry/openai/how-to/quota); the hour windows of OpenAI compatible servers beside them
+//   - Anthropic: anthropic-ratelimit-requests, -tokens, -input-tokens and -output-tokens, the Priority Tier's anthropic-priority-input-tokens
+//     and -output-tokens, each reset "provided in RFC 3339 format" (platform.claude.com/docs/en/api/rate-limits), and fast mode's
+//     anthropic-fast-input-tokens and -output-tokens (platform.claude.com/docs/en/build-with-claude/fast-mode)
+//   - OpenRouter: X-RateLimit-Limit, -Remaining and -Reset on the error of a limit hit, the reset "in milliseconds since the Unix epoch"
+//     (openrouter.ai/docs/api-reference/limits)
+//
+// xAI, Fireworks and Gemini document no such headers
+var windows = []struct{ name, limit, remaining, reset string }{
+	{"Requests", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"},
+	{"Requests an hour", "x-ratelimit-limit-requests-1h", "x-ratelimit-remaining-requests-1h", "x-ratelimit-reset-requests-1h"},
+	{"Tokens", "x-ratelimit-limit-tokens", "x-ratelimit-remaining-tokens", "x-ratelimit-reset-tokens"},
+	{"Tokens an hour", "x-ratelimit-limit-tokens-1h", "x-ratelimit-remaining-tokens-1h", "x-ratelimit-reset-tokens-1h"},
+	{"Project tokens", "x-ratelimit-limit-project-tokens", "x-ratelimit-remaining-project-tokens", "x-ratelimit-reset-project-tokens"},
+	{"Requests", "anthropic-ratelimit-requests-limit", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-requests-reset"},
+	{"Tokens", "anthropic-ratelimit-tokens-limit", "anthropic-ratelimit-tokens-remaining", "anthropic-ratelimit-tokens-reset"},
+	{"Input tokens", "anthropic-ratelimit-input-tokens-limit", "anthropic-ratelimit-input-tokens-remaining",
+		"anthropic-ratelimit-input-tokens-reset"},
+	{"Output tokens", "anthropic-ratelimit-output-tokens-limit", "anthropic-ratelimit-output-tokens-remaining",
+		"anthropic-ratelimit-output-tokens-reset"},
+	{"Priority input tokens", "anthropic-priority-input-tokens-limit", "anthropic-priority-input-tokens-remaining",
+		"anthropic-priority-input-tokens-reset"},
+	{"Priority output tokens", "anthropic-priority-output-tokens-limit", "anthropic-priority-output-tokens-remaining",
+		"anthropic-priority-output-tokens-reset"},
+	{"Fast input tokens", "anthropic-fast-input-tokens-limit", "anthropic-fast-input-tokens-remaining", "anthropic-fast-input-tokens-reset"},
+	{"Fast output tokens", "anthropic-fast-output-tokens-limit", "anthropic-fast-output-tokens-remaining", "anthropic-fast-output-tokens-reset"},
+	{"Requests", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"},
+}
+
+// Headers that ask for a wait before the next try: retry-after-ms in milliseconds, as Azure OpenAI sends it on a refusal, and Retry-After in
+// seconds or as a date
+const (
+	retryAfterMS = "retry-after-ms"
+	retryAfter   = "Retry-After"
+)
+
+// Time until the reset a vendor wrote, in any of the forms vendors write it: an RFC 3339 time (Anthropic), a duration such as 6m0s or 20ms
+// (OpenAI), milliseconds or seconds since the epoch (OpenRouter's milliseconds), a count of seconds (Azure), or an HTTP date; never below
+// zero. False for an empty value or one of no such form
+func ResetIn(value string, now time.Time) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, false
+	}
+	if at, err := time.Parse(time.RFC3339, value); err == nil {
+		return max(at.Sub(now), 0), true
+	}
+	if n, err := strconv.ParseFloat(value, 64); err == nil {
+		// A count past a billion seconds, some thirty years, is a moment rather than a wait: milliseconds since the epoch past a trillion
+		switch {
+		case n >= 1e12:
+			return max(time.UnixMilli(int64(n)).Sub(now), 0), true
+		case n >= 1e9:
+			return max(time.Unix(int64(n), 0).Sub(now), 0), true
+		}
+		return time.Duration(max(n, 0) * float64(time.Second)), true
+	}
+	if wait, err := time.ParseDuration(value); err == nil {
+		return max(wait, 0), true
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(at.Sub(now), 0), true
+	}
+	return 0, false
+}
+
+// Wait an answer asks for before the next try, as its vendor writes it: retry-after-ms, then Retry-After, then the X-RateLimit-Reset
+// OpenRouter puts on the error of a limit hit; false when it asks for none. The windows an answer states every time are not read here, as
+// they say nothing of whether waiting helps: Anthropic's refusal at the spend cap states them and lifts only next month
+func Wait(header http.Header, now time.Time) (time.Duration, bool) {
+	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get(retryAfterMS)), 64); err == nil && ms >= 0 {
+		return time.Duration(ms * float64(time.Millisecond)), true
+	}
+	if wait, ok := httpx.RetryAfter(header.Get(retryAfter)); ok {
+		return wait, true
+	}
+	return ResetIn(header.Get("x-ratelimit-reset"), now)
+}
+
+// Wait until the windows an answer states let a request through again: the latest reset of the windows it has spent, else the earliest
+// reset of those it states; false when it states no reset of a window
+func Refill(header http.Header, now time.Time) (time.Duration, bool) {
+	var spent, earliest time.Duration
+	anySpent, anyReset := false, false
+	for _, window := range windows {
+		wait, ok := ResetIn(header.Get(window.reset), now)
+		if !ok {
+			continue
+		}
+		if remaining := strings.TrimSpace(header.Get(window.remaining)); remaining != "" {
+			if n, err := strconv.ParseFloat(remaining, 64); err == nil && n <= 0 {
+				spent, anySpent = max(spent, wait), true
+			}
+		}
+		if !anyReset || wait < earliest {
+			earliest, anyReset = wait, true
+		}
+	}
+	if anySpent {
+		return spent, true
+	}
+	return earliest, anyReset
+}
+
+// Wait before the next try of a refused request, as its headers say: the wait it asks for, else the refill of the windows it states; 0 when
+// they say nothing
+func RetryWait(header http.Header, now time.Time) time.Duration {
+	if wait, ok := Wait(header, now); ok {
+		return wait
+	}
+	wait, _ := Refill(header, now)
+	return wait
+}
+
+// Whether a header of a provider's answer is one vendors state their rate limits or a wait in, which a client of the answer may read
+func LimitHeader(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == retryAfterMS || name == strings.ToLower(retryAfter) || strings.HasPrefix(name, "x-ratelimit-") ||
+		strings.HasPrefix(name, "anthropic-ratelimit-") {
+		return true
+	}
+	for _, window := range windows {
+		if name == window.limit || name == window.remaining || name == window.reset {
+			return true
+		}
+	}
+	return false
+}
+
+// Rate limits of an answer's headers, every vendor's windows read the one way, nil when it states none
+func ParseRateLimits(header http.Header, provider string, now time.Time) *RateLimits {
+	limits := &RateLimits{Captured: now, Provider: provider}
+	for _, window := range windows {
+		limit, remaining := header.Get(window.limit), header.Get(window.remaining)
+		if strings.TrimSpace(limit) == "" && strings.TrimSpace(remaining) == "" {
+			continue
+		}
+		bucket := Bucket{Name: window.name, Limit: count(limit), Remaining: count(remaining), Captured: now}
+		if wait, ok := ResetIn(header.Get(window.reset), now); ok {
+			bucket.Reset = wait.Seconds()
+		}
+		limits.Buckets = append(limits.Buckets, bucket)
+	}
+	if len(limits.Buckets) == 0 {
+		return nil
+	}
+	return limits
+}
+
+// Whole number a header writes, 0 for none
+func count(value string) int {
+	n, _ := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	return int(n)
+}
+
+// Lines of the windows that have a limit under a title saying whose they are and how old: how much each has used and when it resets,
+// then a warning for each nearly spent; none before any answer stated limits
+func (l *RateLimits) Lines(now time.Time) []string {
+	if l == nil || l.Captured.IsZero() {
+		return nil
+	}
+	var rows, warnings []string
+	for _, b := range l.Buckets {
+		if b.Limit <= 0 {
+			continue
+		}
+		// A window whose reset passed since the answer was read is spent no more
+		left := b.Left(now)
+		resets := "has reset since"
+		if left > 0 {
+			resets = "resets in " + strs.About(time.Duration(left*float64(time.Second)))
+		}
+		rows = append(rows, fmt.Sprintf("%s: %.0f%% used, %s of %s, %s left, %s", b.Name, b.Percent(), strs.Thousands(b.Used()),
+			strs.Thousands(b.Limit), strs.Thousands(b.Remaining), resets))
+		if b.Percent() >= 80 && left > 0 {
+			warnings = append(warnings, fmt.Sprintf("⚠ %s is %.0f%% used and %s.", b.Name, b.Percent(), resets))
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	freshness := "just now"
+	if age := now.Sub(l.Captured); age >= 5*time.Second {
+		freshness = strs.About(age) + " ago"
+	}
+	name := cmp.Or(l.Provider, "the provider")
+	return append(append([]string{fmt.Sprintf("**Rate limits of %s**, read %s", name, freshness)}, rows...), warnings...)
+}

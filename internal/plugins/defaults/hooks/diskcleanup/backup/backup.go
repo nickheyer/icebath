@@ -1,0 +1,24 @@
+package backup
+
+import (
+	"path"
+
+	"github.com/nickheyer/icebath/internal/backup"
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/cleanup"
+)
+
+type kept struct{}
+
+func Register(registry *backup.Registry) {
+	registry.Register(kept{})
+}
+
+// The record of what disk cleanup tracks for the profile and its audit log; the copy of the record kept before each change is made again
+func (kept) Keeps(*config.Config) []backup.Kept {
+	return []backup.Kept{
+		{Path: path.Join(cleanup.Folder, cleanup.File), Title: "Disk cleanup record"},
+		{Path: path.Join(cleanup.Folder, cleanup.LogFile), Title: "Disk cleanup log"},
+		{Path: path.Join(cleanup.Folder, cleanup.File) + ".bak", Kind: backup.Never},
+	}
+}

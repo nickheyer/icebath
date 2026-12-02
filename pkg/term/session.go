@@ -13,6 +13,10 @@ const closeGrace = 2 * time.Second
 // Bytes read from the program at once
 const readSize = 32 << 10
 
+// Bytes that may wait for the program before the answers the emulator owes it are dropped, so a program that asks without reading, such as
+// one printing a binary file, does not grow the queue without end
+const maxWaiting = 64 << 10
+
 // Program to run on the terminal
 type Command struct {
 	Path string
@@ -35,12 +39,13 @@ type Session struct {
 	cmd  Command
 	wake chan struct{}
 	done chan struct{}
-	// Input waiting for the program and the kick that tells the writer about it
-	queue [][]byte
-	kick  chan struct{}
-	once  sync.Once
-	mu    sync.Mutex
-	exit  Exit
+	// Input waiting for the program, its bytes, and the kick that tells the writer about it
+	queue   [][]byte
+	waiting int
+	kick    chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	exit    Exit
 	// Bytes the program wrote
 	bytes int64
 }
@@ -108,23 +113,31 @@ func (s *Session) Exited() bool {
 }
 
 // Queues bytes for the program without waiting, dropping them once it has ended
-func (s *Session) Input(b []byte) {
+func (s *Session) Input(b []byte) { s.enqueue(b, false) }
+
+// Queues an answer the emulator owes the program, dropped while more than the most already waits for a program that does not read
+func (s *Session) Write(b []byte) (int, error) {
+	s.enqueue(b, true)
+	return len(b), nil
+}
+
+// Queues bytes for the program and kicks the writer, an answer going only while there is room for it
+func (s *Session) enqueue(b []byte, answer bool) {
 	if len(b) == 0 || s.Exited() {
 		return
 	}
 	s.mu.Lock()
+	if answer && s.waiting+len(b) > maxWaiting {
+		s.mu.Unlock()
+		return
+	}
 	s.queue = append(s.queue, append([]byte(nil), b...))
+	s.waiting += len(b)
 	s.mu.Unlock()
 	select {
 	case s.kick <- struct{}{}:
 	default:
 	}
-}
-
-// Queues an answer the emulator owes the program
-func (s *Session) Write(b []byte) (int, error) {
-	s.Input(b)
-	return len(b), nil
 }
 
 // Tells the program and the emulator the terminal is cols by rows
@@ -185,6 +198,7 @@ func (s *Session) write() {
 			b := s.queue[0]
 			s.queue[0] = nil
 			s.queue = s.queue[1:]
+			s.waiting -= len(b)
 			s.mu.Unlock()
 			if _, err := s.proc.Write(b); err != nil && (errors.Is(err, os.ErrClosed) || s.Exited()) {
 				return

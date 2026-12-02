@@ -1,0 +1,3 @@
+method=dpkg
+package=icebath
+repository=https://github.com/nickheyer/icebath

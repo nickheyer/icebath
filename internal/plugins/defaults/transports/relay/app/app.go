@@ -1,0 +1,412 @@
+// The page of the relay: whether it takes requests and where, its clients with what each used, making a client's key, renewing and
+// removing it, the models it offers, and the options of the area
+package app
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+
+	"github.com/nickheyer/icebath/internal/app"
+	configapp "github.com/nickheyer/icebath/internal/config/app"
+	relayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/config"
+	"github.com/nickheyer/icebath/internal/profile"
+	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	relayv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/relay/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/relay/v1/relayv1connect"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/clip"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Headings of the page
+const (
+	clientsGroup = "Clients"
+	optionsGroup = "Options"
+)
+
+type screens struct{}
+
+func Register(registry *app.Registry) {
+	registry.Register(screens{})
+}
+
+func (screens) Screens(conn *connect.Client) []tui.Screen {
+	service := relayv1connect.NewRelayServiceClient(conn)
+	settings := configv1connect.NewConfigServiceClient(conn)
+	return []tui.Screen{{
+		ID:    relayconfig.Name,
+		Group: tui.GroupModels,
+		Order: 80,
+		Title: "Relay",
+		Short: "Let programs of yours use your providers through icebath",
+		Slash: []string{relayconfig.Name},
+		Usage: "[@profile]",
+		Area:  relayconfig.Key,
+		Open: func(kit *tui.Kit, argument string) tea.Cmd {
+			name, _ := profile.Split(argument)
+			return (&page{kit: kit, service: service, settings: settings, profile: name}).open()
+		},
+	}}
+}
+
+type page struct {
+	kit      *tui.Kit
+	service  relayv1connect.RelayServiceClient
+	settings configv1connect.ConfigServiceClient
+	profile  string
+	hub      *cards.Hub
+	list     *cards.List
+	options  *configapp.Rows
+	status   *relayv1.StatusResponse
+	loaded   bool
+	err      error
+	rows     []row
+	// Reads asked for and the newest taken
+	asked, heard int
+}
+
+// Row of the page: the switch, a client, the row that adds one, the models offered, an option or the row of the advanced options
+type row struct {
+	turn     *configv1.Setting
+	client   *relayv1.Client
+	add      bool
+	models   bool
+	setting  *configv1.Setting
+	advanced bool
+}
+
+func (p *page) open() tea.Cmd {
+	t := p.kit.Env.Theme
+	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   "Relay",
+		Glyph:   t.Glyphs.Server,
+		Key:     relayconfig.Name,
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Intro:   p.intro,
+		Columns: configapp.Columns,
+		Rows: func() [][]string {
+			var advanced []string
+			p.rows, advanced = p.order()
+			cells := make([][]string, len(p.rows))
+			for i, r := range p.rows {
+				cells[i] = p.cells(r, advanced)
+			}
+			return cells
+		},
+		Group:  func(i int) string { return p.group(p.rows[i]) },
+		Detail: func(i int) []string { return p.detail(p.rows[i], p.list.Cut(i, 2)) },
+		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
+		Free:   map[string]bool{"hub.add": true, "hub.refresh": true},
+		Hints:  func(_ *cards.List, i int) []wm.Hint { return p.hints(i) },
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(l *cards.List, i int) tea.Cmd { return p.use(l, p.rows[i]) },
+			"hub.add": func(*cards.List, int) tea.Cmd { return p.add() },
+			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				switch r := p.rows[i]; {
+				case r.client != nil:
+					return p.remove(l, r.client)
+				case r.setting != nil:
+					return p.options.Reset(l, r.setting)
+				}
+				return nil
+			},
+			"hub.refresh": func(*cards.List, int) tea.Cmd {
+				p.hub.Busy("Reading the relay…")
+				return tea.Batch(p.read(func() tea.Cmd {
+					p.hub.Quiet()
+					return nil
+				}), p.options.Load(nil))
+			},
+		},
+	})
+	p.list.ToggleDetail()
+	hub, cmd := p.kit.Show(relayconfig.Name, p.list)
+	p.hub = hub
+	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
+	p.options.Watch(p.list)
+	return tea.Batch(cmd, p.options.Load(nil), p.read(nil))
+}
+
+// What the page is, where the relay takes requests or why it takes none, and what the providers' terms mean for it
+func (p *page) intro() []string {
+	t := p.kit.Env.Theme
+	lines := []string{"Programs of yours reach your providers through icebath, each with a key of its own, your sign-ins never handed to them."}
+	switch s := p.status; {
+	case s == nil:
+	case s.GetEnabled() && s.GetListening():
+		lines = append(lines, render.Good("Takes requests at http://"+s.GetAddress()+"/v1", t))
+	case s.GetEnabled():
+		lines = append(lines, render.Warm(strs.Filled(s.GetProblem(), "Starting to take requests…"), t))
+	}
+	return append(lines, render.Dim(relayconfig.Notice, t))
+}
+
+func (p *page) read(then func() tea.Cmd) tea.Cmd {
+	p.asked++
+	at := p.asked
+	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
+		status, err := p.service.Status(p.kit.Env.Ctx, &relayv1.StatusRequest{Profile: p.profile})
+		return func() tea.Cmd {
+			if at > p.heard {
+				p.heard = at
+				p.err, p.loaded = err, true
+				if err == nil {
+					p.status = status
+				}
+				p.list.Refresh()
+			}
+			if then != nil {
+				return then()
+			}
+			return nil
+		}
+	})
+}
+
+func (p *page) order() ([]row, []string) {
+	if p.status == nil {
+		return nil, nil
+	}
+	var rows []row
+	if setting := p.options.Setting(relayconfig.Enabled); setting != nil {
+		rows = append(rows, row{turn: setting})
+	}
+	for _, client := range p.status.GetClients() {
+		rows = append(rows, row{client: client})
+	}
+	rows = append(rows, row{add: true}, row{models: true})
+	everyday, _ := p.options.Section(relayconfig.Key)
+	for _, setting := range everyday {
+		if setting.GetKey() != relayconfig.Enabled {
+			rows = append(rows, row{setting: setting})
+		}
+	}
+	advanced, _, ok := p.options.Advanced(relayconfig.Key)
+	if ok {
+		rows = append(rows, row{advanced: true})
+	}
+	return rows, advanced
+}
+
+func (p *page) group(r row) string {
+	switch {
+	case r.client != nil, r.add:
+		return clientsGroup
+	case r.setting != nil, r.advanced, r.models:
+		return optionsGroup
+	}
+	return ""
+}
+
+// What a client used, in words
+func used(client *relayv1.Client) string {
+	said := strs.Count(int(client.GetRequests()), "request")
+	if cost := client.GetCost(); cost > 0 {
+		said += fmt.Sprintf(", $%.2f", cost)
+	}
+	return said
+}
+
+func (p *page) cells(r row, advanced []string) []string {
+	t := p.kit.Env.Theme
+	opens := render.Dim(t.Glyphs.Forward, t)
+	switch {
+	case r.turn != nil:
+		return p.options.Cells(r.turn)
+	case r.client != nil:
+		return []string{r.client.GetName(), "", used(r.client)}
+	case r.add:
+		return []string{"Add", opens, ""}
+	case r.models:
+		return []string{"Models offered", opens, ""}
+	case r.setting != nil:
+		return p.options.Cells(r.setting)
+	}
+	return advanced
+}
+
+func (p *page) detail(r row, cut bool) []string {
+	t := p.kit.Env.Theme
+	switch {
+	case r.turn != nil:
+		return p.options.Detail(r.turn, cut)
+	case r.client != nil:
+		c := r.client
+		lines := []string{fmt.Sprintf("%s in, %s of them read from the cache, %s out, %s of them thinking.",
+			strs.Count(int(c.GetInput()+c.GetCacheRead()), "token"), strs.Count(int(c.GetCacheRead()), "token"),
+			strs.Count(int(c.GetOutput()), "token"), strs.Count(int(c.GetReasoning()), "token"))}
+		reach := "Reaches every provider the relay offers"
+		if len(c.GetProviders()) > 0 {
+			reach = "Reaches " + strs.And(c.GetProviders())
+		}
+		if c.GetLimit() > 0 {
+			reach += fmt.Sprintf(", at most %d requests a minute", c.GetLimit())
+		}
+		lines = append(lines, reach+".")
+		if refused := c.GetRefused(); refused > 0 {
+			lines = append(lines, render.Warm(strs.Count(int(refused), "request")+" refused. The relay's log says why.", t))
+		}
+		if last := c.GetLast(); last != nil {
+			lines = append(lines, render.Dim("Last request at "+last.AsTime().Local().Format("Jan 2 15:04")+".", t))
+		}
+		return lines
+	case r.add:
+		return []string{"Make a key for a program of yours, shown once and copied for you.", render.Dim("The program sends it as its API key, "+
+			"with http://"+p.status.GetAddress()+"/v1 as its address, and names models as provider/model.", t)}
+	case r.models:
+		return []string{"The models programs may name through the relay, as provider/model."}
+	case r.setting != nil:
+		return p.options.Detail(r.setting, cut)
+	}
+	return []string{"Settings of the relay that few people change."}
+}
+
+func (p *page) hints(i int) []wm.Hint {
+	add := wm.Hint{Action: "hub.add", Label: "add"}
+	if i < 0 || i >= len(p.rows) {
+		return []wm.Hint{add}
+	}
+	switch r := p.rows[i]; {
+	case r.turn != nil:
+		return append(p.options.Hints(r.turn), add)
+	case r.client != nil:
+		return []wm.Hint{{Action: "hub.use", Label: "renew key"}, {Action: "hub.remove", Label: "remove"}, add}
+	case r.add:
+		return []wm.Hint{{Action: "hub.use", Label: "add"}}
+	case r.setting != nil:
+		return append(p.options.Hints(r.setting), add)
+	}
+	return []wm.Hint{{Action: "hub.use", Label: "open"}, add}
+}
+
+func (p *page) use(l *cards.List, r row) tea.Cmd {
+	switch {
+	case r.turn != nil && p.status.GetEnabled():
+		return p.options.Change(r.turn)
+	case r.turn != nil:
+		// Turning it on lends the sign-ins, so the terms are said first
+		l.Confirm(cards.Question{Text: "Take requests? " + relayconfig.Notice, Verb: "Turn on"}, func() tea.Cmd {
+			return tea.Batch(p.options.Change(r.turn), p.read(nil))
+		})
+		return nil
+	case r.client != nil:
+		return p.renew(l, r.client)
+	case r.add:
+		return p.add()
+	case r.models:
+		return p.models()
+	case r.setting != nil:
+		return p.options.Change(r.setting)
+	}
+	_, open, _ := p.options.Advanced(relayconfig.Key)
+	return open()
+}
+
+// Asks the name of a new client, the providers it may reach and its requests a minute, then makes it and copies its key
+func (p *page) add() tea.Cmd {
+	return p.kit.Ask(p.hub, "New client", cards.Field{Label: "Name", Help: "What the program is, such as cursor or my-script.",
+		Placeholder: "my-program"}, "Next", func(name string) tea.Cmd {
+		return p.kit.AskAny(p.hub, "Providers of "+name, cards.Field{Label: "Providers",
+			Help: "The providers it may reach, separated by commas; empty for every one the relay offers."}, "Next", func(named string) tea.Cmd {
+			var providers []string
+			for _, provider := range strings.Split(named, ",") {
+				if provider = strings.TrimSpace(provider); provider != "" {
+					providers = append(providers, provider)
+				}
+			}
+			return p.kit.AskAny(p.hub, "Limit of "+name, cards.Field{Label: "Requests a minute", Help: "Empty or 0 for no limit."}, "Make key",
+				func(limit string) tea.Cmd {
+					n, err := strconv.Atoi(strings.TrimSpace(strs.Filled(limit, "0")))
+					if err != nil || n < 0 {
+						return p.hub.Fail("The requests a minute are a whole number, 0 for no limit.")
+					}
+					p.hub.Busy("Making the key…")
+					return tui.Call(p.hub, func() (*relayv1.KeyResponse, error) {
+						return p.service.AddClient(p.kit.Env.Ctx, &relayv1.AddClientRequest{Profile: p.profile, Name: name, Providers: providers,
+							Limit: int32(n)})
+					}, func(made *relayv1.KeyResponse) tea.Cmd {
+						return tea.Batch(clip.Copy(made.GetKey()), p.hub.PopTo(p.list), p.read(func() tea.Cmd {
+							return p.hub.Done("The key of " + name + " is copied: " + made.GetKey() + " It is not shown again.")
+						}))
+					})
+				})
+		})
+	})
+}
+
+// Asks before a client gets a new key, then copies it
+func (p *page) renew(l *cards.List, client *relayv1.Client) tea.Cmd {
+	l.Confirm(cards.Question{Text: "Make " + client.GetName() + " a new key? Its key now is refused from then on.", Verb: "Renew"}, func() tea.Cmd {
+		p.hub.Busy("Making the key…")
+		return tui.Call(p.hub, func() (*relayv1.KeyResponse, error) {
+			return p.service.RenewClient(p.kit.Env.Ctx, &relayv1.ClientRequest{Profile: p.profile, Name: client.GetName()})
+		}, func(made *relayv1.KeyResponse) tea.Cmd {
+			return tea.Batch(clip.Copy(made.GetKey()), p.read(func() tea.Cmd {
+				return p.hub.Done("The new key of " + client.GetName() + " is copied: " + made.GetKey() + " It is not shown again.")
+			}))
+		})
+	})
+	return nil
+}
+
+// Asks before a client is removed, then removes it
+func (p *page) remove(l *cards.List, client *relayv1.Client) tea.Cmd {
+	l.Confirm(cards.Question{Text: "Remove " + client.GetName() + "? Its key is refused from then on.", Verb: "Remove", Deletes: true}, func() tea.Cmd {
+		p.hub.Busy("Removing " + client.GetName() + "…")
+		return tui.Call(p.hub, func() (*relayv1.RemoveClientResponse, error) {
+			return p.service.RemoveClient(p.kit.Env.Ctx, &relayv1.ClientRequest{Profile: p.profile, Name: client.GetName()})
+		}, func(*relayv1.RemoveClientResponse) tea.Cmd {
+			return p.read(func() tea.Cmd { return p.hub.Done("Removed " + client.GetName() + ".") })
+		})
+	})
+	return nil
+}
+
+// Lists the models the relay offers, each copied by enter
+func (p *page) models() tea.Cmd {
+	p.hub.Busy("Reading the models…")
+	return tui.Call(p.hub, func() (*relayv1.ModelsResponse, error) {
+		return p.service.Models(p.kit.Env.Ctx, &relayv1.ModelsRequest{Profile: p.profile})
+	}, func(listed *relayv1.ModelsResponse) tea.Cmd {
+		p.hub.Quiet()
+		models := listed.GetModels()
+		list := cards.NewList(p.kit.Env, cards.ListSpec{
+			Title:   "Models offered",
+			Glyph:   p.kit.Env.Theme.Glyphs.Models,
+			Key:     relayconfig.Name + ":models",
+			Context: cards.HubContext,
+			Primary: "hub.use",
+			Intro:   func() []string { return []string{"What programs name as the model of a request through the relay."} },
+			Columns: []render.Column{{Title: "Model", Flex: 1}},
+			Rows: func() [][]string {
+				rows := make([][]string, len(models))
+				for i, model := range models {
+					rows[i] = []string{model}
+				}
+				return rows
+			},
+			Empty: func() string {
+				return "The relay offers no model. Sign a provider in, or offer one under Providers offered."
+			},
+			Hints: func(*cards.List, int) []wm.Hint { return []wm.Hint{{Action: "hub.use", Label: "copy"}} },
+			Actions: map[string]func(*cards.List, int) tea.Cmd{
+				"hub.use": func(_ *cards.List, i int) tea.Cmd {
+					if i < 0 || i >= len(models) {
+						return nil
+					}
+					return tea.Batch(clip.Copy(models[i]), p.hub.Done("Copied "+models[i]+"."))
+				},
+			},
+		})
+		return p.hub.Push(list)
+	})
+}

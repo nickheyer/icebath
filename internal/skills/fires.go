@@ -1,0 +1,8 @@
+package skills
+
+import "github.com/nickheyer/icebath/internal/hooks"
+
+// The moments of the skills the hook points hear of, which the hooks screen and Doctor say of each point
+var Fires = []hooks.Site{
+	{Point: hooks.SkillLifecycle, By: "the skills", When: "as a skill is loaded, read, changed, made, installed or archived"},
+}

@@ -1,0 +1,1566 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"github.com/spf13/cast"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/nickheyer/icebath/internal/app"
+	"github.com/nickheyer/icebath/internal/config"
+	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/internal/provider"
+	providerapp "github.com/nickheyer/icebath/internal/provider/app"
+	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
+	"github.com/nickheyer/icebath/internal/tools"
+	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
+	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	slashv1 "github.com/nickheyer/icebath/pkg/gen/icebath/slash/v1"
+	toolsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/tools/v1"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/pkg/ui/wheel"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+const (
+	reconnect   = 3 * time.Second
+	completions = 50
+)
+
+// What an empty chat says while no provider of its profile is ready: why the agent can't answer and the command that fixes it. Models that
+// run on this computer are connected there too
+const noProvider = "No provider is ready yet, so the agent can't answer. Type /providers to connect one."
+
+type chat struct {
+	desk     *desk
+	kit      *tui.Kit
+	composer *cards.Composer
+	// Folders read off the UI loop for completing paths in the prompt, and the prompt a completion waits on a folder for, empty for none
+	folders   cards.Folders
+	pathsFrom string
+	// Count of the slash lines asked to complete, which an asking of the server outrun by a later key gives up on (complete.go)
+	slashed  atomic.Int64
+	markdown *render.Markdown
+	// How the steps of the mouse wheel over the transcript have come, which how far the next scrolls goes by
+	wheel *wheel.Wheel
+	// Lines the person ran in the session after a mark, such as !, the one running last
+	runs    []*lineRun
+	sheet   *approval
+	inquiry *inquiry
+	// Answer to one of the agent's questions being typed in the prompt
+	typing   *answering
+	commands []*slashv1.Command
+	// Tools of the server by name, for the title, glyph and subject of each call
+	tools map[string]*toolsv1.Tool
+	// Profile the commands, the tools and the splash were last read for
+	read string
+	key  string
+	id   string
+	// Profile the session runs on, the one in use when the chat was opened until the session is made
+	profile string
+	title   string
+	named   string
+	// Folder the session worked in as its state last said, empty before its first state
+	folder string
+	// Session the window left with /new, named with the first message of the next so the session hooks hear of it
+	left string
+	// When the chat took up the session it shows, or its new one, which the summary as the app quits measures its time here from
+	tookUp time.Time
+	// When the last reply ended here, past which /copy copies that reply rather than what the mouse swept before it
+	answered time.Time
+	// Images the message being sent carries, set only while the prompt's line is taken (drop.go), and the line as typed with its long
+	// pastes folded into chips, empty when it was typed as it goes
+	images   []*sessionsv1.Media
+	typedAs  string
+	starting bool
+	entering bool
+	replying bool
+	// Approval prompt the words typed in the prompt deny, and what became of the last one answered while the reply runs
+	replyTo string
+	outcome string
+	unseen  bool
+	// Characters the reply running streamed so far, its reasoning among them, and whether the key of the agents view was said for it
+	// (working.go)
+	flowed     int
+	agentsTold bool
+	// Why the agent can't answer in this chat yet, by the one test of whether a provider is ready; empty while it can
+	stranded string
+	// How often the chat asked for each thing it reads off the UI loop, so an answer a later asking overtook is dropped as it comes: the
+	// marks its empty prompt names, what it shows of its profile, whether the agent can answer and whether a new chat shows the splash
+	asked struct{ hint, profile, ready, splash int }
+	// Messages sent while the session is being made, each with its voice flags, sent in order once it is
+	waiting []*agentv1.SendRequest
+	epoch   int
+	stop    context.CancelFunc
+	// Prompt picked to rewind to, which the next line sent replaces, and when esc was last pressed on the empty idle prompt
+	editing *rewinding
+	// Waiting message the prompt holds to change, by its id, empty for none
+	requeue string
+	primed  time.Time
+	// Set while an edit rewinds the session, whose taken back text is not put back in the prompt
+	quiet bool
+
+	log      transcript
+	folds    map[string]bool
+	expanded bool
+	// The pastes of the messages the person sent show open, as the paste key over a prompt with no chip turns them (pastes.go)
+	pastesOpen bool
+	thinking   string
+	// Markdown of each text the transcript shows as drawn at the width and look in use, and the drawing of the whole of it that read each
+	// last, so a rewind lets go of what it took away
+	rendered map[string]*markdownLines
+	markGen  int
+	// Rows of the transcript as drawn, each part drawn again only once what it shows changed
+	painted painting
+	// The reply and its reasoning as they stream, each block that can no longer change rendered once; what each drew last and how long that
+	// took, so a costly one is drawn less often and its message is taken from it once it came; and when a stream drawn behind what came is
+	// drawn again, zero while none is
+	streaming, thought     render.Stream
+	liveReply, liveThought pacing
+	dueAt                  time.Time
+	// Fan-out of the reply running as last drawn, and the status line's read-out of it
+	spawned spawnDrawing
+	hud     spawnReadout
+	// Count that moves as the tools read change, which draws the transcript again
+	toolsRead int
+	lines     []row
+	rows      int
+	shown     int
+	top       int
+	follow    bool
+	prompt    int
+	// Scrollbar beside the transcript as last drawn, its column with what it was drawn for, the first column it takes, 0 while the
+	// transcript is too narrow for one, and one past the row of its thumb held through a drag, 0 between drags
+	bar      cards.Scrollbar
+	barDrawn barDrawing
+	barX     int
+	held     int
+	// What the docks show of the session and whether they are folded to a line, whether a reply runs as the docks are read, and the
+	// nudge that reads them at once
+	docked []toolsapp.Docked
+	// Rows above the transcript that what plugins show there takes
+	above   int
+	folded  bool
+	working atomic.Bool
+	poke    chan struct{}
+	// What plugins show beside the transcript, as last drawn, and what happened last in the session, which what reacts to the chat reads
+	flanked flanking
+	did     doings
+	// Subagents the session's turn runs and the spawn trees that finished, which /agents and /replay show
+	spawn spawnState
+	// Spawn tree screen while it is open, repainted as events come
+	tree *spawnScreen
+	// How delegation stands for the session, its caps and its pause, which the status line measures the fan-out against; read as a fan-out
+	// starts
+	limits   *agentv1.SubagentsResponse
+	limiting bool
+	// The person spoke the text being submitted, which goes on the voice chat route when it is sent as a message
+	voiced bool
+	// Splash the chat shows while it is new
+	intro splash
+	// Page of the queued messages while it is open, kept to the queue as it changes
+	board *queueBoard
+	// What the chat waits on that it started itself, oldest first, each said beside a turning spinner at the foot of the transcript and on
+	// the status line until it answers; the count that names each, and the frame the spinners were last drawn at
+	errands []errand
+	errandN int
+	spun    int
+	// Events of the session's stream that the UI loop has not taken in yet, for the stream running now
+	box *inbox
+	// Folder the window is on its way into with its session while the look at whether it is a folder of this computer runs, empty for none
+	toward string
+	// What the empty prompt says of the marks of the liners, such as the shell a line after ! runs in, as read off the UI loop
+	hinted []string
+	// Markdown of the texts as drawn at the width and look in use before the last change of either, taken back should they come back
+	drawnBefore markdownAt
+}
+
+// What the transcript says while the chat waits for the stream of its session to answer: as it opens the session, and as it connects again
+// after the stream dropped
+const (
+	openingWords   = "Opening the session…"
+	reconnectWords = "Connecting to the session again…"
+)
+
+// Least time between two hand-overs to the UI loop of what a stream of the chat sends, so a stream that sends much at once, such as the
+// replay of a long session, a reply written a word at a time or a line that prints fast, is taken in once a frame however fast it comes
+const streamFrame = time.Second / 30
+
+// A wait the chat started itself, such as a save or the reading of its session: what the chat says of it, and since when
+type errand struct {
+	id    int
+	text  string
+	since time.Time
+}
+
+// Says the words beside a turning spinner at the foot of the transcript, and on the status line, until the end it answers runs on the UI
+// loop, as the answer of what the chat waits on is taken in
+func (c *chat) await(text string) func() {
+	c.errandN++
+	id := c.errandN
+	c.errands = append(c.errands, errand{id: id, text: text, since: time.Now()})
+	return func() {
+		c.errands = slices.DeleteFunc(c.errands, func(e errand) bool { return e.id == id })
+	}
+}
+
+// An event of the session's stream, and whether it opens the stream, as the replay of the session every stream starts with does
+type watched struct {
+	response *agentv1.WatchResponse
+	replay   bool
+}
+
+// Events of one stream of the session that the UI loop has not taken in yet, gathered as they come, and how the stream ended once it did;
+// handed to the loop at most once a frame. The end of the wait the chat shows until the stream answers is the loop's alone
+type inbox struct {
+	mu     sync.Mutex
+	events []watched
+	queued bool
+	ended  bool
+	err    error
+	// Ends the wait the chat shows until the stream's first events come, nil once it ended
+	reading func()
+}
+
+// Keeps an event of the stream, the loop handed what was kept a frame after the first of it
+func (b *inbox) keep(event watched, send func()) {
+	b.mu.Lock()
+	b.events = append(b.events, event)
+	queue := !b.queued
+	b.queued = true
+	b.mu.Unlock()
+	if queue {
+		time.AfterFunc(streamFrame, send)
+	}
+}
+
+// Keeps the end of the stream and the error it ended on, which the loop takes in after every event kept before it, at once when none waits
+func (b *inbox) end(err error, send func()) {
+	b.mu.Lock()
+	b.ended, b.err = true, err
+	queue := !b.queued
+	b.queued = true
+	b.mu.Unlock()
+	if queue {
+		send()
+	}
+}
+
+// What the loop has not taken in yet: the events in the order they came, and whether the stream ended since and on what error
+func (b *inbox) take() ([]watched, bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	events, ended, err := b.events, b.ended, b.err
+	b.events, b.queued, b.ended = nil, false, false
+	return events, ended, err
+}
+
+// Ends the wait the chat shows until the stream answers, once, on the UI loop; nothing for no stream
+func (b *inbox) answered() {
+	if b != nil && b.reading != nil {
+		b.reading()
+		b.reading = nil
+	}
+}
+
+var _ interface {
+	wm.Card
+	wm.Keyed
+	wm.Glypher
+	wm.Statuser
+	wm.Cursorer
+	wm.Contexter
+	wm.Selectable
+	wm.Sized
+	wm.Kinded
+	wm.Answerer
+	wm.Grabber
+	wm.SheetHolder
+	wm.Animator
+	wm.Waker
+} = (*chat)(nil)
+
+func newChat(desk *desk, key string, session *sessionsv1.Session, profile string) *chat {
+	kit := desk.kit
+	c := &chat{
+		desk: desk,
+		kit:  kit,
+		// Relative paths in the prompt are read in the folder the window works in now, which a move of the window changes
+		composer: cards.NewComposer(kit.Env.Theme, kit.Env.Keys, "", func() string { return kit.Env.WorkDir() }),
+		markdown: render.NewMarkdown(),
+		wheel:    wheel.New(),
+		key:      key,
+		id:       session.GetId(),
+		profile:  cmp.Or(session.GetProfile(), profile),
+		title:    session.GetTitle(),
+		folds:    map[string]bool{},
+		follow:   true,
+		poke:     make(chan struct{}, 1),
+		tookUp:   time.Now(),
+	}
+	c.composer.SessionID = key
+	c.composer.Literal = true
+	c.composer.History = kit.History
+	c.composer.Hint = c.hint()
+	c.composer.OnStop = c.interrupt
+	c.composer.Apply = c.take
+	// Files dropped on the terminal or their paths pasted are attached: images for the model's eyes, other files and folders as references
+	c.composer.Drops, c.composer.Mention = true, referenceTo
+	// Images pasted from the clipboard and pages of PDFs are kept where every chat of this user keeps them, a PDF dropped on the terminal
+	// attaching its pages (pdf.go)
+	c.composer.Pasted = agentconfig.Attached()
+	c.composer.Pages = func(path, pages string) tea.Cmd { return c.pages(path, pages, "") }
+	// The prompt reads what the kit holds of its settings, such as whether the message put aside comes back after a send
+	c.composer.Settings = kit.Env.Settings
+	return c
+}
+
+// Text the empty prompt shows: what typing does, and what a line after the mark of a liner runs in, such as the shell after !, once read
+func (c *chat) hint() string {
+	hint := "Message the agent · / lists commands"
+	for _, said := range c.hinted {
+		hint += " · " + said
+	}
+	return hint
+}
+
+// Reads off the UI loop what the empty prompt says of the marks of the liners, as finding the shell a line runs in reads the disk; a prompt
+// that shows the hint as it was takes the new one. Only this chat shows it, so only this chat is drawn again, and none is when the marks
+// say what they said or a later reading overtook this one
+func (c *chat) readHint() tea.Cmd {
+	still, liners := c.kit.Still(), c.desk.liners
+	c.asked.hint++
+	turn := c.asked.hint
+	return tui.Reread(c, func() func() bool {
+		var said []string
+		for _, liner := range liners {
+			if liner.Hint != nil {
+				if text := liner.Hint(still.Env); text != "" {
+					said = append(said, text)
+				}
+			}
+		}
+		return func() bool {
+			if turn != c.asked.hint || slices.Equal(said, c.hinted) {
+				return false
+			}
+			plain := c.composer.Hint == c.hint()
+			c.hinted = said
+			if plain {
+				c.composer.Hint = c.hint()
+			}
+			return plain
+		}
+	})
+}
+
+func (c *chat) Title() string { return cmp.Or(c.title, "New chat") }
+
+// Profile the chat acts on: the one its session runs on now, empty for the one in use before it has a session
+func (c *chat) on() string          { return cmp.Or(c.log.state.GetProfile(), c.profile) }
+func (c *chat) Key() string         { return c.key }
+func (c *chat) Kind() string        { return "Chat" }
+func (c *chat) Session() string     { return c.id }
+func (c *chat) Profile() string     { return c.on() }
+func (c *chat) Glyph() string       { return c.kit.Env.Theme.Glyphs.Session }
+func (c *chat) Selectable() bool    { return true }
+func (c *chat) MinSize() (int, int) { return 40, 10 }
+
+// What a chat keeps between runs as the windows are kept: the session it shows and the profile that session runs on
+type chatState struct {
+	Session string `json:"session,omitempty"`
+	Profile string `json:"profile,omitempty"`
+}
+
+// Session the chat shows for the next run, none while it shows no session, which no window is made again for
+func (c *chat) State() any {
+	if c.id == "" {
+		return nil
+	}
+	return chatState{Session: c.id, Profile: c.on()}
+}
+
+// Shows the session a saved state names from the chat's start, before the chat starts
+func (c *chat) SetState(raw json.RawMessage) error {
+	var st chatState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return err
+	}
+	if st.Session != "" {
+		c.id, c.profile = st.Session, cmp.Or(st.Profile, c.profile)
+	}
+	return nil
+}
+
+// Rows of the chat the transcript fills, past whose edges a sweep with the mouse scrolls it
+func (c *chat) SweepArea() (top, bottom int) { return c.above, c.above + c.shown }
+
+// Scrolls the transcript under a sweep by rows, negative toward its start, the rows it moved
+func (c *chat) SweepScroll(rows int) int {
+	before := c.top
+	c.scroll(rows)
+	return c.top - before
+}
+
+// Actions of the chat's own in the key map: compressing the session's conversation now, as /compress does, and writing the message in the
+// editor, as /prompt does
+var compactKeys = []keys.Action{
+	{ID: "session.compact", Context: keys.Session, Label: "summarize", Doc: "Summarize older messages to make room, as /compress does"},
+	{ID: "session.editor", Context: keys.Session, Label: "editor", Doc: "Write the message in your editor, starting from what the prompt holds, as /prompt does"},
+}
+
+func (c *chat) Answers(action string) bool {
+	return action != "composer.attachments.clear"
+}
+
+// A press on a fold or on the track of the scrollbar takes hold, the drag then moving the thumb rather than sweeping text
+func (c *chat) Grabs(x, y int) bool {
+	y -= c.above
+	switch {
+	case y < 0 || y >= c.shown:
+		return false
+	case c.barX > 0 && x >= c.barX:
+		return c.bar.OnTrack(y)
+	}
+	return c.top+y < len(c.lines) && c.lines[c.top+y].fold != ""
+}
+
+func (c *chat) Init() tea.Cmd {
+	if c.id == "" {
+		return tea.Batch(c.reload(), c.check(), c.readHint())
+	}
+	if c.title == "" {
+		return tea.Batch(c.reload(), c.watch(openingWords), c.retitle(), c.readHint())
+	}
+	return tea.Batch(c.reload(), c.watch(openingWords), c.readHint())
+}
+
+// Reads off the UI loop what the chat shows of its profile: the commands it lists, its quick commands among them, the tools it names, how
+// reasoning shows and whether a new chat opens on the splash. Read again once the chat is on another profile, or the commands of its
+// profile changed. Only this chat shows what is read, so only this chat is drawn again for it, and none is when what was read changes
+// nothing the chat shows: the commands while none is being completed, tools that read as they did, the same way of showing reasoning
+func (c *chat) reload() tea.Cmd {
+	on := c.on()
+	c.read = on
+	c.asked.profile++
+	turn := c.asked.profile
+	// Folder the session works in, read on the UI loop, whose project's own commands are listed with the others
+	folder := cmp.Or(c.folder, c.kit.Env.WorkDir())
+	load := tui.Reread(c, func() func() bool {
+		ctx := c.kit.Env.Ctx
+		// This app's own turned off skills offer no command here
+		response, err := c.desk.slash.List(ctx, &slashv1.ListRequest{Profile: on, Surface: "tui", Folder: folder})
+		listed, listErr := c.desk.tools.List(ctx, &toolsv1.ListRequest{Profile: on})
+		var thinking string
+		// Read as it is used, a choice written as ${NAME} the one its variable holds
+		if value, err := app.Used(ctx, c.desk.settings, agentconfig.Thinking, on); err == nil {
+			yaml.Unmarshal([]byte(value), &thinking)
+		}
+		return func() bool {
+			// The chat moved to another profile meanwhile, or asked again, and that read is on its way
+			if c.read != on || turn != c.asked.profile {
+				return false
+			}
+			shows := false
+			if err == nil {
+				c.commands = response.GetCommands()
+				// A command being typed is offered those of the server as soon as they are read, not at the next key
+				if c.renamed() {
+					shows = true
+				}
+			}
+			if listErr == nil {
+				byName := map[string]*toolsv1.Tool{}
+				for _, tool := range listed.GetTools() {
+					byName[tool.GetName()] = tool
+				}
+				// The transcript draws its calls again only when a tool it names them by reads otherwise now
+				if !sameLooks(c.tools, byName) {
+					c.toolsRead++
+					shows = true
+				}
+				c.tools = byName
+			}
+			if c.thinking == "" && thinking != "" {
+				c.thinking = thinking
+				shows = true
+			}
+			return shows
+		}
+	})
+	return tea.Batch(load, c.readSplash())
+}
+
+// Reads what the chat shows of its profile again when the chat is on another profile than it was read for
+func (c *chat) moved() tea.Cmd {
+	if c.on() == c.read {
+		return nil
+	}
+	return c.reload()
+}
+
+// Moves the window with the session when the session left the folder the window works in for another, as its state says; nothing on its
+// first state, or while the window works in another folder. The window follows the chat in front alone, so a chat behind it is followed
+// once it comes to the front; and only into a folder of this computer, as a session of a server on another computer works in folders of
+// that one. A window that can't enter the folder stays where it was, and says so. Whether the folder is one of this computer's is read off
+// the UI loop, and a later move of the session takes over from one whose look has not answered yet
+func (c *chat) relocated() tea.Cmd {
+	folder, was := c.log.state.GetDirectory(), c.folder
+	switch {
+	case folder == "":
+		return nil
+	case was == "":
+		c.folder = folder
+		// The commands were listed for the window's folder, and the session's own project may bring others
+		if filepath.Clean(folder) != filepath.Clean(c.kit.Env.WorkDir()) {
+			return c.reload()
+		}
+		return nil
+	case c.desk.front != nil && c.desk.front != c:
+		return nil
+	}
+	c.folder = folder
+	// The window is where it is on its way into, while a look runs
+	here := cmp.Or(c.toward, c.kit.Env.WorkDir())
+	if filepath.Clean(folder) == filepath.Clean(was) || filepath.Clean(here) != filepath.Clean(was) {
+		return nil
+	}
+	c.toward = folder
+	epoch := c.epoch
+	return tui.Async(func() func() tea.Cmd {
+		local := fsx.IsDir(folder)
+		return func() tea.Cmd {
+			if c.toward != folder || epoch != c.epoch {
+				return nil
+			}
+			c.toward = ""
+			if !local {
+				return nil
+			}
+			if err := c.kit.Move(folder); err != nil {
+				c.log.note("This window could not move with its session into " + folder + ". " + strs.Full(err.Error()))
+				return nil
+			}
+			// This terminal's breadcrumb names the folder the window works in now
+			return c.desk.remember(c)
+		}
+	})
+}
+
+// Reads whether the agent can answer in this empty chat: the provider new chats use is ready, or for none any provider is, or the model
+// is a shortcut to a server of its own. Only this chat shows the answer, so only this chat is drawn again, and none is when the answer is
+// the one the chat holds already or a later look overtook this one
+func (c *chat) check() tea.Cmd {
+	on := c.on()
+	c.asked.ready++
+	turn := c.asked.ready
+	return tui.Reread(c, func() func() bool {
+		ctx := c.kit.Env.Ctx
+		response, err := c.desk.providers.List(ctx, &providerv1.ListRequest{Profile: on})
+		var chosen, model string
+		var shortcuts map[string]struct {
+			BaseURL string `yaml:"base_url"`
+		}
+		// Each read as it is used, every ${NAME} in it the value its variable holds
+		get := func(key string, into any) {
+			if value, err := app.Used(ctx, c.desk.settings, key, on); err == nil {
+				yaml.Unmarshal([]byte(value), into)
+			}
+		}
+		get(agentconfig.Provider, &chosen)
+		get(agentconfig.Model, &model)
+		get(agentconfig.Aliases, &shortcuts)
+		why := ""
+		if err == nil {
+			why = strandedWhy(response.GetProviders(), chosen)
+		}
+		// A model shortcut naming a server of its own runs with no provider ready
+		for name, shortcut := range shortcuts {
+			if strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(model)) && strings.TrimSpace(shortcut.BaseURL) != "" {
+				why = ""
+			}
+		}
+		return func() bool {
+			// A look at a profile the chat moved off since answers for none it shows
+			if turn != c.asked.ready || c.on() != on || c.stranded == why {
+				return false
+			}
+			c.stranded = why
+			return true
+		}
+	})
+}
+
+// Why the agent can't answer on the providers of a profile, by the one test of whether a provider is ready: the provider new chats use,
+// else any; empty when it can
+func strandedWhy(providers []*providerv1.Provider, chosen string) string {
+	if chosen == "" {
+		if slices.ContainsFunc(providers, providerapp.Ready) {
+			return ""
+		}
+		return noProvider
+	}
+	for _, entry := range providers {
+		if entry.GetName() != chosen {
+			continue
+		}
+		if providerapp.Ready(entry) {
+			return ""
+		}
+		// The provider words why it is not ready whole, naming itself
+		return strs.Filled(entry.GetWhy(), entry.GetDisplayName()+", the provider of new chats, isn't ready, so the agent can't answer.")
+	}
+	return "The provider of new chats is gone from this profile, so the agent can't answer. Type /model to pick another model."
+}
+
+// Whether every tool reads the same in both: the same tools, each with the same title, glyph, subject and view, which is all a call is drawn
+// by
+func sameLooks(before, after map[string]*toolsv1.Tool) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for name, tool := range after {
+		was, ok := before[name]
+		if !ok || was.GetTitle() != tool.GetTitle() || was.GetIcon() != tool.GetIcon() || was.GetSubject() != tool.GetSubject() ||
+			was.GetView() != tool.GetView() {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *chat) Status() string { return c.statusLine() }
+
+// What enter does with a message typed while the agent works, by the value of Enter while busy
+var whileBusy = map[string]string{
+	agentconfig.BusyQueue:     "enter sends it after this reply",
+	agentconfig.BusySteer:     "enter adds it to this reply",
+	agentconfig.BusyInterrupt: "enter stops the reply and sends it",
+}
+
+// Words of each reasoning effort, as the settings screen names them
+var effortWords = func() map[string]string {
+	words := map[string]string{}
+	for _, option := range provider.EffortOptions(config.Option{}) {
+		if option.Value != "" {
+			words[option.Value] = option.Title
+		}
+	}
+	return words
+}()
+
+// Reasoning effort in words, the value itself for one icebath has no words for
+func effortTitle(effort string) string { return cmp.Or(effortWords[effort], effort) }
+
+// Most columns the title of the project the session works in takes on the status line, its mark included, so a long name leaves room for
+// the rest of the line; a longer one is cut
+const projectColumns = 24
+
+// What the chat's window says it is doing: waiting on you, waiting on what it started itself, working and what enter does meanwhile, or
+// what the prompt is doing, such as a search of the history; empty while it does nothing, when the status line says the facts of the
+// session (display.go)
+func (c *chat) status() string {
+	switch {
+	case len(c.log.approvals) > 0:
+		return "waiting for your approval"
+	case c.log.questions != nil:
+		return "waiting for your answers"
+	case len(c.errands) > 0:
+		return c.errands[0].text
+	case c.log.activity != "":
+		return c.log.activity
+	case c.log.busy && c.outcome != "":
+		return "working" + c.flowing() + " · " + c.outcome
+	case c.log.busy && !c.composer.Empty() && whileBusy[c.log.state.GetBusyInputMode()] != "":
+		return "working" + c.flowing() + " · " + whileBusy[c.log.state.GetBusyInputMode()]
+	case c.log.busy:
+		return "working" + c.flowing()
+	}
+	return c.composer.Status()
+}
+
+// How many times something happened, in words for once and twice
+func times(n int) string {
+	switch n {
+	case 1:
+		return "once"
+	case 2:
+		return "twice"
+	}
+	return strconv.Itoa(n) + " times"
+}
+
+// Dollars with cents, or with four decimals below a cent
+func money(dollars float64) string {
+	if dollars < 0.01 {
+		return fmt.Sprintf("$%.4f", dollars)
+	}
+	return fmt.Sprintf("$%.2f", dollars)
+}
+
+// How full the session's context is, as Status facts asks: the share, then the size led by ~ when part of it is estimated, of the window;
+// either alone; and the colour of its dial as alpha's, warm from half full and bad from four fifths. Empty while either is not known
+func contextDial(state *agentv1.State, share, tokens bool) (string, wm.SegmentStyle) {
+	used, limit := state.GetContextUsed(), state.GetContextMax()
+	if used <= 0 || limit <= 0 || !share && !tokens {
+		return "", wm.Dim
+	}
+	mark := ""
+	if state.GetContextEstimated() {
+		mark = "~"
+	}
+	full := float64(used) / float64(limit)
+	style := wm.Good
+	switch {
+	case full >= 0.8:
+		style = wm.Bad
+	case full >= 0.5:
+		style = wm.Warm
+	}
+	size := mark + compactNumber(float64(used)) + " of " + compactNumber(float64(limit))
+	switch {
+	case !tokens:
+		return fmt.Sprintf("%d%% of context", int(full*100+0.5)), style
+	case !share:
+		return "context " + size, style
+	}
+	return fmt.Sprintf("%d%% of context, %s", int(full*100+0.5), size), style
+}
+
+// Number in a few characters: thousands as k and millions as M with a decimal when it says something
+func compactNumber(value float64) string {
+	scaled := func(v float64, suffix string) string {
+		return strings.TrimSuffix(strconv.FormatFloat(math.Round(v*10)/10, 'f', 1, 64), ".0") + suffix
+	}
+	switch {
+	case value >= 999_950:
+		return scaled(value/1_000_000, "M")
+	case value >= 999.5:
+		return scaled(value/1_000, "k")
+	}
+	return strconv.FormatFloat(math.Floor(value+0.5), 'f', -1, 64)
+}
+
+func (c *chat) Contexts() []string {
+	// The panel of the messages put aside takes its keys ahead of the prompt's while it is open
+	if c.composer.Stashing() {
+		return []string{keys.Stash, keys.Session, keys.Text}
+	}
+	if c.composer.Completing() {
+		return []string{keys.Complete, keys.Session, keys.Text}
+	}
+	return []string{keys.Session, keys.Text}
+}
+
+func (c *chat) Cursor() *tea.Cursor {
+	cursor := c.composer.Cursor()
+	if cursor != nil {
+		cursor.Y += c.prompt
+	}
+	return cursor
+}
+
+func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	switch msg := msg.(type) {
+	case wm.ClosedMsg:
+		c.epoch++
+		// The stream of the session and the reading of its docks end with the window, and so does a line it runs
+		if c.stop != nil {
+			c.stop()
+		}
+		c.stopLine()
+		return c, c.desk.closed(c)
+	case wm.FocusMsg:
+		if msg.Focused {
+			c.unseen, c.desk.front = false, c
+		}
+		// The window follows the session of the chat now in front, should it have moved while another was
+		if msg.Focused && c.stranded != "" {
+			return c, tea.Batch(c.composer.SetFocus(true), c.check(), c.desk.voice.focused(c), c.relocated())
+		}
+		if msg.Focused {
+			return c, tea.Batch(c.composer.SetFocus(true), c.desk.voice.focused(c), c.relocated())
+		}
+		return c, c.composer.SetFocus(false)
+	case wm.ActionMsg:
+		return c, c.action(msg.ID)
+	case tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg:
+		cmd := c.composer.Update(msg)
+		return c, tea.Batch(cmd, c.complete(), c.mention())
+	case cards.ComposerMsg:
+		// What the composer read off the UI loop, such as a draft or an image to attach, which it takes when it is its own
+		return c, c.composer.Update(msg)
+	case cards.FolderRead:
+		// A completion that waited on a folder offers its paths now, unless the prompt changed meanwhile
+		if waited := c.pathsFrom; waited != "" && waited == c.composer.Value() {
+			return c, c.paths()
+		}
+		c.pathsFrom = ""
+		return c, nil
+	case tea.MouseWheelMsg:
+		// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held
+		fine := msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			c.scroll(c.wheel.Step(-1, fine, time.Now()))
+		case tea.MouseWheelDown:
+			c.scroll(c.wheel.Step(1, fine, time.Now()))
+		}
+	case tea.MouseClickMsg:
+		switch y := msg.Y - c.above; {
+		case msg.Button != tea.MouseLeft || y < 0 || y >= c.shown:
+		case c.barX > 0 && msg.X >= c.barX:
+			c.pressBar(y)
+		case c.Grabs(msg.X, msg.Y):
+			c.toggle(c.lines[c.top+y].fold)
+			c.follow = false
+		}
+	case tea.MouseMotionMsg:
+		if c.held > 0 {
+			c.scrollTo(c.bar.DragTo(msg.Y-c.above, c.held-1))
+		}
+	case tea.MouseReleaseMsg:
+		c.held = 0
+	case tui.ThemeMsg:
+		// What the transcript drew is kept by the look it was drawn in, so it draws again in the one worn now on its own
+		c.composer.SetTheme(c.kit.Env.Theme)
+	case cards.ShedMsg:
+		// The markdown drawn for another width or look goes, and as the memory nears its end all that was drawn, drawn again as it shows
+		c.drawnBefore = markdownAt{}
+		if msg.All {
+			c.rendered = nil
+			c.markGen++
+			c.painted.all = true
+		}
+	case cards.SettingChangedMsg:
+		switch msg.Key {
+		case cards.TerminalShell:
+			return c, c.readHint()
+		case agentconfig.Thinking:
+			var thinking string
+			if yaml.Unmarshal([]byte(msg.Value), &thinking) == nil && thinking != "" {
+				c.thinking = thinking
+				c.refold(":thinking")
+			}
+		case agentconfig.Splash:
+			// Read again for the chat's own profile, as the change may be another profile's
+			return c, c.readSplash()
+		case agentconfig.QuickCommands:
+			// The commands the chat lists and completes hold the quick commands of its profile
+			return c, c.reload()
+		}
+	case cards.SubmitMsg:
+		if msg.Session == c.key {
+			// The images of the line go with the message it sends, and with no later one
+			c.images, c.typedAs = mediaOf(msg.Attachments), msg.Shown
+			cmd := c.submit(msg.Text)
+			c.images, c.typedAs = nil, ""
+			return c, cmd
+		}
+	}
+	return c, nil
+}
+
+// Opens what the fold shows when it was drawn folded and folds it when it was drawn open, drawing again the part it is in
+func (c *chat) toggle(id string) {
+	open, drawn := c.painted.opens[id]
+	if !drawn {
+		open = c.open(id, c.unfolded(id))
+	}
+	c.folds[id] = !open
+	c.restyle(id)
+}
+
+func (c *chat) unfolded(id string) bool {
+	if strings.HasSuffix(id, ":thinking") {
+		return c.thinking == agentconfig.ThinkingOpen
+	}
+	if id == "spawn" {
+		// The live spawn tree shows its subagents until it is folded, unless the part of the subagents starts folded (display.go)
+		return c.fold(agentconfig.PartSubagents) != toggle.FoldFolded
+	}
+	return c.expanded
+}
+
+// Lets the folds that end in one of the suffixes go back to how they fold by default, drawing the transcript again
+func (c *chat) refold(suffixes ...string) {
+	for id := range c.folds {
+		for _, suffix := range suffixes {
+			if strings.HasSuffix(id, suffix) {
+				delete(c.folds, id)
+			}
+		}
+	}
+	c.painted.all = true
+}
+
+func (c *chat) action(id string) tea.Cmd {
+	page := max(c.shown-2, 1)
+	switch id {
+	case "session.scroll.up":
+		c.scroll(-page)
+	case "session.scroll.down":
+		c.scroll(page)
+	case "session.scroll.top":
+		c.top, c.follow = 0, false
+	case "session.scroll.end":
+		c.follow = true
+	case "session.expand", "session.collapse":
+		c.expanded = id == "session.expand"
+		c.refold(":call", ":result")
+	case "session.thinking":
+		if c.thinking == agentconfig.ThinkingOpen {
+			c.thinking = agentconfig.ThinkingFolded
+		} else {
+			c.thinking = agentconfig.ThinkingOpen
+		}
+		c.refold(":thinking")
+	case "session.stop":
+		switch {
+		case c.composer.Searching() || c.composer.Completing():
+			return c.composer.Action(id)
+		// A reply of this chat read aloud stops first, which is all the key does once that reply is no longer written
+		case c.desk.voice.hush(c) && !c.log.busy:
+			return nil
+		case c.replying && c.composer.Empty():
+			c.replying, c.composer.Hint = false, c.hint()
+			return c.ask()
+		case c.typing != nil && c.composer.Empty():
+			return c.untype()
+		case c.running() != nil && c.composer.Empty():
+			return c.stopLine()
+		case c.log.busy && !c.replying:
+			return c.interrupt()
+		case !c.log.busy && c.composer.Empty() && c.id != "":
+			return c.escape()
+		}
+		c.follow = true
+	case "agent.yolo":
+		return c.yolo()
+	case voiceAction:
+		return c.desk.voice.toggle(c)
+	case "agent.dock":
+		c.folded = !c.folded
+	case "composer.fold":
+		// A paste of the prompt unfolds or folds back; with no chip in the prompt the pastes of the sent messages show or hide
+		if cmd, taken := c.composer.TogglePaste(); taken {
+			return cmd
+		}
+		c.foldSent()
+	case "session.compact":
+		if !c.log.busy && c.id != "" {
+			return c.send("/compress")
+		}
+	case "session.editor":
+		cmd, _ := c.compose("")
+		return cmd
+	case imageAction:
+		return c.composer.PasteImage()
+	case "complete.start":
+		// An @ word being typed completes as a reference, any other word as a path
+		if cmd := c.mention(); cmd != nil {
+			return cmd
+		}
+		return c.paths()
+	case "composer.send":
+		c.entering = true
+		before := c.composer.Value()
+		cmd := c.composer.Action(id)
+		c.entering = false
+		if now := c.composer.Value(); now != before && now != "" {
+			return tea.Batch(cmd, c.complete())
+		}
+		return cmd
+	default:
+		if cmd, ok := c.led(id); ok {
+			return cmd
+		}
+		before := c.composer.Value()
+		cmd := c.composer.Action(id)
+		if c.composer.Value() != before {
+			return tea.Batch(cmd, c.complete(), c.mention())
+		}
+		return cmd
+	}
+	return nil
+}
+
+func (c *chat) take(text string, replace int) tea.Cmd {
+	typed := []rune(c.composer.Value())
+	set := c.composer.SetValue(string(typed[:min(replace, len(typed))]) + text)
+	if command, ok := c.command(text); c.entering && replace == 0 && ok && !needsArgument(command.GetUsage()) {
+		return tea.Batch(set, c.composer.Send())
+	}
+	return set
+}
+
+// Whether a command can't run without something typed after it: its usage names an argument in angle brackets outside every optional
+// part, so "[enable|disable <tool>...]" asks for nothing and "<message>" does
+func needsArgument(usage string) bool {
+	depth := 0
+	for _, r := range usage {
+		switch r {
+		case '[':
+			depth++
+		case ']':
+			depth = max(depth-1, 0)
+		case '<':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Offers the paths the last word of the prompt starts, from folders read off the UI loop; a folder not read yet has the offers come once it
+// is, unless the prompt changed meanwhile
+func (c *chat) paths() tea.Cmd {
+	value := c.composer.Value()
+	start := strings.LastIndexAny(value, " \t\n") + 1
+	offers, ready, read := c.folders.Offers(c, value[start:], c.kit.Env.WorkDir(), cards.PathFile, completions)
+	if c.pathsFrom = ""; !ready {
+		c.pathsFrom = value
+		// A row that says the folder is being read stands where its paths come, the keys still reaching the prompt
+		c.composer.Offer(value, []cards.Offer{{Display: cards.Loading}}, utf8.RuneCountInString(value[:start]))
+		return read
+	}
+	c.composer.Offer(value, offers, utf8.RuneCountInString(value[:start]))
+	return read
+}
+
+func (c *chat) scroll(rows int) {
+	c.scrollTo(c.top + rows)
+}
+
+// Shows the transcript from the row, following its end once that is the last row it can start at
+func (c *chat) scrollTo(top int) {
+	last := max(len(c.lines)-c.shown, 0)
+	c.top = min(max(top, 0), last)
+	c.follow = c.top == last
+}
+
+// Pages for a click on a cap of the scrollbar, and takes hold of its thumb for one on its track, the transcript moving to where it is
+func (c *chat) pressBar(y int) {
+	page := max(c.shown-2, 1)
+	switch hit, _ := c.bar.Hit(y); hit {
+	case cards.ScrollPageUp:
+		c.scroll(-page)
+	case cards.ScrollPageDown:
+		c.scroll(page)
+	case cards.ScrollJump:
+		c.held = c.bar.Grab(y) + 1
+		c.scrollTo(c.bar.DragTo(y, c.held-1))
+	}
+}
+
+func (c *chat) View(w, h int) string {
+	c.composer.Fit(w)
+	c.composer.SetBusy(c.log.busy)
+	prompt := min(c.composer.Height(), max(h-3, 1))
+	top, bottom := c.around(w)
+	// The bands are kept as drawn by what shows them, so the rows laid after and over them go into rows of the chat's own
+	top, bottom = slices.Clip(top), slices.Clip(bottom)
+	dock := append(bottom, c.dock(w, h)...)
+	c.rows = max(h-prompt-1-len(dock)-len(top), 1)
+	c.above = len(top)
+	c.prompt = c.above + c.rows + 1
+	// What plugins show beside the transcript takes a gutter at its right or a band under it, the transcript keeping the rest
+	c.flank(w, c.rows)
+	wide, tall := w-c.flanked.gutter, c.rows-c.flanked.band
+	c.shown = tall
+	if c.sheet != nil {
+		c.shown = max(tall-len(c.sheet.lines(max(wide-4, 1)))-2, 1)
+	}
+	if c.inquiry != nil {
+		_, rows := c.inquiry.FitIn(max(wide-4, 1), tall)
+		c.shown = max(tall-rows-2, 1)
+	}
+	c.intro.drawn = false
+	// The transcript keeps its last two columns for its scrollbar where it is wide enough for one; a new chat's splash takes the whole width
+	inner := wide
+	if wide >= cards.ScrollbarWidth {
+		inner = wide - 2
+	}
+	if c.lines = c.paint(inner); len(c.lines) == 0 {
+		c.lines, inner = c.welcome(wide), wide
+	} else {
+		c.intro.leave()
+	}
+	last := max(len(c.lines)-c.shown, 0)
+	if c.follow {
+		c.top = last
+	}
+	c.top = min(c.top, last)
+	body := make([]string, c.rows)
+	for i := range c.shown {
+		if c.top+i < len(c.lines) {
+			body[i] = c.lines[c.top+i].text
+		}
+	}
+	body = append(c.cornered(body[:tall], inner), body[tall:]...)
+	c.barX = 0
+	if inner < wide {
+		c.barX = inner
+		t := c.kit.Env.Theme
+		for i, cell := range c.gutter(t) {
+			body[i] = render.Fit(body[i], inner, t) + " " + cell
+		}
+	}
+	body = c.besides(body, wide, tall)
+	above := cards.OverlayPopup(append(append(append(top, body...), dock...), ""), c.composer.Popup(w))
+	return strings.Join(append(above, c.composer.View(w, prompt)), "\n")
+}
+
+// Column of the scrollbar beside the rows of the transcript in view, its turns ticked along the track: drawn again only once where the
+// transcript stands, how long it is, its turns, the look or the paging keys changed
+func (c *chat) gutter(t theme.Theme) []string {
+	km := c.kit.Env.Keys
+	c.bar = cards.Scrollbar{Height: c.shown, Total: len(c.lines), Offset: c.top, Visible: c.shown, Marks: c.painted.view.turns,
+		Up: km.First("session.scroll.up"), Down: km.First("session.scroll.down")}
+	now := barDrawing{barAt: barAt{height: c.shown, total: len(c.lines), offset: c.top, laid: c.painted.laid, look: t.ID(), up: c.bar.Up,
+		down: c.bar.Down}}
+	if kept := c.barDrawn; kept.column != nil && kept.barAt == now.barAt {
+		return kept.column
+	}
+	now.column = c.bar.Column(t)
+	c.barDrawn = now
+	return now.column
+}
+
+// What the column of the scrollbar was drawn for
+type barAt struct {
+	height, total, offset, laid int
+	look                        theme.ID
+	up, down                    string
+}
+
+// Column of the scrollbar as last drawn, with what it was drawn for
+type barDrawing struct {
+	barAt
+	column []string
+}
+
+func (c *chat) submit(text string) tea.Cmd {
+	c.follow = true
+	if c.typing != nil {
+		typed := c.typing
+		c.typing, c.composer.Hint = nil, c.hint()
+		return tea.Batch(c.respond(typed.set, typed.question, append(typed.picked, strings.TrimSpace(text))), c.inquire())
+	}
+	if c.replying {
+		request := c.replyTo
+		c.replying, c.replyTo, c.composer.Hint = false, "", c.hint()
+		return c.decide(request, agentv1.ApprovalScope_APPROVAL_SCOPE_UNSPECIFIED, strings.TrimSpace(text))
+	}
+	if liner, line, ok := c.desk.liner(text); ok {
+		return c.runLine(liner, line)
+	}
+	// A command the app runs itself is told to the session's pre_command hooks, as one the server runs is
+	id, on := c.id, c.on()
+	if cmd, ok := c.local(text); ok {
+		c.observe(id, on, text)
+		return cmd
+	}
+	if cmd, ok := c.kit.Slash(text); ok {
+		c.observe(id, on, text)
+		return cmd
+	}
+	// A stop phrase typed alone while voice input is on turns it off instead of going to the model
+	if c.desk.voice.typedStop(c, text) {
+		return c.desk.voice.stopped(text)
+	}
+	if c.editing != nil && !strings.HasPrefix(text, "/") {
+		return c.resend(text)
+	}
+	if c.requeue != "" {
+		if !strings.HasPrefix(text, "/") {
+			return c.requeued(text)
+		}
+		c.requeue, c.composer.Hint = "", c.hint()
+	}
+	return c.send(text)
+}
+
+// Sends a line to the session: a command, or a message on the voice chat route when the person spoke it; every message tells the model
+// when the person cut a spoken reply off before it
+func (c *chat) send(text string) tea.Cmd {
+	// The session a person writes to here is this app's from then on, whatever surface had it before
+	request := &agentv1.SendRequest{Text: text, Voice: c.voiced, Surface: "tui", Media: c.images, Shown: c.typedAs}
+	if _, command := c.command(text); !command {
+		c.wrote(text)
+		request.Interrupted = c.desk.voice.cut()
+		// A slash word nothing here knows is answered by the server, which names the nearest commands of the window too
+		if strings.HasPrefix(text, "/") {
+			for _, known := range c.catalog() {
+				request.Known = append(request.Known, known.GetName())
+				request.Known = append(request.Known, known.GetAliases()...)
+			}
+		}
+	}
+	return c.post(request)
+}
+
+func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
+	if c.starting {
+		c.waiting = append(c.waiting, request)
+		return nil
+	}
+	text := request.GetText()
+	// The folder a new session starts in is the window's, read here on the UI loop, the one that moves the window
+	id, epoch, named, profile, left, on, dir := c.id, c.epoch, c.named, c.profile, c.left, c.on(), c.kit.Env.WorkDir()
+	c.starting = id == ""
+	// The transcript says the line goes until the server took it, and that the session is being made for the first one
+	words := "Sending…"
+	if id == "" {
+		words = "Starting a new session…"
+	}
+	sent := c.await(words)
+	return tui.Async(func() func() tea.Cmd {
+		ctx := c.kit.Env.Ctx
+		var err error
+		if id == "" {
+			request.Left = left
+			var response *sessionsv1.CreateResponse
+			if response, err = c.desk.sessions.Create(ctx, &sessionsv1.CreateRequest{Directory: dir, Profile: profile}); err == nil {
+				id, profile = response.GetSession().GetId(), response.GetSession().GetProfile()
+				on = profile
+			}
+			if err == nil && named != "" {
+				_, err = c.desk.sessions.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: named, Profile: profile})
+			}
+			if err == nil {
+				request.ClientEnv, request.ClientHost = c.desk.shell(ctx, profile)
+			}
+		}
+		if err == nil {
+			request.SessionId, request.Profile = id, on
+			if !c.desk.told(id) {
+				request.Launch = c.desk.asked.Launch()
+			}
+			_, err = c.desk.agents.Send(ctx, request)
+		}
+		if err == nil {
+			// The session ends as its hooks know it once the app exits
+			c.desk.asked.Hold(id, on)
+		}
+		return func() tea.Cmd {
+			sent()
+			if epoch != c.epoch {
+				return nil
+			}
+			// The message went through the session store, which may have something to tell, such as a database it set aside as it opened
+			cmds := []tea.Cmd{c.desk.hear()}
+			if c.starting && id != "" {
+				c.id, c.named, c.profile = id, "", profile
+				cmds = append(cmds, c.watch(openingWords))
+			}
+			if err == nil && request.Left != "" {
+				c.left = ""
+			}
+			c.starting = false
+			if err != nil {
+				said := "**Your message was not sent.** " + strs.Sentence(tui.Reason(err))
+				if c.composer.Empty() {
+					said += " It is back in the message box."
+					cmds = append(cmds, c.composer.SetValue(text))
+				}
+				c.log.note(said)
+			}
+			waiting := c.waiting
+			c.waiting = nil
+			for _, next := range waiting {
+				cmds = append(cmds, c.post(next))
+			}
+			if strings.HasPrefix(text, "/") && err == nil {
+				cmds = append(cmds, c.retitle())
+			}
+			return tea.Batch(cmds...)
+		}
+	})
+}
+
+// Reads the title of the session again, off the UI loop: the session alone, by its id, never its messages, which a long session has many of
+func (c *chat) retitle() tea.Cmd {
+	id, epoch, on := c.id, c.epoch, c.on()
+	if id == "" {
+		return nil
+	}
+	return tui.Async(func() func() tea.Cmd {
+		response, err := c.desk.sessions.Resolve(c.kit.Env.Ctx, &sessionsv1.ResolveRequest{Ref: id, Profile: on})
+		return func() tea.Cmd {
+			if err == nil && epoch == c.epoch && response.GetSession().GetTitle() != "" {
+				c.title = response.GetSession().GetTitle()
+			}
+			return nil
+		}
+	})
+}
+
+func (c *chat) interrupt() tea.Cmd {
+	id, on := c.id, c.on()
+	if id == "" {
+		return nil
+	}
+	stopping := c.await("Stopping the reply…")
+	return tui.Async(func() func() tea.Cmd {
+		_, err := c.desk.agents.Stop(c.kit.Env.Ctx, &agentv1.StopRequest{SessionId: id, Profile: on})
+		return func() tea.Cmd {
+			stopping()
+			if err != nil {
+				c.log.note("**The reply did not stop.** " + tui.Reason(err))
+			}
+			return nil
+		}
+	})
+}
+
+func (c *chat) reset() {
+	// A new session of the chat starts on the profile its last one ran on, such as one /profile moved it to
+	c.profile = c.on()
+	c.desk.leave(c)
+	c.unedit()
+	// The messages the session left put aside stay in its file, and the chat puts aside in memory until its next session is made
+	c.composer.StashIn("", "")
+	c.tookUp = time.Now()
+	if c.stop != nil {
+		c.stop()
+	}
+	c.epoch++
+	c.stopLine()
+	c.runs = nil
+	// The stream of the session left answers for nothing, so the chat stops saying it reads it
+	c.box.answered()
+	c.box = nil
+	c.id, c.title, c.named, c.folder, c.toward, c.left, c.stop, c.starting, c.waiting = "", "", "", "", "", "", nil, false, nil
+	c.log, c.folds, c.rendered, c.drawnBefore = transcript{}, map[string]bool{}, nil, markdownAt{}
+	c.painted, c.spawned, c.hud = painting{}, spawnDrawing{}, spawnReadout{}
+	c.streaming.Reset()
+	c.thought.Reset()
+	c.liveReply, c.liveThought, c.dueAt = pacing{}, pacing{}, time.Time{}
+	c.top, c.follow, c.held = 0, true, 0
+	c.docked = nil
+	c.spawn = spawnState{}
+	c.working.Store(false)
+}
+
+// Watches the session, the transcript saying the words given beside a spinner until the stream first answers. The events of the stream
+// are gathered off the UI loop and taken in at most once a frame, each in turn as it came, so the replay of a long session and a reply
+// written a word at a time cost one hand-over a frame rather than one each
+func (c *chat) watch(reading string) tea.Cmd {
+	if c.stop != nil {
+		c.stop()
+	}
+	ctx, stop := context.WithCancel(c.kit.Env.Ctx)
+	c.stop = stop
+	id, epoch, on := c.id, c.epoch, c.on()
+	shown := tea.Batch(c.desk.showing(c), c.stashIn())
+	go c.docking(ctx, id, on, epoch)
+	c.box.answered()
+	box := &inbox{reading: c.await(reading)}
+	c.box = box
+	// The chat alone is drawn again for what the stream brings, however many windows are open
+	send := func() { c.kit.ApplyTo(c, func() tea.Cmd { return c.intake(epoch, box) }) }
+	return tea.Batch(shown, func() tea.Msg {
+		stream, err := c.desk.agents.Watch(ctx, &agentv1.WatchRequest{SessionId: id, Client: c.desk.client, Profile: on})
+		if err == nil {
+			defer stream.Close()
+		}
+		first := true
+		for err == nil {
+			var response *agentv1.WatchResponse
+			if response, err = stream.Receive(); err == nil {
+				box.keep(watched{response: response, replay: first}, send)
+				first = false
+			}
+		}
+		// A stream the chat stopped ends without a word; one that ended on its own is taken in after every event that came before its end
+		if ctx.Err() == nil {
+			box.end(err, send)
+		}
+		return nil
+	})
+}
+
+// Takes in the events of the stream that came since the last frame, each in turn as it came, then the end of the stream once it ended; the
+// first of them end the wait the chat says it is in until the stream answers
+func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
+	events, ended, err := box.take()
+	if len(events) > 0 || ended {
+		box.answered()
+	}
+	cmds := make([]tea.Cmd, 0, len(events)+1)
+	inward := true
+	for _, event := range events {
+		cmds = append(cmds, c.received(epoch, event.response, event.replay))
+		inward = inward && within(event.response)
+	}
+	if ended {
+		cmds = append(cmds, c.dropped(epoch, err))
+		inward = false
+	}
+	// What other cards show of the session too, such as that it works, its title or its subagents, has every card drawn again
+	if !inward {
+		c.kit.WM.Repaint()
+	}
+	return tea.Batch(cmds...)
+}
+
+// Whether an event of the stream changes only what the chat itself shows: the words of a reply as they come, what a tool is doing, a
+// message or a notice added to the transcript. Any other may change what other cards show of the session
+func within(response *agentv1.WatchResponse) bool {
+	switch response.GetEvent().(type) {
+	case *agentv1.WatchResponse_Delta, *agentv1.WatchResponse_Progress, *agentv1.WatchResponse_Activity, *agentv1.WatchResponse_Message,
+		*agentv1.WatchResponse_Notice:
+		return true
+	}
+	return false
+}
+
+func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool) tea.Cmd {
+	if epoch != c.epoch {
+		return nil
+	}
+	var kept tea.Cmd
+	if replay {
+		c.log.replay()
+		kept = c.keptLines(epoch)
+	}
+	busy := c.log.busy
+	waited := len(c.log.approvals) > 0 || c.log.questions != nil
+	taken := c.log.apply(response)
+	c.noted(response, replay, busy)
+	// The chat follows its session to the profile the server says it runs on, such as after /profile moved it
+	if on := c.log.state.GetProfile(); on != "" {
+		c.profile = on
+	}
+	if !replay {
+		// Voice reads the reply to a message sent from this chat aloud as it is written, by its own rule
+		c.desk.voice.reply(c, response, busy, c.log.busy)
+	}
+	// The page of the waiting messages lists them as they stand, each where it is now
+	if response.GetQueue() != nil && c.board != nil && c.board.id == c.id {
+		c.board.follow(c.log.queued)
+	}
+	if title := response.GetTitle(); title != "" {
+		c.title = title
+	}
+	// The conversation went on in a new session after its context was compressed, which the chat follows
+	continued := false
+	if next := response.GetContinued(); next != "" && next != c.id {
+		c.id, continued = next, true
+	}
+	if c.quiet && response.GetRewind() != nil {
+		c.quiet, taken = false, ""
+	}
+	// The bells, the tokens of the reply and the hint of the agents view (working.go), and the tip of a long tool (tips.go)
+	cmds := []tea.Cmd{c.worked(response, replay, busy, waited), c.tipLongTool(response, replay)}
+	if response.GetRewind() != nil {
+		c.folds = map[string]bool{}
+	}
+	if event := response.GetSubagent(); event != nil {
+		if len(c.spawn.agents) == 0 && !replay {
+			cmds = append(cmds, c.delegationLimits())
+		}
+		if tree := c.spawn.apply(event); tree != nil {
+			cmds = append(cmds, c.saveTree(tree))
+		}
+		c.tree.refresh()
+	}
+	if event := response.GetExhausted(); event != nil && !replay {
+		cmds = append(cmds, c.exhausted(event))
+	}
+	if taken != "" && c.composer.Empty() {
+		cmds = append(cmds, c.composer.SetValue(taken))
+	}
+	if continued {
+		cmds = append(cmds, c.desk.remember(c), c.stashIn())
+	}
+	if busy != c.log.busy {
+		c.working.Store(c.log.busy)
+		c.nudge()
+	}
+	if busy && !c.log.busy {
+		c.unseen, c.answered = c.kit.Focused() != wm.Card(c), time.Now()
+		// The commands are listed again, as the turn may have started the code of an extension of the session's project that brings some
+		cmds = append(cmds, c.retitle(), c.desk.remember(c), c.reload())
+		// The fan-out of the turn that ended is kept for /replay, on disk as well
+		if tree := c.spawn.finish(c.id); tree != nil {
+			cmds = append(cmds, c.saveTree(tree))
+			c.tree.refresh()
+		}
+	}
+	return tea.Batch(append(cmds, kept, c.ask(), c.inquire(), c.moved(), c.relocated())...)
+}
+
+func (c *chat) dropped(epoch int, err error) tea.Cmd {
+	if epoch != c.epoch {
+		return nil
+	}
+	c.log.idle()
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		c.log.note("**This session was deleted.** Send a message to start a new one.")
+		// The docks of the session stop being read with its stream
+		if c.stop != nil {
+			c.stop()
+		}
+		c.id, c.title, c.folder, c.toward, c.stop = "", "", "", "", nil
+		return tea.Batch(c.ask(), c.inquire())
+	}
+	// The transcript says the chat connects again from the moment the stream dropped until the next one answers, or the chat leaves the
+	// session
+	if c.box != nil {
+		c.box.answered()
+		c.box.reading = c.await(reconnectWords)
+	}
+	return tui.Async(func() func() tea.Cmd {
+		select {
+		case <-time.After(reconnect):
+		case <-c.kit.Env.Ctx.Done():
+		}
+		return func() tea.Cmd {
+			if epoch != c.epoch || c.kit.Env.Ctx.Err() != nil {
+				return nil
+			}
+			return c.watch(reconnectWords)
+		}
+	})
+}
+
+// Variables of this shell a new session of the profile takes as its client's, with the name of this machine: the behaviour variables,
+// the toolchain and the names the profile's client variables setting lists
+func (d *desk) shell(ctx context.Context, profile string) (map[string]string, string) {
+	var extra []string
+	// Read as it is used, every ${NAME} in it the names its variable holds
+	if value, err := app.Used(ctx, d.settings, terminalconfig.ClientEnvPassthrough, profile); err == nil {
+		var held any
+		yaml.Unmarshal([]byte(value), &held)
+		extra = cast.ToStringSlice(held)
+	}
+	host, _ := os.Hostname()
+	return tools.ClientVariables(extra), host
+}

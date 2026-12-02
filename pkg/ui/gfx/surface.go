@@ -312,18 +312,14 @@ func (s *Surface) latestLocked() int {
 	return best
 }
 
-// Writes the kitty transmission into the free image id, deleting what that id held, placed under the text when placed
+// Writes the kitty transmission into the free image id, deleting what that id held, placed under the text when placed. A packet packed into
+// shared memory the terminal stopped taking since shows nothing: reading its pixels back and packing them again would hold up the caller,
+// which may be drawing, so the packet goes and the next one packed goes direct
 func (s *Surface) emitKittyLocked(p *Packet, x, y int, now time.Time) string {
 	if p.shm != "" && !s.shared {
-		raw, err := shmTake(p.shm)
+		shmRemove(p.shm)
 		delete(s.pending, p.seq)
-		if err != nil {
-			return ""
-		}
-		zw, _ := zlib.NewWriterLevel(nil, zlib.BestSpeed)
-		var comp bytes.Buffer
-		p.first, p.rest = frameChunks(deflate(&comp, zw, raw), s.t.tmux)
-		p.shm = ""
+		return ""
 	}
 	i := s.reuseLocked()
 	sl := &s.slots[i]

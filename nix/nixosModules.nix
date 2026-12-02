@@ -1,4 +1,5 @@
-# NixOS module running the icebath background service as a system service or in an OCI container
+# NixOS module running the icebath server as a system service, or in the icebath image under Docker or Podman. What it declares reaches the
+# program as the administrator's settings of icebath, in a folder ICEBATH_MANAGED_DIR names
 { inputs, ... }:
 {
   flake.nixosModules.default =
@@ -11,151 +12,55 @@
     }:
 
     let
-      cfg = config.services.icebath-agent;
-      common = import ./moduleCommon.nix { inherit lib; };
+      cfg = config.services.icebath;
+      common = import ./common.nix { inherit lib; };
 
-      effectivePackage = common.effectivePackage cfg;
-      icebath-agent = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      icebath = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
-      icebathHome = "${cfg.stateDir}/.icebath";
+      # The icebath folder of the service: its settings, profiles and data
+      icebathHome = "${cfg.stateDir}/icebath";
 
-      effectiveWorkDir = if cfg.container.enable then containerWorkDir else cfg.workingDirectory;
+      # The administrator's folder of icebath this module writes at each activation
+      managedDir = "/run/icebath/managed";
 
-      configYamlMode = if cfg.addToSystemPackages then "0660" else "0640";
-
-      containerName = "icebath-agent";
-      containerDataDir = "/data";
-      containerHomeDir = "/home/icebath";
-
-      containerBin =
-        if cfg.container.backend == "docker" then
-          "${pkgs.docker}/bin/docker"
-        else
-          "${pkgs.podman}/bin/podman";
-
-      containerEntrypoint = pkgs.writeShellScript "icebath-container-entrypoint" ''
-        set -eu
-
-        ICEBATH_UID="''${ICEBATH_UID:?ICEBATH_UID must be set}"
-        ICEBATH_GID="''${ICEBATH_GID:?ICEBATH_GID must be set}"
-
-        EXISTING_GROUP=$(getent group "$ICEBATH_GID" 2>/dev/null | cut -d: -f1 || true)
-        if [ -n "$EXISTING_GROUP" ]; then
-          GROUP_NAME="$EXISTING_GROUP"
-        else
-          GROUP_NAME="icebath"
-          if command -v groupadd >/dev/null 2>&1; then
-            groupadd -g "$ICEBATH_GID" "$GROUP_NAME"
-          elif command -v addgroup >/dev/null 2>&1; then
-            addgroup -g "$ICEBATH_GID" "$GROUP_NAME" 2>/dev/null || true
-          fi
-        fi
-
-        PASSWD_ENTRY=$(getent passwd "$ICEBATH_UID" 2>/dev/null || true)
-        if [ -n "$PASSWD_ENTRY" ]; then
-          TARGET_USER=$(echo "$PASSWD_ENTRY" | cut -d: -f1)
-          TARGET_HOME=$(echo "$PASSWD_ENTRY" | cut -d: -f6)
-        else
-          TARGET_USER="icebath"
-          TARGET_HOME="/home/icebath"
-          if command -v useradd >/dev/null 2>&1; then
-            useradd -u "$ICEBATH_UID" -g "$ICEBATH_GID" -m -d "$TARGET_HOME" -s /bin/bash "$TARGET_USER"
-          elif command -v adduser >/dev/null 2>&1; then
-            adduser -u "$ICEBATH_UID" -D -h "$TARGET_HOME" -s /bin/sh -G "$GROUP_NAME" "$TARGET_USER" 2>/dev/null || true
-          fi
-        fi
-        mkdir -p "$TARGET_HOME"
-        chown "$ICEBATH_UID:$ICEBATH_GID" "$TARGET_HOME"
-        chmod 0750 "$TARGET_HOME"
-
-        if [ -n "''${ICEBATH_HOME:-}" ] && [ -d "$ICEBATH_HOME" ]; then
-          find "$ICEBATH_HOME" \! -user "$ICEBATH_UID" -exec chown "$ICEBATH_UID:$ICEBATH_GID" {} +
-        fi
-
-        if [ ! -f /var/lib/icebath-tools-provisioned ] && command -v apt-get >/dev/null 2>&1; then
-          echo "First boot: installing the system packages icebath needs..."
-          apt-get update -qq
-          apt-get install -y -qq sudo curl ca-certificates git
-          touch /var/lib/icebath-tools-provisioned
-        fi
-
-        if command -v sudo >/dev/null 2>&1 && [ ! -f /etc/sudoers.d/icebath ]; then
-          mkdir -p /etc/sudoers.d
-          echo "$TARGET_USER ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/icebath
-          chmod 0440 /etc/sudoers.d/icebath
-        fi
-
-        if command -v setpriv >/dev/null 2>&1; then
-          exec setpriv --reuid="$ICEBATH_UID" --regid="$ICEBATH_GID" --init-groups "$@"
-        elif command -v su >/dev/null 2>&1; then
-          exec su -s /bin/sh "$TARGET_USER" -c 'exec "$0" "$@"' -- "$@"
-        else
-          echo "WARNING: no privilege-drop tool (setpriv/su), running as root" >&2
-          exec "$@"
-        fi
-      '';
-
-      containerIdentity = builtins.hashString "sha256" (
-        builtins.toJSON {
-          schema = 4;
-          image = cfg.container.image;
-          extraVolumes = cfg.container.extraVolumes;
-          extraOptions = cfg.container.extraOptions;
-        }
-      );
-
-      identityFile = "${cfg.stateDir}/.container-identity";
-
-      containerModeFile = pkgs.writeText "icebath-container-mode" ''
-        backend=${cfg.container.backend}
-        container_name=${containerName}
-        exec_user=${cfg.user}
-        icebath_bin=${containerDataDir}/current-package/bin/icebath
-      '';
-
-      containerWorkDir =
-        if lib.hasPrefix "${cfg.stateDir}/" cfg.workingDirectory then
-          "${containerDataDir}/${lib.removePrefix "${cfg.stateDir}/" cfg.workingDirectory}"
-        else
-          cfg.workingDirectory;
-
-      commonServiceConfig = {
-        User = cfg.user;
-        Group = cfg.group;
-        WorkingDirectory = cfg.workingDirectory;
-
-        Restart = cfg.restart;
-        RestartSec = cfg.restartSec;
-
-        UMask = "0007";
-
-        NoNewPrivileges = true;
-        ProtectSystem = "strict";
-        ProtectHome = false;
-        ReadWritePaths = [
-          cfg.stateDir
-          cfg.workingDirectory
-        ];
-        PrivateTmp = true;
+      declarer = {
+        by = "NixOS";
+        settings = "services.icebath.settings";
+        environment = "services.icebath.environment";
+        apply = "nixos-rebuild switch";
+        enable = "services.icebath.enable";
       };
 
-      commonUnitEnvironment = {
-        HOME = cfg.stateDir;
-      }
-      // common.processEnvironment { inherit icebathHome; };
+      # Variables every process of the service has, and every shell when addToSystemPackages is on
+      processEnvironment = {
+        ICEBATH_HOME = icebathHome;
+        ICEBATH_MANAGED_DIR = managedDir;
+      };
 
-      unitPath = common.processPath { inherit pkgs cfg; };
+      containerName = "icebath";
+      containerBin = if cfg.container.backend == "docker" then "${pkgs.docker}/bin/docker" else "${pkgs.podman}/bin/podman";
 
-      lingerEnabled = ((config.users.users.${cfg.user} or { }).linger or false) == true;
+      # What the container is made from: when it changes, the container is made anew
+      containerIdentity = builtins.hashString "sha256" (
+        builtins.toJSON {
+          schema = 1;
+          image = cfg.container.image;
+          program = if cfg.container.package then "${cfg.package}" else null;
+          inherit (cfg.container) extraVolumes extraOptions dockerSocket;
+          inherit (cfg) stateDir workingDirectory;
+        }
+      );
+      identityFile = "${cfg.stateDir}/.container-identity";
 
+      hostUserHome = user: config.users.users.${user}.home;
     in
     {
-      options.services.icebath-agent =
+      options.services.icebath =
         common.sharedOptions {
-          defaultPackage = icebath-agent;
-          defaultPackageText = lib.literalExpression "icebath-agent.packages.\${system}.default";
+          defaultPackage = icebath;
+          defaultPackageText = lib.literalExpression "icebath.packages.\${system}.default";
           defaultWorkingDirectory = "${cfg.stateDir}/workspace";
-          defaultWorkingDirectoryText = lib.literalExpression ''"''${cfg.stateDir}/workspace"'';
+          defaultWorkingDirectoryText = lib.literalExpression ''"''${config.services.icebath.stateDir}/workspace"'';
         }
         // (
           with lib;
@@ -163,39 +68,53 @@
             user = mkOption {
               type = types.str;
               default = "icebath";
-              description = "System user running the background service.";
+              description = "The user the server runs as.";
             };
 
             group = mkOption {
               type = types.str;
               default = "icebath";
-              description = "System group running the background service.";
+              description = "The group the server runs as, which reads the declared settings and shares its folder with hostUsers.";
             };
 
             createUser = mkOption {
               type = types.bool;
               default = true;
-              description = "Create the user/group automatically.";
+              description = "Make the user and the group.";
             };
 
             stateDir = mkOption {
               type = types.str;
               default = "/var/lib/icebath";
-              description = "State directory. Contains .icebath/ subdir (ICEBATH_HOME).";
+              description = "The folder of the service: its home, the icebath folder (stateDir/icebath) and the working folder.";
+            };
+
+            openFirewall = mkOption {
+              type = types.bool;
+              default = false;
+              description = "Open the port of address in the firewall, for an address other computers reach.";
             };
 
             addToSystemPackages = mkOption {
               type = types.bool;
               default = false;
               description = ''
-                Add the icebath CLI to environment.systemPackages and export
-                ICEBATH_HOME system-wide (via environment.variables) so interactive
-                shells share state with the background service.
+                Put the icebath program on every user's PATH, with ICEBATH_HOME and ICEBATH_MANAGED_DIR of the service in every shell,
+                so the app a person opens works on the service's folder and its declared settings.
+              '';
+            };
+
+            hostUsers = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              description = ''
+                Users who share the service's icebath folder: they join its group, and their ~/.config/icebath is a link to it (a folder
+                of theirs there is kept beside it as ~/.config/icebath.bak.<time>).
               '';
             };
 
             container = {
-              enable = mkEnableOption "OCI container mode: the background service runs in a container (Ubuntu by default) where the agent may install system packages";
+              enable = mkEnableOption "the server in a container of the icebath image, under Docker or Podman";
 
               backend = mkOption {
                 type = types.enum [
@@ -203,36 +122,44 @@
                   "podman"
                 ];
                 default = "docker";
-                description = "Container runtime.";
+                description = "The program that runs the container.";
+              };
+
+              image = mkOption {
+                type = types.str;
+                default = "ghcr.io/nickheyer/icebath:latest";
+                description = "The image the container is made from, pulled by the container program.";
+              };
+
+              package = mkOption {
+                type = types.bool;
+                default = true;
+                description = ''
+                  Run the module's package from the Nix store inside the image (the store mounted read-only), rather than the program the
+                  image carries, so the container runs the icebath this flake pins.
+                '';
+              };
+
+              dockerSocket = mkOption {
+                type = types.bool;
+                default = false;
+                description = ''
+                  Mount the Docker socket into the container, for the Docker terminal, whose sandboxes then run on this computer's Docker.
+                  Whoever reaches the socket controls every container here.
+                '';
               };
 
               extraVolumes = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
-                description = "Extra volume mounts (host:container:mode format).";
+                description = "More mounts of the container, as host:container:mode.";
                 example = [ "/home/user/projects:/projects:rw" ];
               };
 
               extraOptions = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
-                description = "Extra arguments passed to docker/podman run.";
-              };
-
-              image = mkOption {
-                type = types.str;
-                default = "ubuntu:24.04";
-                description = "OCI container image. The container pulls this at runtime via Docker/Podman.";
-              };
-
-              hostUsers = mkOption {
-                type = types.listOf types.str;
-                default = [ ];
-                description = ''
-                  Interactive users who get a ~/.icebath symlink to the service
-                  stateDir. These users are automatically added to the icebath group.
-                '';
-                example = [ "sidbin" ];
+                description = "More flags of the run of the container.";
               };
             };
           }
@@ -240,11 +167,6 @@
 
       config = lib.mkIf cfg.enable (
         lib.mkMerge [
-
-          (lib.mkIf (cfg.mcpServers != { }) {
-            services.icebath-agent.settings.mcp_servers = common.mcpServersToConfig cfg.mcpServers;
-          })
-
           (lib.mkIf cfg.createUser {
             users.groups.${cfg.group} = { };
             users.users.${cfg.user} = {
@@ -253,240 +175,152 @@
               home = cfg.stateDir;
               createHome = true;
               shell = pkgs.bashInteractive;
-
-              linger = lib.mkDefault (!cfg.container.enable);
             };
           })
 
-          (lib.mkIf cfg.addToSystemPackages {
-            environment.systemPackages = [ effectivePackage ];
-            environment.variables.ICEBATH_HOME = icebathHome;
-          })
-
-          (lib.mkIf (cfg.container.enable && cfg.container.hostUsers != [ ]) {
-            users.users = lib.genAttrs cfg.container.hostUsers (_user: {
+          (lib.mkIf (cfg.hostUsers != [ ]) {
+            users.users = lib.genAttrs cfg.hostUsers (_user: {
               extraGroups = [ cfg.group ];
             });
           })
 
-          {
-            assertions =
-              common.pluginNameAssertions {
-                inherit cfg;
-                optionPath = "services.icebath-agent";
-              }
-              ++ common.workspaceFilesAssertions {
-                inherit cfg;
-                opt = options.services.icebath-agent.workingDirectory;
-                optionPath = "services.icebath-agent";
-              };
-          }
+          (lib.mkIf cfg.addToSystemPackages {
+            environment.systemPackages = [ cfg.package ];
+            environment.variables = processEnvironment;
+          })
+
+          (lib.mkIf cfg.openFirewall {
+            networking.firewall.allowedTCPPorts = [ (common.portOf cfg.address) ];
+          })
 
           (lib.mkIf (cfg.extraPackages != [ ]) {
             users.users.${cfg.user}.packages = cfg.extraPackages;
           })
 
-          (lib.mkIf
-            (cfg.container.enable && !cfg.addToSystemPackages && cfg.container.hostUsers != [ ])
-            {
-              warnings = [
-                ''
-                  services.icebath-agent: container.enable is true and container.hostUsers
-                  is set, but addToSystemPackages is false. Without a host-installed icebath
-                  binary, container routing will not work for interactive users.
-                  Set addToSystemPackages = true or ensure icebath is on PATH.
-                ''
-              ];
-            }
-          )
-
           {
+            assertions = [
+              {
+                assertion = cfg.documents == { } || options.services.icebath.workingDirectory.highestPrio < (lib.mkOptionDefault null).priority;
+                message = ''
+                  services.icebath.documents needs services.icebath.workingDirectory set, so the files go into a folder you chose.
+                '';
+              }
+            ];
+
             systemd.tmpfiles.rules = [
-              "d ${cfg.stateDir}                2770 ${cfg.user} ${cfg.group} - -"
-              "d ${icebathHome}                  2770 ${cfg.user} ${cfg.group} - -"
-              "d ${cfg.stateDir}/home           0750 ${cfg.user} ${cfg.group} - -"
-              "d ${cfg.workingDirectory}        2770 ${cfg.user} ${cfg.group} - -"
-            ]
-            ++ map (d: "d ${icebathHome}/${d} 2770 ${cfg.user} ${cfg.group} - -") common.stateSubdirs;
-          }
+              "d ${cfg.stateDir} 2770 ${cfg.user} ${cfg.group} - -"
+              "d ${icebathHome} 2770 ${cfg.user} ${cfg.group} - -"
+              "d ${cfg.workingDirectory} 2770 ${cfg.user} ${cfg.group} - -"
+            ];
 
-          {
-            system.activationScripts."icebath-agent-setup" =
-              lib.stringAfter
-                (
-                  [ "users" ] ++ lib.optional (config.system.activationScripts ? setupSecrets) "setupSecrets"
-                )
+            system.activationScripts.icebath =
+              lib.stringAfter ([ "users" ] ++ lib.optional (config.system.activationScripts ? setupSecrets) "setupSecrets")
                 ''
-                  mkdir -p ${icebathHome}
-                  mkdir -p ${cfg.stateDir}/home
-                  mkdir -p ${cfg.workingDirectory}
-                  chown ${cfg.user}:${cfg.group} ${cfg.stateDir} ${icebathHome} ${cfg.stateDir}/home ${cfg.workingDirectory}
-                  chmod 2770 ${cfg.stateDir} ${icebathHome} ${cfg.workingDirectory}
-                  chmod 0750 ${cfg.stateDir}/home
-
-                  find ${icebathHome} -maxdepth 1 \
-                    \( -name "*.db" -o -name "*.db-wal" -o -name "*.db-shm" -o -name "SOUL.md" \) \
-                    -exec chmod g+rw {} + 2>/dev/null || true
-                  for _subdir in ${lib.concatStringsSep " " common.stateSubdirs}; do
-                    mkdir -p "${icebathHome}/$_subdir"
-                    chown ${cfg.user}:${cfg.group} "${icebathHome}/$_subdir"
-                    chmod 2770 "${icebathHome}/$_subdir"
-                    find "${icebathHome}/$_subdir" -type f \
-                      -exec chmod g+rw {} + 2>/dev/null || true
-                  done
-
                   ${common.mkStateScript {
-                    inherit pkgs cfg icebathHome;
-                    workingDirectory = cfg.workingDirectory;
-                    configWorkingDirectory = effectiveWorkDir;
+                    inherit pkgs cfg icebathHome managedDir declarer;
                     owner = "${cfg.user}:${cfg.group}";
-                    stateDirs = common.stateSubdirs;
+                    managedGroup = cfg.group;
                     modes = {
-                      config = configYamlMode;
+                      managedDir = "0750";
                       env = "0640";
-                      managed = "0644";
-                      auth = "0600";
                       document = "0640";
                     };
                   }}
+                  chmod 2770 ${lib.escapeShellArgs [ cfg.stateDir icebathHome cfg.workingDirectory ]}
 
-                  chown -h ${cfg.user}:${cfg.group} ${icebathHome}/plugins/nix-managed-* 2>/dev/null || true
-
-                  ${
-                    if cfg.container.enable then
-                      ''
-                        install -o ${cfg.user} -g ${cfg.group} -m 0644 ${containerModeFile} ${icebathHome}/.container-mode
-                      ''
-                    else
-                      ''
-                        rm -f ${icebathHome}/.container-mode
-
-                        ${lib.concatStringsSep "\n" (
-                          map (
-                            user:
-                            let
-                              userHome = config.users.users.${user}.home;
-                              symlinkPath = "${userHome}/.icebath";
-                            in
-                            ''
-                              if [ -L "${symlinkPath}" ] && [ "$(readlink "${symlinkPath}")" = "${icebathHome}" ]; then
-                                rm -f "${symlinkPath}"
-                                echo "icebath-agent: removed symlink ${symlinkPath}"
-                              fi
-                            ''
-                          ) cfg.container.hostUsers
-                        )}
-                      ''
-                  }
-
-                  ${lib.optionalString cfg.container.enable (
-                    lib.concatStringsSep "\n" (
-                      map (
-                        user:
-                        let
-                          userHome = config.users.users.${user}.home;
-                          symlinkPath = "${userHome}/.icebath";
-                        in
-                        ''
-                          if [ -d "${symlinkPath}" ] && [ ! -L "${symlinkPath}" ]; then
-                            _backup="${symlinkPath}.bak.$(date +%s)"
-                            echo "icebath-agent: backing up existing ${symlinkPath} to $_backup"
-                            mv "${symlinkPath}" "$_backup"
-                          fi
-                          ln -sfn "${icebathHome}" "${symlinkPath}"
-                          chown -h ${user}:${cfg.group} "${symlinkPath}"
-                        ''
-                      ) cfg.container.hostUsers
-                    )
-                  )}
+                  ${lib.concatMapStringsSep "\n" (user: ''
+                    home=${lib.escapeShellArg (hostUserHome user)}
+                    link="$home/.config/icebath"
+                    if [ -e "$link" ] && [ ! -L "$link" ]; then
+                      mv "$link" "$link.bak.$(date +%s)"
+                    fi
+                    install -d -o ${user} "$home/.config"
+                    ln -sfn ${lib.escapeShellArg icebathHome} "$link"
+                    chown -h ${user}:${cfg.group} "$link"
+                  '') cfg.hostUsers}
                 '';
           }
 
           (lib.mkIf (!cfg.container.enable) {
-            systemd.services.icebath-agent = {
-              description = "Icebath background service";
+            systemd.services.icebath = {
+              description = "icebath server";
               wantedBy = [ "multi-user.target" ];
-              after = [
-                "network-online.target"
-              ]
-              ++ lib.optional lingerEnabled "linger-users.service";
-              wants = [
-                "network-online.target"
-              ]
-              ++ lib.optional lingerEnabled "linger-users.service";
-
-              environment = commonUnitEnvironment;
-
-              preStart = lib.mkIf lingerEnabled ''
-                for _ in $(seq 1 50); do
-                  [ -S "/run/user/$(id -u)/bus" ] && break
-                  sleep 0.2
-                done
-                if [ ! -S "/run/user/$(id -u)/bus" ]; then
-                  echo "icebath-agent: no user bus at /run/user/$(id -u)/bus after 10s;" \
-                       "restart-safe cron dispatch will fail for the life of this process" >&2
-                fi
-              '';
-
-              serviceConfig = commonServiceConfig // {
-                ExecStart = lib.escapeShellArgs (common.serviceArgv cfg);
+              after = [ "network-online.target" ];
+              wants = [ "network-online.target" ];
+              environment = processEnvironment // {
+                HOME = cfg.stateDir;
               };
-
-              path = unitPath;
+              path = [
+                cfg.package
+                pkgs.bash
+                pkgs.coreutils
+                pkgs.git
+              ]
+              ++ cfg.extraPackages;
+              serviceConfig = {
+                Type = "simple";
+                User = cfg.user;
+                Group = cfg.group;
+                WorkingDirectory = cfg.workingDirectory;
+                ExecStart = "${cfg.package}/bin/icebath server";
+                Restart = cfg.restart;
+                RestartSec = cfg.restartSec;
+                # The server lets the runs going on finish and stops its services before it ends, then systemd ends what is left
+                KillMode = "mixed";
+                TimeoutStopSec = 90;
+                UMask = "0007";
+                NoNewPrivileges = true;
+                ProtectSystem = "strict";
+                ProtectHome = false;
+                ReadWritePaths = [
+                  cfg.stateDir
+                  cfg.workingDirectory
+                ];
+                PrivateTmp = true;
+              };
             };
           })
 
           (lib.mkIf cfg.container.enable {
             virtualisation.docker.enable = lib.mkDefault (cfg.container.backend == "docker");
 
-            systemd.services.icebath-agent = {
-              description = "Icebath background service (container)";
+            systemd.services.icebath = {
+              description = "icebath server, in a container of the icebath image";
               wantedBy = [ "multi-user.target" ];
-              after = [
-                "network-online.target"
-              ]
-              ++ lib.optional (cfg.container.backend == "docker") "docker.service";
+              after = [ "network-online.target" ] ++ lib.optional (cfg.container.backend == "docker") "docker.service";
               wants = [ "network-online.target" ];
               requires = lib.optional (cfg.container.backend == "docker") "docker.service";
 
               preStart = ''
-                ln -sfn ${effectivePackage} ${cfg.stateDir}/current-package
-                ln -sfn ${containerEntrypoint} ${cfg.stateDir}/current-entrypoint
-
-                ${pkgs.nix}/bin/nix-store --add-root ${cfg.stateDir}/.gc-root --indirect -r ${effectivePackage} 2>/dev/null || true
-                ${pkgs.nix}/bin/nix-store --add-root ${cfg.stateDir}/.gc-root-entrypoint --indirect -r ${containerEntrypoint} 2>/dev/null || true
-
-                NEED_CREATE=false
-                if ! ${containerBin} inspect ${containerName} &>/dev/null; then
-                  NEED_CREATE=true
+                ${lib.optionalString cfg.container.package ''
+                  ${pkgs.nix}/bin/nix-store --add-root ${cfg.stateDir}/.gc-root --indirect -r ${cfg.package} >/dev/null
+                ''}
+                create=false
+                if ! ${containerBin} inspect ${containerName} >/dev/null 2>&1; then
+                  create=true
                 elif [ ! -f ${identityFile} ] || [ "$(cat ${identityFile})" != "${containerIdentity}" ]; then
-                  echo "Container config changed, recreating..."
+                  echo "The settings of the container changed, so it is made anew."
                   ${containerBin} rm -f ${containerName} || true
-                  NEED_CREATE=true
+                  create=true
                 fi
-
-                if [ "$NEED_CREATE" = "true" ]; then
-                  ICEBATH_UID=$(${pkgs.coreutils}/bin/id -u ${cfg.user})
-                  ICEBATH_GID=$(${pkgs.coreutils}/bin/id -g ${cfg.user})
-
-                  echo "Creating container..."
+                if [ "$create" = true ]; then
+                  ${containerBin} pull ${lib.escapeShellArg cfg.container.image}
                   ${containerBin} create \
                     --name ${containerName} \
                     --network=host \
-                    --entrypoint ${containerDataDir}/current-entrypoint \
                     --volume /nix/store:/nix/store:ro \
-                    --volume ${cfg.stateDir}:${containerDataDir} \
-                    --volume ${cfg.stateDir}/home:${containerHomeDir} \
-                    ${lib.concatStringsSep " " (map (v: "--volume ${v}") cfg.container.extraVolumes)} \
-                    --env ICEBATH_UID="$ICEBATH_UID" \
-                    --env ICEBATH_GID="$ICEBATH_GID" \
-                    --env ICEBATH_HOME=${containerDataDir}/.icebath \
-                    --env ICEBATH_MANAGED=true \
-                    --env HOME=${containerHomeDir} \
-                    ${lib.concatStringsSep " " cfg.container.extraOptions} \
-                    ${cfg.container.image} \
-                    ${containerDataDir}/current-package/bin/icebath gateway run --replace ${lib.concatStringsSep " " cfg.extraArgs}
-
+                    --volume ${lib.escapeShellArg "${icebathHome}:/opt/data"} \
+                    --volume ${lib.escapeShellArg "${cfg.workingDirectory}:${cfg.workingDirectory}"} \
+                    --volume ${lib.escapeShellArg "${managedDir}:${managedDir}:ro"} \
+                    ${lib.optionalString cfg.container.dockerSocket "--volume /var/run/docker.sock:/var/run/docker.sock"} \
+                    ${lib.concatMapStringsSep " " (v: "--volume ${lib.escapeShellArg v}") cfg.container.extraVolumes} \
+                    --env ICEBATH_UID="$(${pkgs.coreutils}/bin/id -u ${cfg.user})" \
+                    --env ICEBATH_GID="$(${pkgs.coreutils}/bin/id -g ${cfg.user})" \
+                    --env ICEBATH_MANAGED_DIR=${managedDir} \
+                    ${lib.optionalString cfg.container.package "--entrypoint ${cfg.package}/bin/icebath"} \
+                    ${lib.escapeShellArgs cfg.container.extraOptions} \
+                    ${lib.escapeShellArg cfg.container.image} \
+                    server
                   echo "${containerIdentity}" > ${identityFile}
                 fi
               '';
@@ -496,14 +330,15 @@
               '';
 
               preStop = ''
-                ${containerBin} stop -t 10 ${containerName} || true
+                ${containerBin} stop -t 60 ${containerName} || true
               '';
 
               serviceConfig = {
                 Type = "simple";
                 Restart = cfg.restart;
                 RestartSec = cfg.restartSec;
-                TimeoutStopSec = 30;
+                TimeoutStartSec = 900;
+                TimeoutStopSec = 90;
               };
             };
           })

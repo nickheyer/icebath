@@ -11,8 +11,6 @@ func shmPut(name string, data []byte) error { return errNoShm }
 
 func shmLink(from, to string) error { return errNoShm }
 
-func shmTake(name string) ([]byte, error) { return nil, errNoShm }
-
 func shmRemove(name string) {}
 
 func shmWorks() bool { return false }

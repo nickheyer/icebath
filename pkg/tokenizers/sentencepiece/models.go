@@ -6,7 +6,7 @@ import (
 )
 
 // A segmentation model over normalized text
-type encoder interface {
+type segmenter interface {
 	encode(normalized string) []encoded
 }
 
@@ -25,24 +25,24 @@ type unigramModel struct {
 }
 
 // Builds the piece trie and the lowest normal piece score
-func newUnigramModel(proto *modelProto) (*unigramModel, error) {
-	table, err := newPieceTable(proto, true)
+func newUnigramModel(pieces []Piece, spec Spec) (*unigramModel, error) {
+	table, err := newPieceTable(pieces, spec, true)
 	if err != nil {
 		return nil, err
 	}
 	m := &unigramModel{pieceTable: table, root: &trieNode{id: -1}, minScore: math.MaxFloat32}
-	for _, sp := range proto.pieces {
-		if math.IsNaN(float64(sp.score)) || math.IsInf(float64(sp.score), 0) {
+	for _, p := range pieces {
+		if math.IsNaN(float64(p.Score)) || math.IsInf(float64(p.Score), 0) {
 			return nil, fail("score is NaN or Inf.")
 		}
-		if sp.kind == pieceNormal {
-			m.minScore = min(m.minScore, sp.score)
+		if p.Kind == Normal {
+			m.minScore = min(m.minScore, p.Score)
 		}
 	}
-	if len(table.pieces) == 0 {
+	if len(table.normal) == 0 {
 		return nil, fail("no pieces are loaded.")
 	}
-	for piece, id := range table.pieces {
+	for piece, id := range table.normal {
 		node := m.root
 		for i := 0; i < len(piece); i++ {
 			child := node.next[piece[i]]
@@ -100,14 +100,14 @@ func (m *unigramModel) encode(normalized string) []encoded {
 			if node == nil {
 				break
 			}
-			if node.id < 0 || m.kind(node.id) == pieceUnused {
+			if node.id < 0 || m.kind(node.id) == Unused {
 				continue
 			}
 			maxFrontier = max(maxFrontier, keyPos)
 			target := &ends[keyPos]
 			length := keyPos - startsAt
-			score := m.proto.pieces[node.id].score
-			if m.kind(node.id) == pieceUserDefined {
+			score := m.pieces[node.id].Score
+			if m.kind(node.id) == UserDefined {
 				score = userDefinedScore(length)
 			}
 			candidate := score + till
@@ -131,7 +131,7 @@ func (m *unigramModel) encode(normalized string) []encoded {
 	var results []encoded
 	for endsAt := size; endsAt > 0; {
 		node := ends[endsAt]
-		results = append(results, encoded{normalized[node.startsAt:endsAt], node.id})
+		results = append(results, encoded{normalized[node.startsAt:endsAt], node.id, node.startsAt, endsAt})
 		endsAt = node.startsAt
 	}
 	for i, j := 0, len(results)-1; i < j; i, j = i+1, j-1 {
@@ -142,14 +142,6 @@ func (m *unigramModel) encode(normalized string) []encoded {
 
 // Byte pair encoding model merging the best scoring adjacent pair first
 type bpeModel struct{ *pieceTable }
-
-func newBPEModel(proto *modelProto) (*bpeModel, error) {
-	table, err := newPieceTable(proto, false)
-	if err != nil {
-		return nil, err
-	}
-	return &bpeModel{table}, nil
-}
 
 type symbolPair struct {
 	score       int32
@@ -169,10 +161,10 @@ func (a *agenda) Pop() any {
 	return top
 }
 
-// Orders the higher score first and the leftmost pair first among equal scores
+// The higher score first, and the leftmost pair first among equal scores
 func (a agenda) Less(i, j int) bool { return pairLess(a[j], a[i]) }
 
-// Reports h1 ranking below h2 by score bits compared as floats, then by the larger left index
+// Whether h1 ranks below h2: score bits compared as the floats they are, then the larger left index lower, as SymbolPairComparator does
 func pairLess(h1, h2 symbolPair) bool {
 	i1, i2 := h1.score, h2.score
 	if i1&i2 < 0 {
@@ -207,8 +199,8 @@ func (m *bpeModel) encode(normalized string) []encoded {
 		}
 		symbols = append(symbols, s)
 	}
-	text := func(s symbol) string { return normalized[s.start:s.end] }
-	revMerge := map[string][2]string{}
+	type split struct{ left, right int }
+	revMerge := map[string]split{}
 	queue := &agenda{}
 	add := func(left, right int) {
 		if left == -1 || right == -1 {
@@ -223,9 +215,9 @@ func (m *bpeModel) encode(normalized string) []encoded {
 		if id == m.unkID || m.isReservedID(id) {
 			return
 		}
-		*queue = append(*queue, symbolPair{score: int32(math.Float32bits(m.proto.pieces[id].score)), left: left, right: right, size: len(piece)})
-		if m.kind(id) == pieceUnused {
-			revMerge[piece] = [2]string{text(l), text(r)}
+		*queue = append(*queue, symbolPair{score: int32(math.Float32bits(m.pieces[id].Score)), left: left, right: right, size: len(piece)})
+		if m.kind(id) == Unused {
+			revMerge[piece] = split{l.end - l.start, r.end - r.start}
 		}
 	}
 	for right := 1; right < len(symbols); right++ {
@@ -255,19 +247,20 @@ func (m *bpeModel) encode(normalized string) []encoded {
 		push(top.left, l.next)
 	}
 	var output []encoded
-	var resegment func(w string, depth int)
-	resegment = func(w string, depth int) {
+	var resegment func(start, end, depth int)
+	resegment = func(start, end, depth int) {
+		w := normalized[start:end]
 		id := m.pieceToIDNoReserved(w)
 		parts, merged := revMerge[w]
-		if depth > maxBPEResegmentDepth || id == -1 || m.kind(id) != pieceUnused || !merged {
-			output = append(output, encoded{w, id})
+		if depth > maxBPEResegmentDepth || id == -1 || m.kind(id) != Unused || !merged {
+			output = append(output, encoded{w, id, start, end})
 			return
 		}
-		resegment(parts[0], depth+1)
-		resegment(parts[1], depth+1)
+		resegment(start, start+parts.left, depth+1)
+		resegment(start+parts.left, end, depth+1)
 	}
 	for index := 0; index != -1; index = symbols[index].next {
-		resegment(text(symbols[index]), 0)
+		resegment(symbols[index].start, symbols[index].end, 0)
 	}
 	return output
 }
@@ -282,13 +275,13 @@ func (m *wordModel) encode(normalized string) []encoded {
 	for pos := 0; pos < len(normalized); {
 		mblen := min(oneCharLen(normalized[pos]), len(normalized)-pos)
 		if pos != 0 && normalized[pos:pos+mblen] == spaceSymbol {
-			output = append(output, encoded{normalized[begin:pos], m.pieceToID(normalized[begin:pos])})
+			output = append(output, encoded{normalized[begin:pos], m.pieceToID(normalized[begin:pos]), begin, pos})
 			begin = pos
 		}
 		pos += mblen
 	}
 	if begin < len(normalized) {
-		output = append(output, encoded{normalized[begin:], m.pieceToID(normalized[begin:])})
+		output = append(output, encoded{normalized[begin:], m.pieceToID(normalized[begin:]), begin, len(normalized)})
 	}
 	return output
 }
@@ -298,34 +291,34 @@ type charModel struct{ *pieceTable }
 
 func (m *charModel) encode(normalized string) []encoded {
 	var output []encoded
-	for len(normalized) > 0 {
-		mblen, _ := m.prefixMatch(normalized)
-		output = append(output, encoded{normalized[:mblen], m.pieceToID(normalized[:mblen])})
-		normalized = normalized[mblen:]
+	for pos := 0; pos < len(normalized); {
+		mblen, _ := m.prefixMatch(normalized[pos:])
+		output = append(output, encoded{normalized[pos : pos+mblen], m.pieceToID(normalized[pos : pos+mblen]), pos, pos + mblen})
+		pos += mblen
 	}
 	return output
 }
 
-// Model of the type the trainer spec names with its piece table
-func newModel(proto *modelProto) (encoder, *pieceTable, error) {
-	switch proto.modelType {
-	case modelBPE:
-		m, err := newBPEModel(proto)
+// Model of the type the spec names with its piece table
+func newModel(pieces []Piece, spec Spec) (segmenter, *pieceTable, error) {
+	switch spec.Type {
+	case BPE:
+		table, err := newPieceTable(pieces, spec, false)
 		if err != nil {
 			return nil, nil, err
 		}
-		return m, m.pieceTable, nil
-	case modelWord, modelChar:
-		table, err := newPieceTable(proto, true)
+		return &bpeModel{table}, table, nil
+	case Word, Char:
+		table, err := newPieceTable(pieces, spec, true)
 		if err != nil {
 			return nil, nil, err
 		}
-		if proto.modelType == modelWord {
+		if spec.Type == Word {
 			return &wordModel{table}, table, nil
 		}
 		return &charModel{table}, table, nil
 	}
-	m, err := newUnigramModel(proto)
+	m, err := newUnigramModel(pieces, spec)
 	if err != nil {
 		return nil, nil, err
 	}

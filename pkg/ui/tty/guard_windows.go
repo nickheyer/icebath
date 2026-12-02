@@ -3,21 +3,145 @@
 package tty
 
 import (
-	"encoding/binary"
+	"cmp"
+	"encoding/base64"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
 
 // Environment variable naming the handles the guard inherits
 const guardHandlesEnv = "ICEBATH_TTY_GUARD_HANDLES"
+
+// Guard of Windows PowerShell, the handles it inherits named in order: its control lines, its answer, the capture, the real stderr and the
+// console ends. Started in a process group of its own, it hears no console interrupt. A pump in a second runspace reads the capture from
+// the start and holds every byte, the marker the program writes at a clean end cut out and noted as seen, as is the capture's end. After
+// d it waits two seconds at the most for that, shows what it held, passes the rest on and answers; once the program is gone without a d
+// it writes the undo bytes, puts the console modes back and waits 300 ms at the most for the capture's end before it shows and passes
+// on. It then waits for the capture's end and exits, a line on the real stderr naming whatever failed. A q ends it at once
+const powershellGuard = `$ErrorActionPreference = 'Stop'
+$handles = ([string]$env:` + guardHandlesEnv + `).Split(',')
+if ($handles.Count -ne 6) { exit 2 }
+function Handle([int]$index) { [IntPtr][Int64]$handles[$index] }
+function Open([int]$index, [IO.FileAccess]$access) {
+	$handle = New-Object Microsoft.Win32.SafeHandles.SafeFileHandle -ArgumentList (Handle $index), $true
+	New-Object IO.FileStream -ArgumentList $handle, $access
+}
+$control = New-Object IO.StreamReader -ArgumentList (Open 0 Read), ([Text.Encoding]::ASCII)
+$answer = Open 1 Write
+$capture = Open 2 Read
+$real = Open 3 Write
+$lock = New-Object Object
+$state = [hashtable]::Synchronized(@{ Held = (New-Object IO.MemoryStream); Live = $false; Seen = $false; Pumped = $false; Failed = $false })
+$pump = [PowerShell]::Create()
+[void]$pump.AddScript({
+	param($capture, $real, $state, $lock, $token)
+	$latin = [Text.Encoding]::GetEncoding(28591)
+	$chunk = New-Object byte[] 32768
+	while ($true) {
+		$n = 0
+		try { $n = $capture.Read($chunk, 0, $chunk.Length) } catch {}
+		if ($n -le 0) { break }
+		[Threading.Monitor]::Enter($lock)
+		try {
+			if ($state.Live) {
+				try { $real.Write($chunk, 0, $n); $real.Flush() } catch { $state.Failed = $true }
+			} else {
+				$state.Held.Write($chunk, 0, $n)
+				$bytes = $state.Held.ToArray()
+				$at = $latin.GetString($bytes).IndexOf($token, [StringComparison]::Ordinal)
+				if ($at -ge 0) {
+					$state.Held.SetLength(0)
+					$state.Held.Write($bytes, 0, $at)
+					$state.Held.Write($bytes, $at + $token.Length, $bytes.Length - $at - $token.Length)
+					$state.Seen = $true
+				}
+			}
+		} finally { [Threading.Monitor]::Exit($lock) }
+	}
+	$state.Seen = $true
+	$state.Pumped = $true
+}).AddArgument($capture).AddArgument($real).AddArgument($state).AddArgument($lock).AddArgument($env:` + guardMarkerEnv + ` + 'e' + [char]10)
+$pumping = $pump.BeginInvoke()
+$clean = $false
+$quiet = $false
+$modes = $null
+$undo = ''
+while ($null -ne ($line = $control.ReadLine())) {
+	if ($line -eq 'd') { $clean = $true; break }
+	if ($line -eq 'q') { $quiet = $true; break }
+	if ($line.StartsWith('m')) { $modes = $line.Substring(1).Split(' ') } elseif ($line.StartsWith('u')) { $undo = $line.Substring(1) }
+}
+if ($quiet) { exit 0 }
+$fails = New-Object Collections.Generic.List[string]
+function Release {
+	[Threading.Monitor]::Enter($lock)
+	try {
+		try { $state.Held.WriteTo($real); $real.Flush() } catch { $state.Failed = $true }
+		$state.Held.SetLength(0)
+		$state.Live = $true
+	} finally { [Threading.Monitor]::Exit($lock) }
+}
+if ($clean) {
+	$until = [DateTime]::UtcNow.AddSeconds(2)
+	while (-not $state.Seen -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 10 }
+	Release
+	try { $answer.WriteByte(1); $answer.Flush() } catch { $fails.Add('acknowledging the end: ' + $_.Exception.Message) }
+} else {
+	try {
+		$bytes = New-Object Collections.Generic.List[byte]
+		for ($i = 0; $i -lt $undo.Length; $i++) {
+			if ($undo[$i] -eq [char]92 -and $i + 4 -lt $undo.Length) {
+				$bytes.Add([Convert]::ToByte($undo.Substring($i + 2, 3), 8))
+				$i += 4
+			} else {
+				$bytes.Add([byte]$undo[$i])
+			}
+		}
+		$out = Open 5 Write
+		$out.Write($bytes.ToArray(), 0, $bytes.Count)
+		$out.Flush()
+	} catch { $fails.Add('writing the terminal undo: ' + $_.Exception.Message) }
+	if ($null -ne $modes) {
+		try {
+			$signature = '[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr handle, uint mode);'
+			$console = Add-Type -Name Modes -Namespace TtyGuard -PassThru -MemberDefinition $signature
+			if (-not $console::SetConsoleMode((Handle 4), [uint32]$modes[0])) { throw 'the console did not take the input mode' }
+			if (-not $console::SetConsoleMode((Handle 5), [uint32]$modes[1])) { throw 'the console did not take the output mode' }
+		} catch { $fails.Add('restoring the terminal modes: ' + $_.Exception.Message) }
+	}
+	$until = [DateTime]::UtcNow.AddMilliseconds(300)
+	while (-not $state.Pumped -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 10 }
+	Release
+}
+[void]$pump.EndInvoke($pumping)
+if ($state.Failed) { $fails.Add('showing captured stderr: the real stderr could not be written') }
+if ($fails.Count -eq 0) { exit 0 }
+$said = [Text.Encoding]::UTF8.GetBytes('icebath: terminal guard: ' + ($fails -join [string][char]10) + [char]10)
+try { $real.Write($said, 0, $said.Length); $real.Flush() } catch {}
+exit 1
+`
+
+// Command of the guard: Windows PowerShell with the guard as its encoded command, which no execution policy holds back
+func guardCommand() *exec.Cmd {
+	shell, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		shell = filepath.Join(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	}
+	var script []byte
+	for _, unit := range utf16.Encode([]rune(powershellGuard)) {
+		script = append(script, byte(unit), byte(unit>>8))
+	}
+	return exec.Command(shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+		base64.StdEncoding.EncodeToString(script))
+}
 
 // Second handle for the stderr the program started with
 func dupStderr() (*os.File, error) {
@@ -52,7 +176,8 @@ func restoreStderr(real *os.File) error {
 	return err
 }
 
-// Starts the guard inheriting the handles, their values passed in the environment
+// Starts the guard inheriting the handles, their values passed in the environment, in a process group of its own that no console interrupt
+// reaches
 func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	var hs []string
 	var inherit []syscall.Handle
@@ -65,31 +190,11 @@ func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 		hs = append(hs, strconv.FormatUint(uint64(h), 10))
 	}
 	cmd.Env = append(cmd.Env, guardHandlesEnv+"="+strings.Join(hs, ","))
-	cmd.SysProcAttr = &syscall.SysProcAttr{AdditionalInheritedHandles: inherit}
+	cmd.SysProcAttr = &syscall.SysProcAttr{AdditionalInheritedHandles: inherit, CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 	return cmd.Start()
 }
 
-// Handles the guard was started with, an error when the environment does not name all six
-func guardFiles() (ctrl, ack, capture, real, in, out *os.File, err error) {
-	parts := strings.Split(os.Getenv(guardHandlesEnv), ",")
-	if len(parts) != 6 {
-		return nil, nil, nil, nil, nil, nil, fmt.Errorf("tty: guard handles %q", os.Getenv(guardHandlesEnv))
-	}
-	files := make([]*os.File, 6)
-	for i, name := range []string{"ctrl", "ack", "capture", "stderr", "in", "out"} {
-		h, err := strconv.ParseUint(parts[i], 10, 64)
-		if err != nil {
-			return nil, nil, nil, nil, nil, nil, fmt.Errorf("tty: guard handle %s: %w", name, err)
-		}
-		files[i] = os.NewFile(uintptr(h), name)
-	}
-	return files[0], files[1], files[2], files[3], files[4], files[5], nil
-}
-
-// Keeps the guard alive through the console events meant for the program
-func ignoreSignals() { signal.Ignore(os.Interrupt, syscall.SIGTERM) }
-
-// Console modes of both ends as the program found them
+// Console modes of both ends as the program found them, as the guard reads them back: the input's and the output's in decimal
 func (t *ttyState) saveOrig() error {
 	var in, out uint32
 	if err := windows.GetConsoleMode(windows.Handle(t.in.Fd()), &in); err != nil {
@@ -98,20 +203,6 @@ func (t *ttyState) saveOrig() error {
 	if err := windows.GetConsoleMode(windows.Handle(t.out.Fd()), &out); err != nil {
 		return err
 	}
-	t.orig = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, in), out)
+	t.orig = strconv.FormatUint(uint64(in), 10) + " " + strconv.FormatUint(uint64(out), 10)
 	return nil
-}
-
-// Console mode bytes the guard puts back
-func saveModes(st *ttyState) []byte { return st.orig }
-
-// Puts the saved console modes back on both ends
-func loadModes(in, out *os.File, modes []byte) error {
-	if len(modes) != 8 {
-		return fmt.Errorf("%w: %d bytes", errGuardModes, len(modes))
-	}
-	if err := windows.SetConsoleMode(windows.Handle(in.Fd()), binary.BigEndian.Uint32(modes)); err != nil {
-		return err
-	}
-	return windows.SetConsoleMode(windows.Handle(out.Fd()), binary.BigEndian.Uint32(modes[4:]))
 }

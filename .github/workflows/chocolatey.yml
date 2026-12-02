@@ -1,0 +1,133 @@
+name: chocolatey
+
+# Publishes a stable release to the Chocolatey community repository: the package packed from the release's own checksums, installed and
+# removed on a runner to see that it works, then pushed
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Stable release tag to publish
+        type: string
+        required: true
+    secrets:
+      CHOCOLATEY_API_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to publish, the latest release when empty
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: chocolatey-${{ inputs.tag || 'latest' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve the release
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = $env:INPUT_TAG
+          if (-not $tag) { $tag = gh release view -R $env:GITHUB_REPOSITORY --json tagName -q .tagName }
+          if ($tag -notmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            Write-Host "::error::$tag is no stable release tag vX.Y.Z, and only stable releases go to Chocolatey"
+            exit 1
+          }
+          $release = gh release view $tag -R $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,publishedAt | ConvertFrom-Json
+          if ($release.isDraft -or $release.isPrerelease) {
+            Write-Host "::error::$tag is a draft or a prerelease, and only published stable releases go to Chocolatey"
+            exit 1
+          }
+          "TAG=$tag" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $published = ([datetime]$release.publishedAt).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          "PUBLISHED=$published" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Require a release run of the tag that succeeded
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          $green = gh run list -R $env:GITHUB_REPOSITORY -w release.yml -b $env:TAG --json conclusion -q '[.[] | select(.conclusion == "success")] | length'
+          if ([int]$green -lt 1) {
+            Write-Host "::error::no release run of $env:TAG succeeded; run its failed jobs again first"
+            exit 1
+          }
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check the checksums and the Windows archives of the release
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'release'
+          $version = $env:TAG.Substring(1)
+          gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p checksums.txt -p "icebath_${version}_windows_*.zip" -D $dir --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release download $env:TAG -R $env:GITHUB_REPOSITORY -p checksums.txt.sig -D $dir --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Host "The release $env:TAG carries no checksums.txt.sig." }
+          $env:RELEASE_TAG = $env:TAG
+          $env:RELEASE_PUBLISHED = $env:PUBLISHED
+          $env:RELEASE_DIR = $dir
+          go run ./packaging/internal/checksums
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Pack the package
+        run: |
+          $commit = git rev-parse HEAD
+          ./packaging/chocolatey/pack.ps1 -Tag $env:TAG -Checksums "$env:RUNNER_TEMP/release/checksums.txt" -Commit $commit -Out "$env:RUNNER_TEMP/nupkg"
+      - name: Install the package, check what it put in place, and remove it
+        run: |
+          choco install icebath --source "$env:RUNNER_TEMP/nupkg" -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco install exited $LASTEXITCODE" }
+          $folder = Join-Path $env:ChocolateyInstall 'lib\icebath'
+          $program = Join-Path $folder 'tools\icebath.exe'
+          $shim = Join-Path $env:ChocolateyInstall 'bin\icebath.exe'
+          if (-not (Test-Path -LiteralPath $program)) { throw "the package put no program at $program" }
+          if (-not (Test-Path -LiteralPath $shim)) { throw "Chocolatey made no shim at $shim" }
+          $stamp = Get-Content (Join-Path $folder 'tools\.icebath-install')
+          if ($stamp -notcontains 'method=chocolatey' -or $stamp -notcontains "version=$env:TAG") { throw "the stamp says '$($stamp -join '; ')'" }
+          $built = go version -m $program
+          if (-not ($built -match "^\s*mod\s+github.com/nickheyer/icebath\s+$([regex]::Escape($env:TAG))(\s|$)")) {
+            throw "the program the package installed is no build of $env:TAG of icebath: $($built -join '; ')"
+          }
+          choco uninstall icebath -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco uninstall exited $LASTEXITCODE" }
+          if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $shim)) { throw 'choco uninstall left the package folder or the shim' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chocolatey-${{ env.TAG }}
+          path: ${{ runner.temp }}/nupkg
+          if-no-files-found: error
+      - name: Push the package to the community repository
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $nupkg = Get-ChildItem "$env:RUNNER_TEMP/nupkg/*.nupkg"
+          $out = (choco push $nupkg.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY 2>&1 | ForEach-Object { $_.ToString() } | Out-String).Trim()
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -eq 0) { exit 0 }
+          $status = [regex]::Match($out, '\b\d{3} \([A-Za-z ]+\)').Value
+          if ($status -like '409*') {
+            Write-Host "$($nupkg.Name) is on the community repository already."
+            exit 0
+          }
+          if ($status -like '403*') {
+            $reason = "push.chocolatey.org answered $status: an earlier version of icebath is still in moderation, or CHOCOLATEY_API_KEY has no rights to the package. Once the earlier version is approved, run this workflow again for $env:TAG."
+            Write-Host "::warning title=Chocolatey push waits::$($nupkg.Name) was not pushed. $reason"
+            @("### Chocolatey push waits", '', "$($nupkg.Name) was not pushed. $reason", '', '```text', $out, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          Write-Host "::error::choco push exited $code $status"
+          exit 1

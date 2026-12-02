@@ -1,0 +1,33 @@
+# Icebath MCP catalog entry.
+# Presence in this directory = approval. Merged via PR review.
+manifest_version: 1
+
+name: rentahuman
+description: Find people and manage real-world work through RentAHuman.
+source: https://rentahuman.ai/docs#mcp
+
+transport:
+  type: http
+  url: https://rentahuman.ai/api/mcp
+
+auth:
+  type: oauth
+
+tools:
+  # Start with public read-only discovery. Account access and state-changing
+  # tools stay disabled until the user explicitly selects them in mcp configure.
+  default_enabled:
+    - search_humans
+    - browse_taste_humans
+    - list_bounties
+    - search_bounties
+
+post_install: >-
+  Only its public search tools start turned on, and they change nothing.
+  Your account data and the tools that post or fund bounties, message
+  people, accept applicants, book services or handle payments stay off until
+  you turn them on under Tools on its page in /mcp.
+
+  Review each tool before you turn it on. Let the agent change things or pay
+  only when the owner of the account asked for it, and check the action and
+  the amount first.

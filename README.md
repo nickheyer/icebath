@@ -22,45 +22,22 @@
 <br />
 <br />
 
-<kbd>&nbsp;<a href="#-install">INSTALL</a>&nbsp;</kbd>&nbsp;&nbsp;<kbd>&nbsp;<a href="#-usage">USAGE</a>&nbsp;</kbd>
-
 </div>
 
-<br />
+## Install
 
-<p align="center">
-<code>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</code>
-</p>
-
-## ▍ Install
+Linux, macOS, WSL and Termux:
 
 ```sh
-curl -fsSL icebath.app | sh
-irm icebath.app | iex
-brew install nickheyer/tap/icebath
-yay -S icebath-bin
-winget install nickheyer.icebath
-scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket && scoop install nickheyer/icebath
-choco install icebath
-nix profile add github:nickheyer/nixpkg#icebath
-mise use -g github:nickheyer/icebath
-pipx install icebath-cli
-docker run -it --rm -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.icebath:/opt/data ghcr.io/nickheyer/icebath
-go install -tags goolm github.com/nickheyer/icebath/cmd/icebath@latest
-git clone https://github.com/nickheyer/icebath && icebath/setup-icebath.sh
-# apt, dnf and apk https://icebath.app
+curl -fsSL https://icebath.app | sh
 ```
 
-## ▍ Usage
+Windows, in PowerShell, or `scripts\install.cmd` in the Command Prompt:
 
-```sh
-icebath                         # open the terminal UI; the first run sets up a model
-icebath chat -q "check disk usage"
-icebath config set display.tui_theme dark
-icebath gateway install         # run the background service, for chat apps and scheduled jobs
-icebath update
-icebath uninstall
+```powershell
+irm https://icebath.app | iex
 ```
 
-Inside the terminal UI, `/help` lists every key and command and `/settings` changes any setting.
-Every setting is listed in [SETTINGS.md](SETTINGS.md); [cli-config.yaml.example](cli-config.yaml.example) shows each one at its default.
+Options go after `sh -s --`, such as `curl -fsSL https://icebath.app | sh -s -- --channel main`, and `--help` lists them; in PowerShell
+`& ([scriptblock]::Create((irm https://icebath.app))) -Channel main`. From a source checkout, `./setup-icebath.sh` (`.\setup-icebath.ps1`
+on Windows) builds icebath and puts the command `icebath` on your PATH. To remove icebath, open it and type `/uninstall`.

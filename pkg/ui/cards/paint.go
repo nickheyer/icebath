@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"cmp"
 	"image/color"
 	"strings"
 
@@ -50,7 +51,7 @@ func (p *Painter) Tint(x, y, w, h int, bg color.Color, share float64) {
 			if p.t.Plain {
 				out = uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: bg}}
 			} else {
-				out.Style.Bg = theme.Mix(orColor(c.Style.Bg, p.t.Bg), bg, share)
+				out.Style.Bg = theme.Mix(cmp.Or(c.Style.Bg, p.t.Bg), bg, share)
 				if c.Style.Fg != nil {
 					out.Style.Fg = theme.Mix(c.Style.Fg, bg, share)
 				}
@@ -238,12 +239,4 @@ func WrapStyled(text string, w int, fg color.Color) []string {
 		out = append(out, style.Render(l))
 	}
 	return out
-}
-
-// Color, or the fallback while it is nil
-func orColor(c, fallback color.Color) color.Color {
-	if c == nil {
-		return fallback
-	}
-	return c
 }

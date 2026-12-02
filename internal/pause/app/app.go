@@ -1,0 +1,250 @@
+package app
+
+import (
+	"context"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/nickheyer/icebath/internal/app"
+	pausev1 "github.com/nickheyer/icebath/pkg/gen/icebath/pause/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/pause/v1/pausev1connect"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Screen of the emergency stop
+const Screen = "pause"
+
+// How often the app asks how the stop stands, so a stop put in force anywhere shows on the bar within seconds
+const every = 5 * time.Second
+
+type screens struct{}
+
+func Register(host *app.App) {
+	host.Register(screens{})
+}
+
+func (screens) Screens(conn *connect.Client) []tui.Screen {
+	w := &watch{service: pausev1connect.NewPauseServiceClient(conn)}
+	return []tui.Screen{{
+		ID:    Screen,
+		Group: tui.GroupSafety,
+		Order: 5,
+		Title: "Emergency stop",
+		Short: "Hold everything icebath does by itself, and lift the stop",
+		Start: w.start,
+		Open:  w.open,
+	}}
+}
+
+// How the stop stands as the window last asked, which the bar shows while one holds the window's profile
+type watch struct {
+	service pausev1connect.PauseServiceClient
+	kit     *tui.Kit
+	state   *pausev1.GetResponse
+	list    *cards.List
+	hub     *cards.Hub
+}
+
+// Starts asking how the stop stands every few seconds off the UI loop, what changed handed to it, and shows a stop that holds the window's
+// profile on the bar
+func (w *watch) start(kit *tui.Kit) tea.Cmd {
+	w.kit = kit
+	kit.Report(w.report)
+	ctx := kit.Env.Ctx
+	go func() {
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		var last *pausev1.GetResponse
+		for {
+			if response, err := w.service.Get(ctx, &pausev1.GetRequest{}); err == nil && !proto.Equal(response, last) {
+				last = response
+				kit.Apply(func() tea.Cmd {
+					w.state = response
+					if w.list != nil {
+						w.list.Refresh()
+					}
+					return nil
+				})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return nil
+}
+
+// Dial on the bar while a stop holds the window's profile, which opens the screen
+func (w *watch) report(status *wm.Status) {
+	if w.state.GetHolding() == nil {
+		return
+	}
+	status.Dials = append(status.Dials, wm.Segment{Text: "⏸ Paused", Style: wm.Hot, Action: "open." + Screen})
+}
+
+// Row of the screen: a stop in force, which enter lifts; a way to put one in force; or a kind of work held, which only tells
+type row struct {
+	stop     *pausev1.Stop
+	pause    string
+	held     *pausev1.Hold
+	everyone bool
+}
+
+// The screen: the stops in force with what is held while they are, or the two ways to pause
+func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
+	w.kit = kit
+	t := kit.Env.Theme
+	rows := func() []row {
+		var out []row
+		for _, stop := range w.state.GetStops() {
+			out = append(out, row{stop: stop})
+		}
+		if w.state.GetHolding() == nil {
+			out = append(out, row{pause: "Pause everything", everyone: true}, row{pause: "Pause this profile"})
+		}
+		for _, hold := range w.state.GetHolds() {
+			out = append(out, row{held: hold})
+		}
+		return out
+	}
+	var shown []row
+	w.list = cards.NewList(kit.Env, cards.ListSpec{
+		Title:   "Emergency stop",
+		Glyph:   t.Glyphs.Tools,
+		Key:     Screen,
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Columns: []render.Column{{}, {Flex: 1}},
+		Intro: func() []string {
+			return []string{"While icebath is paused nothing starts on its own: jobs, webhooks, loops and the board wait, and no message of a " +
+				"chat app is passed on. /pause and /unpause do the same from any chat."}
+		},
+		Rows: func() [][]string {
+			shown = rows()
+			cells := make([][]string, len(shown))
+			for i, r := range shown {
+				switch {
+				case r.stop != nil:
+					cells[i] = []string{render.Warm("⏸ "+strs.Capital(r.stop.GetScope())+" is paused", t), render.Dim(since(r.stop), t)}
+				case r.pause != "":
+					cells[i] = []string{r.pause, ""}
+				default:
+					cells[i] = []string{r.held.GetTitle(), render.Dim(r.held.GetResume(), t)}
+				}
+			}
+			return cells
+		},
+		Group: func(i int) string {
+			if shown[i].held != nil {
+				return "Held while paused"
+			}
+			return ""
+		},
+		Detail: func(i int) []string {
+			switch r := shown[i]; {
+			case r.stop != nil:
+				return []string{r.stop.GetNotice()}
+			case r.held != nil:
+				// How many of its kind wait for the stop to be lifted, as /pause status says it
+				if n := r.held.GetWaiting(); n > 0 {
+					return []string{r.held.GetResume(), "Waiting now: " + strs.Number(float64(n)) + "."}
+				}
+				return []string{r.held.GetResume()}
+			case r.everyone:
+				return []string{"Every profile of this computer, in every icebath of it, until the stop is lifted."}
+			}
+			return []string{"The profile of this window alone, until the stop is lifted."}
+		},
+		Empty: func() string { return tui.Waiting(w.state != nil, nil, "Nothing to show.") },
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			if i < 0 || i >= len(shown) {
+				return nil
+			}
+			switch r := shown[i]; {
+			case r.stop != nil:
+				return []wm.Hint{{Action: "hub.use", Label: "lift"}}
+			case r.pause != "":
+				return []wm.Hint{{Action: "hub.use", Label: "pause"}}
+			}
+			return []wm.Hint{}
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(shown) {
+					return nil
+				}
+				switch r := shown[i]; {
+				case r.stop != nil:
+					return w.lift(r.stop)
+				case r.pause != "":
+					return w.pause(r.everyone)
+				}
+				return nil
+			},
+		},
+	})
+	hub, cmd := kit.Show(Screen, w.list)
+	w.hub = hub
+	return tea.Batch(cmd, w.read())
+}
+
+// Asks how the stop stands now, which the screen shows
+func (w *watch) read() tea.Cmd {
+	ctx := w.kit.Env.Ctx
+	return tui.Async(func() func() tea.Cmd {
+		response, err := w.service.Get(ctx, &pausev1.GetRequest{})
+		return func() tea.Cmd {
+			if err != nil {
+				return w.hub.Fail("How the emergency stop stands could not be read. " + tui.Reason(err))
+			}
+			w.state = response
+			w.list.Refresh()
+			return nil
+		}
+	})
+}
+
+// Puts a stop in force over everything or over the window's profile, saying what it did
+func (w *watch) pause(everyone bool) tea.Cmd {
+	w.hub.Busy("Pausing…")
+	return tui.Call(w.hub, func() (*pausev1.PauseResponse, error) {
+		return w.service.Pause(context.WithoutCancel(w.kit.Env.Ctx), &pausev1.PauseRequest{Everything: everyone})
+	}, func(r *pausev1.PauseResponse) tea.Cmd {
+		return tea.Batch(w.hub.Done(r.GetSaid()), w.read())
+	})
+}
+
+// Lifts the stop, saying what runs again
+func (w *watch) lift(stop *pausev1.Stop) tea.Cmd {
+	w.hub.Busy("Lifting the stop…")
+	return tui.Call(w.hub, func() (*pausev1.UnpauseResponse, error) {
+		return w.service.Unpause(context.WithoutCancel(w.kit.Env.Ctx), &pausev1.UnpauseRequest{Profile: stop.GetProfile(),
+			Everything: stop.GetProfile() == "", OnlyProfile: stop.GetProfile() != ""})
+	}, func(r *pausev1.UnpauseResponse) tea.Cmd {
+		return tea.Batch(w.hub.Done(r.GetSaid()), w.read())
+	})
+}
+
+// Who put the stop in force, since when and why, as the row says it
+func since(stop *pausev1.Stop) string {
+	var parts []string
+	if stop.GetBy() != "" {
+		parts = append(parts, "by "+stop.GetBy())
+	}
+	if at := stop.GetAt(); at != nil {
+		parts = append(parts, "since "+at.AsTime().Local().Format("2 Jan 15:04"))
+	}
+	if stop.GetReason() != "" {
+		parts = append(parts, "for "+stop.GetReason())
+	}
+	return strs.And(parts)
+}

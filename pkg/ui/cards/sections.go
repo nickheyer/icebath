@@ -1,7 +1,6 @@
 package cards
 
 import (
-	"fmt"
 	"image/color"
 	"strings"
 
@@ -211,7 +210,7 @@ func (d *Sections) Paint(p *Painter, x, y, w, h int, secs []Section, hit func(id
 		top := d.top(s, sh)
 		shown := ""
 		if sh < len(s.Lines) && sh > 0 {
-			shown = fmt.Sprintf("%d-%d of %d", top+1, top+sh, len(s.Lines))
+			shown = lang.T("%d-%d of %d", top+1, top+sh, len(s.Lines))
 		}
 		p.Styled(x, cy, w, 1, d.head(t, s, shown, w))
 		if hit != nil {
@@ -259,7 +258,7 @@ func (d *Sections) head(t theme.Theme, s Section, shown string, w int) string {
 	hot := d.Hover == "sec:"+s.ID
 	title := lipgloss.NewStyle().Foreground(t.Ice).Bold(true).Render(lang.Upper(s.Title))
 	if hot {
-		title = lipgloss.NewStyle().Foreground(t.Text).Background(t.Steel).Bold(true).Render(" " + lang.Upper(s.Title) + " ")
+		title = lipgloss.NewStyle().Foreground(t.On(t.Steel)).Background(t.Steel).Bold(true).Render(" " + lang.Upper(s.Title) + " ")
 	}
 	left := lipgloss.NewStyle().Foreground(t.TextDim).Render(mark) + " " + title
 	right := render.Dim(s.Count, t)

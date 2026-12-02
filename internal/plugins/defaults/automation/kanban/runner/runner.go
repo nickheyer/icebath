@@ -1,0 +1,14 @@
+package runner
+
+import (
+	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/dispatch"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/notify"
+	"github.com/nickheyer/icebath/internal/runner"
+)
+
+// The dispatcher passes over the boards while the server runs and starts the ready tasks of the profiles whose schedules this icebath runs,
+// its attempts ending as a profile's folder moves or goes; the notifier tells the chats and sessions that follow tasks what became of them
+func Register(registry *runner.Registry, dispatcher *dispatch.Dispatcher, notifier *notify.Notifier) {
+	registry.Register(dispatcher)
+	registry.Register(notifier)
+}

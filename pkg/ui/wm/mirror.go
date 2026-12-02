@@ -1,0 +1,195 @@
+package wm
+
+import (
+	"slices"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	uv "github.com/charmbracelet/ultraviolet"
+
+	base "github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/pkg/ui/lang"
+)
+
+// A card whose content keeps the order it is drawn in when the window is drawn right to left, such as a terminal whose program lays out
+// its own screen: the card moves to the mirrored place, what is inside it stays as the program drew it
+type Ordered interface {
+	KeepsOrder() bool
+}
+
+// Lets the frame be drawn right to left while the window's language is written so, or keeps it left to right whatever the language, for
+// a terminal that mirrors what it is sent itself
+func (m *Model) Mirror(on bool) {
+	if m.mirror != on {
+		m.mirror = on
+		m.Repaint()
+	}
+}
+
+// Whether the frame is drawn right to left now
+func (m *Model) mirrored() bool { return m.mirror && lang.RightToLeft() }
+
+// Notes the content of the card as a region that keeps its order, when the card says it does
+func (m *Model) keepOrder(e *entry, x, y, w, h int) {
+	if ordered, ok := e.card.(Ordered); ok && ordered.KeepsOrder() && w > 0 && h > 0 {
+		m.keepers = append(m.keepers, Box{x, y, w, h})
+	}
+}
+
+// Rows of the frame as last laid out right to left: each row's cells as composed, as shown, and the column each shown cell was composed
+// at, with the regions that kept their order in that frame
+type rtlRows struct {
+	in, out []uv.Line
+	from    [][]int
+	boxes   []Box
+}
+
+// Cells of a row laid out as one: a character with the cells its width takes, or a run of cells that keeps its order
+type stretch struct {
+	start, end int
+	kept       bool
+}
+
+// Lays every row of the frame out the way a right to left interface shows it: the parts between regions that keep their order laid out
+// from the right edge by the bidirectional algorithm, the regions moved as they are to their mirrored places. Rows that did not change
+// since the frame before are taken as they were
+func (m *Model) layRightToLeft(buf screen) {
+	t := &m.rtl
+	if len(t.in) != len(buf.Lines) {
+		t.in, t.out, t.from = make([]uv.Line, len(buf.Lines)), make([]uv.Line, len(buf.Lines)), make([][]int, len(buf.Lines))
+	}
+	same := slices.Equal(m.keepers, t.boxes)
+	t.boxes = append(t.boxes[:0], m.keepers...)
+	for y, line := range buf.Lines {
+		if same && t.out[y] != nil && slices.Equal(line, t.in[y]) {
+			copy(line, t.out[y])
+			continue
+		}
+		t.in[y] = append(t.in[y][:0], line...)
+		out, from := m.rowRightToLeft(line, y)
+		t.out[y], t.from[y] = out, from
+		copy(line, out)
+	}
+}
+
+// The row the way a right to left interface shows it, and the column each shown cell was composed at
+func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
+	var parts []stretch
+	for x := 0; x < len(line); {
+		if b, ok := m.keeperAt(x, y); ok {
+			end := min(b.X+b.W, len(line))
+			parts = append(parts, stretch{start: x, end: end, kept: true})
+			x = end
+			continue
+		}
+		// A run of the cells of a picture keeps its order, as its cells name the columns of the image they show
+		if gfx.Pictured(&line[x]) {
+			start := x
+			for x < len(line) && gfx.Pictured(&line[x]) {
+				x++
+			}
+			parts = append(parts, stretch{start: start, end: x, kept: true})
+			continue
+		}
+		start := x
+		for x < len(line) {
+			if _, ok := m.keeperAt(x, y); ok || gfx.Pictured(&line[x]) {
+				break
+			}
+			x++
+		}
+		parts = append(parts, stretch{start: start, end: x})
+	}
+	out, from := make(uv.Line, 0, len(line)), make([]int, 0, len(line))
+	for i := len(parts) - 1; i >= 0; i-- {
+		part := parts[i]
+		if part.kept {
+			out = append(out, line[part.start:part.end]...)
+			for x := part.start; x < part.end; x++ {
+				from = append(from, x)
+			}
+			continue
+		}
+		out, from = partRightToLeft(line, part.start, part.end, out, from)
+	}
+	return out, from
+}
+
+// Region that keeps its order at the cell, false for none
+func (m *Model) keeperAt(x, y int) (Box, bool) {
+	for _, b := range m.keepers {
+		if x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
+			return b, true
+		}
+	}
+	return Box{}, false
+}
+
+// The cells from start to end in the order a paragraph of a right to left language shows them, appended to out with the column each was
+// composed at; a wide character keeps the cell its width takes after it, and what points a way is mirrored where it reads right to left
+func partRightToLeft(line uv.Line, start, end int, out uv.Line, from []int) (uv.Line, []int) {
+	var cells []stretch
+	var runes []rune
+	for x := start; x < end; {
+		next := x + 1
+		for next < end && line[next].Width == 0 && line[x].Width > 1 {
+			next++
+		}
+		r, _ := utf8.DecodeRuneInString(line[x].Content)
+		if line[x].Content == "" {
+			r = ' '
+		}
+		cells, runes = append(cells, stretch{start: x, end: next}), append(runes, r)
+		x = next
+	}
+	order, backward := base.Visual(runes)
+	for i, at := range order {
+		cell := cells[at]
+		first := line[cell.start]
+		if backward[i] && utf8.RuneCountInString(first.Content) == 1 {
+			if r, _ := utf8.DecodeRuneInString(first.Content); base.Mirror(r) != r {
+				first.Content = string(base.Mirror(r))
+			}
+		}
+		out, from = append(out, first), append(from, cell.start)
+		for x := cell.start + 1; x < cell.end; x++ {
+			out, from = append(out, line[x]), append(from, x)
+		}
+	}
+	return out, from
+}
+
+// Column the frame was composed at for a column shown on the row, the column itself while the frame is not drawn right to left
+func (m *Model) composedColumn(x, y int) int {
+	t := &m.rtl
+	if !m.mirrored() || y < 0 || y >= len(t.from) || x < 0 || x >= len(t.from[y]) {
+		return x
+	}
+	return t.from[y][x]
+}
+
+// Column a cell composed at the column is shown at on the row
+func (m *Model) screenColumn(x, y int) int {
+	t := &m.rtl
+	if !m.mirrored() || y < 0 || y >= len(t.from) {
+		return x
+	}
+	if at := slices.Index(t.from[y], x); at >= 0 {
+		return at
+	}
+	return x
+}
+
+// The mouse event as the composed frame has it, its column the one the shown cell was composed at
+func (m *Model) composedMouse(msg tea.MouseMsg) tea.MouseMsg {
+	if !m.mirrored() {
+		return msg
+	}
+	mo := msg.Mouse()
+	mo.X = m.composedColumn(mo.X, mo.Y)
+	if moved, ok := relocate(msg, mo).(tea.MouseMsg); ok {
+		return moved
+	}
+	return msg
+}

@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package icebath.shellpath.v1;
+
+// What a person types in the shells of the computer the server runs on: the command icebath and the shell commands of the profiles on the
+// PATH of each shell they use, the completions of icebath, and putting them right
+service ShellPathService {
+  // How the shells of the computer find icebath, the commands of the profiles and the completions, changing nothing
+  rpc Report(ReportRequest) returns (ReportResponse);
+  // Puts right what the report finds wrong, then says what it did and what to do for the shell the person is in
+  rpc SetUp(SetUpRequest) returns (SetUpResponse);
+}
+
+message ReportRequest {}
+
+// One thing the report says
+message Item {
+  // Part of the report: icebath, Shells, Commands of profiles, Completions, Programs or This computer
+  string group = 1;
+  string title = 2;
+  // What it is of, such as a file or a folder, as a person reads it
+  string value = 3;
+  // good, warn, bad or note
+  string state = 4;
+  // More about it, whole sentences
+  string detail = 5;
+  // What to do about it, whole sentences; empty when nothing is to be done
+  string fix = 6;
+  // Setting up puts it right
+  bool repairs = 7;
+  // Name of the row, the same from one look to the next
+  string key = 8;
+}
+
+message ReportResponse {
+  repeated Item items = 1;
+  // What the person does for the shell they are in, empty when it finds this icebath already
+  string running = 2;
+  // What the first start after an install does now, empty when nothing
+  string settling = 3;
+  // The window that asked runs on the computer the report is of
+  bool here = 4;
+}
+
+message SetUpRequest {}
+
+// One thing setting up did or could not do
+message Line {
+  string text = 1;
+  // good, warn or bad
+  string state = 2;
+}
+
+message SetUpResponse {
+  repeated Line lines = 1;
+  // What the person does for the shell they are in, empty when it finds this icebath
+  string running = 2;
+}

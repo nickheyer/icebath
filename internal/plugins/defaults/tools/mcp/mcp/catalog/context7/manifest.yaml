@@ -1,0 +1,24 @@
+# Icebath MCP catalog entry.
+# Presence in this directory = approval. Merged via PR review.
+manifest_version: 1
+
+name: context7
+description: Up-to-date, version-specific library docs and code examples.
+source: https://context7.com/docs/resources/all-clients
+
+# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# process for this entry). No authentication required (verified live:
+# initialize succeeds anonymously).
+
+transport:
+  type: http
+  url: https://mcp.context7.com/mcp
+
+auth:
+  type: none
+
+post_install: >-
+  It works without an account, with rate limits. For higher limits, create
+  an API key at context7.com/dashboard. Then on its page in /mcp, add the
+  header Authorization under Headers with the value Bearer
+  ${CONTEXT7_API_KEY}, and set CONTEXT7_API_KEY under Values.

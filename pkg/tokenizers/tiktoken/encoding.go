@@ -1,141 +1,212 @@
+// Package tiktoken is the byte-pair encoding OpenAI's models count tokens with: a vocabulary of byte strings ranked by merge priority, a
+// pattern that cuts text into pieces before the merges, and special tokens, read from the rank files OpenAI publishes
 package tiktoken
 
 import (
 	"container/heap"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
-	"sync"
 
 	"github.com/dlclark/regexp2/v2"
+
+	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
 )
 
-const maxRank = math.MaxUint32
+const maxRank = math.MaxInt
 
-// Encoding is a BPE vocabulary with its pre-tokenizer pattern and special tokens
+// A vocabulary of ranked byte strings with the pattern that cuts text before merging and the special tokens beside it
 type Encoding struct {
-	Name          string
-	ranks         map[string]int
-	pat           *regexp2.Regexp
-	specialTokens map[string]int
-	specialRe     *regexp.Regexp
+	Name     string
+	ranks    map[string]int
+	tokens   map[int]string
+	pattern  *regexp2.Regexp
+	specials map[string]int
+	special  *regexp.Regexp
+	size     int
 }
 
-// New builds an encoding from a split pattern in regexp2 syntax, mergeable ranks and special tokens
-func New(name, pattern string, ranks map[string]int, special map[string]int) (*Encoding, error) {
-	pat, err := regexp2.Compile(pattern, regexp2.None)
+// Encoding of a split pattern in tiktoken's own syntax, the ranks of its byte strings and its special tokens by id
+func New(name, split string, ranks map[string]int, specials map[string]int) (*Encoding, error) {
+	re, err := pattern.Compile(split, pattern.Fancy)
 	if err != nil {
-		return nil, fmt.Errorf("tiktoken: split pattern of %s: %w", name, err)
+		return nil, fmt.Errorf("tiktoken: the split pattern of %s: %w", name, err)
 	}
-	names := make([]string, 0, len(special))
-	for tok := range special {
-		names = append(names, regexp.QuoteMeta(tok))
+	e := &Encoding{Name: name, ranks: ranks, tokens: make(map[int]string, len(ranks)+len(specials)), pattern: re, specials: specials}
+	for token, rank := range ranks {
+		e.tokens[rank] = token
+		e.size = max(e.size, rank+1)
 	}
-	sort.Slice(names, func(i, j int) bool {
-		return len(names[i]) > len(names[j]) || len(names[i]) == len(names[j]) && names[i] < names[j]
-	})
-	return &Encoding{Name: name, ranks: ranks, pat: pat, specialTokens: special, specialRe: regexp.MustCompile("(" + strings.Join(names, "|") + ")")}, nil
-}
-
-const (
-	endOfText   = "<|endoftext|>"
-	fimPrefix   = "<|fim_prefix|>"
-	fimMiddle   = "<|fim_middle|>"
-	fimSuffix   = "<|fim_suffix|>"
-	endOfPrompt = "<|endofprompt|>"
-)
-
-// The cl100k_base split pattern with possessive quantifiers as atomic groups and Unicode case folding spelled out
-const cl100kPattern = `'(?:[sSſdDmMtT]|[lL][lL]|[vV][eE]|[rR][eE])|(?>[^\r\n\p{L}\p{N}]?)(?>\p{L}+)|(?>\p{N}{1,3})| ?(?>[^\s\p{L}\p{N}]+)(?>[\r\n]*)|(?>\s+)\z|\s*[\r\n]|\s+(?!\S)|\s`
-
-// CL100kBlob and CL100kHash locate and verify the cl100k_base rank file
-var (
-	CL100kBlob = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
-	CL100kHash = "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7"
-)
-
-var (
-	encodingsMu sync.Mutex
-	encodings   = map[string]*Encoding{}
-)
-
-// CL100kBase returns the cl100k_base encoding, loaded once per process
-func CL100kBase() (*Encoding, error) {
-	encodingsMu.Lock()
-	defer encodingsMu.Unlock()
-	if enc := encodings["cl100k_base"]; enc != nil {
-		return enc, nil
-	}
-	ranks, err := LoadRanks(CL100kBlob, CL100kHash)
-	if err != nil {
-		return nil, err
-	}
-	enc, err := New("cl100k_base", cl100kPattern, ranks, map[string]int{
-		endOfText: 100257, fimPrefix: 100258, fimMiddle: 100259, fimSuffix: 100260, endOfPrompt: 100276,
-	})
-	if err != nil {
-		return nil, err
-	}
-	encodings["cl100k_base"] = enc
-	return enc, nil
-}
-
-// Encode returns the tokens of text, each special token in it as its id between ordinary runs
-func (e *Encoding) Encode(text string) []int {
-	if len(e.specialTokens) == 0 {
-		return e.EncodeOrdinary(text)
-	}
-	var out []int
-	for text != "" {
-		loc := e.specialRe.FindStringIndex(text)
-		if loc == nil {
-			return append(out, e.EncodeOrdinary(text)...)
+	names := make([]string, 0, len(specials))
+	// Two special tokens may share an id, as o200k_harmony's <|endofprompt|> and <|reserved_200018|> do: the id decodes as the one that
+	// sorts last, the same every time
+	for _, token := range slices.Sorted(maps.Keys(specials)) {
+		id := specials[token]
+		if _, ranked := ranks[e.tokens[id]]; ranked && e.tokens[id] != "" {
+			return nil, fmt.Errorf("tiktoken: %s gives the special token %q the id %d of a ranked token", name, token, id)
 		}
-		out = append(out, e.EncodeOrdinary(text[:loc[0]])...)
-		out = append(out, e.specialTokens[text[loc[0]:loc[1]]])
-		text = text[loc[1]:]
+		e.tokens[id] = token
+		e.size = max(e.size, id+1)
+		names = append(names, regexp.QuoteMeta(token))
 	}
-	return out
+	if len(names) > 0 {
+		slices.SortFunc(names, func(a, b string) int {
+			if len(a) != len(b) {
+				return len(b) - len(a)
+			}
+			return strings.Compare(a, b)
+		})
+		e.special = regexp.MustCompile(strings.Join(names, "|"))
+	}
+	return e, nil
 }
 
-// EncodeOrdinary returns the tokens of text with special tokens read as plain text
+// Tokens of a text, a special token written in it read as itself when specials is set and as text otherwise
+func (e *Encoding) Encode(text string, specials bool) []int {
+	ids, _ := e.encode(text, specials, false)
+	return ids
+}
+
+// Tokens of a text with the byte range of the text each covers; a token of part of a character covers the bytes it holds
+func (e *Encoding) Spans(text string, specials bool) ([]int, [][2]int) {
+	return e.encode(text, specials, true)
+}
+
+// Number of tokens of a text
+func (e *Encoding) Count(text string, specials bool) int {
+	ids, _ := e.encode(text, specials, false)
+	return len(ids)
+}
+
+func (e *Encoding) encode(text string, specials, spans bool) ([]int, [][2]int) {
+	text = strings.ToValidUTF8(text, "�")
+	var ids []int
+	var where [][2]int
+	at := 0
+	for at < len(text) {
+		end := len(text)
+		var found []int
+		if specials && e.special != nil {
+			if found = e.special.FindStringIndex(text[at:]); found != nil {
+				end = at + found[0]
+			}
+		}
+		ids, where = e.ordinary(text, at, end, ids, where, spans)
+		if found == nil {
+			break
+		}
+		ids = append(ids, e.specials[text[at+found[0]:at+found[1]]])
+		if spans {
+			where = append(where, [2]int{at + found[0], at + found[1]})
+		}
+		at += found[1]
+	}
+	return ids, where
+}
+
+// Tokens of text[from:to] with no special token read, appended
+func (e *Encoding) ordinary(text string, from, to int, ids []int, where [][2]int, spans bool) ([]int, [][2]int) {
+	if from >= to {
+		return ids, where
+	}
+	pieces, err := pattern.Find(e.pattern, text[from:to])
+	if err != nil {
+		pieces = [][2]int{{0, to - from}}
+	}
+	for _, p := range pieces {
+		a, b := from+p[0], from+p[1]
+		piece := text[a:b]
+		if rank, ok := e.ranks[piece]; ok {
+			ids = append(ids, rank)
+			if spans {
+				where = append(where, [2]int{a, b})
+			}
+			continue
+		}
+		for _, part := range bytePairSplit(piece, e.ranks) {
+			ids = append(ids, e.ranks[piece[part[0]:part[1]]])
+			if spans {
+				where = append(where, [2]int{a + part[0], a + part[1]})
+			}
+		}
+	}
+	return ids, where
+}
+
+// Tokens of a text with every special token read as text
 func (e *Encoding) EncodeOrdinary(text string) []int {
-	var out []int
-	m, err := e.pat.FindStringMatch(text)
-	for err == nil && m != nil {
-		piece := m.String()
-		if tok, ok := e.ranks[piece]; ok {
-			out = append(out, tok)
-		} else {
-			out = append(out, bytePairEncode([]byte(piece), e.ranks)...)
-		}
-		m, err = e.pat.FindNextMatch(m)
-	}
-	if err != nil {
-		panic(err)
+	return e.Encode(text, false)
+}
+
+// Bytes of the tokens, joined
+func (e *Encoding) DecodeBytes(ids []int) []byte {
+	var out []byte
+	for _, id := range ids {
+		out = append(out, e.tokens[id]...)
 	}
 	return out
 }
 
-func rankOf(ranks map[string]int, b []byte) int {
-	if r, ok := ranks[string(b)]; ok {
-		return r
+// Text of the tokens, bytes that are no text replaced as tiktoken replaces them
+func (e *Encoding) Decode(ids []int) string {
+	return strings.ToValidUTF8(string(e.DecodeBytes(ids)), "�")
+}
+
+// Byte string of a token, special tokens among them
+func (e *Encoding) Token(id int) (string, bool) {
+	token, ok := e.tokens[id]
+	return token, ok
+}
+
+// Id of a byte string as one token, special tokens among them
+func (e *Encoding) ID(token string) (int, bool) {
+	if id, ok := e.specials[token]; ok {
+		return id, true
+	}
+	id, ok := e.ranks[token]
+	return id, ok
+}
+
+// Whether the id is a special token's
+func (e *Encoding) Special(id int) bool {
+	token, ok := e.tokens[id]
+	if !ok {
+		return false
+	}
+	special, ok := e.specials[token]
+	return ok && special == id
+}
+
+// Ids the encoding knows, one past the highest
+func (e *Encoding) Size() int {
+	return e.size
+}
+
+// Special tokens by id
+func (e *Encoding) Specials() map[string]int {
+	return e.specials
+}
+
+func rankOf(ranks map[string]int, piece string) int {
+	if rank, ok := ranks[piece]; ok {
+		return rank
 	}
 	return maxRank
 }
 
-// Token ranks of one piece, the parts scan below a hundred bytes and the heap merge above
-func bytePairEncode(piece []byte, ranks map[string]int) []int {
+// Byte ranges of the tokens of one piece: the linear merge below a hundred bytes and the heap above it, as tiktoken does
+func bytePairSplit(piece string, ranks map[string]int) [][2]int {
 	if len(piece) == 1 {
-		return []int{ranks[string(piece)]}
+		return [][2]int{{0, 1}}
 	}
 	if len(piece) < 100 {
 		parts := bytePairMerge(ranks, piece)
-		out := make([]int, 0, len(parts)-1)
+		out := make([][2]int, 0, len(parts)-1)
 		for i := 0; i+1 < len(parts); i++ {
-			out = append(out, ranks[string(piece[parts[i].start:parts[i+1].start])])
+			out = append(out, [2]int{parts[i].start, parts[i+1].start})
 		}
 		return out
 	}
@@ -144,8 +215,8 @@ func bytePairEncode(piece []byte, ranks map[string]int) []int {
 
 type part struct{ start, rank int }
 
-// Repeatedly merges the lowest ranked adjacent pair, leftmost first
-func bytePairMerge(ranks map[string]int, piece []byte) []part {
+// Merges the lowest ranked adjacent pair, the leftmost first, until none merges
+func bytePairMerge(ranks map[string]int, piece string) []part {
 	parts := make([]part, 0, len(piece)+1)
 	minRank, minIdx := maxRank, -1
 	for i := 0; i < len(piece)-1; i++ {
@@ -156,7 +227,7 @@ func bytePairMerge(ranks map[string]int, piece []byte) []part {
 		parts = append(parts, part{i, r})
 	}
 	parts = append(parts, part{len(piece) - 1, maxRank}, part{len(piece), maxRank})
-	getRank := func(i int) int {
+	rankAt := func(i int) int {
 		if i+3 < len(parts) {
 			return rankOf(ranks, piece[parts[i].start:parts[i+3].start])
 		}
@@ -165,9 +236,9 @@ func bytePairMerge(ranks map[string]int, piece []byte) []part {
 	for minRank != maxRank {
 		i := minIdx
 		if i > 0 {
-			parts[i-1].rank = getRank(i - 1)
+			parts[i-1].rank = rankAt(i - 1)
 		}
-		parts[i].rank = getRank(i)
+		parts[i].rank = rankAt(i)
 		parts = append(parts[:i+1], parts[i+2:]...)
 		minRank, minIdx = maxRank, -1
 		for j := 0; j < len(parts)-1; j++ {
@@ -201,13 +272,13 @@ func (h *mergeHeap) Pop() any {
 
 type mergeState struct{ prev, end, nextEnd, nextRank, curRank int }
 
-// Heap driven merge for long pieces, lowest rank then leftmost start first
-func bytePairMergeLarge(ranks map[string]int, piece []byte) []int {
+// The heap merge of a long piece, the lowest rank then the leftmost start first, as byte ranges
+func bytePairMergeLarge(ranks map[string]int, piece string) [][2]int {
 	state := make([]mergeState, 0, len(piece))
 	state = append(state, mergeState{prev: -1, end: 1, nextEnd: 2, nextRank: maxRank, curRank: maxRank})
 	h := &mergeHeap{}
 	for i := 0; i < len(piece)-1; i++ {
-		if r, ok := ranks[string(piece[i:i+2])]; ok {
+		if r, ok := ranks[piece[i:i+2]]; ok {
 			heap.Push(h, merge{i, r})
 			state[i].nextRank = r
 		}
@@ -217,7 +288,7 @@ func bytePairMergeLarge(ranks map[string]int, piece []byte) []int {
 		state[start].nextEnd = nextEnd
 		state[start].nextRank = maxRank
 		if nextEnd <= len(piece) {
-			if r, ok := ranks[string(piece[start:nextEnd])]; ok {
+			if r, ok := ranks[piece[start:nextEnd]]; ok {
 				heap.Push(h, merge{start, r})
 				state[start].nextRank = r
 			}
@@ -246,13 +317,9 @@ func bytePairMergeLarge(ranks map[string]int, piece []byte) []int {
 		}
 		state[rightStart].nextRank = maxRank
 	}
-	var out []int
+	var out [][2]int
 	for i := 0; i < len(state); i = state[i].end {
-		if state[i].curRank != maxRank {
-			out = append(out, state[i].curRank)
-		} else {
-			out = append(out, ranks[string(piece[i:state[i].end])])
-		}
+		out = append(out, [2]int{i, state[i].end})
 	}
 	return out
 }

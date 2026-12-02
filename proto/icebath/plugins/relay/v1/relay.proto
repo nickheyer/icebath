@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package icebath.plugins.relay.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service RelayService {
+  // How the relay of the profile stands: on or off, where it takes requests, whether it does, its clients with what they used, and the
+  // providers it offers
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Makes a client and answers its key, which is never shown again
+  rpc AddClient(AddClientRequest) returns (KeyResponse);
+  // Makes a client a new key, the old one refused from then on
+  rpc RenewClient(ClientRequest) returns (KeyResponse);
+  // Removes a client, whose key is refused from then on
+  rpc RemoveClient(ClientRequest) returns (RemoveClientResponse);
+  // The models the relay offers, as requests name them
+  rpc Models(ModelsRequest) returns (ModelsResponse);
+}
+
+message StatusRequest {
+  string profile = 1;
+}
+
+message StatusResponse {
+  bool enabled = 1;
+  // Address as the settings write it, and whether only this computer reaches it
+  string address = 2;
+  bool loopback = 3;
+  // An icebath of this computer takes requests there, and whether it is this one
+  bool listening = 4;
+  bool here = 5;
+  // Why it takes none while it is on, empty when it does
+  string problem = 6;
+  repeated Client clients = 7;
+  repeated Provider providers = 8;
+  // What the terms of the providers mean for the relay
+  string notice = 9;
+  // Where the relay's log is
+  string log = 10;
+}
+
+// A program that holds a key of the relay
+message Client {
+  string name = 1;
+  google.protobuf.Timestamp made = 2;
+  // Providers it may reach, every one offered when empty, and requests a minute, no limit at 0
+  repeated string providers = 3;
+  int32 limit = 4;
+  int64 requests = 5;
+  int64 refused = 6;
+  int64 input = 7;
+  int64 output = 8;
+  int64 cache_read = 9;
+  int64 reasoning = 10;
+  // Dollars its requests took where the prices of their models are known
+  double cost = 11;
+  // Unset until it sent one
+  google.protobuf.Timestamp last = 12;
+}
+
+// A provider of the profile, and whether the relay offers it
+message Provider {
+  string name = 1;
+  string title = 2;
+  bool offered = 3;
+}
+
+message AddClientRequest {
+  string profile = 1;
+  string name = 2;
+  repeated string providers = 3;
+  int32 limit = 4;
+}
+
+message ClientRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message KeyResponse {
+  string key = 1;
+}
+
+message RemoveClientResponse {}
+
+message ModelsRequest {
+  string profile = 1;
+}
+
+message ModelsResponse {
+  repeated string models = 1;
+}

@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package icebath.plugins.diskcleanup.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service DiskCleanupService {
+  // What disk cleanup tracks for the profile, what a run would do with each, and what it did so far
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Deletes what is due without asking now, and says what it did
+  rpc Run(RunRequest) returns (RunResponse);
+  // Tracks a path under a kind, guessed when none is given
+  rpc Track(TrackRequest) returns (TrackResponse);
+  // Stops tracking a path, leaving it where it is
+  rpc Forget(ForgetRequest) returns (ForgetResponse);
+  // Deletes one tracked path whatever its kind, unless it may never go
+  rpc Delete(DeleteRequest) returns (RunResponse);
+  // Runs words of /disk-cleanup and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+message StatusRequest {
+  // Profile it is of, the window's when empty
+  string profile = 1;
+}
+
+// One kind of what is tracked
+message Total {
+  string category = 1;
+  int32 count = 2;
+  int64 size = 3;
+}
+
+// One tracked path and what a run does with it now
+message Item {
+  string path = 1;
+  // temp, test, research, download, chrome-profile, cron-output or other
+  string category = 2;
+  int64 size = 3;
+  bool dir = 4;
+  // Whole days since it was tracked
+  int32 days = 5;
+  // auto, ask, keep, drop or gone
+  string due = 6;
+  // Why it is dropped, empty for one that is not
+  string why = 7;
+  // Tool that made it, manual for one a person tracked
+  string by = 8;
+}
+
+// What one run did
+message Run {
+  google.protobuf.Timestamp at = 1;
+  // session_end, schedule or person
+  string why = 2;
+  int32 deleted = 3;
+  int32 folders = 4;
+  int64 freed = 5;
+  // What it left in place and stopped tracking, and why; deletions that failed
+  repeated string kept = 6;
+  repeated string errors = 7;
+}
+
+message StatusResponse {
+  // Track and clean up is on
+  bool enabled = 1;
+  repeated Total categories = 2;
+  repeated Item items = 3;
+  int64 freed = 4;
+  int32 deleted = 5;
+  // The last run, none before the first
+  Run last = 6;
+  // When the schedule cleans next, none while it is off
+  google.protobuf.Timestamp next = 7;
+}
+
+message RunRequest {
+  string profile = 1;
+}
+
+message RunResponse {
+  Run run = 1;
+}
+
+message TrackRequest {
+  string profile = 1;
+  string path = 2;
+  // One of the kinds, guessed when empty
+  string category = 3;
+}
+
+message TrackResponse {
+  bool tracked = 1;
+  string category = 2;
+}
+
+message ForgetRequest {
+  string profile = 1;
+  string path = 2;
+}
+
+message ForgetResponse {
+  int32 removed = 1;
+}
+
+message DeleteRequest {
+  string profile = 1;
+  string path = 2;
+}
+
+message CommandRequest {
+  string profile = 1;
+  string line = 2;
+}
+
+message CommandResponse {
+  string said = 1;
+}

@@ -1,0 +1,210 @@
+syntax = "proto3";
+
+package icebath.tools.v1;
+
+service ToolService {
+  // The tools of a profile and how each of their groups stands
+  rpc List(ListRequest) returns (ListResponse);
+  // Turns on or off the tools the words name, a word naming a tool or every tool of a group
+  rpc Turn(TurnRequest) returns (TurnResponse);
+  // What tool search finds for each query among the tools of a profile it would find, as the agent's tool_search answers
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // Changes the tools of a place for a profile: the toolset it starts from, toolsets and tools turned on or off there, or back as shipped
+  rpc Arrange(ArrangeRequest) returns (ArrangeResponse);
+}
+
+// A toolset of a profile: one its tools make by naming it, a composite made of others, or a person's own
+message Set {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Toolsets, composites and tools it holds beside the tools that name it
+  repeated string members = 4;
+  // Tools it comes to, by name
+  repeated string tools = 5;
+  // Left off every place until a person turns it on there
+  bool off = 6;
+  // Made by the person in the settings
+  bool own = 7;
+  // A toolset of a plugin, an extension or an MCP server that no toolset icebath declares names, which the open places take
+  bool loose = 8;
+  // What is wrong with it, each a sentence: it holds itself, or a member names nothing
+  repeated string problems = 9;
+}
+
+// A tool a place holds, and where it comes from
+message Reached {
+  string tool = 1;
+  // Where it comes from in words, such as From icebath-cli › debugging › terminal
+  string from = 2;
+}
+
+// A place whose sessions get tools, such as a chat app or scheduled jobs, and what they get
+message Place {
+  // Name its sessions record as their source, such as telegram, and what a person calls it
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Toolset it comes with, and the one it starts from now
+  string bundle = 4;
+  string base = 5;
+  // It takes the toolsets of plugins, extensions and MCP servers that no toolset icebath declares names
+  bool open = 6;
+  // Toolsets it gets beside its toolset, and those it goes without whatever brings them
+  repeated string adds = 7;
+  repeated string leaves = 8;
+  // What a person turned on and off there
+  repeated string on = 9;
+  repeated string off = 10;
+  // Tools it holds, each with where it comes from
+  repeated Reached tools = 11;
+  // What its making names that is nothing, or a toolset that holds itself, each a sentence
+  repeated string problems = 12;
+}
+
+message ArrangeRequest {
+  string profile = 1;
+  string place = 2;
+  // Toolset the place starts from, the one it comes with when empty; kept as it is when not set
+  optional string base = 3;
+  // Toolsets, composites and tools to turn on or off there, as on says
+  repeated string turn = 4;
+  bool on = 5;
+  // Puts the place back as shipped
+  bool reset = 6;
+}
+
+message ArrangeResponse {
+  // What to tell the person
+  string said = 1;
+}
+
+message Tool {
+  string name = 1;
+  string toolset = 2;
+  string description = 3;
+  bool available = 4;
+  // Name shown in the app, such as "Read file"
+  string title = 5;
+  // Theme glyph the tool is marked with, such as "read" or "shell"
+  string icon = 6;
+  // Argument whose value names what a call works on, such as "path"
+  string subject = 7;
+  // Turned off for the profile
+  bool disabled = 8;
+  // What the tool lets the agent do, in a phrase written for a person; the description is written for the model
+  string about = 9;
+  // Heading the app lists the tool under, the title of its group
+  string group = 10;
+  // What it lacks to run, in a person's words, empty when it can run
+  string lacks = 11;
+  // View the app shows its calls with, for a tool of a kind whose calls all show one way, such as those of MCP servers; the view of its own
+  // name when empty
+  string view = 12;
+  // Why tool search finds it rather than every message carrying it, in a person's words, such as "A tool of the github MCP server"; empty
+  // for a tool sent with every message
+  string search = 13;
+}
+
+// How tool search stands for a new session of a profile
+message Searching {
+  // When it is used, as the settings say: auto, on or off
+  string when = 1;
+  // It is used for a new session as far as can be told here, the context window of the model not being known
+  bool on = 2;
+  // Why it is used or not, a sentence
+  string about = 3;
+  // Tools it would find, and the tokens their definitions take
+  int32 found = 4;
+  int32 tokens = 5;
+  // Tokens the share of a window of 200,000 tokens comes to, which auto turns it on past
+  int32 threshold = 6;
+  // Whether the agent is told the names of the tools it finds: auto, on or off
+  string listing = 7;
+}
+
+// A tool that is on and can't run, and what it lacks
+message Blocked {
+  string tool = 1;
+  string why = 2;
+}
+
+// A group of tools and how it stands
+message Group {
+  string title = 1;
+  // On, Off, or how many of how many are on, such as 3 of 4 on
+  string state = 2;
+  // How many that are on can't run, such as 1 can't run; empty for none
+  string note = 3;
+  repeated Blocked blocked = 4;
+  // Settings sections that hold the options of its tools: the first one's listed on its page, each other one a row that opens its own
+  repeated string sections = 5;
+  // Area of the settings menu its options are, for a group whose options are an area of their own, and what its page is opened with
+  string area = 6;
+  string opens = 7;
+  // Its tools are turned on and off on the page of its area, so it lists none of them
+  bool elsewhere = 8;
+  int32 total = 9;
+  int32 on = 10;
+}
+
+message ListRequest {
+  // Profile to read, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Tool tools = 1;
+  repeated Group groups = 2;
+  Searching searching = 3;
+  // Every toolset of the profile, composites and the person's own among them, then every place with what it gets
+  repeated Set sets = 4;
+  repeated Place places = 5;
+  // What is wrong with the toolsets of the profile, each a sentence
+  repeated string problems = 6;
+}
+
+message SearchRequest {
+  string profile = 1;
+  // One query per capability, as the agent sends them
+  repeated string queries = 2;
+  // Most tools each query finds, the setting's default when 0
+  int32 limit = 3;
+}
+
+// A tool a query found
+message Found {
+  string name = 1;
+  string title = 2;
+  // Word the tool is grouped under, such as its MCP server
+  string group = 3;
+  // Its description as the model reads it
+  string description = 4;
+}
+
+// What one query found, the best first
+message Answer {
+  string query = 1;
+  repeated Found tools = 2;
+}
+
+message SearchResponse {
+  repeated Answer answers = 1;
+  // Tools search looks through
+  int32 total = 2;
+}
+
+message TurnRequest {
+  string profile = 1;
+  // Names or titles of tools, titles of groups or names of toolsets
+  repeated string words = 2;
+  bool on = 3;
+}
+
+message TurnResponse {
+  // What to tell the person, such as "Read is now off."
+  string said = 1;
+  // Titles of the tools turned, and the words that named none
+  repeated string turned = 2;
+  repeated string unknown = 3;
+}

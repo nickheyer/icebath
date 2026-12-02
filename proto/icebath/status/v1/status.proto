@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package icebath.status.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service StatusService {
+  // The report of this install as a person reads it on their own computer: a line or two of each feature, every section, or every section
+  // and the checks that reach out; each secret shown by its ends, or only as set
+  rpc Report(ReportRequest) returns (ReportResponse);
+  // The setup summary a person pastes when asking for help: every section as plain text, each secret only as set unless keys are asked
+  // for, the whole text with every other secret in it masked
+  rpc Dump(DumpRequest) returns (DumpResponse);
+}
+
+// How much of the install a report says
+enum Depth {
+  // One screen: a line or two of each feature
+  DEPTH_UNSPECIFIED = 0;
+  // Every section, read from this computer alone
+  DEPTH_FULL = 1;
+  // Every section and the checks that reach out, such as whether each provider takes its key
+  DEPTH_DEEP = 2;
+}
+
+// How a row stands
+enum Mark {
+  // A fact: a version, a path, a count
+  MARK_UNSPECIFIED = 0;
+  // Set up and working
+  MARK_GOOD = 1;
+  // Not set up or turned off, which is fine
+  MARK_OFF = 2;
+  // Works, and something needs a look
+  MARK_WARN = 3;
+  // Does not work
+  MARK_BAD = 4;
+}
+
+message Row {
+  string label = 1;
+  // What it is, in words, each secret in it shown by its ends or as set
+  string value = 2;
+  Mark mark = 3;
+  // Whole sentences under it, such as why it does not work and what to do
+  repeated string notes = 4;
+  repeated Row rows = 5;
+}
+
+message Section {
+  // Name a person asks for it alone by, such as models
+  string name = 1;
+  string title = 2;
+  repeated Row rows = 3;
+}
+
+message ReportRequest {
+  // Profile the report is of, the one in use when empty
+  string profile = 1;
+  Depth depth = 2;
+  // Name of the one section to report, every section when empty
+  string section = 3;
+  // Each secret shown only as set, as a report read in a chat or pasted shows it, rather than by its ends
+  bool hidden = 4;
+}
+
+message ReportResponse {
+  repeated Section sections = 1;
+  // Parts that did not answer within the time they have, and parts that broke, each left out
+  int32 late = 2;
+  int32 broken = 3;
+  // What was left out, in sentences, empty when nothing was
+  string left = 4;
+  google.protobuf.Timestamp read = 5;
+}
+
+message DumpRequest {
+  // Profile the summary is of, the one in use when empty
+  string profile = 1;
+  // Each key and token shown by its first and last four characters rather than only as set
+  bool keys = 2;
+}
+
+message DumpResponse {
+  string text = 1;
+}

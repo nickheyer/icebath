@@ -22,13 +22,6 @@ func shmLink(from, to string) error {
 	return os.Link(shmDir+from, shmDir+to)
 }
 
-// Reads a shared memory object back and removes it
-func shmTake(name string) ([]byte, error) {
-	data, err := os.ReadFile(shmDir + name)
-	os.Remove(shmDir + name)
-	return data, err
-}
-
 // Removes a shared memory object, ignoring one already gone
 func shmRemove(name string) {
 	if name != "" {

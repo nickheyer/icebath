@@ -1,0 +1,687 @@
+syntax = "proto3";
+
+package icebath.extensions.v1;
+
+import "google/protobuf/timestamp.proto";
+import "icebath/extensions/protocol/v1/kinds.proto";
+
+// The extensions each profile installs: what the catalog offers, installing one after its review, turning them on and off, checking their
+// files, updating, removing, and the widgets and skins they bring to the terminal app
+service ExtensionService {
+  // Every extension of the profile's extensions folder, how it stands and what it adds
+  rpc List(ListRequest) returns (ListResponse);
+  // What the catalog offers the profile, and the extensions it pulled
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
+  // Fetches a source without installing it, saying what it holds and what it may do
+  rpc Inspect(InspectRequest) returns (Review);
+  // Fetches an installed extension again from where it came from, as Inspect does
+  rpc Update(UpdateRequest) returns (Review);
+  // Installs what a review fetched
+  rpc Install(InstallRequest) returns (InstallResponse);
+  // Lets go of a review the person turned down
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  // Turns an extension on or off for the profile
+  rpc Turn(TurnRequest) returns (TurnResponse);
+  // Removes an extension, its data and settings too when purge is set
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  // Checks that an extension's files are those it was installed with
+  rpc Verify(VerifyRequest) returns (VerifyResponse);
+  // Looks for newer files of every installed extension
+  rpc CheckUpdates(CheckUpdatesRequest) returns (CheckUpdatesResponse);
+  // Stops an extension's code and starts it again
+  rpc Restart(RestartRequest) returns (RestartResponse);
+  // Widgets of the extensions of the profile that are on
+  rpc Widgets(WidgetsRequest) returns (WidgetsResponse);
+  // Opens a widget with what followed its command
+  rpc OpenWidget(OpenWidgetRequest) returns (OpenWidgetResponse);
+  // Hands a key to a modal widget
+  rpc PressWidget(PressWidgetRequest) returns (PressWidgetResponse);
+  // Refreshes a widget that ticks
+  rpc TickWidget(TickWidgetRequest) returns (TickWidgetResponse);
+  // Lines of a widget at a size
+  rpc RenderWidget(RenderWidgetRequest) returns (RenderWidgetResponse);
+  // Color themes of the extensions of the profile that are on
+  rpc Skins(SkinsRequest) returns (SkinsResponse);
+  // The extensions of the profile as List reads them, at once and again each time how they stand changes: one turned on or off, installed,
+  // updated or removed, started, stopped or failing to start, what one registers, or an update found
+  rpc Watch(WatchRequest) returns (stream ListResponse);
+  // Reads a pack from a file of the server's computer or an https address and fetches what it names at its pins, saying what installing it
+  // does part by part before anything is installed
+  rpc ShowPack(ShowPackRequest) returns (PackReview);
+  // Installs a pack the person agreed to, each part by the rules of its own install
+  rpc InstallPack(InstallPackRequest) returns (InstallPackResponse);
+  // Lets go of a pack the person turned down, with what its parts fetched
+  rpc CancelPack(CancelPackRequest) returns (CancelPackResponse);
+  // A pack of the profile's extensions at their pins, the settings of each that differ from their defaults and the skills of the hub
+  rpc ExportPack(ExportPackRequest) returns (ExportPackResponse);
+  // The packs the profile installed and what each brought
+  rpc Packs(PacksRequest) returns (PacksResponse);
+  // Forgets a pack the profile installed, and removes what only it brought when asked
+  rpc RemovePack(RemovePackRequest) returns (RemovePackResponse);
+  // Checks an extension's folder or a pack's file of the server's computer against everything an install refuses or warns of, a trial run
+  // of an extension's code among it, for the person writing it
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  // The extensions of the project a folder is in, as a session working there finds them, and what the person said of those of every project
+  rpc Projects(ProjectsRequest) returns (ProjectsResponse);
+  // Allows an extension of a project, or keeps it off, for its files as they are now, after the person read what it may do
+  rpc AllowProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
+  // Turns an extension of a project the person allowed on or off
+  rpc TurnProject(TurnProjectRequest) returns (ProjectExtensionResponse);
+  // Forgets what the person said of an extension of a project, so a session working there asks again
+  rpc ForgetProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
+  // Sets a setting of an extension of a project, which is kept with what the person said of it
+  rpc SetProjectSetting(SetProjectSettingRequest) returns (ProjectExtensionResponse);
+}
+
+message ListRequest {
+  // Profile whose extensions are read, the one in use when empty
+  string profile = 1;
+}
+
+message WatchRequest {
+  // Profile whose extensions are followed, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Extension extensions = 1;
+  // The profile runs in safe mode, so no extension loads
+  bool safe = 2;
+}
+
+message Extension {
+  string name = 1;
+  string title = 2;
+  string version = 3;
+  string description = 4;
+  // program, wasm, or empty for one of files only
+  string runtime = 5;
+  bool on = 6;
+  // Why it can't load, empty when it can
+  string problem = 7;
+  // catalog, git or folder, and the address, ref and commit it came from
+  string source = 8;
+  string url = 9;
+  string ref = 10;
+  string commit = 11;
+  google.protobuf.Timestamp installed = 12;
+  google.protobuf.Timestamp updated = 13;
+  // What its grants allow, a sentence each
+  repeated string grants = 14;
+  // Newer files a check found, unset when none
+  Available update = 15;
+  // Its code runs now, and why it stopped when it did
+  bool running = 16;
+  string failed = 17;
+  // What it adds, by kind: what its code registered while it runs, else what its manifest says, with what it ships
+  repeated Adds adds = 18;
+  // Key of its settings section, empty when it declares no settings
+  string settings = 19;
+  // Variables it needs that are not set
+  repeated string missing = 20;
+  string author = 21;
+  string homepage = 22;
+  string license = 23;
+  repeated string tags = 24;
+  // Extensions it works with, by name
+  repeated string works = 25;
+  // Read from a manifest of the Agent Plugins format
+  bool portable = 26;
+  // Packs the profile installed that name it
+  repeated string packs = 27;
+}
+
+// What an extension adds of one kind
+message Adds {
+  // What a person calls one, such as tool
+  string noun = 1;
+  repeated string names = 2;
+  // Each is a slash command
+  bool slash = 3;
+}
+
+// Newer files a check found for an installed extension: commits, or versions for one of the catalog
+message Available {
+  string from = 1;
+  string to = 2;
+  google.protobuf.Timestamp checked = 3;
+}
+
+message CatalogRequest {
+  string profile = 1;
+  // Read the catalog document again rather than the copy kept for a day
+  bool fresh = 2;
+}
+
+message CatalogResponse {
+  repeated Entry entries = 1;
+  repeated Removed removed = 2;
+  // Why the catalog document could not be read, its entries then missing
+  string error = 3;
+}
+
+message Entry {
+  string name = 1;
+  string title = 2;
+  string description = 3;
+  string category = 4;
+  string tier = 5;
+  string version = 6;
+  string repo = 7;
+  string docs = 8;
+  repeated string tools = 9;
+  repeated string hooks = 10;
+  repeated string needs = 11;
+  repeated string issues = 12;
+  // Why it can't be installed here, empty when it can
+  string problem = 13;
+  bool installed = 14;
+  bool default = 15;
+  repeated string tags = 16;
+  string license = 17;
+}
+
+message Removed {
+  string name = 1;
+  string reason = 2;
+  // When it was pulled, as the catalog document says it, empty when it says none
+  string date = 3;
+}
+
+message InspectRequest {
+  string profile = 1;
+  // A name of the catalog, owner/repo, a git address or a folder of the server's computer, #folder and @ref allowed
+  string source = 2;
+  string ref = 3;
+}
+
+message UpdateRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message Review {
+  // What installing it names
+  string token = 1;
+  string name = 2;
+  string title = 3;
+  string version = 4;
+  string description = 5;
+  string runtime = 6;
+  string source = 7;
+  string url = 8;
+  string commit = 9;
+  repeated string grants = 10;
+  // It reaches past what was agreed to for the extension it replaces: more files, hosts, variables or abilities, code that reaches further,
+  // or MCP servers started or found anew
+  bool widened = 11;
+  // It replaces an installed extension, at this version
+  bool replaces = 12;
+  string replaced_version = 13;
+  // What the scan found, whether it is dangerous or worth a look
+  string report = 14;
+  bool dangerous = 15;
+  bool caution = 16;
+  repeated Need missing = 17;
+  repeated string notes = 18;
+  // Go source built as it installs
+  bool builds = 19;
+  string author = 20;
+  string license = 21;
+  repeated string tags = 22;
+  repeated string works = 23;
+  bool portable = 24;
+  // Tier of the catalog it is installed at, empty for one of an address or of the catalog at a commit the catalog did not review
+  string tier = 25;
+}
+
+// Variable an extension needs
+message Need {
+  string name = 1;
+  string description = 2;
+  string url = 3;
+  bool secret = 4;
+}
+
+message InstallRequest {
+  string profile = 1;
+  string token = 2;
+  // Values of the variables it needs, kept in the profile's keys file
+  map<string, string> values = 3;
+  // Install it even though the scan found something dangerous
+  bool anyway = 4;
+}
+
+message InstallResponse {
+  Extension extension = 1;
+}
+
+message CancelRequest {
+  string profile = 1;
+  string token = 2;
+}
+
+message CancelResponse {}
+
+message TurnRequest {
+  string profile = 1;
+  string name = 2;
+  bool on = 3;
+}
+
+message TurnResponse {}
+
+message RemoveRequest {
+  string profile = 1;
+  string name = 2;
+  bool purge = 3;
+}
+
+message RemoveResponse {}
+
+message VerifyRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message VerifyResponse {
+  bool ok = 1;
+  string reason = 2;
+}
+
+message CheckUpdatesRequest {
+  string profile = 1;
+}
+
+message CheckUpdatesResponse {
+  repeated Update updates = 1;
+  // Why the catalog could not be read, the extensions of other sources checked anyway
+  string error = 2;
+}
+
+message Update {
+  string name = 1;
+  Available available = 2;
+}
+
+message RestartRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message RestartResponse {}
+
+message WidgetsRequest {
+  string profile = 1;
+}
+
+message WidgetsResponse {
+  repeated Widget widgets = 1;
+}
+
+message Widget {
+  // Extension that registered it
+  string extension = 1;
+  icebath.extensions.protocol.v1.Widget spec = 2;
+  // Key it is registered under, which tells it from the extension's other widgets and which the calls of it name as their id
+  string key = 3;
+}
+
+message OpenWidgetRequest {
+  string profile = 1;
+  string extension = 2;
+  // Key the widget is registered under
+  string id = 3;
+  string argument = 4;
+}
+
+message OpenWidgetResponse {
+  icebath.extensions.protocol.v1.WidgetState state = 1;
+}
+
+message PressWidgetRequest {
+  string profile = 1;
+  string extension = 2;
+  // Key the widget is registered under
+  string id = 3;
+  bytes state = 4;
+  icebath.extensions.protocol.v1.Key key = 5;
+}
+
+message PressWidgetResponse {
+  icebath.extensions.protocol.v1.WidgetState state = 1;
+}
+
+message TickWidgetRequest {
+  string profile = 1;
+  string extension = 2;
+  // Key the widget is registered under
+  string id = 3;
+  bytes state = 4;
+}
+
+message TickWidgetResponse {
+  icebath.extensions.protocol.v1.WidgetState state = 1;
+}
+
+message RenderWidgetRequest {
+  string profile = 1;
+  string extension = 2;
+  // Key the widget is registered under
+  string id = 3;
+  bytes state = 4;
+  int32 cols = 5;
+  int32 rows = 6;
+}
+
+message RenderWidgetResponse {
+  icebath.extensions.protocol.v1.WidgetView view = 1;
+}
+
+message SkinsRequest {
+  string profile = 1;
+}
+
+message SkinsResponse {
+  repeated Skin skins = 1;
+}
+
+message Skin {
+  // Extension that ships it
+  string extension = 1;
+  string name = 2;
+  // Text of its file
+  string data = 3;
+}
+
+message ShowPackRequest {
+  string profile = 1;
+  // Whole path of a pack's file on the server's computer, under ~ too, or its https address
+  string source = 2;
+}
+
+// A pack read and fetched, waiting for the person's word: what installing it does, part by part
+message PackReview {
+  // What installing it names
+  string token = 1;
+  string name = 2;
+  string description = 3;
+  string author = 4;
+  string version = 5;
+  // Where it was read from, as the person named it
+  string source = 6;
+  repeated PackPart parts = 7;
+  repeated PackSetting settings = 8;
+  repeated PackSkill skills = 9;
+}
+
+// One extension of a pack as installing it would go
+message PackPart {
+  // What the pack calls it, and the commit it is pinned to
+  string shown = 1;
+  string ref = 2;
+  // Name and title of the extension, as its manifest says once it was fetched
+  string name = 3;
+  string title = 4;
+  // The profile has it at its pin already, so nothing is fetched
+  bool installed = 5;
+  // What its fetch found, unset for one installed already or one that could not be fetched
+  Review review = 6;
+  // Why it can't be installed, empty when it can
+  string problem = 7;
+  // Why it needs the person's own word beside the one they give the pack, a sentence each
+  repeated string asks = 8;
+}
+
+// One setting a pack seeds
+message PackSetting {
+  // Extension it is of, and its key in full
+  string extension = 1;
+  string key = 2;
+  string title = 3;
+  // What it holds now and what the pack sets it to, as a person reads them
+  string from = 4;
+  string to = 5;
+  // The person set it already, so the pack leaves it as it is
+  bool kept = 6;
+  // Why the pack can't set it, empty when it can
+  string problem = 7;
+}
+
+// One skill a pack brings, as the skills hub finds it
+message PackSkill {
+  string id = 1;
+  // Name it is installed under, and the registry it comes from with how far that is trusted
+  string name = 2;
+  string source = 3;
+  string trust = 4;
+  // The profile has it already
+  bool installed = 5;
+  // Why it can't be installed, empty when it can
+  string problem = 6;
+}
+
+message InstallPackRequest {
+  string profile = 1;
+  string token = 2;
+  // Values each extension needs, by its name, kept in the profile's keys file
+  map<string, PackValues> values = 3;
+  // Extensions the person gives their own word to, beside the one they give the pack, by name
+  repeated string agreed = 4;
+  // Extensions installed although the scan found something dangerous in them, by name
+  repeated string anyway = 5;
+}
+
+// Values of the variables one extension needs, by name
+message PackValues {
+  map<string, string> values = 1;
+}
+
+message InstallPackResponse {
+  repeated PackStep steps = 1;
+}
+
+// What became of one part of a pack
+message PackStep {
+  // The extension, setting or skill, as a person reads it
+  string part = 1;
+  // It went in, or the profile had it already
+  bool done = 2;
+  // What became of it, one sentence
+  string said = 3;
+}
+
+message CancelPackRequest {
+  string profile = 1;
+  string token = 2;
+}
+
+message CancelPackResponse {}
+
+message ExportPackRequest {
+  string profile = 1;
+  // Name of the pack, my-icebath-pack when empty
+  string name = 2;
+  // Only the extensions turned on
+  bool on = 3;
+  // Whole path of a file of the server's computer to write it to, under ~ too; nothing is written when empty
+  string path = 4;
+}
+
+message ExportPackResponse {
+  // The pack's YAML
+  string text = 1;
+  // What was left out and why, a sentence each
+  repeated string left = 2;
+  // File it was written to, empty when none was asked for
+  string path = 3;
+}
+
+message PacksRequest {
+  string profile = 1;
+}
+
+message PacksResponse {
+  repeated Pack packs = 1;
+}
+
+// A pack the profile installed
+message Pack {
+  string name = 1;
+  string version = 2;
+  string author = 3;
+  // Where it was read from
+  string source = 4;
+  google.protobuf.Timestamp installed = 5;
+  // Every extension it names, and those of them and the skills it installed that the profile did not have
+  repeated string parts = 6;
+  repeated string brought = 7;
+  repeated string skills = 8;
+  // Settings it seeded, by key
+  repeated string seeded = 9;
+  // What it lacks now, a sentence each: what failed as it last installed and what went since
+  repeated string gaps = 10;
+  // What removing it would take along: the extensions and skills only it brought that the profile still has
+  repeated string only = 11;
+  repeated string only_skills = 12;
+}
+
+message RemovePackRequest {
+  string profile = 1;
+  string name = 2;
+  // Remove what only it brought besides forgetting it
+  bool take = 3;
+}
+
+message RemovePackResponse {
+  repeated PackStep steps = 1;
+}
+
+message ValidateRequest {
+  string profile = 1;
+  // Whole path of an extension's folder or of a pack's file on the server's computer, under ~ too
+  string path = 2;
+}
+
+message ValidateResponse {
+  // What was validated, named whole, and whether it is a pack
+  string path = 1;
+  bool pack = 2;
+  string name = 3;
+  string title = 4;
+  // What it may do as its install shows it
+  repeated string allows = 5;
+  // What its code registered as a trial ran it, by kind
+  repeated Registered registered = 6;
+  repeated Finding findings = 7;
+  // An install refuses it
+  bool refused = 8;
+}
+
+// What the code of an extension registered of one kind
+message Registered {
+  // What a person calls one, such as tool
+  string noun = 1;
+  repeated string names = 2;
+}
+
+// How much a finding of a validation weighs
+enum FindingLevel {
+  FINDING_LEVEL_UNSPECIFIED = 0;
+  // A fact worth knowing
+  FINDING_LEVEL_NOTED = 1;
+  // What icebath takes but works around or leaves out
+  FINDING_LEVEL_WARNED = 2;
+  // What an install refuses
+  FINDING_LEVEL_REFUSED = 3;
+}
+
+// One thing a validation found, in the file and at the line it is, the line zero where the file has none for it
+message Finding {
+  string file = 1;
+  int32 line = 2;
+  FindingLevel level = 3;
+  string text = 4;
+}
+
+message ProjectsRequest {
+  string profile = 1;
+  // Folder a session works in, whose project's extensions are read; none for what the person said alone
+  string folder = 2;
+}
+
+message ProjectsResponse {
+  // The profile loads extensions of projects
+  bool on = 1;
+  // Root of the project the folder is in
+  string root = 2;
+  repeated ProjectExtension extensions = 3;
+  // Folders of extensions of the project left out, with why
+  repeated ProjectRefused refused = 4;
+  // What the person said of the extensions of other projects
+  repeated ProjectExtension agreed = 5;
+}
+
+// An extension a project keeps
+message ProjectExtension {
+  string name = 1;
+  string title = 2;
+  string version = 3;
+  string description = 4;
+  // Its folder, and the root of its project
+  string dir = 5;
+  string root = 6;
+  // on, off, waiting, changed or broken, and why it stands so
+  string state = 7;
+  string why = 8;
+  // It takes the place of an extension of its name the profile installed, in the sessions of the project
+  bool replaces = 9;
+  // What a person reads before they allow it, as an install shows it
+  repeated string review = 10;
+  bool running = 11;
+  repeated ProjectSetting settings = 12;
+}
+
+// A setting of an extension of a project
+message ProjectSetting {
+  string key = 1;
+  string title = 2;
+  string about = 3;
+  // What it holds, as a person reads it, and whether the person set it
+  string value = 4;
+  bool kept = 5;
+  // What it holds as text a person types back to keep it as it is, such as on, 5m or a, b
+  string typed = 6;
+}
+
+// A folder of extensions of a project left out, with why
+message ProjectRefused {
+  string dir = 1;
+  string why = 2;
+}
+
+message ProjectExtensionRequest {
+  string profile = 1;
+  // Folder a session works in, and the folder of the extension
+  string folder = 2;
+  string dir = 3;
+  // The person allows it to run; false keeps it off for its files as they are, which asks nothing again until they change
+  bool on = 4;
+}
+
+message TurnProjectRequest {
+  string profile = 1;
+  string dir = 2;
+  bool on = 3;
+}
+
+message SetProjectSettingRequest {
+  string profile = 1;
+  string folder = 2;
+  string dir = 3;
+  string key = 4;
+  // The value as typed, read as the setting takes it; empty puts back the default
+  string value = 5;
+}
+
+message ProjectExtensionResponse {}

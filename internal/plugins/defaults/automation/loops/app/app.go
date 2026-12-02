@@ -1,0 +1,419 @@
+// The screen of loops: every loop and heartbeat of the profile's chats with how each stands, adding one to the chat in front, pausing,
+// resuming and stopping each, and opening its chat
+package app
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/nickheyer/icebath/internal/app"
+	"github.com/nickheyer/icebath/internal/profile"
+	loopsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/loops/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/loops/v1/loopsv1connect"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Screen of the loops
+const Screen = "loops"
+
+// Screen of the sessions list, which opens a session by its id in the chat in front
+const sessionsScreen = "sessions"
+
+const loopsContext = "loops"
+
+// How often the loops are read again while the screen is shown
+const refresh = 3 * time.Second
+
+// Kinds of what comes back to a chat
+const (
+	kindLoop      = "loop"
+	kindHeartbeat = "heartbeat"
+)
+
+var loopKeys = []keys.Action{
+	{ID: "loops.pause", Context: loopsContext, Label: "pause", Doc: "Pause or resume the loop in hand", Default: []string{"p"}},
+}
+
+type screens struct{}
+
+func Register(registry *app.Registry) {
+	registry.Register(screens{})
+}
+
+func (screens) Screens(conn *connect.Client) []tui.Screen {
+	service := loopsv1connect.NewLoopsServiceClient(conn)
+	return []tui.Screen{{
+		ID:      Screen,
+		Group:   tui.GroupSessions,
+		Order:   58,
+		Title:   "Loops",
+		Short:   "Prompts that come back to a chat on their own",
+		Slash:   []string{"loops"},
+		Usage:   "[@profile] [add]",
+		Actions: loopKeys,
+		Where:   map[string]string{loopsContext: "loops"},
+		Open: func(kit *tui.Kit, argument string) tea.Cmd {
+			name, rest := profile.Split(argument)
+			return (&page{kit: kit, service: service, profile: name}).open(rest)
+		},
+	}}
+}
+
+// The list of loops of one profile, read again while it is shown
+type page struct {
+	kit     *tui.Kit
+	service loopsv1connect.LoopsServiceClient
+	// Profile the list was opened on, the one in use when empty
+	profile string
+	hub     *cards.Hub
+	list    *cards.List
+	// The loops as last read, and each of them
+	listed *loopsv1.ListResponse
+	loops  []*loopsv1.Loop
+	loaded bool
+	err    error
+	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
+	asked, heard int
+	// Count of the times the loops read changed, and the rows of the list as last made from them
+	gen      int
+	table    table
+	watching bool
+	// The note along the bottom says the loops are being read, which it stops saying once they are
+	reading bool
+}
+
+// Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
+// something was are made again once a second; rows made again that read as before are handed back as the rows made before, so the list
+// finds nothing changed, until the minute turns, when they go anew so the lines under the list that tell the time are asked for again
+type table struct {
+	ok   bool
+	gen  int
+	look theme.ID
+	at   time.Time
+	rows [][]string
+}
+
+// The rows, made by build only once the generation or the look changed since they were last made or, for rows that follow the clock, a
+// second went by
+func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string) [][]string {
+	now := time.Now()
+	same := t.ok && t.gen == gen && t.look == look
+	if same && (!clocked || now.Sub(t.at) < time.Second) {
+		return t.rows
+	}
+	rows := build()
+	if same && now.Truncate(time.Minute).Equal(t.at.Truncate(time.Minute)) &&
+		slices.EqualFunc(rows, t.rows, func(a, b []string) bool { return slices.Equal(a, b) }) {
+		t.at = now
+		return t.rows
+	}
+	t.ok, t.gen, t.look, t.at, t.rows = true, gen, look, now, rows
+	return rows
+}
+
+func (p *page) open(argument string) tea.Cmd {
+	t := p.kit.Env.Theme
+	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   "Loops",
+		Glyph:   t.Glyphs.Flow,
+		Key:     Screen,
+		Context: cards.HubContext,
+		Shared:  []string{loopsContext},
+		Primary: "hub.use",
+		Columns: []render.Column{{}, {}, {}},
+		// The rows are made again only once the loops or the look changed, and once a second for when each comes back next, the very rows
+		// handed back while they read the same
+		Rows: func() [][]string {
+			return p.table.of(p.gen, p.kit.Env.Theme.ID(), true, func() [][]string {
+				rows := make([][]string, len(p.loops))
+				for i, loop := range p.loops {
+					rows[i] = p.cells(loop)
+				}
+				return rows
+			})
+		},
+		Group: func(i int) string {
+			return cmp.Or(p.loops[i].GetTitle(), "Chat "+strs.Head(p.loops[i].GetSession(), 8))
+		},
+		Detail: func(i int) []string {
+			if i < 0 || i >= len(p.loops) {
+				return nil
+			}
+			return p.detail(p.loops[i])
+		},
+		Empty: func() string {
+			if !p.loaded {
+				// The spinner along the bottom tells of the first read
+				return ""
+			}
+			return tui.Waiting(p.loaded, p.err, "No loops yet. Set one in a chat with /loop or /heartbeat, or add one to the chat in front.")
+		},
+		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
+		Free:    map[string]bool{"hub.add": true, "hub.refresh": true},
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			add := wm.Hint{Action: "hub.add", Label: "add"}
+			if i < 0 || i >= len(p.loops) {
+				return []wm.Hint{add}
+			}
+			hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
+			switch p.loops[i].GetState() {
+			case "active":
+				hints = append(hints, wm.Hint{Action: "loops.pause", Label: "pause"})
+			case "paused":
+				hints = append(hints, wm.Hint{Action: "loops.pause", Label: "resume"})
+			}
+			return append(hints, wm.Hint{Action: "hub.remove", Label: "stop"}, add)
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				return tea.Batch(p.hub.Leave(), p.kit.Open(sessionsScreen, p.loops[i].GetSession()))
+			},
+			"hub.add": func(*cards.List, int) tea.Cmd { return p.add() },
+			"loops.pause": func(_ *cards.List, i int) tea.Cmd {
+				switch loop := p.loops[i]; loop.GetState() {
+				case "active":
+					return p.change(loop, "Pausing…", p.service.Pause)
+				case "paused":
+					return p.change(loop, "Resuming…", p.service.Resume)
+				}
+				return nil
+			},
+			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				loop := p.loops[i]
+				l.Confirm(cards.Question{Text: "Stop the " + loop.GetKind() + " of " + chat(loop) + "?", Verb: "Stop", Deletes: true},
+					func() tea.Cmd { return p.change(loop, "Stopping…", p.service.Stop) })
+				return nil
+			},
+			"hub.refresh": func(*cards.List, int) tea.Cmd {
+				p.hub.Busy("Reading the loops…")
+				p.reading = true
+				return p.load(nil)
+			},
+		},
+	})
+	p.list.ToggleDetail()
+	hub, cmd := p.kit.Show(Screen, p.list)
+	p.hub = hub
+	p.hub.Busy("Reading the loops…")
+	p.reading = true
+	var then func() tea.Cmd
+	if strings.TrimSpace(argument) == "add" {
+		then = p.add
+	}
+	return tea.Batch(cmd, p.load(then), p.watch())
+}
+
+// What a person calls the chat of a loop
+func chat(loop *loopsv1.Loop) string {
+	return cmp.Or(loop.GetTitle(), "the chat "+strs.Head(loop.GetSession(), 8))
+}
+
+// Time of a stamp, zero for none
+func timeOf(stamp *timestamppb.Timestamp) time.Time {
+	if stamp == nil {
+		return time.Time{}
+	}
+	return stamp.AsTime()
+}
+
+// Cells of a row: what comes back and how it stands
+func (p *page) cells(loop *loopsv1.Loop) []string {
+	t := p.kit.Env.Theme
+	kind := "Loop"
+	if loop.GetKind() == kindHeartbeat {
+		kind = "Heartbeat"
+	}
+	state := ""
+	switch {
+	case loop.GetRunning():
+		state = render.Cool(t.Glyphs.Live+" Running now", t)
+	case loop.GetState() == "paused":
+		state = render.Dim(t.Glyphs.Hollow+" Paused", t)
+	case loop.GetState() == "done":
+		state = render.Dim(t.Glyphs.Done+" Ended", t)
+	case loop.GetNext() != nil:
+		state = render.Good(t.Glyphs.Active+" Next "+render.Relative(timeOf(loop.GetNext())), t)
+	default:
+		state = render.Good(t.Glyphs.Active+" On", t)
+	}
+	return []string{kind + ": " + strs.Clip(loop.GetPrompt(), 60), render.Dim(loop.GetCadence(), t), state}
+}
+
+// Lines under the list about a loop
+func (p *page) detail(loop *loopsv1.Loop) []string {
+	t := p.kit.Env.Theme
+	runs := strs.Count(int(loop.GetRuns()), "wakeup")
+	if loop.GetTimes() > 0 {
+		runs = strconv.Itoa(int(loop.GetRuns())) + " of " + strs.Count(int(loop.GetTimes()), "wakeup")
+	}
+	facts := []string{runs}
+	if last := timeOf(loop.GetLast()); !last.IsZero() {
+		facts = append(facts, "last "+render.Relative(last))
+	}
+	lines := []string{render.Dim(strings.Join(facts, " · "), t)}
+	if loop.GetUntil() != "" {
+		lines = append(lines, "Ends once this holds: "+loop.GetUntil())
+	}
+	if loop.GetReason() != "" {
+		lines = append(lines, render.Warm(strs.Full(loop.GetReason()), t))
+	}
+	return append(lines, "", loop.GetPrompt())
+}
+
+// Reads the loops again, then runs then. A read that answers after one asked later is dropped, and one that answers the loops the list holds
+// changes nothing
+func (p *page) load(then func() tea.Cmd) tea.Cmd {
+	p.asked++
+	at := p.asked
+	before := p.listed
+	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
+		listed, err := p.service.List(p.kit.Env.Ctx, &loopsv1.ListRequest{Profile: p.profile})
+		// Whether the loops read are those the list held as the read was asked, told here, off the UI loop
+		same := err == nil && before != nil && proto.Equal(listed, before)
+		return func() tea.Cmd {
+			var cmds []tea.Cmd
+			if at > p.heard {
+				p.heard = at
+				if p.reading {
+					p.reading = false
+					p.hub.Quiet()
+					// The loops read before stay, and why they could not be read again is said along the bottom
+					if err != nil && len(p.loops) > 0 {
+						cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					}
+				}
+				changed := err != nil || p.err != nil || !same || p.listed != before
+				p.loaded, p.err = true, err
+				if err == nil && changed {
+					p.listed, p.loops = listed, listed.GetLoops()
+					p.gen++
+				}
+				if changed {
+					p.list.Refresh()
+				}
+			}
+			if then != nil {
+				cmds = append(cmds, then())
+			}
+			return tea.Batch(cmds...)
+		}
+	})
+}
+
+// Reads the loops again every little while, while the list is in view. It stops once the list left the screen, and the list coming back
+// into view starts it again. Only the tick ends the chain and lets the flag go, so a list that leaves and comes back before the tick wakes
+// keeps the one chain
+func (p *page) watch() tea.Cmd {
+	if p.watching {
+		return nil
+	}
+	p.watching = true
+	return p.tick()
+}
+
+func (p *page) tick() tea.Cmd {
+	return tui.Behind(func() func() tea.Cmd {
+		time.Sleep(refresh)
+		return func() tea.Cmd {
+			switch {
+			case !p.hub.Shown():
+				p.watching = false
+				return nil
+			case p.hub.Waiting():
+				return p.tick()
+			}
+			return tea.Batch(p.load(nil), p.tick())
+		}
+	})
+}
+
+// Pauses, resumes or stops a loop through the call given, saying what goes on meanwhile and what came of it
+func (p *page) change(loop *loopsv1.Loop, busy string,
+	call func(context.Context, *loopsv1.LoopRequest) (*loopsv1.ChangeResponse, error)) tea.Cmd {
+	p.hub.Busy(busy)
+	return tui.Call(p.hub, func() (*loopsv1.ChangeResponse, error) {
+		return call(p.kit.Env.Ctx, &loopsv1.LoopRequest{Profile: p.profile, Session: loop.GetSession(), Kind: loop.GetKind()})
+	}, func(changed *loopsv1.ChangeResponse) tea.Cmd {
+		said, _, _ := strings.Cut(changed.GetMessage(), "\n")
+		return tea.Batch(p.hub.Done(said), p.load(nil))
+	})
+}
+
+// Adds a loop or a heartbeat to the chat in front
+func (p *page) add() tea.Cmd {
+	sessions := p.kit.Sessions()
+	if len(sessions) == 0 {
+		return p.hub.Fail("Open a chat first, then add a loop to it here, or type /loop in it.")
+	}
+	session := sessions[0]
+	fields := []cards.Field{
+		{ID: "kind", Label: "Kind", Kind: cards.FieldChoice, Value: kindLoop, Choices: []cards.Choice{
+			{Value: kindLoop, Label: "Loop"}, {Value: kindHeartbeat, Label: "Heartbeat"}},
+			Help: "A loop comes back again and again, a heartbeat each time the chat sits idle."},
+		{ID: "prompt", Label: "Prompt", Required: true, Placeholder: "check the deploy status",
+			Help: "What the agent does at each wakeup, or a slash command."},
+		{ID: "every", Label: "Every", Placeholder: "its own pace",
+			Help: "How often it comes back, such as 5m. A loop left empty sets its own pace, and a heartbeat needs one."},
+		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, Placeholder: "no end", More: true,
+			Help: "How many wakeups a loop makes, then it ends. Empty for no end."},
+		{ID: "until", Label: "Until", Placeholder: "nothing", More: true,
+			Help: "What ends a loop once the agent's judge finds it holds, such as the tests pass."},
+	}
+	form := cards.NewForm(p.kit.Env, cards.FormSpec{
+		Title:  "New loop",
+		Intro:  []string{"It comes back to the chat in front, " + strs.Head(session, 8) + "."},
+		Fields: fields,
+		Submit: "Set",
+		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
+			times := 0
+			if text := strings.TrimSpace(values["times"]); text != "" {
+				n, err := strconv.Atoi(text)
+				if err != nil || n < 0 {
+					return p.hub.Fail("Runs must be a whole number, or empty for no end.")
+				}
+				times = n
+			}
+			every, prompt := strings.TrimSpace(values["every"]), strings.TrimSpace(values["prompt"])
+			p.hub.Busy("Setting it…")
+			// The form takes no second send until the answer comes, and stays as it was typed when the loop is refused
+			f.SetBusy(true)
+			return tui.Async(func() func() tea.Cmd {
+				set, err := p.setLoop(session, values, every, prompt, times)
+				return func() tea.Cmd {
+					f.SetBusy(false)
+					if err != nil {
+						return p.hub.Fail(tui.Reason(err))
+					}
+					said, _, _ := strings.Cut(set.GetMessage(), "\n")
+					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(said), p.load(nil))
+				}
+			})
+		},
+	})
+	return p.hub.Push(form)
+}
+
+// Sets the loop or the heartbeat the form of a new one asks for on the session, off the UI loop
+func (p *page) setLoop(session string, values map[string]string, every, prompt string, times int) (*loopsv1.ChangeResponse, error) {
+	if values["kind"] == kindHeartbeat {
+		return p.service.SetHeartbeat(p.kit.Env.Ctx, &loopsv1.SetHeartbeatRequest{Profile: p.profile, Session: session, Every: every,
+			Prompt: prompt})
+	}
+	return p.service.SetLoop(p.kit.Env.Ctx, &loopsv1.SetLoopRequest{Profile: p.profile, Session: session, Every: every, Prompt: prompt,
+		Times: int32(times), Until: strings.TrimSpace(values["until"])})
+}

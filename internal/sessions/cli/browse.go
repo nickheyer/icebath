@@ -1,0 +1,284 @@
+package cli
+
+import (
+	"bufio"
+	"cmp"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+	"github.com/spf13/cobra"
+
+	"github.com/nickheyer/icebath/internal/cli"
+	picked "github.com/nickheyer/icebath/internal/profile"
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/pkg/tui"
+)
+
+// How the last reply of a session went, in a word
+var statusTags = map[string]string{"complete": "Done", "interrupted": "Stopped", "error": "Failed", "empty": "Empty"}
+
+func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
+	var sourceFlag string
+	var limit int
+	command := &cobra.Command{Use: "browse", Short: "Pick a session from a list and resume it",
+		Long: "Opens a list of your sessions in this terminal, where you search them, pick one and resume it in the app. Without a " +
+			"terminal, browse asks for a number instead.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r := at(cmd)
+			if limit == 0 {
+				limit = 500
+			}
+			filter := &sessionsv1.Filter{Limit: int32(limit), Source: sourceFlag, Status: true, ByStart: true, Profile: picked.Picked(r.ctx())}
+			if sourceFlag == "" {
+				filter.ExcludeSources = []string{"tool"}
+			}
+			response, err := r.service.List(r.ctx(), &sessionsv1.ListRequest{Filter: filter})
+			if err != nil {
+				return err
+			}
+			rows := response.GetSessions()
+			if len(rows) == 0 {
+				r.print("You have no sessions yet. Run icebath to start one.")
+				return nil
+			}
+			var chosen string
+			width, height, sizeErr := term.GetSize(os.Stdout.Fd())
+			if term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) && sizeErr == nil {
+				list := &picker{rows: rows, all: rows, width: width, height: height, delete: func(session *sessionsv1.Session) error {
+					_, err := r.service.Delete(r.ctx(), &sessionsv1.DeleteRequest{Id: session.GetId(), Profile: session.GetProfile()})
+					return err
+				}}
+				result, err := tea.NewProgram(list, tea.WithContext(r.ctx())).Run()
+				if err != nil {
+					chosen = r.fallback(rows)
+				} else {
+					chosen = result.(*picker).chosen
+				}
+			} else {
+				chosen = r.fallback(rows)
+			}
+			if chosen == "" {
+				r.print("No session was opened.")
+				return nil
+			}
+			r.print("Opening the session " + chosen + "…")
+			return openApp(r.ctx(), r.conn, r.app, chosen)
+		}}
+	command.Flags().StringVar(&sourceFlag, "source", "", "Only sessions from this source, such as cli or telegram")
+	command.Flags().IntVar(&limit, "limit", 500, "Largest number of sessions to load")
+	parent.AddCommand(command)
+}
+
+// Label a session is listed by: its title, else what it started with, else the start of its id
+func label(s *sessionsv1.Session) string {
+	return cmp.Or(s.GetTitle(), cmp.Or(s.GetPreview(), strs.Head(s.GetId(), 18)))
+}
+
+func messageCount(s *sessionsv1.Session) string {
+	return strs.Number(float64(s.GetMessages()))
+}
+
+// Numbered list read from the prompt, for a terminal that can't show the picker
+func (r *run) fallback(rows []*sessionsv1.Session) string {
+	r.print("\n  Your sessions. Type a number to open one, or q to cancel.\n")
+	var table [][]string
+	for i, s := range rows {
+		table = append(table, []string{strs.Number(float64(i + 1)), strs.Clip(label(s), 50), statusTags[s.GetStatus()], messageCount(s), ago(updated(s)),
+			s.GetSource()})
+	}
+	cli.NewConsole(r.cmd).Table([]string{"Number", "Title", "Status", "Messages", "Last used", "Source"}, table)
+	reader := bufio.NewReader(r.cmd.InOrStdin())
+	for {
+		fmt.Fprintf(r.cmd.OutOrStdout(), "\n  Session to open, from 1 to %s: ", strs.Number(float64(len(rows))))
+		line, err := reader.ReadString('\n')
+		line = strings.TrimSpace(line)
+		if err != nil || line == "" || line == "q" || line == "quit" || line == "exit" {
+			return ""
+		}
+		var n int
+		if _, err := fmt.Sscanf(line, "%d", &n); err != nil {
+			r.print("  Type a number, or q to cancel.")
+			continue
+		}
+		if n < 1 || n > len(rows) {
+			r.printf("  Pick a number from 1 to %s, or q to cancel.", strs.Number(float64(len(rows))))
+			continue
+		}
+		return rows[n-1].GetId()
+	}
+}
+
+// Full screen list of the sessions: arrows move, typing filters, enter picks, d deletes after a yes
+type picker struct {
+	all, rows     []*sessionsv1.Session
+	cursor, top   int
+	filter        string
+	filtering     bool
+	confirming    bool
+	flash         string
+	width, height int
+	chosen        string
+	delete        func(session *sessionsv1.Session) error
+}
+
+func (p *picker) Init() tea.Cmd { return nil }
+
+func (p *picker) refilter() {
+	p.rows = nil
+	needle := strings.ToLower(p.filter)
+	for _, s := range p.all {
+		haystack := strings.ToLower(s.GetTitle() + " " + s.GetPreview() + " " + s.GetId() + " " + s.GetSource())
+		if needle == "" || strings.Contains(haystack, needle) {
+			p.rows = append(p.rows, s)
+		}
+	}
+	p.cursor = min(p.cursor, max(len(p.rows)-1, 0))
+}
+
+// How a delete the picker asked for ended
+type removed struct {
+	id  string
+	err error
+}
+
+func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		p.width, p.height = msg.Width, msg.Height
+	case removed:
+		if msg.err != nil {
+			p.flash = "The session was not deleted. " + strs.Sentence(tui.Reason(msg.err))
+			break
+		}
+		p.flash = "Deleted the session."
+		p.all = slices.DeleteFunc(p.all, func(s *sessionsv1.Session) bool { return s.GetId() == msg.id })
+		p.refilter()
+		if len(p.all) == 0 {
+			return p, tea.Quit
+		}
+	case tea.KeyPressMsg:
+		key := msg.String()
+		p.flash = ""
+		if p.confirming {
+			p.confirming = false
+			if key == "y" || key == "Y" {
+				session := p.rows[p.cursor]
+				p.flash = "Deleting the session…"
+				return p, func() tea.Msg { return removed{id: session.GetId(), err: p.delete(session)} }
+			}
+			break
+		}
+		switch {
+		case key == "up":
+			if len(p.rows) > 0 {
+				p.cursor = (p.cursor - 1 + len(p.rows)) % len(p.rows)
+			}
+		case key == "down":
+			if len(p.rows) > 0 {
+				p.cursor = (p.cursor + 1) % len(p.rows)
+			}
+		case key == "enter":
+			if len(p.rows) > 0 {
+				p.chosen = p.rows[p.cursor].GetId()
+			}
+			return p, tea.Quit
+		case key == "esc":
+			if p.filter != "" {
+				p.filter, p.filtering = "", false
+				p.refilter()
+				break
+			}
+			return p, tea.Quit
+		case key == "backspace":
+			if p.filter != "" {
+				p.filter = string([]rune(p.filter)[:len([]rune(p.filter))-1])
+				p.filtering = p.filter != ""
+				p.refilter()
+			}
+		case key == "q" && p.filter == "":
+			return p, tea.Quit
+		case key == "d" && p.filter == "" && len(p.rows) > 0:
+			p.confirming = true
+		case key == "ctrl+c":
+			return p, tea.Quit
+		case len(msg.Text) == 1 && msg.Text[0] >= 32 && msg.Text[0] <= 126:
+			p.filter += msg.Text
+			p.filtering = true
+			p.refilter()
+		}
+	}
+	return p, nil
+}
+
+func (p *picker) View() tea.View {
+	if p.width < 40 || p.height < 5 {
+		view := tea.NewView("The terminal is too small to show the list. Make it larger.")
+		view.AltScreen = true
+		return view
+	}
+
+	var lines []string
+	if p.filtering {
+		lines = append(lines, cli.Painted("  Your sessions, searching for: "+p.filter+"█", cli.Bold, cli.Cyan))
+	} else {
+		lines = append(lines, cli.Painted("  Your sessions. Type to search.", cli.Bold, cli.Yellow))
+	}
+	name := max(20, p.width-66)
+	lines = append(lines, cli.Painted("   "+cli.Pad("Title", name)+"  "+cli.Pad("Status", 7)+"  "+padLeft("Messages", 8)+"  "+cli.Pad("Last used", 14)+"  "+
+		cli.Pad("Source", 6)+" ID", cli.Dim), "")
+	visible := p.height - 5
+	if p.cursor < p.top {
+		p.top = p.cursor
+	}
+	if p.cursor >= p.top+visible {
+		p.top = p.cursor - visible + 1
+	}
+	if len(p.rows) == 0 {
+		lines = append(lines, "  No session matches “"+p.filter+"”. Esc clears the search.")
+	}
+	colors := map[string]string{"Done": cli.Green, "Stopped": cli.Yellow, "Failed": cli.Red, "Empty": cli.Gray}
+	for i := p.top; i < min(len(p.rows), p.top+visible); i++ {
+		s := p.rows[i]
+		tag := statusTags[s.GetStatus()]
+		cells := cli.Pad(strs.Clip(label(s), max(name-3, 1)), name) + "  "
+		tail := "  " + padLeft(messageCount(s), 8) + "  " + cli.Pad(ago(updated(s)), 14) + "  " + cli.Pad(strs.Clip(s.GetSource(), 3), 6) + " " +
+			strs.Head(s.GetId(), 18)
+		if i == p.cursor {
+			lines = append(lines, cli.Painted(" ▍ "+cells+cli.Pad(tag, 7)+tail, cli.Bold, cli.Green))
+		} else {
+			lines = append(lines, "   "+cells+cli.Painted(cli.Pad(tag, 7), cmp.Or(colors[tag], cli.Reset))+tail)
+		}
+	}
+	for len(lines) < p.height-1 {
+		lines = append(lines, "")
+	}
+	footer := "  " + strs.Number(float64(min(p.cursor+1, len(p.rows)))) + " of " + strs.Count(len(p.rows), "session")
+	if len(p.rows) != len(p.all) {
+		footer += ", out of " + strs.Number(float64(len(p.all)))
+	}
+	if !p.filtering {
+		footer += "   Open enter  Move ↑↓  Delete d  Close esc"
+	} else {
+		footer += "   Open enter  Move ↑↓  Clear search esc"
+	}
+	switch {
+	case p.confirming:
+		footer = cli.Painted(fmt.Sprintf("  Delete “%s”? Its history can't be brought back. [y/N]", strs.Clip(label(p.rows[p.cursor]), 40)), cli.Bold, cli.Red)
+	case p.flash != "":
+		footer = "  " + p.flash
+	}
+	lines = append(lines, footer)
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, p.width, "")
+	}
+	view := tea.NewView(strings.Join(lines, "\n"))
+	view.AltScreen = true
+	return view
+}

@@ -1,0 +1,18 @@
+package widgets
+
+import (
+	"github.com/nickheyer/icebath/internal/plugins"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/config"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/doctor"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/extensions"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/service"
+	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/status"
+)
+
+func Register(registries *plugins.Registries) {
+	fetcher := service.New()
+	config.Register(registries.Config)
+	extensions.Register(registries.Extensions, fetcher)
+	doctor.Register(registries.Doctor, fetcher)
+	status.Register(registries.Status, fetcher)
+}

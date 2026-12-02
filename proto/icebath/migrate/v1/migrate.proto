@@ -1,0 +1,336 @@
+syntax = "proto3";
+
+package icebath.migrate.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Bringing in the setup of another agent program, such as Claude Code, Codex or OpenClaw: what of it can come, the import through the
+// features that take each thing, bringing it in again once its source changed, taking it back, and putting the program's folder aside
+service MigrateService {
+  // The programs whose setup is on this computer, each with the places it keeps it and the newest import of each into the profile
+  rpc Sources(SourcesRequest) returns (SourcesResponse);
+  // What an import would do, every thing with where it comes from, where it goes and what it would overwrite, read without changing
+  // anything
+  rpc Plan(PlanRequest) returns (PlanResponse);
+  // Brings in what the plan takes: lines as it goes, each thing as it lands, then what came of it
+  rpc Apply(ApplyRequest) returns (stream ApplyResponse);
+  // Brings in again what changed at the source of the newest import of a program since, as the person asked of it then
+  rpc Again(AgainRequest) returns (stream ApplyResponse);
+  // Takes an import back, each thing through the feature that took it in, leaving what changed since
+  rpc Undo(UndoRequest) returns (stream ApplyResponse);
+  // Puts the folder of a program aside at the person's ask, or says where it would go and what it holds
+  rpc Clean(CleanRequest) returns (CleanResponse);
+  // The setups the profile brought in, and, when asked to look, how each stands against its source now
+  rpc Imports(ImportsRequest) returns (ImportsResponse);
+}
+
+// A group of things of a program a person takes or leaves as a whole
+message Option {
+  string id = 1;
+  string title = 2;
+  string about = 3;
+  // Left unless the person takes it
+  bool off = 4;
+  // It moves keys, tokens or passwords
+  bool keys = 5;
+}
+
+// A named set of the options of a program
+message Preset {
+  string name = 1;
+  string title = 2;
+  repeated string options = 3;
+}
+
+// A value a person may give a program, such as a folder
+message Field {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // It names a folder of this computer
+  bool folder = 4;
+}
+
+// An import into a profile as its record keeps it
+message Imported {
+  string id = 1;
+  // Program, by name and as a person calls it
+  string source = 2;
+  string title = 3;
+  // Where its setup was read, empty for a reply pasted
+  string place = 4;
+  google.protobuf.Timestamp at = 5;
+  // Which snapshot was taken before it, empty for none
+  string snapshot = 6;
+  // running, done or undone
+  string state = 7;
+  // Things it brought in, left and failed
+  int32 landed = 8;
+  int32 left = 9;
+  int32 failed = 10;
+  google.protobuf.Timestamp undone = 11;
+  // Where it kept files for the person
+  string folder = 12;
+  // It brought keys, tokens and passwords
+  bool keys = 13;
+}
+
+// Where a program keeps its setup
+message Place {
+  string path = 1;
+  string label = 2;
+  // Newest import of it into the profile that was not taken back, unset for none
+  Imported last = 3;
+}
+
+// A program whose setup a profile can bring in
+message Source {
+  string name = 1;
+  string title = 2;
+  // What of its setup comes, a phrase
+  string about = 3;
+  repeated Place places = 4;
+  repeated Option options = 5;
+  repeated Preset presets = 6;
+  repeated Field fields = 7;
+  // What the person sends the program so it writes the export icebath reads, empty for a program whose files are read as they are
+  string prompt = 8;
+  // It takes a reply pasted
+  bool pasted = 9;
+  // Its folder can be put aside once its setup came in
+  bool cleans = 10;
+}
+
+message SourcesRequest {
+  // Which profile is asked about, the window's, else the one in use, when empty
+  string profile = 1;
+}
+
+message SourcesResponse {
+  repeated Source sources = 1;
+}
+
+// What the person said of one thing of a plan
+message Choice {
+  bool take = 1;
+  // keep, replace, rename or merge
+  string settle = 2;
+}
+
+// What a person asks of a program
+message Ask {
+  string source = 1;
+  // Where to read, the first place found when empty
+  string place = 2;
+  // Reply pasted
+  string text = 3;
+  // Options taken that are off unless taken, and options left
+  repeated string with = 4;
+  repeated string without = 5;
+  string preset = 6;
+  map<string, string> values = 7;
+  // Which pieces of the setup are taken, every one when none
+  repeated string parts = 8;
+  // Whether keys, tokens and passwords come too
+  bool keys = 9;
+  // How a conflict is settled unless the thing is settled on its own: keep, replace or rename
+  string settle = 10;
+  // Things taken or left and their conflicts settled, by key
+  map<string, Choice> choices = 11;
+  // Profile made for the setup, which it all comes into
+  string into = 12;
+  // Goes on while the program runs
+  bool anyway = 13;
+}
+
+// How a thing fits the profile
+enum State {
+  STATE_UNSPECIFIED = 0;
+  // Nothing of it is here
+  STATE_NEW = 1;
+  // It is here as it is there
+  STATE_SAME = 2;
+  // Something of its name is here and differs: a conflict
+  STATE_DIFFERS = 3;
+  // It can't come
+  STATE_REFUSED = 4;
+}
+
+// What an earlier import of the same setup did with a thing
+enum Again {
+  // Never seen
+  AGAIN_UNSPECIFIED = 0;
+  // Came, the same at its source since
+  AGAIN_UNCHANGED = 1;
+  // Came, changed at its source since and untouched here
+  AGAIN_CHANGED = 2;
+  // Came, changed at its source and here since
+  AGAIN_EDITED = 3;
+  // The person left it
+  AGAIN_DROPPED = 4;
+}
+
+// One thing of a plan
+message Item {
+  string key = 1;
+  // What sort of thing it is, by the id of its kind
+  string kind = 2;
+  string title = 3;
+  // Where it comes from
+  string from = 4;
+  // Option and part it belongs to
+  string option_id = 5;
+  string part = 6;
+  // It holds a key, a token or a password
+  bool secret = 7;
+  // What it is, a line, its secret masked
+  string shown = 8;
+  // Something to know of it
+  string note = 9;
+  State state = 10;
+  // What taking it in does, what the profile holds of it, why it can't come and where it lands
+  string does = 11;
+  string held = 12;
+  string why = 13;
+  string to = 14;
+  // Ways besides keeping what is held its conflict may be settled
+  repeated string settles = 15;
+  Again again = 16;
+  // It is taken, it is settled so, and so it comes
+  bool take = 17;
+  string settle = 18;
+  bool comes = 19;
+  // Why it comes only when the person takes it themselves, such as risky patterns a scan found in it
+  string ask = 20;
+}
+
+// A heading a plan lists the things of one sort under
+message Kind {
+  string id = 1;
+  string title = 2;
+}
+
+message PlanRequest {
+  string profile = 1;
+  Ask ask = 2;
+}
+
+message PlanResponse {
+  string source = 1;
+  string title = 2;
+  Place place = 3;
+  // Which profile it comes into, and whether it is made for it
+  string profile = 4;
+  bool made = 5;
+  repeated Item items = 6;
+  // Sentences said above the things, and what of the setup has no place here
+  repeated string notes = 7;
+  repeated string left = 8;
+  // Processes of the program running now
+  repeated string running = 9;
+  // Import this one follows, empty for the first
+  string after = 10;
+  // What an import of this plan checks is still the plan
+  string digest = 11;
+  // Every sort of thing, in the order the items are listed
+  repeated Kind kinds = 12;
+}
+
+message ApplyRequest {
+  string profile = 1;
+  Ask ask = 2;
+  // The plan the person saw, summed up as Plan answered it, unchecked when empty
+  string digest = 3;
+}
+
+message AgainRequest {
+  string profile = 1;
+  string source = 2;
+  string place = 3;
+  // Goes on while the program runs
+  bool anyway = 4;
+}
+
+message UndoRequest {
+  string profile = 1;
+  // Newest import of the program and place, or the import of the id
+  string source = 2;
+  string place = 3;
+  string id = 4;
+}
+
+// What came of one thing
+message Outcome {
+  string key = 1;
+  string title = 2;
+  string kind = 3;
+  string said = 4;
+  bool failed = 5;
+}
+
+// What came of an import or an undo
+message Result {
+  string id = 1;
+  string profile = 2;
+  string snapshot = 3;
+  string folder = 4;
+  int32 done = 5;
+  int32 failed = 6;
+}
+
+message ApplyResponse {
+  oneof kind {
+    // Something a person reads as it goes, one line
+    string line = 1;
+    Outcome outcome = 2;
+    Result result = 3;
+  }
+}
+
+message CleanRequest {
+  string profile = 1;
+  string source = 2;
+  string place = 3;
+  // Says where it would go and what it holds, moving nothing
+  bool dry = 4;
+  // Goes on while the program runs
+  bool anyway = 5;
+}
+
+message CleanResponse {
+  // Where the folder went, or would go
+  string to = 1;
+  // What the folder holds that the program works with
+  repeated string held = 2;
+  bool dry = 3;
+}
+
+message ImportsRequest {
+  string profile = 1;
+  // Reads every source again to say whether it changed since
+  bool look = 2;
+}
+
+// How a setup brought in stands against its source
+message Standing {
+  Imported last = 1;
+  // Why its source can't be read again, empty when it can
+  string gone = 2;
+  // Things changed there since and untouched here, new there since, and changed there and here
+  int32 changed = 3;
+  int32 fresh = 4;
+  int32 edited = 5;
+}
+
+// A folder of a program put aside at the person's ask
+message Aside {
+  string source = 1;
+  string from = 2;
+  string to = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+message ImportsResponse {
+  repeated Standing imports = 1;
+  repeated Aside cleaned = 2;
+}

@@ -1,0 +1,337 @@
+package pipeline
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nickheyer/icebath/internal/msgraph"
+)
+
+// A meeting, transcript or recording Graph does not have, or does not have yet
+type NotFound struct {
+	Text string
+}
+
+func (n *NotFound) Error() string { return n.Text }
+
+// The collection of the meetings of the organizer, which an app's own access needs, else the one of Graph
+func collection(organizer string) string {
+	if organizer != "" {
+		return "/users/" + url.PathEscape(organizer) + "/onlineMeetings"
+	}
+	return "/communications/onlineMeetings"
+}
+
+// Path of the meeting in Graph
+func meetingPath(m Meeting) string {
+	return collection(m.Organizer) + "/" + url.PathEscape(m.ID)
+}
+
+// A meeting as Graph answers it
+type onlineMeeting struct {
+	ID       string    `json:"id"`
+	Subject  string    `json:"subject"`
+	JoinURL  string    `json:"joinWebUrl"`
+	Calendar string    `json:"calendarEventId"`
+	Thread   string    `json:"threadId"`
+	Start    time.Time `json:"startDateTime"`
+	End      time.Time `json:"endDateTime"`
+	Chat     struct {
+		Thread string `json:"threadId"`
+	} `json:"chatInfo"`
+	Participants struct {
+		Organizer map[string]any   `json:"organizer"`
+		Attendees []map[string]any `json:"attendees"`
+	} `json:"participants"`
+}
+
+// Name of a participant of Graph: its own, else its identity's user's
+func participantName(p map[string]any) string {
+	if name, _ := p["displayName"].(string); strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	if identity, _ := p["identity"].(map[string]any); identity != nil {
+		if user, _ := identity["user"].(map[string]any); user != nil {
+			if name, _ := user["displayName"].(string); strings.TrimSpace(name) != "" {
+				return strings.TrimSpace(name)
+			}
+		}
+	}
+	if upn, _ := p["upn"].(string); upn != "" {
+		return upn
+	}
+	return ""
+}
+
+// The meeting the reference names, by its id or by its join address, refusing a transcript's id, which Graph does not take as a meeting's
+func Resolve(ctx context.Context, client *msgraph.Client, ref Meeting) (Meeting, error) {
+	id := ref.ID
+	if id != "" && transcriptID(id, "") {
+		if ref.JoinURL == "" {
+			return Meeting{}, errors.New("The notification named a transcript and no meeting, and Graph finds no meeting by a transcript's " +
+				"id. Subscribe to the transcripts of the organizer's meetings, whose notifications name the meeting.")
+		}
+		id = ""
+	}
+	var found onlineMeeting
+	switch {
+	case id != "":
+		if err := client.Get(ctx, collection(ref.Organizer)+"/"+url.PathEscape(id), nil, &found); err != nil {
+			if msgraph.StatusOf(err) == http.StatusNotFound {
+				return Meeting{}, &NotFound{Text: "Teams has no meeting " + id + "."}
+			}
+			return Meeting{}, err
+		}
+	case ref.JoinURL != "":
+		var listing struct {
+			Value []onlineMeeting `json:"value"`
+		}
+		query := url.Values{"$filter": {"JoinWebUrl eq '" + strings.ReplaceAll(ref.JoinURL, "'", "''") + "'"}}
+		if err := client.Get(ctx, collection(ref.Organizer), query, &listing); err != nil {
+			return Meeting{}, err
+		}
+		if len(listing.Value) == 0 {
+			return Meeting{}, &NotFound{Text: "Teams has no meeting at " + ref.JoinURL + "."}
+		}
+		found = listing.Value[0]
+	default:
+		return Meeting{}, errors.New("Name a meeting by its id or its join address.")
+	}
+	if found.ID == "" {
+		return Meeting{}, &NotFound{Text: "Teams has no meeting " + id + "."}
+	}
+	out := ref
+	out.ID, out.Subject, out.JoinURL, out.Calendar = found.ID, found.Subject, first(found.JoinURL, ref.JoinURL), found.Calendar
+	out.Thread, out.Start, out.End = first(found.Chat.Thread, found.Thread), found.Start, found.End
+	out.Organizer = first(ref.Organizer, organizerOf(found.Participants.Organizer))
+	out.Participants = nil
+	for _, p := range append([]map[string]any{found.Participants.Organizer}, found.Participants.Attendees...) {
+		if name := participantName(p); name != "" {
+			out.Participants = append(out.Participants, name)
+		}
+	}
+	return out, nil
+}
+
+// A transcript or a recording as Graph lists it
+type listed struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"displayName"`
+	ContentType   string    `json:"contentType"`
+	MimeType      string    `json:"fileMimeType"`
+	WebURL        string    `json:"webUrl"`
+	ContentURL    string    `json:"contentUrl"`
+	Download      string    `json:"@microsoft.graph.downloadUrl"`
+	RecordingURL  string    `json:"recordingContentUrl"`
+	TranscriptURL string    `json:"transcriptContentUrl"`
+	Status        string    `json:"status"`
+	Created       time.Time `json:"createdDateTime"`
+	Modified      time.Time `json:"lastModifiedDateTime"`
+	Ended         time.Time `json:"meetingEndDateTime"`
+	Size          int64     `json:"size"`
+}
+
+// Transcripts or recordings of the meeting, every page of them
+func artifacts(ctx context.Context, client *msgraph.Client, m Meeting, kind string) ([]Artifact, error) {
+	items, err := client.Collect(ctx, meetingPath(m)+"/"+kind+"s", nil)
+	if err != nil {
+		if msgraph.StatusOf(err) == http.StatusNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []Artifact
+	for _, raw := range items {
+		var item listed
+		if json.Unmarshal(raw, &item) != nil || item.ID == "" {
+			continue
+		}
+		available := item.Modified
+		if available.IsZero() {
+			available = item.Ended
+		}
+		out = append(out, Artifact{Kind: kind, ID: item.ID, Name: item.Name, ContentType: first(item.ContentType, item.MimeType),
+			Source: first(item.WebURL, item.ContentURL), Download: first(item.Download, item.RecordingURL, item.TranscriptURL),
+			Status: item.Status, Created: item.Created, Available: available, Size: item.Size})
+	}
+	return out, nil
+}
+
+// Rank of a transcript, alpha's: completed first, then one with an address to download from, then the newest
+func better(a, b Artifact) bool {
+	done := func(x Artifact) bool {
+		switch strings.ToLower(x.Status) {
+		case "available", "completed", "succeeded":
+			return true
+		}
+		return false
+	}
+	if done(a) != done(b) {
+		return done(a)
+	}
+	if (a.Download != "" || a.Source != "") != (b.Download != "" || b.Source != "") {
+		return a.Download != "" || a.Source != ""
+	}
+	stamp := func(x Artifact) time.Time {
+		if !x.Available.IsZero() {
+			return x.Available
+		}
+		return x.Created
+	}
+	return stamp(a).After(stamp(b))
+}
+
+// Downloads an artifact into the file: from the address Graph gave for it, else its content in Graph
+func download(ctx context.Context, client *msgraph.Client, m Meeting, a Artifact, file, accept string) error {
+	path := a.Download
+	if path == "" {
+		path = meetingPath(m) + "/" + a.Kind + "s/" + url.PathEscape(a.ID) + "/content"
+	}
+	_, _, err := client.Download(ctx, path, file, accept)
+	if msgraph.StatusOf(err) == http.StatusNotFound {
+		return &NotFound{Text: fmt.Sprintf("The %s %s of meeting %s is not there.", strings.ReplaceAll(a.Kind, "_", " "), a.ID, m.ID)}
+	}
+	return err
+}
+
+// A cue of WebVTT: its start, and the voice tag that names who speaks
+var (
+	cueTime = regexp.MustCompile(`^(\d{1,2}:)?(\d{2}):(\d{2})[.,]\d{3}\s+-->`)
+	voice   = regexp.MustCompile(`^<v(?:\.[^ >]*)?\s+([^>]+)>(.*?)(?:</v>)?$`)
+	tags    = regexp.MustCompile(`</?[^>]+>`)
+)
+
+// The lines of a WebVTT transcript as [HH:MM:SS] Speaker: text, the speaker from the voice tag Teams writes; text that is no WebVTT is
+// kept as it is
+func readVTT(text string) string {
+	if !strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(text, string(rune(0xfeff)))), "WEBVTT") {
+		return strings.TrimSpace(text)
+	}
+	var lines []string
+	at := ""
+	scan := bufio.NewScanner(strings.NewReader(text))
+	scan.Buffer(make([]byte, 64<<10), 4<<20)
+	for scan.Scan() {
+		line := strings.TrimSpace(scan.Text())
+		switch {
+		case line == "", strings.HasPrefix(line, "WEBVTT"), strings.HasPrefix(line, "NOTE"):
+			continue
+		case cueTime.MatchString(line):
+			m := cueTime.FindStringSubmatch(line)
+			hours, _ := strconv.Atoi(strings.TrimSuffix(m[1], ":"))
+			at = fmt.Sprintf("[%02d:%s:%s] ", hours, m[2], m[3])
+			continue
+		case at == "":
+			// A cue's id before its time
+			continue
+		}
+		if m := voice.FindStringSubmatch(line); m != nil {
+			lines = append(lines, at+strings.TrimSpace(m[1])+": "+strings.TrimSpace(tags.ReplaceAllString(m[2], "")))
+			continue
+		}
+		lines = append(lines, at+strings.TrimSpace(tags.ReplaceAllString(line, "")))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// The transcript Teams made of the meeting, its best one, as text; none when it has none yet or it is empty
+func Transcript(ctx context.Context, client *msgraph.Client, m Meeting, scratch string) (*Artifact, string, error) {
+	found, err := artifacts(ctx, client, m, TranscriptKind)
+	if err != nil {
+		return nil, "", err
+	}
+	var best *Artifact
+	for i := range found {
+		if m.Transcript != "" && found[i].ID == m.Transcript {
+			best = &found[i]
+			break
+		}
+		if best == nil || better(found[i], *best) {
+			best = &found[i]
+		}
+	}
+	if best == nil {
+		return nil, "", nil
+	}
+	file := filepath.Join(scratch, "transcript.vtt")
+	defer os.Remove(file)
+	if err := download(ctx, client, m, *best, file, "text/vtt"); err != nil {
+		if _, missing := errors.AsType[*NotFound](err); missing {
+			return nil, "", nil
+		}
+		return nil, "", err
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, "", err
+	}
+	text := readVTT(strings.ReplaceAll(strings.ToValidUTF8(string(data), "�"), "\r\n", "\n"))
+	if text == "" {
+		return nil, "", nil
+	}
+	return best, text, nil
+}
+
+// Recordings of the meeting, newest first
+func Recordings(ctx context.Context, client *msgraph.Client, m Meeting) ([]Artifact, error) {
+	found, err := artifacts(ctx, client, m, RecordingKind)
+	if err != nil {
+		return nil, err
+	}
+	for i := 1; i < len(found); i++ {
+		for j := i; j > 0 && found[j].Created.After(found[j-1].Created); j-- {
+			found[j], found[j-1] = found[j-1], found[j]
+		}
+	}
+	return found, nil
+}
+
+// The call record of the meeting with what it measured, none when it names none, Graph has none, or the app may not read it
+func CallRecord(ctx context.Context, client *msgraph.Client, id string) (*Artifact, error) {
+	if id == "" {
+		return nil, nil
+	}
+	var record struct {
+		ID           string           `json:"id"`
+		Type         string           `json:"type"`
+		Version      any              `json:"version"`
+		Modalities   []string         `json:"modalities"`
+		Start        time.Time        `json:"startDateTime"`
+		End          time.Time        `json:"endDateTime"`
+		WebURL       string           `json:"joinWebUrl"`
+		Organizer    map[string]any   `json:"organizer"`
+		Participants []map[string]any `json:"participants"`
+		Sessions     []map[string]any `json:"sessions"`
+	}
+	if err := client.Get(ctx, "/communications/callRecords/"+url.PathEscape(id), nil, &record); err != nil {
+		switch msgraph.StatusOf(err) {
+		case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+			return nil, nil
+		}
+		return nil, err
+	}
+	if record.ID == "" {
+		return nil, nil
+	}
+	metrics := map[string]any{"version": record.Version, "modalities": record.Modalities, "participant_count": len(record.Participants),
+		"organizer": organizerOf(record.Organizer)}
+	if len(record.Sessions) > 0 {
+		metrics["session_count"] = len(record.Sessions)
+	}
+	if !record.Start.IsZero() && !record.End.IsZero() {
+		metrics["minutes"] = int(record.End.Sub(record.Start).Minutes())
+	}
+	return &Artifact{Kind: CallRecordKind, ID: record.ID, Name: first(record.Type, "call_record"), Source: record.WebURL,
+		Created: record.Start, Available: record.End, Metrics: metrics}, nil
+}

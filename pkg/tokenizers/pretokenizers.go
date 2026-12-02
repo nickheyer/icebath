@@ -6,18 +6,21 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
 )
 
-// piece is one split of the input, fixed once it is an added token with its id
+// One split of the input, fixed once it is an added token with its id
 type piece struct {
 	text
-	id    int
-	fixed bool
+	id      int
+	fixed   bool
+	special bool
 }
 
 type preTokenizer func([]piece) ([]piece, error)
 
-// Every open piece replaced by the non empty texts f cuts it into
+// Every open piece replaced by the non-empty texts f cuts it into
 func splitPieces(pieces []piece, f func(text) ([]text, error)) ([]piece, error) {
 	out := make([]piece, 0, len(pieces))
 	for _, p := range pieces {
@@ -38,13 +41,13 @@ func splitPieces(pieces []piece, f func(text) ([]text, error)) ([]piece, error) 
 	return out, nil
 }
 
-func splitter(p pattern, invert bool, behavior string) preTokenizer {
+func splitter(p finder, invert bool, how behavior) preTokenizer {
 	return func(pieces []piece) ([]piece, error) {
-		return splitPieces(pieces, func(t text) ([]text, error) { return t.split(p, invert, behavior) })
+		return splitPieces(pieces, func(t text) ([]text, error) { return t.split(p, invert, how) })
 	}
 }
 
-func chain(parts []preTokenizer) preTokenizer {
+func chainPreTokenizers(parts []preTokenizer) preTokenizer {
 	return func(pieces []piece) ([]piece, error) {
 		var err error
 		for _, part := range parts {
@@ -59,7 +62,7 @@ func chain(parts []preTokenizer) preTokenizer {
 	}
 }
 
-// Runs of word runes and runs of runes that are neither word nor white space
+// Runs of word runes and runs of runes that are neither word nor whitespace, as the pattern \w+|[^\w\s]+ cuts them
 func whitespace(t text) ([]text, error) {
 	var out []text
 	start, kind := 0, 0
@@ -85,10 +88,13 @@ func whitespace(t text) ([]text, error) {
 	return out, nil
 }
 
-const byteLevelSplit = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
+// GPT-2's split, which a ByteLevel pre-tokenizer runs when it uses its regex
+const GPT2Split = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
 
-func byteLevel(prefixSpace, useRegex bool) (preTokenizer, error) {
-	re, err := compileRegex(byteLevelSplit)
+// The ByteLevel pre-tokenizer of tokenizer.json 1.0: a space put first where asked, GPT-2's split where asked, each byte as its byte
+// level character
+func byteLevelPre(prefixSpace, useRegex bool) (preTokenizer, error) {
+	re, err := compileRegex(GPT2Split, pattern.Oniguruma)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +106,7 @@ func byteLevel(prefixSpace, useRegex bool) (preTokenizer, error) {
 			parts := []text{t}
 			if useRegex {
 				var err error
-				if parts, err = t.split(re, false, "Isolated"); err != nil {
+				if parts, err = t.split(re, false, isolated); err != nil {
 					return nil, err
 				}
 			}
@@ -112,48 +118,43 @@ func byteLevel(prefixSpace, useRegex bool) (preTokenizer, error) {
 	}, nil
 }
 
-func metaspace(replacement rune, scheme string, split bool) preTokenizer {
+// The Metaspace pre-tokenizer of tokenizer.json 1.0: spaces become the replacement, which the scheme puts first, and the text is cut
+// before each replacement when it splits
+func metaspacePre(replacement rune, scheme prepend, split bool) preTokenizer {
 	mark := string(replacement)
 	return func(pieces []piece) ([]piece, error) {
 		return splitPieces(pieces, func(t text) ([]text, error) {
-			t = t.mapRunes(func(r rune) rune {
+			t = t.mapRunes(func(r rune) string {
 				if r == ' ' {
-					return replacement
+					return mark
 				}
-				return r
+				return string(r)
 			})
-			if !strings.HasPrefix(t.s, mark) && (scheme == "always" || scheme == "first" && t.origin) {
+			if !strings.HasPrefix(t.s, mark) && (scheme == prependAlways || scheme == prependFirst && t.origin() == 0) {
 				t = t.prepend(mark)
 			}
 			if !split {
 				return []text{t}, nil
 			}
-			return t.split(runePattern(func(r rune) bool { return r == replacement }), false, "MergedWithNext")
+			return t.split(runePattern(func(r rune) bool { return r == replacement }), false, mergedWithNext)
 		})
 	}
 }
 
-// The replacement rune, prepend scheme and split switch of a Metaspace component, older files naming add_prefix_space
-func metaspaceFields(f map[string]json.RawMessage) (rune, string, bool, error) {
-	replacement, scheme, split := "▁", "always", true
+// The prepend scheme of a 1.0 Metaspace: "always" when it names none, add_prefix_space false meaning "never" only beside it
+func metaspaceScheme(f map[string]json.RawMessage) (prepend, error) {
+	scheme := "always"
 	var prefixSpace *bool
-	if err := firstErr(field(f, "replacement", &replacement), field(f, "prepend_scheme", &scheme), field(f, "split", &split), field(f, "add_prefix_space", &prefixSpace)); err != nil {
-		return 0, "", false, err
+	if err := firstErr(field(f, "prepend_scheme", &scheme), field(f, "add_prefix_space", &prefixSpace)); err != nil {
+		return 0, err
 	}
 	if isNull(f["prepend_scheme"]) && prefixSpace != nil && !*prefixSpace {
 		scheme = "never"
 	}
-	r, size := utf8.DecodeRuneInString(replacement)
-	if size != len(replacement) || size == 0 {
-		return 0, "", false, fmt.Errorf("tokenizers: Metaspace replacement %q is not one character", replacement)
-	}
-	if scheme != "always" && scheme != "never" && scheme != "first" {
-		return 0, "", false, fmt.Errorf("tokenizers: Metaspace prepend scheme %q is not always, never or first", scheme)
-	}
-	return r, scheme, split, nil
+	return prependOf(scheme)
 }
 
-// The Unicode script of a rune, kana counted as Han, a space and unassigned runes as no script
+// The Unicode script of a rune as the format reads it: kana counted as Han, a space as no script
 func scriptOf(r rune, hint string) string {
 	switch {
 	case r == 0x30FC:
@@ -161,8 +162,8 @@ func scriptOf(r rune, hint string) string {
 	case r == ' ':
 		return ""
 	}
-	name := ""
-	if unicode.Is(unicode.Scripts[hint], r) {
+	name := "Common"
+	if table, ok := unicode.Scripts[hint]; ok && unicode.Is(table, r) {
 		name = hint
 	} else {
 		for candidate, table := range unicode.Scripts {
@@ -178,10 +179,10 @@ func scriptOf(r rune, hint string) string {
 	return name
 }
 
-// Cuts wherever the script changes, runes without a script joining either side
+// Cuts wherever the script changes, a space joining either side; what comes before the first rune of a script is left out
 func unicodeScripts(t text) ([]text, error) {
 	var cuts []int
-	last, seen, hint := "", false, "Common"
+	last, seen, hint := "", false, "Latin"
 	for i, r := range t.s {
 		script := scriptOf(r, hint)
 		if script == "" {
@@ -193,6 +194,9 @@ func unicodeScripts(t text) ([]text, error) {
 		}
 		last, seen = script, true
 	}
+	if len(cuts) == 0 {
+		return nil, nil
+	}
 	cuts = append(cuts, len(t.s))
 	out := make([]text, 0, len(cuts))
 	for i := 0; i+1 < len(cuts); i++ {
@@ -201,6 +205,7 @@ func unicodeScripts(t text) ([]text, error) {
 	return out, nil
 }
 
+// Pieces of length runes each, the last one shorter
 func fixedLength(length int) preTokenizer {
 	return func(pieces []piece) ([]piece, error) {
 		return splitPieces(pieces, func(t text) ([]text, error) {
@@ -218,7 +223,7 @@ func fixedLength(length int) preTokenizer {
 	}
 }
 
-func parsePreTokenizer(raw json.RawMessage) (preTokenizer, error) {
+func (p parser) preTokenizer(raw json.RawMessage) (preTokenizer, error) {
 	if isNull(raw) {
 		return nil, nil
 	}
@@ -228,13 +233,13 @@ func parsePreTokenizer(raw json.RawMessage) (preTokenizer, error) {
 	}
 	switch kind {
 	case "BertPreTokenizer":
-		return chain([]preTokenizer{splitter(runePattern(isSpace), false, "Removed"), splitter(runePattern(isPunct), false, "Isolated")}), nil
+		return chainPreTokenizers([]preTokenizer{splitter(runePattern(isSpace), false, removed), splitter(runePattern(isPunct), false, isolated)}), nil
 	case "ByteLevel":
 		prefixSpace, useRegex := true, true
 		if err := firstErr(field(f, "add_prefix_space", &prefixSpace), field(f, "use_regex", &useRegex)); err != nil {
 			return nil, err
 		}
-		return byteLevel(prefixSpace, useRegex)
+		return byteLevelPre(prefixSpace, useRegex)
 	case "CharDelimiterSplit":
 		var delimiter string
 		if err := field(f, "delimiter", &delimiter); err != nil {
@@ -244,16 +249,16 @@ func parsePreTokenizer(raw json.RawMessage) (preTokenizer, error) {
 		if size != len(delimiter) || size == 0 {
 			return nil, fmt.Errorf("tokenizers: delimiter %q is not one character", delimiter)
 		}
-		return splitter(runePattern(func(r rune) bool { return r == d }), false, "Removed"), nil
+		return splitter(runePattern(func(r rune) bool { return r == d }), false, removed), nil
 	case "Digits":
 		individual := false
 		if err := field(f, "individual_digits", &individual); err != nil {
 			return nil, err
 		}
 		if individual {
-			return splitter(runePattern(unicode.IsNumber), false, "Isolated"), nil
+			return splitter(runePattern(unicode.IsNumber), false, isolated), nil
 		}
-		return splitter(runePattern(unicode.IsNumber), false, "Contiguous"), nil
+		return splitter(runePattern(unicode.IsNumber), false, contiguous), nil
 	case "FixedLength":
 		length := 5
 		if err := field(f, "length", &length); err != nil {
@@ -264,39 +269,55 @@ func parsePreTokenizer(raw json.RawMessage) (preTokenizer, error) {
 		}
 		return fixedLength(length), nil
 	case "Metaspace":
-		replacement, scheme, split, err := metaspaceFields(f)
+		replacement, err := replacementOf(f)
 		if err != nil {
 			return nil, err
 		}
-		return metaspace(replacement, scheme, split), nil
+		scheme, err := metaspaceScheme(f)
+		if err != nil {
+			return nil, err
+		}
+		split := true
+		if err := field(f, "split", &split); err != nil {
+			return nil, err
+		}
+		return metaspacePre(replacement, scheme, split), nil
 	case "Punctuation":
-		behavior := "Isolated"
-		if err := field(f, "behavior", &behavior); err != nil {
+		name := "Isolated"
+		if err := field(f, "behavior", &name); err != nil {
 			return nil, err
 		}
-		return splitter(runePattern(isPunct), false, behaviorName(behavior)), nil
+		how, err := behaviorOf(name)
+		if err != nil {
+			return nil, err
+		}
+		return splitter(runePattern(isPunct), false, how), nil
 	case "Sequence":
-		parts, err := sequenceOf(f["pretokenizers"], parsePreTokenizer)
+		parts, err := sequenceOf(f["pretokenizers"], p.preTokenizer)
 		if err != nil {
 			return nil, err
 		}
-		return chain(parts), nil
+		return chainPreTokenizers(parts), nil
 	case "Split":
-		behavior, invert := "Removed", false
-		if err := firstErr(field(f, "behavior", &behavior), field(f, "invert", &invert)); err != nil {
+		name, invert := "Isolated", false
+		if err := firstErr(field(f, "behavior", &name), field(f, "invert", &invert)); err != nil {
 			return nil, err
 		}
-		p, err := patternField(f["pattern"])
+		how, err := behaviorOf(name)
 		if err != nil {
 			return nil, err
 		}
-		return splitter(p, invert, behaviorName(behavior)), nil
+		found, err := p.pattern(f["pattern"])
+		if err != nil {
+			return nil, err
+		}
+		return splitter(found, invert, how), nil
 	case "UnicodeScripts":
 		return func(pieces []piece) ([]piece, error) { return splitPieces(pieces, unicodeScripts) }, nil
 	case "Whitespace":
 		return func(pieces []piece) ([]piece, error) { return splitPieces(pieces, whitespace) }, nil
 	case "WhitespaceSplit":
-		return splitter(runePattern(isSpace), false, "Removed"), nil
+		return splitter(runePattern(isSpace), false, removed), nil
 	}
-	return nil, fmt.Errorf("tokenizers: pre tokenizer %q is not one the format defines", kind)
+	return nil, fmt.Errorf("tokenizers: pre-tokenizer %q is not one the format defines", kind)
 }

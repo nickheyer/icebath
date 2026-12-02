@@ -1,0 +1,565 @@
+// Page of Updates in the settings menu: the build that runs and how it came here, the channel it follows, what the last look for a newer
+// version found, the update itself step by step, the updates kept, and the settings of updates
+package app
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"connectrpc.com/connect/v2"
+
+	"github.com/nickheyer/icebath/internal/app"
+	configapp "github.com/nickheyer/icebath/internal/config/app"
+	"github.com/nickheyer/icebath/internal/profile"
+	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
+	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	updatev1 "github.com/nickheyer/icebath/pkg/gen/icebath/update/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/update/v1/updatev1connect"
+	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/pkg/ui/wm"
+)
+
+// Screen of Updates, and the screen with no page that tells the window what befalls the updates
+const (
+	Screen  = "update"
+	notices = "update.notices"
+)
+
+type screens struct {
+	// Connection to this process's own server, which tells this window what an update of another process asks of it
+	local *connect.Client
+}
+
+func Register(host *app.App, local *connect.Client) {
+	host.Register(screens{local: local})
+}
+
+func (s screens) Screens(conn *connect.Client) []tui.Screen {
+	service := updatev1connect.NewUpdateServiceClient(conn)
+	settings := configv1connect.NewConfigServiceClient(conn)
+	return []tui.Screen{{
+		ID:    Screen,
+		Group: tui.GroupApp,
+		Order: 62,
+		Title: "Updates",
+		Short: "Update icebath, and pick the channel new versions come from",
+		Slash: []string{"update"},
+		Usage: "[check|plan|channel|channels|history|show|settle|id …]",
+		Area:  updatesconfig.Key,
+		Open: func(kit *tui.Kit, argument string) tea.Cmd {
+			name, rest := profile.Split(argument)
+			return (&page{kit: kit, service: service, settings: settings, profile: name}).open(strings.TrimSpace(rest))
+		},
+	}, {
+		ID: notices,
+		Start: func(kit *tui.Kit) tea.Cmd {
+			follow(kit, service, false)
+			follow(kit, updatev1connect.NewUpdateServiceClient(s.local), true)
+			return nil
+		},
+	}}
+}
+
+// The page of updates
+type page struct {
+	kit      *tui.Kit
+	service  updatev1connect.UpdateServiceClient
+	settings configv1connect.ConfigServiceClient
+	// Profile whose settings rows show, the one in use when empty
+	profile string
+	hub     *cards.Hub
+	list    *cards.List
+	options *configapp.Rows
+	status  *updatev1.StatusResponse
+	history []*updatev1.Receipt
+	loaded  bool
+	err     error
+	rows    []row
+	// Lines of the update going on from this page, and whether one goes on
+	lines    []string
+	updating bool
+}
+
+// Row of the page: a fact or an act of the updates, an update kept, or a setting
+type row struct {
+	kind    string
+	receipt *updatev1.Receipt
+	setting *configv1.Setting
+}
+
+// Kinds of rows
+const (
+	rowVersion = "version"
+	rowChannel = "channel"
+	rowNewest  = "newest"
+	rowUpdate  = "update"
+	rowOwed    = "owed"
+	rowUpdates = "receipt"
+)
+
+func (p *page) open(words string) tea.Cmd {
+	t := p.kit.Env.Theme
+	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   "Updates",
+		Glyph:   t.Glyphs.Server,
+		Key:     Screen,
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Intro:   p.intro,
+		Columns: configapp.Columns,
+		Rows: func() [][]string {
+			p.rows = p.order()
+			cells := make([][]string, len(p.rows))
+			for i, r := range p.rows {
+				cells[i] = p.cells(r)
+			}
+			return cells
+		},
+		Group: func(i int) string {
+			switch r := p.rows[i]; {
+			case r.receipt != nil:
+				return "Updates kept"
+			case r.setting != nil:
+				return "Settings"
+			}
+			return "This icebath"
+		},
+		Detail: func(i int) []string {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			return p.detail(p.rows[i], p.list.Cut(i, 2))
+		},
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			if i < 0 || i >= len(p.rows) {
+				return nil
+			}
+			switch r := p.rows[i]; r.kind {
+			case rowChannel:
+				return []wm.Hint{{Action: "hub.use", Label: "pick"}}
+			case rowNewest:
+				return []wm.Hint{{Action: "hub.use", Label: "look now"}}
+			case rowUpdate:
+				return []wm.Hint{{Action: "hub.use", Label: "update"}}
+			case rowOwed:
+				return []wm.Hint{{Action: "hub.use", Label: "settle"}}
+			case "":
+				if r.setting != nil {
+					return p.options.Hints(r.setting)
+				}
+			}
+			return []wm.Hint{}
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(l *cards.List, i int) tea.Cmd {
+				switch r := p.rows[i]; {
+				case r.setting != nil:
+					return p.options.Change(r.setting)
+				case r.kind == rowChannel:
+					return p.pickChannel()
+				case r.kind == rowNewest:
+					return p.look()
+				case r.kind == rowUpdate:
+					return p.plan(l, false)
+				case r.kind == rowOwed:
+					return p.settle()
+				}
+				return nil
+			},
+			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				if setting := p.rows[i].setting; setting != nil {
+					return p.options.Reset(l, setting)
+				}
+				return nil
+			},
+		},
+	})
+	p.list.ToggleDetail()
+	hub, cmd := p.kit.Show(Screen, p.list)
+	p.hub = hub
+	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
+	p.options.Watch(p.list)
+	p.hub.Busy("Reading the updates of icebath…")
+	reads := 2
+	read := func() tea.Cmd {
+		if reads--; reads == 0 && p.hub.Waiting() {
+			p.hub.Quiet()
+		}
+		return nil
+	}
+	cmds := []tea.Cmd{cmd, p.load(read), p.options.Load(read)}
+	if words != "" {
+		cmds = append(cmds, p.command(words))
+	}
+	return tea.Batch(cmds...)
+}
+
+// Reads how the updates stand and the updates kept, then runs then
+func (p *page) load(then func() tea.Cmd) tea.Cmd {
+	return tui.Async(func() func() tea.Cmd {
+		ctx := p.kit.Env.Ctx
+		status, err := p.service.Status(ctx, &updatev1.StatusRequest{})
+		var history *updatev1.HistoryResponse
+		if err == nil {
+			history, err = p.service.History(ctx, &updatev1.HistoryRequest{})
+		}
+		return func() tea.Cmd {
+			p.loaded, p.err = true, err
+			if err == nil {
+				p.status, p.history = status, history.GetReceipts()
+			}
+			p.list.Refresh()
+			return then()
+		}
+	})
+}
+
+// Reads the page again
+func (p *page) reload() tea.Cmd {
+	return p.load(func() tea.Cmd { return nil })
+}
+
+// What the page says above its rows: the build, and what goes on
+func (p *page) intro() []string {
+	t := p.kit.Env.Theme
+	switch {
+	case p.err != nil:
+		return []string{render.Bad(tui.Reason(p.err), t)}
+	case p.status == nil:
+		return nil
+	}
+	lines := []string{p.status.GetBuild().GetLine()}
+	if refusal := p.status.GetRefusal(); refusal != "" {
+		lines = append(lines, render.Warm(refusal, t))
+	}
+	if going := p.status.GetGoing(); going != "" {
+		lines = append(lines, render.Cool(going, t))
+	}
+	if !p.status.GetKeyed() {
+		lines = append(lines, render.Dim(p.status.GetChecked(), t))
+	}
+	return lines
+}
+
+func (p *page) order() []row {
+	var rows []row
+	if p.status != nil {
+		rows = append(rows, row{kind: rowVersion}, row{kind: rowChannel}, row{kind: rowNewest})
+		if p.status.GetRefusal() == "" {
+			rows = append(rows, row{kind: rowUpdate})
+		}
+		if len(p.status.GetOwed()) > 0 || p.status.GetInterrupted() != "" {
+			rows = append(rows, row{kind: rowOwed})
+		}
+	}
+	for _, r := range p.history {
+		rows = append(rows, row{kind: rowUpdates, receipt: r})
+	}
+	everyday, rare := p.options.Own(updatesconfig.Key)
+	for _, setting := range append(everyday, rare...) {
+		rows = append(rows, row{setting: setting})
+	}
+	return rows
+}
+
+func (p *page) cells(r row) []string {
+	t := p.kit.Env.Theme
+	st := p.status
+	switch r.kind {
+	case rowVersion:
+		return []string{"Version", "", st.GetBuild().GetShown()}
+	case rowChannel:
+		return []string{"Channel", "", st.GetChannel()}
+	case rowNewest:
+		o := st.GetOffer()
+		switch {
+		case o == nil:
+			return []string{"Newest", "", render.Dim("Not looked yet", t)}
+		case o.GetFailure() != "":
+			return []string{"Newest", "", render.Warm("The last look failed", t)}
+		case o.GetNewer():
+			return []string{"Newest", "", render.Good(o.GetVersion()+" is out", t)}
+		}
+		return []string{"Newest", "", render.Dim(cmp.Or(o.GetVersion(), st.GetBuild().GetShown())+", this one", t)}
+	case rowUpdate:
+		if p.updating {
+			return []string{"Update", "", render.Cool("Going on", t)}
+		}
+		return []string{"Update", "", ""}
+	case rowOwed:
+		return []string{"Owed", "", render.Warm(fmt.Sprintf("%d steps", max(len(st.GetOwed()), 1)), t)}
+	case rowUpdates:
+		rec := r.receipt
+		shown := rec.GetFrom().GetShown()
+		if rec.GetTo() != nil {
+			shown += " → " + rec.GetTo().GetShown()
+		}
+		return []string{rec.GetStarted().AsTime().Local().Format("2006-01-02 15:04"), outcome(rec.GetOutcome(), t), shown}
+	}
+	return p.options.Cells(r.setting)
+}
+
+// Whether a stream ended because the server said all it had
+func isEnd(err error) bool {
+	return errors.Is(err, io.EOF)
+}
+
+// An outcome in its colour
+func outcome(word string, t theme.Theme) string {
+	switch word {
+	case "success", "current":
+		return render.Good(word, t)
+	case "partial", "held", "running":
+		return render.Warm(word, t)
+	case "failed", "interrupted", "refused":
+		return render.Bad(word, t)
+	}
+	return word
+}
+
+func (p *page) detail(r row, cut bool) []string {
+	t := p.kit.Env.Theme
+	st := p.status
+	switch r.kind {
+	case rowVersion:
+		b, in := st.GetBuild(), st.GetInstall()
+		lines := []string{b.GetLine()}
+		switch {
+		case b.GetCommit() != "" && b.GetTime() != nil:
+			lines = append(lines, render.Dim("Commit "+b.GetCommit()+" of "+b.GetTime().AsTime().Local().Format(time.DateTime), t))
+		case b.GetCommit() != "":
+			lines = append(lines, render.Dim("Commit "+b.GetCommit(), t))
+		}
+		lines = append(lines, render.Dim("Program "+in.GetProgram(), t))
+		switch {
+		case in.GetSteward() != "":
+			lines = append(lines, "Installed by "+in.GetSteward()+".")
+		case in.GetCheckout() != "":
+			lines = append(lines, "Built in the source checkout at "+in.GetCheckout()+", which an update moves and builds anew.")
+		case in.GetTree() != "":
+			lines = append(lines, "Installed by the install script in "+in.GetTree()+".")
+		}
+		return lines
+	case rowChannel:
+		about := "Stable takes each release, main every build of the main branch, and a named channel what it publishes."
+		return []string{"This icebath follows " + st.GetChannel() + chosen(st.GetFrom()) + ".", render.Dim(about, t)}
+	case rowNewest:
+		o := st.GetOffer()
+		if o == nil {
+			return []string{"icebath has not looked for a newer version yet.", render.Dim("Enter looks now.", t)}
+		}
+		lines := []string{o.GetSaid()}
+		if o.GetPage() != "" {
+			lines = append(lines, render.Dim("What changed: "+o.GetPage(), t))
+		}
+		return append(lines, render.Dim("Looked "+render.Relative(o.GetChecked().AsTime())+".", t))
+	case rowUpdate:
+		if len(p.lines) > 0 {
+			return p.lines
+		}
+		return []string{"Update icebath to the newest build of " + st.GetChannel() + ".", render.Dim("The plan is shown first, and "+
+			"nothing changes until you agree.", t)}
+	case rowOwed:
+		lines := []string{}
+		if interrupted := st.GetInterrupted(); interrupted != "" {
+			lines = append(lines, interrupted)
+		}
+		for _, step := range st.GetOwed() {
+			lines = append(lines, "Owed: "+cmp.Or(st.GetFailures()[step], step))
+		}
+		return append(lines, render.Dim("Enter settles it now.", t))
+	case rowUpdates:
+		return receiptLines(r.receipt, t)
+	}
+	return p.options.Detail(r.setting, cut)
+}
+
+// Why the install follows its channel, in words after its name
+func chosen(from string) string {
+	switch from {
+	case "record":
+		return ", which was chosen for it"
+	case "stamp":
+		return ", which its installer was given"
+	}
+	return ", the default"
+}
+
+// One update kept, as the detail under its row says it
+func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
+	lines := []string{fmt.Sprintf("Update %s, %s.", r.GetId(), r.GetOutcome())}
+	if r.GetReason() != "" {
+		lines = append(lines, r.GetReason())
+	}
+	for _, step := range r.GetSteps() {
+		mark := render.Good("✓", t)
+		if !step.GetOk() {
+			mark = render.Bad("✗", t)
+		}
+		lines = append(lines, mark+" "+step.GetDetail())
+	}
+	for _, proc := range r.GetProcesses() {
+		lines = append(lines, render.Dim(fmt.Sprintf("%s %d: %s", proc.GetPurpose(), proc.GetPid(),
+			cmp.Or(proc.GetOutcome(), proc.GetAnswer(), proc.GetWant())), t))
+	}
+	for _, f := range r.GetFollowups() {
+		lines = append(lines, render.Warm("Owed: "+f.GetReason()+" "+f.GetRetry(), t))
+	}
+	for _, a := range r.GetActions() {
+		lines = append(lines, render.Warm("To do: "+a.GetReason(), t))
+	}
+	return lines
+}
+
+// Picks the channel this install follows among stable, main and those of the channel archive
+func (p *page) pickChannel() tea.Cmd {
+	p.hub.Busy("Reading the channels…")
+	return tui.Call(p.hub, func() (*updatev1.ChannelsResponse, error) {
+		return p.service.Channels(p.kit.Env.Ctx, &updatev1.ChannelsRequest{})
+	}, func(listed *updatev1.ChannelsResponse) tea.Cmd {
+		p.hub.Quiet()
+		var choices []tui.Choice
+		current := ""
+		for _, c := range listed.GetChannels() {
+			detail := c.GetAbout()
+			if c.GetInto() != "" {
+				detail = strings.TrimSpace(detail + " Retired into " + c.GetInto() + ".")
+			}
+			choices = append(choices, tui.Choice{ID: c.GetName(), Title: cmp.Or(c.GetTitle(), c.GetName()), Detail: detail})
+			if c.GetCurrent() {
+				current = c.GetName()
+			}
+		}
+		var intro []string
+		if problem := listed.GetProblem(); problem != "" {
+			intro = append(intro, problem)
+		}
+		return p.kit.PickFrom(p.hub, "Channel", intro, "Follow", choices, current, func(choice tui.Choice) tea.Cmd {
+			p.hub.Busy("Keeping the channel…")
+			return tui.Call(p.hub, func() (*updatev1.ChannelResponse, error) {
+				return p.service.Channel(p.kit.Env.Ctx, &updatev1.ChannelRequest{Name: choice.ID})
+			}, func(set *updatev1.ChannelResponse) tea.Cmd {
+				return tea.Batch(p.hub.Done(set.GetSaid()), p.reload())
+			})
+		})
+	})
+}
+
+// Looks for a newer version now
+func (p *page) look() tea.Cmd {
+	p.hub.Busy("Looking for a newer version…")
+	return tui.Call(p.hub, func() (*updatev1.CheckResponse, error) {
+		return p.service.Check(p.kit.Env.Ctx, &updatev1.CheckRequest{})
+	}, func(found *updatev1.CheckResponse) tea.Cmd {
+		note := p.hub.Done(found.GetOffer().GetSaid())
+		if found.GetOffer().GetFailure() != "" {
+			note = p.hub.Fail(found.GetOffer().GetSaid())
+		}
+		return tea.Batch(note, p.reload())
+	})
+}
+
+// Shows what an update would do and asks before it goes ahead; agreed, the update runs
+func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
+	if p.updating {
+		return nil
+	}
+	p.hub.Busy("Looking at what an update would do…")
+	return tui.Call(p.hub, func() (*updatev1.PlanResponse, error) {
+		return p.service.Plan(p.kit.Env.Ctx, &updatev1.PlanRequest{})
+	}, func(planned *updatev1.PlanResponse) tea.Cmd {
+		p.hub.Quiet()
+		p.lines = planned.GetSaid()
+		p.list.Refresh()
+		if !planned.GetMoves() {
+			return p.hub.Done(cmp.Or(planned.GetWaits(), "This is the newest build of "+planned.GetChannel()+"."))
+		}
+		verb, text := "Update", "Update icebath to "+planned.GetVersion()+"?"
+		if planned.GetBack() {
+			verb, text = "Move back", "Move icebath back to "+planned.GetVersion()+", older than this build?"
+		}
+		l.Confirm(cards.Question{Text: text, Verb: verb}, func() tea.Cmd { return p.apply(l, planned.GetBack() || yes) })
+		return nil
+	})
+}
+
+// Runs the update, each step shown under its row as it comes; asked to agree to more on the way, asks and runs it again agreed
+func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
+	p.updating, p.lines = true, nil
+	p.list.Refresh()
+	p.hub.Busy("Updating icebath…")
+	kit := p.kit
+	return tui.Async(func() func() tea.Cmd {
+		stream, err := p.service.Apply(kit.Env.Ctx, &updatev1.ApplyRequest{Options: &updatev1.Options{Yes: yes, By: "screen"}})
+		if err == nil {
+			defer stream.Close()
+		}
+		var question string
+		var done *updatev1.Receipt
+		for err == nil {
+			var event *updatev1.ApplyResponse
+			if event, err = stream.Receive(); err != nil {
+				break
+			}
+			line, status := event.GetLine(), event.GetStatus()
+			question = cmp.Or(event.GetQuestion(), question)
+			if r := event.GetReceipt(); r != nil {
+				done = r
+			}
+			kit.Apply(func() tea.Cmd {
+				if line != "" {
+					p.lines = append(p.lines, line)
+					p.list.Refresh()
+				}
+				if status != "" {
+					p.hub.Busy(status)
+				}
+				return nil
+			})
+		}
+		return func() tea.Cmd {
+			p.updating = false
+			p.hub.Quiet()
+			switch {
+			case question != "":
+				l.Confirm(cards.Question{Text: question, Verb: "Go ahead"}, func() tea.Cmd { return p.apply(l, true) })
+				return p.reload()
+			case err != nil && !isEnd(err):
+				return tea.Batch(p.hub.Fail(tui.Reason(err)), p.reload())
+			case done != nil:
+				return tea.Batch(p.hub.Done(cmp.Or(done.GetReason(), "The update is over: "+done.GetOutcome()+".")), p.reload())
+			}
+			return p.reload()
+		}
+	})
+}
+
+// Settles what an update left part way or still owes
+func (p *page) settle() tea.Cmd {
+	p.hub.Busy("Settling what the update owes…")
+	return tui.Call(p.hub, func() (*updatev1.SettleResponse, error) {
+		return p.service.Settle(p.kit.Env.Ctx, &updatev1.SettleRequest{})
+	}, func(settled *updatev1.SettleResponse) tea.Cmd {
+		return tea.Batch(p.hub.Done(strings.Join(settled.GetSaid(), " ")), p.reload())
+	})
+}
+
+// Runs words typed after /update on this page, what they answered said along the bottom and under the update's row
+func (p *page) command(words string) tea.Cmd {
+	return tui.Call(p.hub, func() (*updatev1.CommandResponse, error) {
+		return p.service.Command(p.kit.Env.Ctx, &updatev1.CommandRequest{Line: words})
+	}, func(said *updatev1.CommandResponse) tea.Cmd {
+		p.lines = strings.Split(said.GetSaid(), "\n")
+		p.list.Refresh()
+		return tea.Batch(p.hub.Done(p.lines[0]), p.reload())
+	})
+}

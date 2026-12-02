@@ -1,0 +1,162 @@
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/gateway/access"
+	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/internal/sessions"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// Whether each person who writes in the chat talks to a session of their own there, as the profile's settings say: never in a direct
+// chat, which is one person's anyway, and in a thread or a topic only when the profile keeps threads apart by person too
+func personal(cfg *config.Config, chat Chat) bool {
+	if cmp.Or(chat.Kind, Direct) == Direct || !cfg.GetBool(gatewayconfig.GroupPerUser) {
+		return false
+	}
+	return chat.Thread == "" || cfg.GetBool(gatewayconfig.ThreadPerUser)
+}
+
+// Key of the chat a message was written in: one conversation per direct chat, and per thread or topic of a chat of several people, with
+// one for each person who writes there where the profile keeps them apart
+func (g *Gateway) key(link *Link, chat Chat, from Person) string {
+	parts := []string{link.Platform.Name, cmp.Or(chat.Kind, Direct), chat.ID, chat.Thread}
+	if personal(link.Config, chat) && from.ID != "" {
+		parts = append(parts, "by", from.ID)
+	}
+	return sessions.ChatKey(link.Profile(), parts...)
+}
+
+// Whether the message is one of the words that start a chat over, each matched whole and in any case. A word that is a command also
+// answers with the name of the bot after it, as apps write a command in a chat of several people
+func resets(cfg *config.Config, text string) bool {
+	said := strings.ToLower(strings.TrimSpace(text))
+	word, rest := command(text)
+	for _, entry := range cfg.GetStringSlice(gatewayconfig.ResetWords) {
+		if entry = strings.ToLower(strings.TrimSpace(entry)); entry == "" {
+			continue
+		}
+		if said == entry || word != "" && rest == "" && entry == "/"+word {
+			return true
+		}
+	}
+	return false
+}
+
+// Commands the chats of the profile answer themselves, which never reach the agent and are no commands of the server: those the engine
+// that decides who may write answers, and the words that start a chat over that are commands, which steer the session as they end it
+func answers(cfg *config.Config) []Command {
+	var out []Command
+	for _, command := range access.Answered() {
+		out = append(out, Command{Name: command.Name, Aliases: command.Aliases, Usage: command.Usage, Help: command.Help})
+	}
+	for _, entry := range cfg.GetStringSlice(gatewayconfig.ResetWords) {
+		if word, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(entry)), "/"); ok && word != "" && !strings.ContainsAny(word, " \t\n") {
+			out = append(out, Command{Name: word, Help: "Start this chat over in a new session", Steers: true})
+		}
+	}
+	return out
+}
+
+// Why a chat starts over by itself as a message arrives, with what the chat is told, both empty when it goes on: nothing was said there
+// for longer than the profile lets a chat rest, or the hour its chats start over at passed since
+func rested(cfg *config.Config, last, now time.Time) (reason, said string) {
+	if idle := cfg.GetDuration(gatewayconfig.IdleReset); idle > 0 && now.Sub(last) > idle {
+		return sessions.EndIdle, "Nothing was written here for " + strs.About(now.Sub(last)) + ", so this chat starts over in a new session. " +
+			"Type /resume to go back to the one before."
+	}
+	if hour := cfg.GetInt(gatewayconfig.DailyReset); hour >= 0 && hour <= 23 {
+		turned := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, now.Location())
+		if now.Before(turned) {
+			turned = turned.AddDate(0, 0, -1)
+		}
+		if last.Before(turned) {
+			return sessions.EndDaily, "A new day began, so this chat starts over in a new session. Type /resume to go back to the one before."
+		}
+	}
+	return "", ""
+}
+
+// Has the chat talk to the session from now on, as one that was sent everything the session holds so far. What followed the session it
+// talked to before lets go of it
+func (g *Gateway) bind(ctx context.Context, link *Link, r *route, store sessions.Store, session string) error {
+	sent, err := newest(ctx, store, session)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	old := r.Session
+	r.Session, r.Sent, r.Asked, r.stamp, r.asking, r.answered, r.prompted, r.Started = session, sent, "", time.Time{}, nil, 0, nil, ""
+	r.mu.Unlock()
+	if old != session {
+		g.unfollowSession(old)
+	}
+	return g.save(ctx, link.Config, r)
+}
+
+// Has the chat talk to a session made for it, leaving the one it talked to as it is
+func (g *Gateway) fresh(ctx context.Context, link *Link, r *route, store sessions.Store) error {
+	r.mu.Lock()
+	old := r.Session
+	err := g.open(ctx, link.Config, store, r)
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	g.unfollowSession(old)
+	return g.save(ctx, link.Config, r)
+}
+
+// Brings the chat in line with what became of its session since the chat last wrote, before a message is read: a session that was
+// deleted or left for good elsewhere gives way to a new one, one a compression continued in another is followed there, and one the chat
+// let rest for longer than the profile allows, or since before the hour its chats start over at, ends and gives way to a new one. What
+// the chat is told of starting over, empty when it goes on as it was
+func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Time) (string, error) {
+	store, err := g.store(link.Config)
+	if err != nil {
+		return "", err
+	}
+	r.mu.Lock()
+	id := r.Session
+	r.mu.Unlock()
+	session, err := store.Get(ctx, id)
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		return "", g.fresh(ctx, link, r, store)
+	case err != nil:
+		return "", err
+	}
+	if session.GetEnded() != nil {
+		switch {
+		case session.GetEndReason() == sessions.EndCompression:
+			if tip, err := store.Tip(ctx, id); err == nil && tip != "" && tip != id {
+				return "", g.bind(ctx, link, r, store, tip)
+			}
+			return "", g.fresh(ctx, link, r, store)
+		case sessions.Boundary(session.GetEndReason()):
+			return "", g.fresh(ctx, link, r, store)
+		}
+		return "", nil
+	}
+	if session.GetMessages() == 0 || session.GetUpdated() == nil {
+		return "", nil
+	}
+	// A chat a person opened since its session last changed was in use then
+	last := session.GetUpdated().AsTime()
+	r.mu.Lock()
+	if r.Opened.After(last) {
+		last = r.Opened
+	}
+	r.mu.Unlock()
+	reason, said := rested(link.Config, last, now)
+	if reason == "" {
+		return "", nil
+	}
+	return said, g.renew(ctx, link, r, reason)
+}

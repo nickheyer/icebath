@@ -1,0 +1,75 @@
+package monitoring
+
+import (
+	"context"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/monitoring"
+	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/internal/sessions"
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+)
+
+type measures struct {
+	config   *config.Config
+	sessions *sessions.Sessions
+}
+
+// What the sessions measure of their stores: the sessions and messages each profile keeps, and the bytes the stores take on disk
+func Register(host *monitoring.Monitoring, cfg *config.Config, s *sessions.Sessions) {
+	host.Register(measures{config: cfg, sessions: s})
+}
+
+// What the store of each profile says of it, by profile, read once for every measure of a collection
+func (m measures) stats(ctx context.Context) map[string]*sessionsv1.StatsResponse {
+	return monitoring.Shared(ctx, "sessions.stats", func() map[string]*sessionsv1.StatsResponse {
+		names, err := profile.Names(m.config)
+		if err != nil {
+			return nil
+		}
+		out := map[string]*sessionsv1.StatsResponse{}
+		for _, name := range names {
+			cfg := m.config.In(name)
+			store, err := m.sessions.Of(cfg)
+			if err != nil {
+				continue
+			}
+			if stats, err := store.Stats(ctx, name); err == nil {
+				out[name] = stats
+			}
+		}
+		return out
+	})
+}
+
+func (m measures) Metrics() []monitoring.Metric {
+	profiled := []monitoring.Label{{Name: "profile", Opaque: true}}
+	each := func(read func(*sessionsv1.StatsResponse) int64) func(ctx context.Context) []monitoring.Point {
+		return func(ctx context.Context) []monitoring.Point {
+			var out []monitoring.Point
+			for name, stats := range m.stats(ctx) {
+				out = append(out, monitoring.Point{Labels: map[string]string{"profile": name}, Value: float64(read(stats))})
+			}
+			return out
+		}
+	}
+	return []monitoring.Metric{
+		{Name: "icebath.sessions", About: "Sessions each profile keeps", Unit: "{session}", Kind: monitoring.Gauge, Labels: profiled,
+			Read: each((*sessionsv1.StatsResponse).GetSessions)},
+		{Name: "icebath.sessions.messages", About: "Messages the sessions of each profile hold", Unit: "{message}", Kind: monitoring.Gauge,
+			Labels: profiled, Read: each((*sessionsv1.StatsResponse).GetMessages)},
+		{Name: "icebath.sessions.store.size", About: "Bytes the stores of the sessions take on disk", Unit: "By", Kind: monitoring.Gauge,
+			Read: func(ctx context.Context) []monitoring.Point {
+				// Profiles that share a store count it once
+				sizes := map[string]int64{}
+				for _, stats := range m.stats(ctx) {
+					sizes[stats.GetPath()] = stats.GetBytes()
+				}
+				var total int64
+				for _, size := range sizes {
+					total += size
+				}
+				return []monitoring.Point{{Value: float64(total)}}
+			}},
+	}
+}

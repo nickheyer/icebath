@@ -1,15 +1,47 @@
 name: site
 
+# Builds icebath.app and deploys it (site/build.sh, site/worker.js): the page, the install scripts of a stable release, the documents the
+# program reads with the skills index rebuilt from its registries, and the apt, rpm and apk repositories of that release's packages; then
+# asks the live site for what it built. A release calls it with its tag; a push of what the site is built from, the schedule (every six
+# hours, so the skills index follows its registries) and a person build it for the latest stable release
 on:
-  push:
-    branches: [main]
-    paths: [site/**, scripts/install.sh, scripts/install.ps1]
-  workflow_dispatch:
   workflow_call:
     inputs:
       tag:
+        description: Stable release tag the site is built for
         type: string
         required: true
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      REPO_GPG_KEY:
+        required: true
+      REPO_GPG_PASSPHRASE:
+        required: false
+      APK_RSA_KEY:
+        required: true
+      SKILLS_INDEX_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag the site is built for, the latest release when empty
+        type: string
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - assets/**
+      - internal/models/model-catalog.json
+      - internal/extensions/extension-catalog.json
+      - internal/plugins/defaults/modelproviders/llamacpp/catalog/local-runtime-catalog.json
+      - internal/plugins/defaults/skills/optional/skills/optional.tar.zst
+      - internal/plugins/defaults/skills/skills/skills/**
+      - internal/install/keys.go
+      - internal/mcp/oauth.go
+      - .github/workflows/site.yml
 
 permissions:
   contents: read
@@ -25,39 +57,83 @@ defaults:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
-      - name: Download the release packages
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Resolve the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          tag=${TAG:-$(gh release view --json tagName -q .tagName)}
-          gh release download "$tag" -D "$RUNNER_TEMP/packages" -p '*.deb' -p '*.rpm' -p '*.apk'
+          tag=${INPUT_TAG:-$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || { echo "::error::$tag is no stable release tag vX.Y.Z, and the site serves stable releases alone"; exit 1; }
+          git rev-parse -q --verify "refs/tags/$tag" > /dev/null || git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
-      - name: Build the signed repositories
+      - name: Download the packages of the release
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/packages" -p '*.deb' -p '*.rpm' -p '*.apk'
+      - name: Build the site
         env:
           REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
           APK_RSA_KEY: ${{ secrets.APK_RSA_KEY }}
+          # GitHub is read for the skills index with a token of its own when the repository has one, which GitHub allows more requests
+          GITHUB_TOKEN: ${{ secrets.SKILLS_INDEX_TOKEN || github.token }}
         run: |
+          umask 077
           printf '%s\n' "$REPO_GPG_KEY" > "$RUNNER_TEMP/repo-gpg.key"
           printf '%s\n' "$APK_RSA_KEY" > "$RUNNER_TEMP/icebath.rsa"
-          REPO_GPG_KEY_FILE="$RUNNER_TEMP/repo-gpg.key" APK_RSA_KEY_FILE="$RUNNER_TEMP/icebath.rsa" \
-            site/build.sh "$RUNNER_TEMP/packages" dist/site
+          umask 022
+          PACKAGES="$RUNNER_TEMP/packages" REPO_GPG_KEY_FILE="$RUNNER_TEMP/repo-gpg.key" APK_RSA_KEY_FILE="$RUNNER_TEMP/icebath.rsa" \
+            bash site/build.sh
+          rm -f "$RUNNER_TEMP/repo-gpg.key" "$RUNNER_TEMP/icebath.rsa"
       - uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           wranglerVersion: 4.155.0
           workingDirectory: site
           command: deploy --var VERSION:${{ env.VERSION }}
-      - name: Check the live site
+      - name: Ask the live site for what was built
         run: |
-          for _ in $(seq 20); do curl -fsS -A Mozilla/5.0 -o page.html https://icebath.app/ && grep -Fq "v$VERSION" page.html && break; sleep 15; done
-          curl -fsS -A Mozilla/5.0 -o page.html https://icebath.app/
-          grep -F "v$VERSION" page.html
-          curl -fsS -o script.sh https://icebath.app/
-          head -1 script.sh | grep -Fx '#!/bin/sh'
-          curl -fsS https://icebath.app/apt/dists/stable/main/binary-amd64/Packages | grep -Fx "Version: $VERSION"
-          curl -fsSIL "https://icebath.app/apt/pool/icebath_${VERSION}_amd64.deb" | grep -E '^HTTP/[0-9.]+ 200'
-          curl -fsS https://icebath.app/rpm/repodata/repomd.xml.asc | grep -F 'BEGIN PGP SIGNATURE'
-          curl -fsSIL "https://icebath.app/apk/x86_64/icebath-${VERSION}.apk" | grep -E '^HTTP/[0-9.]+ 200'
+          base=https://icebath.app
+          fail() { echo "::error::$*"; exit 1; }
+          for _ in $(seq 20); do
+            curl -fsS -A 'Mozilla/5.0' -H 'Accept: text/html' -o page.html "$base/" && grep -Fq "v$VERSION" page.html && break
+            sleep 15
+          done
+          grep -Fq "v$VERSION" page.html || fail "the page does not name v$VERSION"
+          curl -fsSI -A 'Mozilla/5.0' -H 'Accept: text/html' "$base/" | grep -iq '^content-security-policy: .*nonce-' \
+            || fail "the page has no content security policy with a nonce"
+          curl -fsS -o shell.sh "$base/" && cmp shell.sh dist/site/install.sh || fail "curl is not given install.sh at $base/"
+          curl -fsS -A 'Wget/1.21.4' -o wget.sh "$base/" && cmp wget.sh dist/site/install.sh || fail "wget is not given install.sh at $base/"
+          curl -fsS -A 'Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.22631; en-US) PowerShell/7.4.6' -o seven.ps1 "$base/" \
+            && cmp seven.ps1 dist/site/install.ps1 || fail "PowerShell 7 is not given install.ps1 at $base/"
+          curl -fsS -A 'Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.22621.4391' -o five.ps1 "$base/" \
+            && cmp five.ps1 dist/site/install.ps1 || fail "Windows PowerShell is not given install.ps1 at $base/"
+          for name in install.sh install.ps1 install.cmd api/model-catalog.json api/extension-catalog.json api/local-runtime-catalog.json \
+            api/optional-skills.tar.zst oauth/client-metadata.json keys/icebath.asc keys/icebath.gpg keys/icebath.rsa.pub rpm/icebath.repo; do
+            curl -fsS -o live "$base/$name" && cmp live "dist/site/$name" || fail "$base/$name is not what was built"
+          done
+          if [ -f dist/site/keys/release.pub ]; then
+            curl -fsS -o live "$base/keys/release.pub" && cmp live dist/site/keys/release.pub || fail "$base/keys/release.pub is not what was built"
+          fi
+          answer=$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$base/oauth/client-metadata.json")
+          [ "$answer" = "200 application/json; charset=utf-8" ] || fail "the client metadata document answers $answer, not 200 with JSON"
+          curl -fsS --compressed "$base/api/skills-index.json" | jq -e '.skills | length > 0' > /dev/null || fail "the skills index does not read as gzip"
+          curl -fsS "$base/api/skills-index.json" | jq -e '.skill_count == (.skills | length)' > /dev/null \
+            || fail "the skills index does not read without gzip"
+          curl -fsS "$base/apt/dists/stable/main/binary-amd64/Packages" | grep -Fxq "Version: $VERSION" || fail "apt does not list $VERSION"
+          curl -fsS "$base/apt/dists/stable/InRelease" | grep -Fq 'BEGIN PGP SIGNATURE' || fail "apt's InRelease is not signed"
+          curl -fsS "$base/rpm/repodata/repomd.xml.asc" | grep -Fq 'BEGIN PGP SIGNATURE' || fail "rpm's repomd.xml is not signed"
+          while read -r path; do
+            curl -fsSIL -o /dev/null "$base/$path" || fail "$base/$path does not lead to its package"
+          done < dist/site-packages.txt
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/nothing-is-here")" = 404 ] || fail "a wrong path is not answered 404"
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/")" = 405 ] || fail "a POST is not answered 405"

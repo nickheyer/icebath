@@ -1,0 +1,162 @@
+syntax = "proto3";
+
+package icebath.doctor.v1;
+
+// The doctor: icebath examining this install and saying, finding by finding, what is right, what is wrong and what to do, and repairing
+// what it can when asked
+service DoctorService {
+  // The checks a run would run, in the order the report shows them, without running them
+  rpc Checks(ChecksRequest) returns (ChecksResponse);
+  // Runs the checks: first the plan, then the result of each check as it finishes, then what the run came to
+  rpc Run(RunRequest) returns (stream RunResponse);
+  // Dismisses a finding the person accepts as it is, so no report counts it again, or takes the dismissal back
+  rpc Dismiss(DismissRequest) returns (DismissResponse);
+}
+
+// How a finding stands
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  // Nothing is wrong
+  STATUS_GOOD = 1;
+  // A fact worth knowing
+  STATUS_NOTE = 2;
+  // Something is wrong that icebath works around, or that stops a feature in part
+  STATUS_WARN = 3;
+  // Something is wrong that stops a feature
+  STATUS_FAIL = 4;
+}
+
+// How far a check reaches
+enum Reach {
+  REACH_UNSPECIFIED = 0;
+  // This computer only
+  REACH_LOCAL = 1;
+  // A service over the network, asked something that costs nothing
+  REACH_ONLINE = 2;
+  // A real call that may cost or take a while, run only when live checks are asked for
+  REACH_LIVE = 3;
+}
+
+// A part of the report
+message Area {
+  string id = 1;
+  string title = 2;
+}
+
+message Check {
+  string name = 1;
+  string title = 2;
+  // Id of the area it is listed under
+  string area = 3;
+  Reach reach = 4;
+}
+
+// What a check found
+message Finding {
+  Status status = 1;
+  string text = 2;
+  // More about it, a path, a version, a count
+  string detail = 3;
+  // What to do about it, empty when nothing is to be done
+  string fix = 4;
+  // A repair can mend it
+  bool repairable = 5;
+  // Name of the finding across icebath, its check and its own name after a slash, which a dismissal or a repair of it alone names
+  string ref = 6;
+  // The person accepts it as it is, and no report counts it
+  bool dismissed = 7;
+}
+
+// What a repair of a finding came to
+message Repair {
+  // The finding repaired, as its ref names it
+  string ref = 1;
+  // What the repair did
+  string said = 2;
+  // Why it failed, empty when it did what it was asked
+  string error = 3;
+}
+
+// What one check came to
+message Result {
+  Check check = 1;
+  repeated Finding findings = 2;
+  // The repairs made before the findings were read again, in order
+  repeated Repair repairs = 3;
+  // How long it took, in milliseconds
+  int64 took = 4;
+}
+
+// What a run came to, the findings the person dismissed counted apart
+message Summary {
+  int32 checks = 1;
+  int32 good = 2;
+  int32 notes = 3;
+  int32 warnings = 4;
+  int32 failures = 5;
+  // Repairs that did what they were asked, and those that failed
+  int32 repaired = 6;
+  int32 unrepaired = 7;
+  int32 dismissed = 8;
+  // Findings still wrong a repair can mend
+  int32 repairable = 9;
+  // What to do about what is still wrong, each once, in the order of the report
+  repeated string fixes = 10;
+  // How long the run took, in milliseconds
+  int64 took = 11;
+}
+
+message ChecksRequest {
+  // Profile whose checks are listed, the one in use when empty
+  string profile = 1;
+  // Areas, names of checks or the starts of names before a dot, any of them; every check when none
+  repeated string only = 2;
+  // Live checks are listed too
+  bool live = 3;
+  // Checks that reach the network are left out
+  bool offline = 4;
+}
+
+message ChecksResponse {
+  // Every area of the report, in order
+  repeated Area areas = 1;
+  // The checks a run would run, in the order the report shows them
+  repeated Check checks = 2;
+}
+
+message RunRequest {
+  // Profile checked, the one in use when empty
+  string profile = 1;
+  // Areas, names of checks or the starts of names before a dot, any of them; every check when none
+  repeated string only = 2;
+  // Live checks run too
+  bool live = 3;
+  // Checks that reach the network are left out
+  bool offline = 4;
+  // What can be repaired is repaired, and each check is read again after its repairs
+  bool repair = 5;
+  // Ref of the one finding to repair alone, whose check alone runs
+  string finding = 6;
+}
+
+message RunResponse {
+  oneof kind {
+    // The checks the run runs, sent first
+    ChecksResponse plan = 1;
+    // A check that finished, sent as each one does
+    Result result = 2;
+    // What the run came to, sent last
+    Summary summary = 3;
+  }
+}
+
+message DismissRequest {
+  // Profile the dismissal is kept for, the one in use when empty
+  string profile = 1;
+  // Ref of the finding
+  string ref = 2;
+  // Takes the dismissal back
+  bool restore = 3;
+}
+
+message DismissResponse {}

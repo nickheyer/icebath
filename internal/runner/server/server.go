@@ -1,0 +1,255 @@
+package server
+
+import (
+	"context"
+	"os"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/internal/server"
+	runnerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/runner/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/runner/v1/runnerv1connect"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+type service struct {
+	config *config.Config
+	runner *runner.Runner
+}
+
+func Register(host *server.Server, cfg *config.Config, rn *runner.Runner) {
+	host.Register(&service{config: cfg, runner: rn})
+}
+
+func (s *service) Mount(services *connect.Server) {
+	runnerv1connect.RegisterRunnerServiceHandler(services, s)
+}
+
+func (s *service) List(ctx context.Context, request *runnerv1.ListRequest) (*runnerv1.ListResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	titles := map[string]string{}
+	for _, source := range s.runner.Sources() {
+		titles[source.Name] = source.Title
+	}
+	response := &runnerv1.ListResponse{}
+	for _, record := range s.runner.Live(cfg.Profile()) {
+		response.Live = append(response.Live, run(record, titles))
+	}
+	for _, record := range s.runner.Recent(cfg.Profile()) {
+		response.Recent = append(response.Recent, run(record, titles))
+	}
+	return response, nil
+}
+
+// The run as the app shows it, the start of its reply on one line
+func run(record runner.Record, titles map[string]string) *runnerv1.Run {
+	out := &runnerv1.Run{Id: record.ID, Source: record.Source, SourceTitle: titles[record.Source], Title: record.Title,
+		Session: record.Session, State: record.State, Started: timestamppb.New(record.Started), Failure: record.Reply.Failure,
+		Reply: strs.Clip(strs.Line(record.Reply.Text), 400), Deliver: record.Deliver,
+		Elsewhere: record.PID != 0 && record.PID != os.Getpid(), Attempt: int32(max(record.Attempt, 1))}
+	if !record.Ended.IsZero() {
+		out.Ended = timestamppb.New(record.Ended)
+	}
+	for _, sending := range record.Sent {
+		sent := &runnerv1.Sending{Address: sending.Address, Tries: int32(sending.Tries), Error: sending.Err, Delivered: sending.Delivered,
+			Id: sending.ID, Unknown: sending.Unknown, Held: sending.Held, Failure: sending.Failure}
+		if !sending.Next.IsZero() {
+			sent.Next = timestamppb.New(sending.Next)
+		}
+		out.Sent = append(out.Sent, sent)
+	}
+	return out
+}
+
+// A time as the windows read it, unset for none
+func stamped(at time.Time) *timestamppb.Timestamp {
+	if at.IsZero() {
+		return nil
+	}
+	return timestamppb.New(at)
+}
+
+func (s *service) Attempts(ctx context.Context, request *runnerv1.AttemptsRequest) (*runnerv1.AttemptsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	query := runner.Query{Run: request.GetRun(), Source: request.GetSource(), Origin: request.GetOrigin(), Kind: request.GetKind(),
+		Limit: int(request.GetLimit())}
+	if request.GetBefore() != nil {
+		query.Before = request.GetBefore().AsTime()
+	}
+	attempts, err := s.runner.Attempts(cfg, query)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
+	}
+	response := &runnerv1.AttemptsResponse{}
+	for _, a := range attempts {
+		response.Attempts = append(response.Attempts, &runnerv1.Attempt{Id: a.ID, Kind: a.Kind, Run: a.Run, Source: a.Source, Origin: a.Origin,
+			Title: a.Title, Number: int32(a.Number), Pid: int32(a.PID), Status: a.Status, Scheduled: stamped(a.Scheduled),
+			Claimed: stamped(a.Claimed), Started: stamped(a.Started), Finished: stamped(a.Finished), Progress: stamped(a.Progress),
+			Error: a.Error, Halt: a.Halt, Cause: a.Cause, Exited: a.Exited, Exit: int32(a.Exit), InputTokens: a.Input, OutputTokens: a.Output,
+			Cost: a.Cost, Session: a.Session, Address: a.Address, Delivery: a.Delivery, Outcome: a.Outcome})
+	}
+	return response, nil
+}
+
+func (s *service) Deliveries(ctx context.Context, request *runnerv1.DeliveriesRequest) (*runnerv1.DeliveriesResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	queued, err := s.runner.Deliveries(cfg, request.GetRun(), int(request.GetLimit()), request.GetStates()...)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
+	}
+	response := &runnerv1.DeliveriesResponse{}
+	for _, q := range queued {
+		response.Deliveries = append(response.Deliveries, &runnerv1.Queued{Id: q.ID, Run: q.Run, Source: q.Source, Origin: q.Origin,
+			Title: q.Title, Address: q.Address, Failure: q.Failure, Keyed: q.Keyed, State: q.State, Tries: int32(q.Tries),
+			Next: stamped(q.Next), Error: q.Err, Held: q.Held, Created: stamped(q.Created), Updated: stamped(q.Updated)})
+	}
+	return response, nil
+}
+
+func (s *service) Resend(ctx context.Context, request *runnerv1.ResendRequest) (*runnerv1.ResendResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.runner.Resend(cfg, request.GetId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &runnerv1.ResendResponse{Done: done}, nil
+}
+
+func (s *service) Drop(ctx context.Context, request *runnerv1.DropRequest) (*runnerv1.DropResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.runner.Drop(cfg, request.GetId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &runnerv1.DropResponse{Done: done}, nil
+}
+
+func (s *service) Cancel(ctx context.Context, request *runnerv1.CancelRequest) (*runnerv1.CancelResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.runner.Cancel(cfg.Profile(), request.GetId()); err != nil {
+		return nil, err
+	}
+	return &runnerv1.CancelResponse{}, nil
+}
+
+func (s *service) Targets(ctx context.Context, request *runnerv1.TargetsRequest) (*runnerv1.TargetsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	response := &runnerv1.TargetsResponse{}
+	for _, target := range s.runner.Targets(cfg) {
+		response.Targets = append(response.Targets, &runnerv1.Target{Kind: target.Kind, Title: target.Title, About: target.About, Rest: target.Rest})
+	}
+	return response, nil
+}
+
+func (s *service) Check(ctx context.Context, request *runnerv1.CheckRequest) (*runnerv1.CheckResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	response := &runnerv1.CheckResponse{}
+	if err := s.runner.Check(cfg, request.GetAddresses()); err != nil {
+		response.Problem = err.Error()
+	}
+	return response, nil
+}
+
+func (s *service) Services(context.Context, *runnerv1.ServicesRequest) (*runnerv1.ServicesResponse, error) {
+	response := &runnerv1.ServicesResponse{}
+	for _, standing := range s.runner.Services() {
+		response.Services = append(response.Services, serviceOf(standing))
+	}
+	return response, nil
+}
+
+func (s *service) Control(_ context.Context, request *runnerv1.ControlRequest) (*runnerv1.ControlResponse, error) {
+	done, err := s.runner.Control(request.GetName(), request.GetVerb(), int(request.GetPid()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &runnerv1.ControlResponse{Done: done}, nil
+}
+
+// Longest a wait for services waits when it names no time, and the most it may name
+const (
+	waitFor  = time.Minute
+	waitMost = 10 * time.Minute
+)
+
+func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*runnerv1.WaitResponse, error) {
+	limit := waitFor
+	if given := request.GetLimit(); given != nil && given.AsDuration() > 0 {
+		limit = min(given.AsDuration(), waitMost)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	standings, met, err := s.runner.Await(ctx, request.GetNames(), request.GetUntil(), request.GetAny(), int(request.GetPid()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	response := &runnerv1.WaitResponse{Met: met}
+	for _, standing := range standings {
+		response.Services = append(response.Services, serviceOf(standing))
+	}
+	return response, nil
+}
+
+// The services of this icebath that are not well, which the health of icebath counts: each wanted up that is not up and ready, and each
+// that stays down until a person brings it up
+func (s *service) Unwell(context.Context) []server.Problem {
+	var out []server.Problem
+	for _, standing := range s.runner.Here() {
+		if why := standing.Unwell(); why != "" {
+			out = append(out, server.Problem{Name: standing.Name, Title: standing.Title, Why: why})
+		}
+	}
+	return out
+}
+
+// The service as the windows and other programs read it
+func serviceOf(standing runner.Standing) *runnerv1.Service {
+	out := &runnerv1.Service{Name: standing.Name, Title: standing.Title, About: standing.About, Pid: int32(standing.PID),
+		Server: standing.Server, Elsewhere: standing.Elsewhere, Wanted: standing.Wanted, Held: standing.Held, Up: standing.Up,
+		Since: timestamppb.New(standing.Since), Stopping: standing.Stopping, Late: standing.Late, Ready: standing.Ready,
+		Unready: standing.Unready, Once: standing.Once, Gone: standing.Gone, Starts: int32(standing.Starts), Deaths: int32(standing.Deaths),
+		Failing: int32(standing.Failing), Profiles: standing.Profiles, Said: standing.Said(), Unwell: standing.Unwell()}
+	if standing.Limit > 0 {
+		out.Limit = durationpb.New(standing.Limit)
+	}
+	if !standing.ReadySince.IsZero() {
+		out.ReadySince = timestamppb.New(standing.ReadySince)
+	}
+	if !standing.Last.At.IsZero() {
+		out.Last = &runnerv1.End{At: timestamppb.New(standing.Last.At), Ran: durationpb.New(standing.Last.Ran), Kind: standing.Last.Kind,
+			Cause: standing.Last.Cause}
+	}
+	if !standing.Next.IsZero() {
+		out.Next = timestamppb.New(standing.Next)
+	}
+	return out
+}

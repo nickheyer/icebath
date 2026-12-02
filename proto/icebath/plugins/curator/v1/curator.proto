@@ -1,0 +1,300 @@
+syntax = "proto3";
+
+package icebath.plugins.curator.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Tends the skills the agent wrote: marks idle ones stale, archives those nobody used and, when allowed, merges those that overlap. Every
+// run is kept with what it did and can be undone
+service CuratorService {
+  // How the curator stands, its runs and the skills it tends
+  rpc State(StateRequest) returns (StateResponse);
+  // Runs the curator now, or a preview of it, each step as it happens
+  rpc Run(RunRequest) returns (stream RunEvent);
+  // Stops the run going on now, in this icebath or another
+  rpc Stop(StopRequest) returns (ChangeResponse);
+  // Pauses the curator's own runs, or lets them go on
+  rpc Pause(PauseRequest) returns (ChangeResponse);
+  // Pins a skill, so the curator leaves it as it is, or unpins it
+  rpc Pin(PinRequest) returns (ChangeResponse);
+  // Locks a skill, so the agent can't change it, or unlocks it
+  rpc Lock(LockRequest) returns (ChangeResponse);
+  // Makes a skill the agent's own, so the curator tends it
+  rpc Adopt(SkillRequest) returns (ChangeResponse);
+  // Moves a skill to the archive
+  rpc Archive(SkillRequest) returns (ChangeResponse);
+  // Brings a skill back from the archive
+  rpc Restore(SkillRequest) returns (ChangeResponse);
+  // Puts back every change a run made
+  rpc Undo(UndoRequest) returns (ChangeResponse);
+  // Archives the skills nobody used for so many days, or says which it would
+  rpc Prune(PruneRequest) returns (PruneResponse);
+  // Deletes the archived skills older than so many days, or says which it would
+  rpc Purge(PruneRequest) returns (PruneResponse);
+  // Changes made to the skills, newest first
+  rpc Changes(ChangesRequest) returns (ChangesResponse);
+  // Takes one change to the skills back
+  rpc Revert(RevertRequest) returns (ChangeResponse);
+  // Snapshots of the skills taken before runs changed them, newest first
+  rpc Snapshots(SnapshotsRequest) returns (SnapshotsResponse);
+  // What a run changed: its snapshot against the one after it, or against the skills as they are for the newest
+  rpc SnapshotDiff(SnapshotRequest) returns (SnapshotDiffResponse);
+  // Puts the skills back as a snapshot holds them, or one skill
+  rpc RestoreSnapshot(RestoreSnapshotRequest) returns (ChangeResponse);
+  // Removes a snapshot
+  rpc RemoveSnapshot(SnapshotRequest) returns (ChangeResponse);
+  // Takes a snapshot of the skills by hand
+  rpc TakeSnapshot(TakeSnapshotRequest) returns (ChangeResponse);
+}
+
+message StateRequest {
+  string profile = 1;
+}
+
+// A skill as the curator sees it
+message Skill {
+  string name = 1;
+  string description = 2;
+  // active, stale or archived
+  string state = 3;
+  int64 uses = 4;
+  int64 views = 5;
+  int64 patches = 6;
+  google.protobuf.Timestamp last_active = 7;
+  bool pinned = 8;
+  bool locked = 9;
+  // agent for one the agent wrote, learn for one made with /learn, local for another of the profile's folder, bundled, hub or external
+  string provenance = 10;
+  // The curator may manage it, so it can be pinned, adopted or archived
+  bool eligible = 11;
+  // The curator tends it: one the agent wrote or the person adopted, or a bundled one the curator may archive
+  bool tended = 12;
+  // A scheduled job, a bundle or every session loads it by name, so the curator never archives or merges it
+  bool needed = 13;
+}
+
+// A skill merged into another
+message Merge {
+  string from = 1;
+  string into = 2;
+}
+
+// One run of the curator and what it did
+message Run {
+  string id = 1;
+  google.protobuf.Timestamp started = 2;
+  google.protobuf.Timestamp ended = 3;
+  // Said what it would do, changing nothing
+  bool preview = 4;
+  // Skills marked stale, used again, archived and deleted from the archive
+  repeated string stale = 5;
+  repeated string revived = 6;
+  repeated string archived = 7;
+  repeated string deleted = 8;
+  // What the merge pass did: skills merged into others, skills it made and skills it changed
+  repeated Merge merges = 9;
+  repeated string created = 10;
+  repeated string changed = 11;
+  // What the merge pass said at the end, empty when it did not run
+  string words = 12;
+  // Why the run or its merge pass failed, empty when it did not
+  string failure = 13;
+  // Everything it did was put back
+  bool undone = 14;
+  // One line of what it did
+  string summary = 15;
+  // Snapshot of the skills taken before it changed them, empty for a run that changed nothing or took none
+  string snapshot = 16;
+}
+
+// A copy of the skills tree taken before a run changed it
+message Snapshot {
+  // The time it was taken, such as 2026-05-01T13-05-42Z
+  string id = 1;
+  string reason = 2;
+  google.protobuf.Timestamp created = 3;
+  // Size of its archive, and the skills it holds
+  int64 bytes = 4;
+  int32 skill_files = 5;
+  // Run it was taken before, empty for one taken otherwise, such as before a restore
+  string run = 6;
+}
+
+message SnapshotsRequest {
+  string profile = 1;
+}
+
+message SnapshotsResponse {
+  // Newest first
+  repeated Snapshot snapshots = 1;
+  // Whether a run takes one first, and how many are kept
+  bool enabled = 2;
+  int32 keep = 3;
+}
+
+message SnapshotRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+// How one file differs
+message FileChange {
+  string path = 1;
+  // added, removed or changed
+  string kind = 2;
+  // Unified diff, empty for a file that is not text
+  string diff = 3;
+}
+
+message SnapshotDiffResponse {
+  repeated FileChange changes = 1;
+  // What the snapshot was compared with: the snapshot after it, empty for the skills as they are now
+  string against = 2;
+  // Folders of the skills that changed, each one a restore of one skill puts back
+  repeated string skills = 3;
+}
+
+message RestoreSnapshotRequest {
+  string profile = 1;
+  string id = 2;
+  // Folder of one skill below the skills folder, every skill when empty
+  string folder = 3;
+}
+
+message TakeSnapshotRequest {
+  string profile = 1;
+  // Why it is taken, kept with it; taken by hand when empty
+  string reason = 2;
+}
+
+message StateResponse {
+  bool enabled = 1;
+  bool paused = 2;
+  bool running = 3;
+  // When it last ran, previews aside, and when its own next run is due, none before its first run
+  google.protobuf.Timestamp last_run = 4;
+  google.protobuf.Timestamp next_run = 5;
+  // Runs so far, previews aside
+  int64 runs = 6;
+  // Runs newest first
+  repeated Run history = 7;
+  repeated Skill skills = 8;
+  bool consolidate = 9;
+  // Days a skill goes unused before a run archives it, and an archived one is kept
+  int32 archive_after = 10;
+  int32 archive_ttl = 11;
+  // Changes to the skills are logged, so a run can be undone
+  bool logged = 12;
+}
+
+message RunRequest {
+  string profile = 1;
+  bool preview = 2;
+}
+
+// How a line of a run reads
+enum Tone {
+  TONE_UNSPECIFIED = 0;
+  TONE_GOOD = 1;
+  TONE_WARN = 2;
+  TONE_BAD = 3;
+}
+
+// A step a run took, as a person reads it
+message Line {
+  string text = 1;
+  Tone tone = 2;
+}
+
+message RunEvent {
+  oneof kind {
+    Line line = 1;
+    // What goes on now
+    string status = 2;
+    // The run as it ended
+    Run done = 3;
+  }
+}
+
+message StopRequest {
+  string profile = 1;
+}
+
+message PauseRequest {
+  string profile = 1;
+  bool paused = 2;
+}
+
+message PinRequest {
+  string profile = 1;
+  string name = 2;
+  bool pinned = 3;
+}
+
+message LockRequest {
+  string profile = 1;
+  string name = 2;
+  bool locked = 3;
+}
+
+// One skill of the profile
+message SkillRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message UndoRequest {
+  string profile = 1;
+  // Run to undo
+  string id = 2;
+}
+
+message PruneRequest {
+  string profile = 1;
+  // Days unused, or archived, 0 for what the settings say
+  int32 days = 2;
+  bool dry_run = 3;
+}
+
+message PruneResponse {
+  // Skills it took, or would take
+  repeated string names = 1;
+  string message = 2;
+}
+
+message ChangesRequest {
+  string profile = 1;
+  // One skill's changes, every skill's for none
+  string skill = 2;
+  // Most changes it answers, the newest of them, 200 for none
+  int32 limit = 3;
+}
+
+// One change to the skills
+message Change {
+  string id = 1;
+  google.protobuf.Timestamp when = 2;
+  // agent, curator or user
+  string actor = 3;
+  string action = 4;
+  string skill = 5;
+  // Files it touched, before and after
+  int32 before = 6;
+  int32 after = 7;
+  // Skill a merged one went into, empty for every other change
+  string into = 8;
+}
+
+message ChangesResponse {
+  repeated Change changes = 1;
+}
+
+message RevertRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message ChangeResponse {
+  // What became of it, as a person reads it
+  string message = 1;
+}

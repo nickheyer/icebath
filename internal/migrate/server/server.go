@@ -1,0 +1,282 @@
+package server
+
+import (
+	"context"
+	"errors"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/migrate"
+	"github.com/nickheyer/icebath/internal/server"
+	migratev1 "github.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1"
+	"github.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1/migratev1connect"
+)
+
+type service struct {
+	config  *config.Config
+	migrate *migrate.Migrate
+}
+
+// Mounts the service of bringing in other agents' setups, and answers the verbs /migrate runs on it
+func Register(host *server.Server, cfg *config.Config, mg *migrate.Migrate) *Verbs {
+	host.Register(&service{config: cfg, migrate: mg})
+	return &Verbs{migrate: mg}
+}
+
+func (s *service) Mount(services *connect.Server) {
+	migratev1connect.RegisterMigrateServiceHandler(services, s)
+}
+
+func (s *service) Sources(ctx context.Context, request *migratev1.SourcesRequest) (*migratev1.SourcesResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]migrate.Found{}
+	for _, f := range s.migrate.Found(cfg) {
+		found[f.Source.Name] = f
+	}
+	response := &migratev1.SourcesResponse{}
+	for _, source := range s.migrate.Sources() {
+		out := &migratev1.Source{Name: source.Name, Title: source.Title, About: source.About, Prompt: source.Prompt, Pasted: source.Pasted,
+			Cleans: source.Clean != nil}
+		for _, spot := range found[source.Name].Places {
+			out.Places = append(out.Places, &migratev1.Place{Path: spot.Place.Path, Label: spot.Place.Label, Last: imported(cfg, spot.Last)})
+		}
+		for _, option := range source.Options {
+			out.Options = append(out.Options, &migratev1.Option{Id: option.ID, Title: option.Title, About: option.About, Off: option.Off,
+				Keys: option.Keys})
+		}
+		for _, preset := range source.Presets {
+			out.Presets = append(out.Presets, &migratev1.Preset{Name: preset.Name, Title: preset.Title, Options: preset.Options})
+		}
+		for _, field := range source.Fields {
+			out.Fields = append(out.Fields, &migratev1.Field{Name: field.Name, Title: field.Title, About: field.About, Folder: field.Folder})
+		}
+		response.Sources = append(response.Sources, out)
+	}
+	return response, nil
+}
+
+// An import as the service answers it, nil for none
+func imported(cfg *config.Config, imp migrate.Import) *migratev1.Imported {
+	if imp.ID == "" {
+		return nil
+	}
+	out := &migratev1.Imported{Id: imp.ID, Source: imp.Source, Title: imp.Title, Place: imp.Place, At: timestamppb.New(imp.At),
+		Snapshot: imp.Snapshot, State: imp.State, Folder: migrate.Folder(cfg, imp.ID), Keys: imp.Keys}
+	if !imp.Undone.IsZero() {
+		out.Undone = timestamppb.New(imp.Undone)
+	}
+	for _, held := range imp.Things {
+		switch {
+		case held.Landed != nil:
+			out.Landed++
+		case held.Failed != "":
+			out.Failed++
+		case held.Left:
+			out.Left++
+		}
+	}
+	return out
+}
+
+// The ask of a request as the host takes it
+func Asked(ask *migratev1.Ask) migrate.Ask {
+	out := migrate.Ask{Source: ask.GetSource(), Place: ask.GetPlace(), Text: ask.GetText(), With: ask.GetWith(), Without: ask.GetWithout(),
+		Preset: ask.GetPreset(), Values: ask.GetValues(), Parts: ask.GetParts(), Keys: ask.GetKeys(), Settle: migrate.Settle(ask.GetSettle()),
+		Into: ask.GetInto(), Anyway: ask.GetAnyway()}
+	if len(ask.GetChoices()) > 0 {
+		out.Choices = map[string]migrate.Choice{}
+		for key, choice := range ask.GetChoices() {
+			out.Choices[key] = migrate.Choice{Take: choice.GetTake(), Settle: migrate.Settle(choice.GetSettle())}
+		}
+	}
+	return out
+}
+
+func (s *service) Plan(ctx context.Context, request *migratev1.PlanRequest) (*migratev1.PlanResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	plan, err := s.migrate.Plan(ctx, cfg, Asked(request.GetAsk()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return Planned(plan), nil
+}
+
+var states = map[migrate.State]migratev1.State{migrate.Fresh: migratev1.State_STATE_NEW, migrate.Same: migratev1.State_STATE_SAME,
+	migrate.Differs: migratev1.State_STATE_DIFFERS, migrate.Refused: migratev1.State_STATE_REFUSED}
+
+var agains = map[migrate.Again]migratev1.Again{migrate.First: migratev1.Again_AGAIN_UNSPECIFIED, migrate.Unchanged: migratev1.Again_AGAIN_UNCHANGED,
+	migrate.Changed: migratev1.Again_AGAIN_CHANGED, migrate.Edited: migratev1.Again_AGAIN_EDITED, migrate.Dropped: migratev1.Again_AGAIN_DROPPED}
+
+// A plan as the service answers it, every secret of it masked
+func Planned(plan migrate.Plan) *migratev1.PlanResponse {
+	response := &migratev1.PlanResponse{Source: plan.Source.Name, Title: plan.Source.Title, Place: &migratev1.Place{Path: plan.Place.Path,
+		Label: plan.Place.Label}, Profile: plan.Profile, Made: plan.Made, Notes: plan.Notes, Left: plan.Left, Running: plan.Running,
+		After: plan.After, Digest: plan.Digest}
+	for _, kind := range migrate.Kinds() {
+		response.Kinds = append(response.Kinds, &migratev1.Kind{Id: string(kind.ID), Title: kind.Title})
+	}
+	for _, item := range plan.Items {
+		thing, fit := item.Thing, item.Fit
+		out := &migratev1.Item{Key: thing.Key, Kind: string(thing.Kind()), Title: thing.Title, From: thing.From, OptionId: thing.Option,
+			Part: thing.Part, Secret: thing.Secret, Shown: thing.Shown(), Note: thing.Note, State: states[fit.State], Does: fit.Does,
+			Held: fit.Held, Why: fit.Why, To: fit.To, Again: agains[item.Again], Take: item.Take, Settle: string(item.Settle),
+			Comes: item.Comes(), Ask: fit.Ask}
+		if fit.Note != "" {
+			out.Note = joined(out.Note, fit.Note)
+		}
+		for _, settle := range fit.Settles {
+			out.Settles = append(out.Settles, string(settle))
+		}
+		response.Items = append(response.Items, out)
+	}
+	return response
+}
+
+// Two sentences as one text, either empty left out
+func joined(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + " " + b
+}
+
+// What an import, a later one or an undo said as it went, sent down a stream: the first failure to send kept, which ends the work
+type streamed struct {
+	send func(*migratev1.ApplyResponse) error
+	err  error
+	stop context.CancelFunc
+}
+
+func (s *streamed) progress(line string, outcome *migrate.Outcome) {
+	if s.err != nil {
+		return
+	}
+	response := &migratev1.ApplyResponse{}
+	if outcome != nil {
+		response.Kind = &migratev1.ApplyResponse_Outcome{Outcome: &migratev1.Outcome{Key: outcome.Key, Title: outcome.Title,
+			Kind: string(outcome.Kind), Said: outcome.Said, Failed: outcome.Failed}}
+	} else {
+		response.Kind = &migratev1.ApplyResponse_Line{Line: line}
+	}
+	if s.err = s.send(response); s.err != nil {
+		s.stop()
+	}
+}
+
+// A refusal as the screens take it: the program running as aborted, which they offer to go on with anyway, anything else as a state that
+// does not let it be done
+func refused(err error) error {
+	if _, ok := errors.AsType[*migrate.Busy](err); ok {
+		return connect.NewError(connect.CodeAborted, err.Error())
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+}
+
+// Ends a stream with what came of the work, or its failure
+func (s *streamed) end(result migrate.Result, err error) error {
+	switch {
+	case s.err != nil:
+		return s.err
+	case err != nil && errors.Is(err, context.Canceled):
+		return connect.NewError(connect.CodeCanceled, "It was stopped before it finished; what came in before stays in the record.")
+	case err != nil:
+		return refused(err)
+	}
+	return s.send(&migratev1.ApplyResponse{Kind: &migratev1.ApplyResponse_Result{Result: &migratev1.Result{Id: result.ID,
+		Profile: result.Profile, Snapshot: result.Snapshot, Folder: result.Folder, Done: int32(len(result.Outcomes) - result.Failed),
+		Failed: int32(result.Failed)}}})
+}
+
+func (s *service) Apply(ctx context.Context, request *migratev1.ApplyRequest, stream migratev1connect.MigrateServiceApplyServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	out := &streamed{send: stream.Send, stop: stop}
+	result, err := s.migrate.Apply(ctx, cfg, Asked(request.GetAsk()), request.GetDigest(), out.progress)
+	return out.end(result, err)
+}
+
+func (s *service) Again(ctx context.Context, request *migratev1.AgainRequest, stream migratev1connect.MigrateServiceAgainServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	out := &streamed{send: stream.Send, stop: stop}
+	result, err := s.migrate.Again(ctx, cfg, request.GetSource(), request.GetPlace(), request.GetAnyway(), out.progress)
+	return out.end(result, err)
+}
+
+func (s *service) Undo(ctx context.Context, request *migratev1.UndoRequest, stream migratev1connect.MigrateServiceUndoServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	out := &streamed{send: stream.Send, stop: stop}
+	result, err := s.migrate.Undo(ctx, cfg, request.GetSource(), request.GetPlace(), request.GetId(), out.progress)
+	return out.end(result, err)
+}
+
+func (s *service) Clean(ctx context.Context, request *migratev1.CleanRequest) (*migratev1.CleanResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	cleaned, err := s.migrate.Clean(ctx, cfg, request.GetSource(), request.GetPlace(), request.GetDry(), request.GetAnyway())
+	if err != nil {
+		return nil, refused(err)
+	}
+	return &migratev1.CleanResponse{To: cleaned.To, Held: cleaned.Held, Dry: request.GetDry()}, nil
+}
+
+func (s *service) Imports(ctx context.Context, request *migratev1.ImportsRequest) (*migratev1.ImportsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	record, err := migrate.Read(cfg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	response := &migratev1.ImportsResponse{}
+	if request.GetLook() {
+		standings, err := s.migrate.Standings(ctx, cfg)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
+		for _, standing := range standings {
+			response.Imports = append(response.Imports, &migratev1.Standing{Last: imported(cfg, standing.Import), Gone: standing.Gone,
+				Changed: int32(standing.Changed), Fresh: int32(standing.Fresh), Edited: int32(standing.Edited)})
+		}
+	} else {
+		for _, imp := range record.Places() {
+			last, ok := record.Last(imp.Source, imp.Place)
+			if !ok {
+				last = imp
+			}
+			response.Imports = append(response.Imports, &migratev1.Standing{Last: imported(cfg, last)})
+		}
+	}
+	for _, aside := range record.Cleaned {
+		response.Cleaned = append(response.Cleaned, &migratev1.Aside{Source: aside.Source, From: aside.From, To: aside.To,
+			At: timestamppb.New(aside.At)})
+	}
+	return response, nil
+}

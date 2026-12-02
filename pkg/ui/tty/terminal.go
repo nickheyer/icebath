@@ -8,11 +8,11 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// Terminal modes saved before the program changed them
+// Terminal modes saved before the program changed them, and the same modes as the guard puts them back
 type ttyState struct {
 	in, out           *os.File
 	inState, outState *term.State
-	orig              []byte
+	orig              string
 }
 
 // Restores the saved modes of both ends

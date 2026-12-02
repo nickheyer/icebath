@@ -142,9 +142,7 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 			b = append(b, ansi.SetModeMouseAnyEvent+ansi.SetModeMouseExtSgr...)
 		}
 	}
-	if (fresh && m.title != "") || (!fresh && o.title != m.title) {
-		b = append(b, ansi.SetWindowTitle(m.title)...)
-	}
+	b = titleDelta(b, o.title, m.title)
 	if fresh || o.kitty != m.kitty || o.alt != m.alt {
 		b = append(b, ansi.SetModifyOtherKeys2...)
 		if fresh || o.alt != m.alt {
@@ -196,8 +194,12 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 	return b
 }
 
-// Sequences that undo the input and decoration modes, leaving the program status as reports outlive the program
+// Sequences that undo the input and decoration modes and take back the program status reported, which says what the window does and
+// stands for nothing once it is gone or suspended to the shell; the next frame drawn reports it again
 func modeUndo(b []byte, m *modes) []byte {
+	if m.status != nil {
+		b = append(b, ansi.ClearProgramStatusID(m.status.ID)...)
+	}
 	if m.paste {
 		b = append(b, ansi.ResetModeBracketedPaste...)
 	}
@@ -207,9 +209,7 @@ func modeUndo(b []byte, m *modes) []byte {
 	if m.mouse != tea.MouseModeNone {
 		b = append(b, ansi.ResetModeMouseButtonEvent+ansi.ResetModeMouseAnyEvent+ansi.ResetModeMouseExtSgr...)
 	}
-	if m.title != "" {
-		b = append(b, ansi.SetWindowTitle("")...)
-	}
+	b = titleDelta(b, m.title, "")
 	if m.cursor != nil {
 		if cursorStyle(m.cursor) > 1 {
 			b = append(b, ansi.SetCursorStyle(0)...)

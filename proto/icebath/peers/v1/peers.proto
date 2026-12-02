@@ -1,0 +1,159 @@
+syntax = "proto3";
+
+package icebath.peers.v1;
+
+service PeersService {
+  // The peers of the profile, by name
+  rpc List(ListRequest) returns (ListResponse);
+  // Adds a peer, or changes the one of its name, and keeps its key
+  rpc Save(SaveRequest) returns (SaveResponse);
+  // Takes a peer out of the registry of the profile with its key
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  // Asks a peer what it is and whether it takes the key kept for it
+  rpc Check(CheckRequest) returns (CheckResponse);
+  // Starts a run at a peer that answers a text, and leaves it going
+  rpc Run(RunRequest) returns (RunResponse);
+  // How a run at a peer stands
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Stops a run at a peer
+  rpc Stop(StopRequest) returns (StopResponse);
+  // Runs words of /peers and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+// Another icebath the profile reaches over its HTTP API, by the name the profile gives it
+message Peer {
+  string name = 1;
+  // Address of its server
+  string url = 2;
+  // Profile there the peer stands for, empty for the one its server runs on
+  string profile = 3;
+  string note = 4;
+  // A key is kept for it, and the variable of the profile's .env it is kept in
+  bool keyed = 5;
+  string variable = 6;
+  // What of icebath counts on it, each in words a person reads, such as a room shared with it
+  repeated string needs = 7;
+}
+
+message ListRequest {
+  // Profile asking, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Peer peers = 1;
+  // Address other icebaths reach this one at, empty when none is set
+  string reached_at = 2;
+}
+
+message SaveRequest {
+  string profile = 1;
+  Peer peer = 2;
+  // Key the profile there takes, the one kept when empty
+  string key = 3;
+}
+
+message SaveResponse {
+  Peer peer = 1;
+  // It was added rather than changed
+  bool added = 2;
+}
+
+message RemoveRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message RemoveResponse {}
+
+message CheckRequest {
+  string profile = 1;
+  // Name of the peer, and the profile there after a slash where it is not the peer's own
+  string target = 2;
+}
+
+message CheckResponse {
+  // It answered, and took the key kept for it
+  bool reached = 1;
+  bool keyed = 2;
+  // Version of icebath it runs, and the profile its key is of
+  string version = 3;
+  string profile = 4;
+  // What the features of this icebath do with a peer that it serves, and what it does not, each in their words
+  repeated string serves = 5;
+  repeated string lacks = 6;
+  // Milliseconds it took to answer
+  int64 took = 7;
+  // Why it could not be reached or refused the key, empty when it took it
+  string problem = 8;
+}
+
+message RunRequest {
+  string profile = 1;
+  // Name of the peer, and the profile there after a slash where it is not the peer's own
+  string target = 2;
+  // What the run answers
+  string text = 3;
+  // Idempotency-Key of the run: the same key again gives the run it started. One is made when empty
+  string key = 4;
+  // Session of the peer the run answers in, one made for it when empty
+  string session = 5;
+}
+
+message RunResponse {
+  string run = 1;
+  string status = 2;
+  string session = 3;
+  string key = 4;
+  // The key started that run before
+  bool replayed = 5;
+  // The peer keeps its replay across a restart
+  bool durable = 6;
+}
+
+message StatusRequest {
+  string profile = 1;
+  string target = 2;
+  string run = 3;
+}
+
+// How a run of a peer stands
+message Standing {
+  string run = 1;
+  // queued, running, waiting_for_approval, stopping, completed, failed or cancelled
+  string status = 2;
+  string session = 3;
+  // What it answered once it ended, and why it failed
+  string output = 4;
+  string error = 5;
+  // Approvals it waits on
+  int32 waiting = 6;
+}
+
+message StatusResponse {
+  Standing standing = 1;
+}
+
+message StopRequest {
+  string profile = 1;
+  string target = 2;
+  string run = 3;
+}
+
+message StopResponse {
+  Standing standing = 1;
+}
+
+message CommandRequest {
+  string profile = 1;
+  // What follows /peers
+  string words = 2;
+}
+
+message CommandResponse {
+  // The words ran, rather than being refused
+  bool ok = 1;
+  // What they answered, or why they did not run
+  string output = 2;
+}

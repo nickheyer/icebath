@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package icebath.plugins.securityguidance.v1;
+
+service SecurityGuidanceService {
+  // How the guidance stands for the profile: on or off, what it does on a dangerous write, and each pattern with how often it matched
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Turns one pattern on or off for the profile
+  rpc Rule(RuleRequest) returns (RuleResponse);
+  // Which patterns a file of this computer, or a text written to a path, holds, with the guidance each gives
+  rpc Scan(ScanRequest) returns (ScanResponse);
+  // Runs words of /security-guidance and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+message StatusRequest {
+  // Profile it is of, the window's when empty
+  string profile = 1;
+}
+
+// One pattern of dangerous code
+message Rule {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // It warns: the profile does not leave it out
+  bool on = 4;
+  // Writes it warned of and refused since icebath started
+  int32 warned = 5;
+  int32 refused = 6;
+  // Why its pattern does not compile, empty for one that does
+  string broken = 7;
+}
+
+message StatusResponse {
+  bool enabled = 1;
+  // warn, first or block
+  string mode = 2;
+  // A pattern warns each time rather than once per file in a session
+  bool repeat = 3;
+  repeated Rule rules = 4;
+  // Variables of the environment that override the settings, each with what it does
+  repeated string overrides = 5;
+}
+
+message RuleRequest {
+  string profile = 1;
+  string name = 2;
+  bool on = 3;
+}
+
+message RuleResponse {}
+
+message ScanRequest {
+  string profile = 1;
+  // File of this computer, or the path a text is written to
+  string path = 2;
+  // Text to look at in place of the file, empty to read the file
+  string text = 3;
+}
+
+message Finding {
+  string name = 1;
+  string reminder = 2;
+}
+
+message ScanResponse {
+  repeated Finding findings = 1;
+  // The guidance the agent is handed for them, empty for none
+  string guidance = 2;
+}
+
+message CommandRequest {
+  string profile = 1;
+  string line = 2;
+}
+
+message CommandResponse {
+  string said = 1;
+}

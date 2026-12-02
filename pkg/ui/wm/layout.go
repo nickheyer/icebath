@@ -271,10 +271,8 @@ func cutOf(b Box) bool {
 
 // Card placed in a workspace with the motion state of its frame
 type entry struct {
-	id   int
-	card Card
-	// Whoever opened the card, handed to the route with every command the card returns
-	owner    any
+	id       int
+	card     Card
 	ws       *Workspace
 	rect     anim.Rect
 	open     anim.Value
@@ -295,19 +293,32 @@ type entry struct {
 	closing  bool
 	dirty    bool
 	dim      float64
-	raw      screen
-	tinted   screen
-	view     string
-	hints    []hintSpan
+	// Row of the screen the first row of the content was last drawn in
+	top    int
+	raw    screen
+	tinted screen
+	view   string
+	// Lines of the view as drawn into the rows, whether each draws the same on its own as within the view, and the rows drawn again since
+	// the content was last tinted
+	drawn   []string
+	clean   []int8
+	redrawn []int
+	hints   []hintSpan
+	// Actions of the buttons of the card, in order, whether or not the bottom edge has room to show them all
+	buttons []string
+	// Button that enter presses now, the first unless tab moved on, and the first one in view
+	button, first int
 	// Sheets the card asked to show inside its frame, the first one showing and the rest waiting behind it
 	sheets []*entry
 	// Card a sheet sits in, nil for any other entry
 	host *entry
 	// When a sheet came into view and when a key last went past it to its card while it held keys back
 	shownAt, lastKey time.Time
+	// Drawings of the edges of the frame kept between frames
+	chrome chrome
 }
 
-// Columns one legend entry covers on the bottom edge, in stage coordinates
+// Columns one button covers on the bottom edge, in stage coordinates
 type hintSpan struct {
 	x0, x1 int
 	id     string
@@ -330,14 +341,8 @@ type Workspace struct {
 	shift  anim.Value
 }
 
-// Arrangement the tiles follow
-func (w *Workspace) Mode() Mode { return w.mode }
-
 // Tiles the main area holds in the master arrangement
 func (w *Workspace) MainCount() int { return max(w.main, 1) }
-
-// Reports whether the workspace asked for attention while not shown
-func (w *Workspace) Urgent() bool { return w.urgent }
 
 // Cards in the workspace, tiles first then floats
 func (w *Workspace) Cards() []Card {
@@ -347,33 +352,6 @@ func (w *Workspace) Cards() []Card {
 	}
 	return out
 }
-
-// Card with the input focus
-func (w *Workspace) Focused() Card {
-	if w.focus == nil {
-		return nil
-	}
-	return w.focus.card
-}
-
-// Card filling the master area
-func (w *Workspace) Master() Card {
-	if len(w.tiles) == 0 {
-		return nil
-	}
-	return w.tiles[0].card
-}
-
-// Card filling the stage, nil when none is zoomed
-func (w *Workspace) Zoomed() Card {
-	if w.zoom == nil {
-		return nil
-	}
-	return w.zoom.card
-}
-
-// Share of the stage the master area takes
-func (w *Workspace) Ratio() float64 { return w.ratio }
 
 func (w *Workspace) entries() []*entry {
 	out := make([]*entry, 0, len(w.tiles)+len(w.floats))
@@ -397,13 +375,17 @@ func (w *Workspace) find(key string) *entry {
 	return nil
 }
 
+// Entry whose card is c or holds it, the tiles looked through before the floats as entries lists them. Asked for each working chat
+// on every frame, so it lists nothing to look
 func (w *Workspace) holds(c Card) *entry {
-	for _, e := range w.entries() {
-		if e.card == c {
-			return e
-		}
-		if h, ok := e.card.(Holder); ok && h.Holds(c) {
-			return e
+	for _, among := range [2][]*entry{w.tiles, w.floats} {
+		for _, e := range among {
+			if e.card == c {
+				return e
+			}
+			if h, ok := e.card.(Holder); ok && h.Holds(c) {
+				return e
+			}
 		}
 	}
 	return nil
@@ -423,6 +405,17 @@ func (w *Workspace) remove(e *entry) {
 	if w.focus == e {
 		w.focus = nil
 	}
+}
+
+// Count of the floats of the workspace that are not on their way out
+func (w *Workspace) liveFloats() int {
+	n := 0
+	for _, e := range w.floats {
+		if !e.closing {
+			n++
+		}
+	}
+	return n
 }
 
 // Puts a float on top of the pile

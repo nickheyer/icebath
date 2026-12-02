@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package icebath.server.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service ServerService {
+  // Whether this icebath is well: it serves, and every service it wants up is up and ready
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  // It serves and nothing of it is unwell
+  bool well = 1;
+  // Address it serves at and since when, empty while it does not serve
+  string address = 2;
+  google.protobuf.Timestamp since = 3;
+  // What of it is not well, none when everything is
+  repeated Problem problems = 4;
+}
+
+// Something of icebath that is not well
+message Problem {
+  // What it is, by the name a person controls it by, and what a person calls it
+  string name = 1;
+  string title = 2;
+  // Why it is not well, a sentence
+  string why = 3;
+}

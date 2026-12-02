@@ -1,0 +1,45 @@
+package contexts
+
+import (
+	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+)
+
+// What counts tokens for the session's model with the model's own tokenizer, each count saying whether the tokenizer made it or it is
+// the estimate of this package, as the tokenizers host gives one for a route
+type Counter interface {
+	// Tokens of a text as the model reads it inside a message
+	Text(text string) (int, bool)
+	// Tokens of messages as the provider is sent them, the framing of the model's chat format with them
+	Messages(messages []*sessionsv1.Message) (int, bool)
+	// Tokens of a whole request: the system prompt, the messages and the tool definitions
+	Request(system string, messages []*sessionsv1.Message, definitions []map[string]any) (int, bool)
+	// What counts the model, such as Qwen/Qwen3-8B or o200k_base; empty while its counts are estimated
+	By() string
+}
+
+// Tokens of messages, counted where the counter has the model's tokenizer, else estimated; whether they were counted
+func Count(counter Counter, messages []*sessionsv1.Message) (int, bool) {
+	if counter != nil {
+		if n, exact := counter.Messages(messages); exact {
+			return n, true
+		}
+	}
+	return Estimate(messages), false
+}
+
+// Size of the context the messages make as Tokens gives it, the messages since the anchor's count counted with the model's tokenizer
+// where the counter has it; whether the anchor still holds for them, and whether any of it is estimated
+func (a *Anchor) Counted(messages []*sessionsv1.Message, counter Counter) (int, bool, bool) {
+	if !a.matches(messages) {
+		return 0, false, false
+	}
+	delta := messages[a.Count:]
+	if len(delta) > 0 && delta[0].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
+		delta = delta[1:]
+	}
+	if len(delta) == 0 {
+		return a.Prompt + a.Completion, true, false
+	}
+	n, exact := Count(counter, delta)
+	return a.Prompt + a.Completion + n, true, !exact
+}

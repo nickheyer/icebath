@@ -1,73 +1,80 @@
-// Package lang gives the kit the text of a string key in the language of the application
+// Package lang gives the kit the language of the window it draws in: its words for every text the window shows, its casing and the way
+// it is written. One window speaks one language at a time; the server speaks each request's own, never this one
 package lang
 
 import (
 	"strings"
 	"sync/atomic"
-	"unicode"
 
-	"github.com/nickheyer/icebath/pkg/ui/txt"
+	base "github.com/nickheyer/icebath/pkg/lang"
 )
 
-// Function of the application that turns a catalog key and its arguments into text
-var source atomic.Pointer[func(key txt.Key, args ...any) string]
+// Language the window speaks, English while it has named none
+var window atomic.Pointer[base.Language]
 
-// Install sets the function the kit asks for the text of a catalog key
-func Install(text func(key txt.Key, args ...any) string) {
-	source.Store(&text)
+// Count of the changes to how text is made: the language and the key namer, which text kept for drawing is kept by
+var version atomic.Uint64
+
+// Count of the changes to the language and the key namer so far, so text drawn from them is made again only once it moved
+func Version() uint64 { return version.Load() }
+
+// Has the window speak the language from now on
+func Use(l *base.Language) {
+	window.Store(l)
+	version.Add(1)
 }
 
-// Language id the application shows its text in, nil while it has named none
-var language atomic.Pointer[string]
-
-// Use names the language the application shows its text in, so capitals follow its casing rules
-func Use(id string) { language.Store(&id) }
-
-// Upper is the text in capitals by the casing rules of the language of the application, Turkish and Azerbaijani keeping the dot of their i
-func Upper(text string) string {
-	if id := language.Load(); id != nil {
-		if base, _, _ := strings.Cut(*id, "-"); base == "tr" || base == "az" {
-			return strings.ToUpperSpecial(unicode.TurkishCase, text)
-		}
+// Language the window speaks, English while it has named none
+func Window() *base.Language {
+	if l := window.Load(); l != nil {
+		return l
 	}
-	return strings.ToUpper(text)
+	return base.English
 }
 
-// T is the text of a catalog key in the active language, the name of the key while the application has installed no source
-func T(key txt.Key, args ...any) string {
-	if text := source.Load(); text != nil {
-		return (*text)(key, args...)
-	}
-	return key.Name()
+// A message said in the window's language, its {key:action.id} placeholders naming the keys bound now
+func T(english string, args ...any) string { return Keys(Window().T(english, args...)) }
+
+// A message whose words follow a count, said in the window's language
+func N(count any, one, other string, args ...any) string {
+	return Keys(Window().N(count, one, other, args...))
 }
 
-// Or is the text of the catalog entry with a name made at run time, the fallback when the catalog holds no such entry or the application has installed no source
-func Or(name, fallback string, args ...any) string {
-	if key, known := txt.Named(name); known {
-		if text := source.Load(); text != nil {
-			return (*text)(key, args...)
-		}
-	}
-	return fallback
+// A message whose English is said two ways, said in the window's language the way the context names
+func As(context, english string, args ...any) string {
+	return Keys(Window().As(context, english, args...))
 }
 
-// OfID is the text kept for an identifier between a key prefix and suffix, identifiers that end in a number sharing the text of n with the number as its argument, the fallback when the application has none
-func OfID(prefix, id, suffix, fallback string) string {
-	if cut := strings.LastIndexByte(id, '.'); cut >= 0 && id[cut+1:] != "" && strings.Trim(id[cut+1:], "0123456789") == "" {
-		return Or(prefix+id[:cut]+".n"+suffix, fallback, id[cut+1:])
-	}
-	return Or(prefix+id+suffix, fallback)
+// The text in the window's language, its {key:action.id} placeholders naming the keys bound now
+func Say(text base.Text) string { return Keys(Window().Say(text)) }
+
+// The error as a person reads it in the window's language
+func Error(err error) string { return Window().Error(err) }
+
+// An error a person reads, its English as written and its words said in the window's language where Error shows it
+func Errorf(english string, args ...any) error { return base.Errorf(english, args...) }
+
+// Registry copy in the window's language: what the language says under the structural name kind:id:field, else under the English
+func Copy(kind, id, field, english string) string {
+	return Keys(Window().Copy(kind+":"+id+":"+field, english))
 }
+
+// The text in capitals by the casing of the window's language, Turkish and Azerbaijani keeping the dot of their i
+func Upper(text string) string { return Window().Upper(text) }
+
+// Whether the window's language is written right to left
+func RightToLeft() bool { return Window().RightToLeft() }
 
 // Function of the application naming the keys that fire an action, set once its keymap is loaded
 var keyNamer atomic.Pointer[func(id string) string]
 
-// InstallKeys sets the function that names the keys of an action for the {key:action.id} placeholders of catalog texts
+// Sets the function that names the keys of an action for the {key:action.id} placeholders of texts
 func InstallKeys(name func(id string) string) {
 	keyNamer.Store(&name)
+	version.Add(1)
 }
 
-// Keys is the text with every {key:action.id} placeholder replaced by the keys bound to that action, so a text names a key the way it is bound now
+// The text with every {key:action.id} placeholder replaced by the keys bound to that action, so a text names a key the way it is bound now
 func Keys(text string) string {
 	name := keyNamer.Load()
 	if name == nil || !strings.Contains(text, "{key:") {

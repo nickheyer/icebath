@@ -1,0 +1,29 @@
+{
+  "packages": {
+    "msalruntime": {
+      "artifacts": {
+        "darwin-arm64": {
+          "sha256": "35b156fdadae4f2324a57bfb1e9636added10f5ae9eceaeb804946cae6467631",
+          "url": "https://files.pythonhosted.org/packages/c3/4f/cef2ea4164b0d2313b02b8d95105cb2b75fb375a4f866eeba89e20cf5021/pymsalruntime-0.20.7-cp314-cp314-macosx_12_0_arm64.whl"
+        },
+        "darwin-x64": {
+          "sha256": "f1ee868b94e593c318e1e7ceb28227cbdafc3e8eda63ce20f0c8f343d77dbe1f",
+          "url": "https://files.pythonhosted.org/packages/0b/48/da3c7cf713c480738bd37858e73a4828e3d2f4b20e323957be49187bd07b/pymsalruntime-0.20.7-cp314-cp314-macosx_12_0_x86_64.whl"
+        },
+        "linux-x64": {
+          "sha256": "d5cf5d6300075c2256be86187b801a982787f515b127cdc660b9f305428cef12",
+          "url": "https://files.pythonhosted.org/packages/55/75/28d4efe32e2f426b9c5e8eaf110a9b2a40455755ec717fe2a5c982cd635b/pymsalruntime-0.20.7-cp314-cp314-manylinux_2_24_x86_64.whl"
+        },
+        "win32-arm64": {
+          "sha256": "b70225c0a18d89bd7faef7bf74c4d73dd10c185ac005a6d72f1b07c7add79e86",
+          "url": "https://files.pythonhosted.org/packages/b5/41/35be1daa5b6768830f7a255a11d92b8a98334ec98a9938c2c0278f0894e5/pymsalruntime-0.20.7-cp314-cp314-win_arm64.whl"
+        },
+        "win32-x64": {
+          "sha256": "93d21bdc85ce42ed0fed0de059298f916e657eb13b37df3781a0e4f310c39128",
+          "url": "https://files.pythonhosted.org/packages/a4/f5/cc6ffe6959a6dbb7e77b03c6d38948364bac73ae6a3a744815008ce1839e/pymsalruntime-0.20.7-cp314-cp314-win_amd64.whl"
+        }
+      },
+      "version": "0.20.7"
+    }
+  }
+}

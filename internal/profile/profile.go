@@ -1,0 +1,697 @@
+package profile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/nickheyer/icebath/internal/config"
+	profileconfig "github.com/nickheyer/icebath/internal/profile/config"
+	"github.com/nickheyer/icebath/internal/profile/home"
+	"github.com/nickheyer/icebath/internal/server"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// What a feature keeps for each profile, removed with it when it is deleted, and removed again by purge-identity when that failed. Removing
+// what is already gone is no failure
+type Registrant interface {
+	Delete(profile string) error
+}
+
+// What a feature does once the profile in use changes, for one that keeps something of the profile in use
+type User interface {
+	Use(profile string) error
+}
+
+// What a feature runs for a profile from its folder, such as its screen or its servers, stopped before the folder moves to a new name
+type Stopper interface {
+	Stop(profile string) error
+}
+
+// What a feature keeps under a profile's name, moved to its new name once its folder moved, and moved again by migrate-identity when that
+// failed. Moving what already moved is no failure
+type Renamer interface {
+	Rename(old, renamed string) error
+}
+
+// What a feature has under way in a profile that its folder must not move or go from under, such as a reply being written: why it can't
+// now, empty when nothing is
+type Holder interface {
+	Holds(profile string) string
+}
+
+// What a feature counts on a profile for that a delete would leave without it, such as a room it is a member of: why the profile can't be
+// deleted, empty when nothing counts on it. A rename takes nothing away, so it is asked of no rename
+type Needer interface {
+	Needs(profile string) string
+}
+
+// A Renamer that says what it moved, such as how many projects followed the profile's folder: lines the rename reports
+type Mover interface {
+	Move(old, renamed string) ([]string, error)
+}
+
+// What a feature puts into a profile just made before it is handed over, such as its bundled skills: lines the create reports first
+type Seeder interface {
+	Seed(making Making) ([]string, error)
+}
+
+// What a feature carries over into a profile just made from the profile it came from, such as its logins or its model: lines the create
+// reports after the profile's alias and keys
+type Maker interface {
+	Made(making Making) ([]string, error)
+}
+
+// What a feature can't let a new profile be made as asked, such as a copy that would hold the bots of chat apps connected now: why the
+// create is refused, empty when it is not. Asked before anything is made
+type Refuser interface {
+	Refuses(making Making) string
+}
+
+// What a feature has a new profile leave behind of the profile it takes settings or keys from, such as the chat apps whose bots answer one
+// profile at a time: taken out of the profile before it is in place, so no feature of it ever reads them
+type Leaver interface {
+	Leaves(making Making) []Left
+}
+
+// What a new profile leaves behind of one feature: the keys of its settings, the variables of the .env that set them, and the feature as a
+// person calls it, such as "the chat app Telegram"
+type Left struct {
+	Title     string
+	Keys      []string
+	Variables []string
+}
+
+// Failure of a feature on one store it keeps, such as a database, which a delete or rename names
+type StoreError struct {
+	Store string
+	Err   error
+}
+
+func (e *StoreError) Error() string { return e.Store + ": " + e.Err.Error() }
+
+func (e *StoreError) Unwrap() error { return e.Err }
+
+// Failure a feature words in full, said as it is
+type Worded string
+
+func (w Worded) Error() string { return string(w) }
+
+// Each failure of a joined error
+func failures(err error) []error {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []error
+		for _, one := range joined.Unwrap() {
+			out = append(out, failures(one)...)
+		}
+		return out
+	}
+	return []error{err}
+}
+
+// Sentence of a failure of what a profile keeps elsewhere: not removed after a delete, or not moved to the new name after a rename
+func failed(deleted bool, err error) string {
+	if worded, ok := errors.AsType[Worded](err); ok {
+		return string(worded)
+	}
+	done := "could not move to the new name"
+	if deleted {
+		done = "could not be removed"
+	}
+	if store, ok := errors.AsType[*StoreError](err); ok {
+		return fmt.Sprintf("What icebath keeps of the profile in %s %s: %s", store.Store, done, strs.Sentence(store.Err.Error()))
+	}
+	return fmt.Sprintf("Some of what icebath keeps of the profile %s: %s", done, strs.Sentence(err.Error()))
+}
+
+// What a feature needs the account of the container image to reach, such as the socket of a daemon mounted into the container, whose group
+// the account joins as a process started as root prepares the container
+type Joiner interface {
+	Joins() []Socket
+}
+
+// What a feature does as root in the container image where the process prepares the container, before it becomes the account, such as
+// linking programs into a folder of the image only root writes: what it did, as sentences, and what went wrong
+type Preparer interface {
+	Prepare(account server.Account) ([]string, error)
+}
+
+// A socket mounted into the container that the account of the image uses through the group that owns it
+type Socket struct {
+	Path string
+	// Name the group of the socket is given when the image has none of its id, such as docker
+	Group string
+	// What it is, as the log and the doctor say it: "the Docker socket"
+	Title string
+}
+
+// What a feature tells of a profile for its listing and description, such as the model it runs or the skills it has
+type Summarizer interface {
+	Summarize(cfg *config.Config) Summary
+}
+
+// What a new profile is made from
+type Making struct {
+	Profile string
+	// Profile its settings or files were cloned from, empty for a fresh one
+	Source string
+	// Every file of the source was copied, not its settings alone
+	All bool
+	// Profile the request came from, whose keys, logins and model a fresh profile takes unless Bare
+	Launch string
+	Bare   bool
+	// Messaging channels of the source were copied with it
+	Channels bool
+	// Model to pin, with its provider
+	Model, Provider string
+}
+
+// What the features tell of a profile
+type Summary struct {
+	Model    string
+	Provider string
+	// Names of the skills it has, by category/name or name
+	Skills []string
+}
+
+type Registry struct {
+	registrants []Registrant
+}
+
+func (r *Registry) Register(registrant Registrant) {
+	r.registrants = append(r.registrants, registrant)
+}
+
+func (r *Registry) Delete(profile string) error {
+	var errs []error
+	for _, registrant := range r.registrants {
+		errs = append(errs, registrant.Delete(profile))
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Registry) Use(profile string) error {
+	var errs []error
+	for _, registrant := range r.registrants {
+		if user, ok := registrant.(User); ok {
+			errs = append(errs, user.Use(profile))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Registry) Holds(profile string) string {
+	for _, registrant := range r.registrants {
+		if holder, ok := registrant.(Holder); ok {
+			if why := holder.Holds(profile); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+func (r *Registry) Needs(profile string) string {
+	for _, registrant := range r.registrants {
+		if needer, ok := registrant.(Needer); ok {
+			if why := needer.Needs(profile); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+func (r *Registry) Refuses(making Making) string {
+	for _, registrant := range r.registrants {
+		if refuser, ok := registrant.(Refuser); ok {
+			if why := refuser.Refuses(making); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+func (r *Registry) Leaves(making Making) []Left {
+	var left []Left
+	for _, registrant := range r.registrants {
+		if leaver, ok := registrant.(Leaver); ok {
+			left = append(left, leaver.Leaves(making)...)
+		}
+	}
+	return left
+}
+
+func (r *Registry) Stop(profile string) error {
+	var errs []error
+	for _, registrant := range r.registrants {
+		if stopper, ok := registrant.(Stopper); ok {
+			errs = append(errs, stopper.Stop(profile))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Registry) Rename(old, renamed string) error {
+	_, err := r.Move(old, renamed)
+	return err
+}
+
+// Has every feature move what it keeps under the old name, the lines of those that say what they moved
+func (r *Registry) Move(old, renamed string) ([]string, error) {
+	var lines []string
+	var errs []error
+	for _, registrant := range r.registrants {
+		switch hook := registrant.(type) {
+		case Mover:
+			said, err := hook.Move(old, renamed)
+			lines = append(lines, said...)
+			errs = append(errs, err)
+		case Renamer:
+			errs = append(errs, hook.Rename(old, renamed))
+		}
+	}
+	return lines, errors.Join(errs...)
+}
+
+func (r *Registry) Seed(making Making) ([]string, error) {
+	var lines []string
+	var errs []error
+	for _, registrant := range r.registrants {
+		if seeder, ok := registrant.(Seeder); ok {
+			said, err := seeder.Seed(making)
+			lines = append(lines, said...)
+			errs = append(errs, err)
+		}
+	}
+	return lines, errors.Join(errs...)
+}
+
+func (r *Registry) Made(making Making) ([]string, error) {
+	var lines []string
+	var errs []error
+	for _, registrant := range r.registrants {
+		if maker, ok := registrant.(Maker); ok {
+			said, err := maker.Made(making)
+			lines = append(lines, said...)
+			errs = append(errs, err)
+		}
+	}
+	return lines, errors.Join(errs...)
+}
+
+// Has every registrant that prepares the container do so as root, for the account given: what each did, and what went wrong of each
+func (r *Registry) Prepare(account server.Account) ([]string, error) {
+	var done []string
+	var errs []error
+	for _, registrant := range r.registrants {
+		if preparer, ok := registrant.(Preparer); ok {
+			lines, err := preparer.Prepare(account)
+			done = append(done, lines...)
+			errs = append(errs, err)
+		}
+	}
+	return done, errors.Join(errs...)
+}
+
+// Every socket the registrants need the account of the container image to reach
+func (r *Registry) Joins() []Socket {
+	var out []Socket
+	for _, registrant := range r.registrants {
+		if joiner, ok := registrant.(Joiner); ok {
+			out = append(out, joiner.Joins()...)
+		}
+	}
+	return out
+}
+
+func (r *Registry) Summarize(cfg *config.Config) Summary {
+	var out Summary
+	for _, registrant := range r.registrants {
+		if summarizer, ok := registrant.(Summarizer); ok {
+			told := summarizer.Summarize(cfg)
+			if out.Model == "" {
+				out.Model, out.Provider = told.Model, told.Provider
+			}
+			out.Skills = append(out.Skills, told.Skills...)
+		}
+	}
+	return out
+}
+
+// Profiles of the config folder: one folder each under profiles, holding the settings that aren't shared by all of them
+type Profiles struct {
+	Registry
+	config *config.Config
+	mu     sync.Mutex
+	active string
+	// Creates under way by name, so two of one name never share a staging folder
+	making map[string]*sync.Mutex
+	// Held across a rename or delete and across a catch up with one another icebath made, so this process does one at a time
+	moving  sync.Mutex
+	windows windows
+	// Environment of a program run for a profile, nil until Spawning names it
+	spawning func(cfg *config.Config, extra map[string]string) map[string]string
+	// What the start of this process found of the container image of icebath and made of it, kept by Hand
+	boot Boot
+}
+
+// Names how the environment of a program run for a profile is made, such as git copying a distribution: as the terminal makes its
+// commands', the profile's own variables with the credentials no command sees left out
+func (p *Profiles) Spawning(env func(cfg *config.Config, extra map[string]string) map[string]string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.spawning = env
+}
+
+// Environment of a program run for the profile of the settings, nil, which leaves it the variables of this machine alone, before Spawning
+// named how it is made
+func (p *Profiles) spawned(cfg *config.Config) map[string]string {
+	p.mu.Lock()
+	env := p.spawning
+	p.mu.Unlock()
+	if env == nil {
+		return nil
+	}
+	return env(cfg, nil)
+}
+
+func New(cfg *config.Config) *Profiles {
+	p := &Profiles{config: cfg, making: map[string]*sync.Mutex{}, windows: windows{here: map[*Attendance]struct{}{}, seen: map[string]os.FileInfo{}}}
+	profileconfig.Register(cfg, p.options)
+	cfg.Guard(profileconfig.Start, config.Guard{Check: p.checkOpening})
+	return p
+}
+
+// Why a profile can't be the one icebath opens with, nil when it can: a name no profile can have, or one that is not there
+func (p *Profiles) checkOpening(cfg *config.Config, _ string, value any) error {
+	// A name written as a reference to a variable is judged by the profile the variable names, as it is read, and a refusal of it names
+	// the reference rather than the variable's value
+	written, _ := value.(string)
+	name, _ := cfg.Expanded(value).(string)
+	if value == nil || strings.TrimSpace(name) == "" {
+		return nil
+	}
+	canon, err := Canon(strings.TrimSpace(name))
+	if err == nil && !p.Exists(canon) {
+		err = missing(canon)
+	}
+	if err != nil && config.Referencing(written) {
+		return &NotFoundError{fmt.Sprintf("%s names no profile there is. Make it in /profiles, or set the variable to the name of one.",
+			strings.TrimSpace(written))}
+	}
+	return err
+}
+
+func (p *Profiles) options() []config.Option {
+	names, _ := p.List()
+	options := make([]config.Option, len(names))
+	for i, name := range names {
+		options[i] = config.Option{Value: name, Title: name}
+	}
+	return options
+}
+
+// Variable naming the folder of icebath's settings and profiles, or the folder of one profile in it
+const HomeEnv = profileconfig.HomeEnv
+
+// Folder of icebath's settings and profiles, the one function that names it: the one ICEBATH_HOME names, its ~ and variables expanded, else
+// the user's config folder's icebath with ICEBATH_DATA_DIR_SUFFIX after the name; with the profile it names when it names one profile's
+// folder. Every feature, the records of the install, the uninstall and the backups follow it
+func Home() (root, pinned string, err error) {
+	h, err := home.Resolve(facts("", "", imaged()))
+	if err != nil {
+		return "", "", err
+	}
+	return h.Root, h.Pinned, nil
+}
+
+// Folder of icebath of the user who ran sudo, when this process runs as root under sudo and that user has the profile and this root does
+// not; empty otherwise
+func SudoHome(root, name string) string {
+	invoker := strings.TrimSpace(os.Getenv("SUDO_USER"))
+	if name == "" || name == Default || invoker == "" || invoker == "root" || runtime.GOOS == "windows" || os.Geteuid() != 0 ||
+		fsx.IsDir(filepath.Join(root, "profiles", name)) {
+		return ""
+	}
+	account, err := user.Lookup(invoker)
+	if err != nil || account.HomeDir == "" {
+		return ""
+	}
+	// Named as Home names the default folder, its suffix among it
+	suffix, _ := home.Suffix(os.Getenv(home.SuffixVariable))
+	dir := filepath.Join(account.HomeDir, ".config", home.Name+suffix)
+	if runtime.GOOS == "darwin" {
+		dir = filepath.Join(account.HomeDir, "Library", "Application Support", home.Name+suffix)
+	}
+	if !fsx.IsDir(filepath.Join(dir, "profiles", name)) {
+		return ""
+	}
+	return dir
+}
+
+// Profile the settings every profile shares under the folder name as the one icebath opens with, read before they are loaded; empty for the
+// default one
+func Opening(root string) string {
+	shared, _ := readYAML(filepath.Join(root, "config.yaml"))[profileconfig.Key].(map[string]any)
+	name, _ := shared[strings.TrimPrefix(profileconfig.Start, profileconfig.Key+".")].(string)
+	if name = strings.TrimSpace(name); name == Default {
+		return ""
+	}
+	return name
+}
+
+// What picked the profile of a run as -p does, which a refusal of the run names
+const flagPick = "-p"
+
+// Profile picked for this run before the settings are read, and what picked it: the one -p names, else the profile folder ICEBATH_HOME names,
+// else the one a launcher pinned, else the one the icebath that started this one gave it. Empty when nothing picks one, so the run opens with
+// the profile icebath opens with
+func Chosen(flag, home string) (name, by string) {
+	for _, pick := range [][2]string{{flag, flagPick}, {home, HomeEnv}, {os.Getenv(profileconfig.PinnedEnv), profileconfig.PinnedEnv},
+		{os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
+		if name := strings.TrimSpace(pick[0]); name != "" {
+			return name, pick[1]
+		}
+	}
+	return "", ""
+}
+
+// Reads the settings, makes the default profile when it isn't there and runs this process on the profile picked for the run, which by says
+// picked as Chosen tells; else on the profile icebath opens with. A profile picked for the run that isn't there refuses the start, as a
+// mistyped name would run the wrong profile; the profile icebath opens with that is gone gives way to the default one with a warning. From
+// then on this process follows the profile it runs on when another icebath renames or deletes it, until Close
+func (p *Profiles) Load(picked, by string, warn io.Writer) error {
+	if err := p.load(picked, by, warn); err != nil {
+		return err
+	}
+	p.watch()
+	// What the start in the container image did, kept for the other processes of the container by the one that prepared it
+	p.record()
+	return nil
+}
+
+func (p *Profiles) load(picked, by string, warn io.Writer) error {
+	if err := p.config.Load(); err != nil {
+		return err
+	}
+	// Made as the folders of icebath are, given back to the user by an elevated run of Windows
+	if err := fsx.MakeUserDir(p.config.ProfileDir(Default), 0o700); err != nil {
+		return err
+	}
+	// The folders take the mode ICEBATH_HOME_MODE asks, and a process running as root gives them to the owner ICEBATH_UID names
+	p.settle()
+	if picked != "" {
+		name, err := Canon(picked)
+		switch {
+		case err != nil:
+			return refuse(warn, unpicked(by, strs.Sentence(err.Error())))
+		case !p.Exists(name):
+			return refuse(warn, unpicked(by, "There is no profile named "+name+"."))
+		}
+		return p.use(name)
+	}
+	opening := p.Opening()
+	name, err := Canon(opening)
+	if err != nil || !p.Exists(name) {
+		fmt.Fprintf(warn, "⚠ icebath opens with %s, a profile that is no longer there, so this window runs on the default profile. Pick the "+
+			"profile icebath opens with in /profiles.\n", opening)
+		name = Default
+	}
+	return p.use(name)
+}
+
+// Refusal of a start on a profile picked for the run that isn't there, with the way out of what picked it
+func unpicked(by, why string) string {
+	if by == flagPick {
+		return why + " Check the name after -p, or open icebath without it to see your profiles in /profiles."
+	}
+	return why + " " + by + " names it, so icebath did not start. Change or unset " + by + ", or open icebath without it to make the profile in " +
+		"/profiles."
+}
+
+// Start refused for its profile, its line already said, ending the run with status 1
+type refused struct{}
+
+func (refused) Error() string { return "" }
+
+func (refused) ExitCode() int { return 1 }
+
+// Says why the start is refused on a line of its own, as every refusal of a profile picked for a run is said
+func refuse(warn io.Writer, text string) error {
+	fmt.Fprintln(warn, "✗ "+text)
+	return refused{}
+}
+
+// Profile in use
+func (p *Profiles) Active() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.active
+}
+
+// Settings icebath keeps and reads
+func (p *Profiles) Config() *config.Config {
+	return p.config
+}
+
+// Folder of the profiles
+func (p *Profiles) root() string {
+	return filepath.Dir(p.config.ProfileDir(Default))
+}
+
+// Every profile by name, the default one first
+func (p *Profiles) List() ([]string, error) {
+	return Names(p.config)
+}
+
+// Every profile the settings know, by name, the default one first
+func Names(cfg *config.Config) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Dir(cfg.ProfileDir(Default)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	names := []string{Default}
+	for _, entry := range entries {
+		if entry.IsDir() && id.MatchString(entry.Name()) && entry.Name() != Default {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names[1:])
+	return names, nil
+}
+
+// Whether the profile is there, the default always
+func (p *Profiles) Exists(name string) bool {
+	return name == Default || p.config.Exists(name)
+}
+
+// Folder of the profile
+func (p *Profiles) Dir(name string) string {
+	return p.config.ProfileDir(name)
+}
+
+// Runs this process on the profile from now on: the window or the command that asked has it to itself, and no other window and no later
+// start follows it. What the process starts carries it through the environment each process is given
+func (p *Profiles) Use(name string) error {
+	canon, err := Canon(name)
+	if err != nil {
+		return err
+	}
+	if !p.Exists(canon) {
+		return missing(canon)
+	}
+	return p.use(canon)
+}
+
+// Why a window can't work on the profile with the name, nil when it can: the checks of a switch, the profile in use left as it is
+func (p *Profiles) Check(name string) error {
+	canon, err := Canon(name)
+	if err != nil {
+		return err
+	}
+	if !p.Exists(canon) {
+		return missing(canon)
+	}
+	return p.config.Usable(canon)
+}
+
+// Makes the profile the one a new icebath opens with when nothing picks one for the run, the default one by keeping none. Windows open now
+// stay on the profile they run on
+func (p *Profiles) SetOpening(name string) error {
+	canon, err := Canon(name)
+	if err != nil {
+		return err
+	}
+	if !p.Exists(canon) {
+		return missing(canon)
+	}
+	var value any = canon
+	if canon == Default {
+		value = nil
+	}
+	return p.config.Set(profileconfig.Start, value)
+}
+
+// Profile a new icebath opens with when nothing picks one for the run, the default one when none is kept
+func (p *Profiles) Opening() string {
+	if name, ok := p.config.Stored(profileconfig.Start).(string); ok && strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	return Default
+}
+
+func (p *Profiles) use(name string) error {
+	if err := p.config.Use(name); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.active = name
+	p.mu.Unlock()
+	return p.Registry.Use(name)
+}
+
+type pickedKey struct{}
+
+// Context of a command on the profile it works on, which its requests to a server name
+func WithPicked(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, pickedKey{}, name)
+}
+
+// Profile the command works on, as its window names it to the server; empty for none, where the server's profile in use serves
+func Picked(ctx context.Context) string {
+	name, _ := ctx.Value(pickedKey{}).(string)
+	return name
+}
+
+// Profile a screen is opened on and the rest of its argument: a leading @name names the profile, the one in use when there is none
+func Split(argument string) (profile, rest string) {
+	argument = strings.TrimSpace(argument)
+	if !strings.HasPrefix(argument, "@") {
+		return "", argument
+	}
+	profile, rest, _ = strings.Cut(argument[1:], " ")
+	return profile, strings.TrimSpace(rest)
+}
+
+// Argument opening a screen on the profile with the rest after it, the way Split reads it; no @name for the profile in use
+func Join(profile, rest string) string {
+	if profile == "" {
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace("@" + profile + " " + rest)
+}

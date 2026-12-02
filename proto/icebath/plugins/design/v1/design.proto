@@ -1,0 +1,121 @@
+syntax = "proto3";
+
+package icebath.plugins.design.v1;
+
+service DesignService {
+  // How the design packs stand for the profile: each pack on or off with what its project says of it, Impeccable's engine, Hallmark's
+  // lint, and the checks that ran since icebath started
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Switches one pack on or off for the profile
+  rpc Pack(PackRequest) returns (PackResponse);
+  // Where Impeccable's engine is, downloaded and checked first when asked
+  rpc Engine(EngineRequest) returns (EngineResponse);
+  // Where Hallmark's lint runs: in every project, or in the projects listed
+  rpc Lint(LintRequest) returns (LintResponse);
+  // Runs words of /design, /hallmark-install or /hallmark-install-hook and gives what they answered
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+message StatusRequest {
+  // Profile it is of, the window's when empty
+  string profile = 1;
+}
+
+// One design pack
+message Pack {
+  // Name its skills are served under, such as egm
+  string name = 1;
+  string title = 2;
+  // What it does, a sentence
+  string about = 3;
+  // What its project's manifest says of it
+  string version = 4;
+  string license = 5;
+  string homepage = 6;
+  string author = 7;
+  bool on = 8;
+  // Its skills, by the names their slash commands load them by
+  repeated string skills = 9;
+}
+
+// Impeccable's engine as the search for it found it
+message Engine {
+  // Program run, empty when none is on this computer
+  string program = 1;
+  // Version it says it is, the pinned one for a checked download
+  string version = 2;
+  // Where it was found: named, bundled, home, cached, path or downloaded
+  string source = 3;
+  // Version the skill pins, the release asset this computer takes, and where a download of it is kept
+  string pinned = 4;
+  string asset = 5;
+  string cache = 6;
+  // Engines the search passed over, and why, in sentences
+  repeated string passed = 7;
+  // Why none can run, empty when one can
+  string error = 8;
+}
+
+// Runs of one check and how they went
+message Tally {
+  // impeccable_edit, impeccable_stop or hallmark_lint
+  string check = 1;
+  // found, clean, held or failed
+  string outcome = 2;
+  int32 count = 3;
+  // The check and how often it went so, in words a person reads
+  string said = 4;
+}
+
+message StatusResponse {
+  repeated Pack packs = 1;
+  Engine engine = 2;
+  // Impeccable's checks run on each write and before a reply ends
+  bool checks = 3;
+  // Variables of the environment that override the settings, in sentences
+  repeated string overrides = 4;
+  // Hallmark's lint runs in every project, and the projects it runs in besides
+  bool lint_everywhere = 5;
+  repeated string lint_projects = 6;
+  // Node the lint and Hallmark's scripts run on, empty when it is not installed
+  string node = 7;
+  // Folder the packs are served from
+  string folder = 8;
+  repeated Tally tallies = 9;
+}
+
+message PackRequest {
+  string profile = 1;
+  string name = 2;
+  bool on = 3;
+}
+
+message PackResponse {}
+
+message EngineRequest {
+  string profile = 1;
+  // Download and check the pinned engine when none is on this computer
+  bool install = 2;
+}
+
+message EngineResponse {
+  Engine engine = 1;
+}
+
+message LintRequest {
+  string profile = 1;
+  bool everywhere = 2;
+  repeated string projects = 3;
+}
+
+message LintResponse {}
+
+message CommandRequest {
+  string profile = 1;
+  // What follows the slash: the command and its words, such as "hallmark-install --dry-run"
+  string line = 2;
+}
+
+message CommandResponse {
+  string said = 1;
+}

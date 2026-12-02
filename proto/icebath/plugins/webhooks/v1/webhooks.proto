@@ -1,0 +1,208 @@
+syntax = "proto3";
+
+package icebath.plugins.webhooks.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service WebhooksService {
+  // Webhooks of the profile by name, and how the listener stands
+  rpc List(ListRequest) returns (ListResponse);
+  // Makes a webhook, or changes the one the original name names; a webhook made is given its secret this once
+  rpc Save(SaveRequest) returns (SaveResponse);
+  rpc Remove(NameRequest) returns (RemoveResponse);
+  // Gives the webhook a new secret, given this once, the old one taken beside it for as long as webhooks.rotation_overlap says
+  rpc Rotate(NameRequest) returns (SaveResponse);
+  // Sends the webhook a signed test event as a service would
+  rpc Test(TestRequest) returns (TestResponse);
+  // Events received lately, newest first, those of one webhook when a name is given
+  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse);
+  // Puts what the kind of the webhook keeps for it right now, such as its subscriptions of Microsoft Graph
+  rpc Renew(NameRequest) returns (RenewResponse);
+}
+
+// A webhook as the screens show it, its secret never among what is shown
+message Hook {
+  string name = 1;
+  string description = 2;
+  // Event types it takes, every one when empty
+  repeated string events = 3;
+  // Template of what the agent is sent, the event whole when empty
+  string prompt = 4;
+  repeated string skills = 5;
+  // Where the result goes, a comma list of delivery addresses, whose rest a target may take from the event
+  string deliver = 6;
+  // The filled in template is delivered as it is, with no agent
+  bool deliver_only = 7;
+  // Scheduled job each event runs instead of a run of its own
+  string cron_job = 8;
+  // Script in the profile's scripts folder that filters or reshapes each event
+  string script = 9;
+  // Filters each event must pass, as JSON
+  string filters = 10;
+  // Field or template that groups events of one thing, empty for none
+  string coalesce_key = 11;
+  // Seconds of quiet after the last event of a group before it runs, and the longest the first one waits
+  int32 coalesce_window = 12;
+  int32 coalesce_max_wait = 13;
+  // Toolsets runs may use when restricted, an empty list for none
+  repeated string toolsets = 14;
+  bool restricted = 15;
+  bool enabled = 16;
+  // It takes events with no signature, from this computer alone
+  bool unsigned = 17;
+  google.protobuf.Timestamp created = 18;
+  // Address a service posts to
+  string url = 19;
+  // Name of the scheduled job it runs, for a webhook that runs one
+  string cron_title = 20;
+  // How its events reach it: the name of its kind, signed for the events services post
+  string kind = 21;
+  // What a webhook of Microsoft Graph subscribes to: the resources, the kinds of change, every kind Graph tells of the resource when
+  // empty, and whether each notification carries the changed resource
+  repeated string resources = 22;
+  repeated string changes = 23;
+  bool resource_data = 24;
+  // What its kind tells of it beside its address, a line each, such as each subscription and when it ends
+  repeated string details = 25;
+  // Scheme of signature it takes, a name of pkg/hooksig, auto for any
+  string scheme = 26;
+  // While a rotation overlaps, until when the secret before it is taken too; unset otherwise
+  google.protobuf.Timestamp previous_until = 27;
+  // The lines a sender follows to post to it signed as it takes, for a webhook a person hands its secret to
+  repeated string sender = 28;
+  // It is declared in the settings, at the key setting names, rather than made here: it changes there and is never removed here
+  bool declared = 29;
+  // Why it can't be changed here when an administrator declares it, in words; empty when it can
+  string managed = 30;
+  // Why a declared route does not read, in words naming its key; it takes no event until it does
+  string problem = 31;
+  string setting = 32;
+}
+
+// A scheme of signature a webhook may take
+message Scheme {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // A person writes the senders of it, who are shown the lines to follow
+  bool written = 4;
+  // It signs the body alone, so whoever saw an event can send it again
+  bool replayable = 5;
+}
+
+// A kind of webhook, by how its events reach it
+message Kind {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // A person hands the webhook's secret to the service that posts to its address
+  bool posted = 4;
+}
+
+message Listener {
+  bool enabled = 1;
+  // An icebath of this computer takes events now, and whether it is this one
+  bool listening = 2;
+  bool here = 3;
+  // Where it listens, and what stopped it when it could not
+  string address = 4;
+  string problem = 5;
+  // Start of every webhook's address
+  string base = 6;
+  // An icebath of this computer runs the events of the profile now
+  bool served = 7;
+}
+
+message ListRequest {
+  // Profile of the webhooks, the one in use when empty
+  string profile = 1;
+}
+
+// A scheduled job of the profile a webhook may run
+message Job {
+  string id = 1;
+  string name = 2;
+  string schedule = 3;
+}
+
+message ListResponse {
+  repeated Hook hooks = 1;
+  Listener listener = 2;
+  // Scheduled jobs of the profile, none when nothing schedules jobs
+  repeated Job jobs = 3;
+  // Kinds a webhook may be of
+  repeated Kind kinds = 4;
+  // Schemes of signature a webhook may take, auto first
+  repeated Scheme schemes = 5;
+}
+
+message SaveRequest {
+  string profile = 1;
+  // Name the webhook had, empty for a new one
+  string original = 2;
+  Hook hook = 3;
+  // Secret of a new webhook as the service has it, one made for it when empty; never changed by a change of a webhook
+  string secret = 4;
+}
+
+message SaveResponse {
+  Hook hook = 1;
+  // Secret of a webhook made or rotated, given this once; empty for a change
+  string secret = 2;
+}
+
+message NameRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message RemoveResponse {}
+
+message TestRequest {
+  string profile = 1;
+  string name = 2;
+  // JSON of the event, a small test event when empty
+  string payload = 3;
+  // Event type sent with it, test when empty
+  string event = 4;
+}
+
+message TestResponse {
+  int32 status = 1;
+  // What the webhook answered, in words
+  string answer = 2;
+  // How the event reached the webhook, in words
+  string note = 3;
+}
+
+message Delivery {
+  string id = 1;
+  string hook = 2;
+  string event = 3;
+  google.protobuf.Timestamp at = 4;
+  // received, accepted, delivered, coalesced, ignored, duplicate, refused or failed
+  string status = 5;
+  // Why it was ignored, refused or failed, in words
+  string reason = 6;
+  // Run it started, empty for none
+  string run = 7;
+  int32 code = 8;
+  // Scheme of the signature that proved it, empty for none, and that it was signed with the secret before the last rotation
+  string scheme = 9;
+  bool previous = 10;
+}
+
+message DeliveriesRequest {
+  string profile = 1;
+  string name = 2;
+}
+
+message DeliveriesResponse {
+  repeated Delivery deliveries = 1;
+}
+
+message RenewResponse {
+  Hook hook = 1;
+  // What was done, in words
+  string said = 2;
+}

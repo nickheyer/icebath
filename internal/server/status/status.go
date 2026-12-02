@@ -1,0 +1,165 @@
+package status
+
+import (
+	"context"
+	"net"
+	"time"
+
+	"github.com/spf13/cast"
+
+	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/internal/server"
+	serverconfig "github.com/nickheyer/icebath/internal/server/config"
+	"github.com/nickheyer/icebath/internal/status"
+	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/pkg/strs"
+)
+
+// How long a look at whether something answers at the address of the server waits
+const answerWait = time.Second
+
+type report struct {
+	server *server.Server
+	config *config.Config
+}
+
+func Register(host *status.Status, srv *server.Server, cfg *config.Config) {
+	host.Register(report{server: srv, config: cfg})
+}
+
+// The server: whether this process serves and where, since when, or whether another answers at its address, and whether it is well; in
+// the full report its password, the key of the HTTP API of the profile, and among the rows of this computer what becomes of the processes
+// orphaned below it
+func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
+	address := r.config.GetString(serverconfig.Address)
+	at, since := r.server.Serving()
+	row := status.Row{Label: "Server", Mark: status.Good}
+	switch {
+	case at != "":
+		row.Value = "Serving at " + at + " for " + strs.Rounded(time.Since(since))
+	case answers(ctx, address):
+		row.Value = "Another icebath serves at " + address
+		row.Notes = []string{"This process is a window and runs on its own server; the server at " + address + " runs the chat apps and the " +
+			"schedules of the profiles it holds."}
+	default:
+		row.Value, row.Mark = "Not running", status.Off
+		row.Notes = []string{"Nothing answers at " + address + ". Windows run on their own server, and the chat apps and schedules of a " +
+			"profile run while one is open. Start icebath server to keep them running."}
+	}
+	// Whether this icebath is well, as the health check of a container asks it at /healthz: it serves and every service it wants up is
+	// up and ready
+	health := r.server.Health(ctx)
+	well := status.Row{Label: "Health", Value: "Well: it serves and every service it wants up is up and ready", Mark: status.Good}
+	switch {
+	case at == "":
+		well.Value, well.Mark = "Not asked: this process serves no address", status.Off
+	case !health.Well():
+		well.Value, well.Mark = strs.Count(len(health.Problems), "service")+" not well", status.Bad
+		for _, problem := range health.Problems {
+			well.Notes = append(well.Notes, problem.Title+": "+problem.Why)
+		}
+	}
+	if ask.Depth == status.Brief {
+		rows := []status.Row{row}
+		if well.Mark == status.Bad {
+			rows = append(rows, well)
+		}
+		return []status.Section{{Name: status.Server, Rows: rows}}
+	}
+	rows := []status.Row{row, well, {Label: "Address", Value: cast.ToString(r.config.Written(serverconfig.Address))}}
+	password := status.Row{Label: "Password", Value: "Made the first time the server starts", Mark: status.Off}
+	if token := r.config.GetString(serverconfig.Token); token != "" {
+		password = status.Row{Label: "Password", Secret: token, Notes: []string{"Shown whole, with the link apps connect with, in /server."}}
+	}
+	rows = append(rows, password)
+	key := status.Row{Label: "API key", Value: "None yet: the server makes one as the HTTP API is first asked", Mark: status.Off}
+	if found := ask.Config.Getenv(serverconfig.APIKeyVariable); found != "" {
+		key = status.Row{Label: "API key", Value: "in " + serverconfig.APIKeyVariable, Secret: found}
+		if len(found) < serverconfig.APIKeyLength {
+			key.Mark = status.Bad
+			key.Notes = []string{"It is too short, so the HTTP API answers nobody for " + ask.Config.Profile() + "."}
+		}
+	}
+	rows = append(rows, key)
+	rows = append(rows, limited(r.server.Limits())...)
+	sections := []status.Section{{Name: status.Server, Rows: rows}}
+	if computer := orphaned(); len(computer) > 0 {
+		sections = append(sections, status.Section{Name: status.Computer, Rows: computer})
+	}
+	return sections
+}
+
+// What the system lets this process have of what Open files and Memory arenas ask: the files it may hold open at once and the arenas of
+// the allocator of glibc, where the process holds it
+func limited(limits server.Limits) []status.Row {
+	files := status.Row{Label: "Open files", Value: "No bound on this system", Mark: status.Plain}
+	if limits.Files >= 0 {
+		files.Value = strs.Number(float64(limits.Files)) + " at once"
+		if limits.FilesMost >= 0 && limits.FilesMost > limits.Files {
+			files.Value += ", " + strs.Number(float64(limits.FilesMost)) + " at most"
+		}
+		if limits.FilesAsked > 0 {
+			files.Mark = status.Good
+			files.Notes = []string{strs.Number(float64(limits.FilesAsked)) + " asked by Open files."}
+		}
+	}
+	if limits.FilesWhy != "" {
+		files.Mark = status.Warn
+		files.Notes = append(files.Notes, limits.FilesWhy)
+	}
+	rows := []status.Row{files}
+	if !limits.Glibc {
+		return rows
+	}
+	arenas := status.Row{Label: "Memory arenas", Value: "As glibc decides", Mark: status.Off}
+	if limits.Arenas > 0 {
+		arenas.Value, arenas.Mark = strs.Count(limits.Arenas, "arena")+" at most, by "+limits.ArenasBy, status.Good
+	}
+	if limits.ArenasWhy != "" {
+		arenas.Mark, arenas.Notes = status.Warn, []string{limits.ArenasWhy}
+	}
+	return append(rows, arenas)
+}
+
+// What becomes of the processes orphaned below this one, among the rows of this computer: the first process of its container reaps every
+// one, a server below the container's init or outside a container those below it; in a container that leaves them to its first process,
+// which program that is
+func orphaned() []status.Row {
+	as, reaped := proc.Adopted()
+	count := strs.Count(int(reaped), "process") + " reaped so far"
+	switch {
+	case as == proc.First:
+		return []status.Row{{Label: "First process", Value: "icebath, which reaps every process orphaned in the container, " + count,
+			Mark: status.Good}}
+	case as == proc.Adopting && proc.Contained():
+		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath below the first process of the container, " + count,
+			Mark: status.Good, Notes: []string{"The processes left below icebath as it stops are ended with it."}}}
+	case as == proc.Adopting:
+		return []status.Row{{Label: "Orphans", Value: "Reaped by icebath, " + count, Mark: status.Good,
+			Notes: []string{"The processes left below icebath as it stops are handed to the system, as what it started may be meant to " +
+				"outlive it."}}}
+	case proc.Contained():
+		if first := proc.Command(1); first != "" {
+			return []status.Row{{Label: "First process", Value: first}}
+		}
+	}
+	return nil
+}
+
+// Whether something takes a connection at the address, such as icebath server started in another terminal
+func answers(ctx context.Context, address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	conn, err := httpx.Dialing(&net.Dialer{Timeout: answerWait})(ctx, "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}

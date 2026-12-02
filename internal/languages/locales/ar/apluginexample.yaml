@@ -1,0 +1,10 @@
+# Arabic words of the example plugin, the template every feature's translation follows
+"Example plugin": "إضافة المثال"
+"Asking the example plugin for its greeting…": "يُطلب من إضافة المثال تحيتها…"
+"The example plugin did not answer. %s": "لم تجب إضافة المثال. %s"
+"Greeting": "التحية"
+"Shows how a plugin adds settings of its own": "تُظهر كيف تضيف الإضافة إعداداتها الخاصة"
+"The text the example plugin shows.": "النص الذي تعرضه إضافة المثال."
+"Show the example plugin's greeting": "اعرض تحية إضافة المثال"
+"Print the example plugin's greeting": "اطبع تحية إضافة المثال"
+"Prints the greeting of the example plugin. The example plugin shows how a plugin adds a command, a screen and settings to icebath.": "يطبع تحية إضافة المثال. تُظهر إضافة المثال كيف تضيف الإضافة أمرًا وشاشة وإعدادات إلى icebath."

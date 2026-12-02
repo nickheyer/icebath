@@ -12,7 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/pkg/internal/proc"
+	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/pkg/proc"
 )
 
 // Program running on a pseudo terminal
@@ -25,7 +26,7 @@ type Process struct {
 
 // Starts the command on a fresh pseudo terminal of the given size
 func startProcess(c Command, cols, rows int) (*Process, error) {
-	master, slave, err := openPty()
+	master, slave, err := OpenPty()
 	if err != nil {
 		return nil, err
 	}
@@ -99,18 +100,16 @@ func (p *Process) Close() {
 		return
 	case <-time.After(closeGrace):
 	}
-	proc.KillTree(p.Pid())
+	killTree(p.Pid())
 	<-p.done
 }
 
 // Shell named by SHELL, else the plain shell of the system
 func defaultShell() string {
-	if sh := os.Getenv("SHELL"); sh != "" {
-		if _, err := os.Stat(sh); err == nil {
-			return sh
-		}
+	if sh := os.Getenv("SHELL"); sh != "" && fsx.Exists(sh) {
+		return sh
 	}
-	return "/bin/sh"
+	return proc.Shell()
 }
 
 // Sets the terminal size the kernel reports to the program

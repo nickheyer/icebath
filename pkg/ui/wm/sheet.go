@@ -12,7 +12,6 @@ import (
 
 	"github.com/nickheyer/icebath/pkg/ui/lang"
 	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/txt"
 )
 
 // Quiet time after a sheet or a guarded overlay comes into view before keys and clicks reach it
@@ -64,13 +63,10 @@ func (m *Model) Attach(card, sheet Card) tea.Cmd {
 	if host == nil {
 		return m.ShowOverlay(sheet)
 	}
-	prev := m.owner
-	m.owner = host.owner
 	s := m.newEntry(sheet, nil)
-	m.owner = prev
 	s.host = host
 	host.sheets = append(host.sheets, s)
-	cmds := []tea.Cmd{m.routed(s, sheet.Init())}
+	cmds := []tea.Cmd{sheet.Init()}
 	if len(host.sheets) == 1 {
 		cmds = append(cmds, m.showSheet(host))
 	}
@@ -116,14 +112,6 @@ func (m *Model) dropSheets(host *entry) tea.Cmd {
 	}
 	host.sheets = nil
 	return tea.Batch(cmds...)
-}
-
-// Sheet the card shows now, nil when it shows none
-func (m *Model) Sheet(card Card) Card {
-	if e := m.entryOf(card); e != nil && len(e.sheets) > 0 {
-		return e.sheets[0].card
-	}
-	return nil
 }
 
 // Whether the card waits as a sheet inside another card's frame
@@ -234,7 +222,7 @@ func sheetInner(b Box) Box { return Box{b.X + 2, b.Y + 1, b.W - 4, b.H - 2} }
 
 // Paints the sheet in view inside the face of its card: a raised frame with its title and place in the queue, its content and along its bottom the
 // keys it answers, or while it holds its keys back a line saying so
-func (m *Model) paintSheet(face screen, e *entry, c Box, sx int, lit float64, focused bool) {
+func (m *Model) paintSheet(face screen, e *entry, c Box, sx, sy int, lit float64, focused bool) {
 	s := showing(e)
 	if s == nil {
 		return
@@ -259,31 +247,52 @@ func (m *Model) paintSheet(face screen, e *entry, c Box, sx int, lit float64, fo
 	})
 	in := sheetInner(b)
 	if in.W >= 1 && in.H >= 1 {
-		buf := m.content(s, in.W, in.H, (1-lit)*contentDim)
+		buf := m.content(s, in.W, in.H, (1-lit)*contentDim, sy+in.Y)
 		buf.Draw(face, uv.Rect(in.X, in.Y, in.W, in.H))
 	}
-	base := lipgloss.NewStyle().Background(bg)
-	title := s.card.Title()
-	if n := len(e.sheets); n > 1 {
-		title += " · " + lang.T(txt.KitWmSheetOf, 1, n)
-	}
-	if !focused {
-		title += " · " + lang.T(txt.KitWmSheetWaiting)
-	}
-	label := base.Render(" ") + base.Foreground(theme.Mix(t.TextDim, t.Pulse, 0.5+0.5*lit)).Bold(true).Render(t.Glyphs.Flag+" "+title) + base.Render(" ")
-	if ansi.StringWidth(label) > b.W-4 {
-		label = ansi.Truncate(label, b.W-5, t.Glyphs.Ellipsis) + base.Render(" ")
-	}
-	uv.NewStyledString(label).Draw(face, uv.Rect(b.X+2, b.Y, ansi.StringWidth(label), 1))
+	key := sheetKey{look: m.look, lang: lang.Version(), title: s.card.Title(), queued: len(e.sheets), waiting: !focused, w: b.W, lit: lit}
+	e.chrome.sheet.of(m, key, func() string {
+		base := lipgloss.NewStyle().Background(bg)
+		title := key.title
+		if key.queued > 1 {
+			title += " · " + lang.T("%d of %d", 1, key.queued)
+		}
+		if key.waiting {
+			title += " · " + lang.T("waiting")
+		}
+		label := base.Render(" ") + base.Foreground(theme.Mix(t.TextDim, t.Pulse, 0.5+0.5*lit)).Bold(true).Render(t.Glyphs.Flag+" "+title) + base.Render(" ")
+		if ansi.StringWidth(label) > b.W-4 {
+			label = ansi.Truncate(label, b.W-5, t.Glyphs.Ellipsis) + base.Render(" ")
+		}
+		return label
+	}).draw(face, b.X+2, b.Y)
 	s.hints = s.hints[:0]
 	switch {
 	case !focused:
 	case !m.armed(s):
-		text := base.Render(" ") + base.Foreground(t.TextDim).Italic(true).Render(lang.T(txt.KitWmSheetArming)) + base.Render(" ")
-		uv.NewStyledString(text).Draw(face, uv.Rect(b.X+2, b.Y+b.H-1, ansi.StringWidth(text), 1))
+		e.chrome.arming.of(m, armingKey{look: m.look, lang: lang.Version()}, func() string {
+			base := lipgloss.NewStyle().Background(bg)
+			return base.Render(" ") + base.Foreground(t.TextDim).Italic(true).Render(lang.T("One moment")) + base.Render(" ")
+		}).draw(face, b.X+2, b.Y+b.H-1)
 	default:
 		m.paintHints(face, s, b.X, b.Y+b.H-1, sx, b.W)
 	}
+}
+
+// What the label of the sheet in view in a card is drawn from: the theme, the language, the sheet's title, how many sheets wait in the
+// card, whether the card waits outside the focus, the width of the sheet and how lit its card is
+type sheetKey struct {
+	look, lang uint64
+	title      string
+	queued     int
+	waiting    bool
+	w          int
+	lit        float64
+}
+
+// What the line a sheet shows while it holds its keys back is drawn from
+type armingKey struct {
+	look, lang uint64
 }
 
 // Cursor of the sheet in view of the focused card in screen space, nil while its keys are held back or it shows none
@@ -374,34 +383,70 @@ func (m *Model) FocusAttention() tea.Cmd {
 }
 
 // Bar lanes and notice with every sheet waiting outside the focused card counted: a workspace holding one reads as blocked, and the notice names the
-// card and the sheet with the number waiting behind it
+// card and the sheet with the number waiting behind it. Asked on every frame, it makes nothing while no sheet waits and keeps one map of lanes
 func (m *Model) withSheets(st Status) Status {
 	focused := m.focused()
-	var waiting []*entry
-	for _, s := range m.allSheets() {
-		if s.host != focused {
-			waiting = append(waiting, s)
+	// The first sheet in view in a card other than the focused one, in the order of the workspaces and their cards, and how many sheets
+	// wait in such cards
+	var first *entry
+	waiting := 0
+	for _, ws := range m.spaces {
+		for _, list := range [2][]*entry{ws.tiles, ws.floats} {
+			for _, e := range list {
+				if e == focused || len(e.sheets) == 0 {
+					continue
+				}
+				if first == nil {
+					first = e.sheets[0]
+				}
+				waiting += len(e.sheets)
+			}
 		}
 	}
-	if len(waiting) == 0 {
+	if first == nil {
 		return st
 	}
-	lanes := make(map[*Workspace]Lane, len(st.Lanes))
+	if m.sheetLanes == nil {
+		m.sheetLanes = map[*Workspace]Lane{}
+	}
+	lanes := m.sheetLanes
+	clear(lanes)
 	for ws, l := range st.Lanes {
 		lanes[ws] = l
 	}
-	for _, s := range waiting {
-		if l := lanes[s.host.ws]; l.Signal != Blocked {
-			l.Signal, l.Detail = Blocked, lang.T(txt.KitWmSheetWaiting)
-			lanes[s.host.ws] = l
+	detail := lang.T("waiting")
+	for _, ws := range m.spaces {
+		for _, list := range [2][]*entry{ws.tiles, ws.floats} {
+			for _, e := range list {
+				if e == focused || len(e.sheets) == 0 {
+					continue
+				}
+				if l := lanes[ws]; l.Signal != Blocked {
+					l.Signal, l.Detail = Blocked, detail
+					lanes[ws] = l
+				}
+			}
 		}
 	}
 	st.Lanes = lanes
 	if st.Notice.Text == "" {
-		first := waiting[0]
-		st.Notice = Notice{Text: strings.TrimSpace(first.host.card.Title()) + ": " + first.card.Title(), Signal: Blocked, More: len(waiting) - 1, Action: "window.attention"}
+		st.Notice = Notice{Text: m.sheetNotice(first), Signal: Blocked, More: waiting - 1, Action: "window.attention"}
 	}
 	return st
+}
+
+// Words of the waiting item a sheet makes, with the titles of the card and the sheet they were made from
+type sheetNote struct {
+	host, sheet, text string
+}
+
+// Words of the waiting item the sheet makes, its card and its own title, made again only once either title changed
+func (m *Model) sheetNotice(s *entry) string {
+	host, sheet := s.host.card.Title(), s.card.Title()
+	if c := &m.sheetNote; c.text == "" || c.host != host || c.sheet != sheet {
+		*c = sheetNote{host: host, sheet: sheet, text: strings.TrimSpace(host) + ": " + sheet}
+	}
+	return m.sheetNote.text
 }
 
 // Whether a card other than the focused one waits on the person, with a sheet or a glow
@@ -415,19 +460,4 @@ func (m *Model) needsYou() bool {
 		}
 	}
 	return false
-}
-
-// How long the note saying where the keys went stays
-const focusToastTTL = 2 * time.Second
-
-// Short note naming the card the keys go to now, after a card opened or the focused one closed
-func (m *Model) focusToast(e *entry) tea.Cmd {
-	if e == nil {
-		return nil
-	}
-	title := strings.TrimSpace(e.card.Title())
-	if title == "" {
-		return nil
-	}
-	return m.Toast(lang.T(txt.KitWmFocusMoved, title), Info, focusToastTTL)
 }

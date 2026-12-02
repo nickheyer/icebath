@@ -33,6 +33,10 @@ const (
 	cascadeTail   = 6.0
 	cascadeBreath = 0.85
 	gripReach     = 5.0
+	// Most colors the veil and the dim of the cards keep the shades of before they start their lists again: more than a screen shows at
+	// once even where it is all pictures drawn in cells, each cell of which has two colors of its own, so the shades of what is on screen
+	// are kept from frame to frame rather than made again for every frame
+	maxShades = 1 << 16
 )
 
 // Card picked up by its title, with the pointer offset inside it and whether it has moved yet
@@ -61,14 +65,20 @@ type Model struct {
 	active  int
 	leaving *Workspace
 	overlay *entry
-	// Whether ctrl+x was pressed and the next key is read from the leader strip
-	leader bool
 	// Sticky overlays a later overlay covered, the newest last, each shown again when the one above it closes
-	covered   []*entry
-	parting   *entry
-	veil      anim.Value
+	covered []*entry
+	parting *entry
+	veil    anim.Value
+	// Mouse tracking every frame asks the terminal for
+	mouse tea.MouseMode
+	// Cell of the screen the terminal last reported the pointer at, and when
+	pointer struct {
+		x, y int
+		at   time.Time
+	}
+	// Text painted over the bottom right corner of every frame, nil for none
+	readout   func() (string, Level)
 	toasts    []*toast
-	onToast   func(text string, level Level)
 	sel       *selection
 	grab      *grab
 	resizer   *resizer
@@ -84,6 +94,8 @@ type Model struct {
 	keys          *keys.Map
 	// Terminal answered the kitty keyboard query with flags, so it reports ctrl and shift on a letter apart
 	kittyKeys bool
+	// The leader key: whether the keys after it wait to be pressed, how long they wait and their sheet
+	leader    leaderState
 	recent    []string
 	empty     []string
 	hold      int
@@ -100,22 +112,21 @@ type Model struct {
 	ratio     float64
 	mode      Mode
 	main      int
-	ratioSet  bool
-	motionSet bool
-	modeSet   bool
 	hoverGrip bool
 	width     int
 	height    int
 	blurred   bool
+	focusSeen bool
 	resting   bool
-	// Frames in a row nothing moved, the clock resting on the second so a view drawn after one gets a frame
+	// Frames in a row nothing moved, the clock resting on the second so a view drawn after one gets a frame, and whether the last frame
+	// moved anything
 	idle      int
+	moved     bool
 	phase     float64
 	tick      int
 	nextID    int
 	title     string
 	status    *tea.ProgramStatus
-	progress  *tea.ProgressBar
 	now       func() time.Time
 	lastClick time.Time
 	clickID   int
@@ -125,55 +136,63 @@ type Model struct {
 	fieldX    anim.Value
 	fieldW    anim.Value
 	caret     int
+	// Gradients of the rings by their length, for a theme whose ring runs through colors, and the one color of a ring that does not
 	rings     map[int][]color.Color
+	flowing   bool
+	stillRing []color.Color
 	glyphs    map[string]uv.Cell
-	memoed    map[color.Color]color.Color
 	card      screen
 	buf       screen
-	// Owner the cards opened right now belong to, and the route every command of an owned card passes through
-	owner any
-	route func(owner any, cmd tea.Cmd) tea.Cmd
-	// Text the last sweep with the mouse copied, kept for a copy command run after it
-	lastSel string
-	// How the bar fitted last frame, kept until it fits more loosely with room to spare, and the widest each dial has been
+	// Count of the themes and keymaps put on, which every drawing kept between frames is kept by, and the scratch row a styled string is read
+	// into cells on
+	look uint64
+	row  screen
+	// Lines of a view being drawn again by its rows
+	lines []string
+	// The frame is drawn right to left while the window's language is written so, unless the app keeps it left to right; the regions of
+	// cards that keep their order, and the rows as last turned, by row
+	mirror  bool
+	keepers []Box
+	rtl     rtlRows
+	// Count of the frames composed, which the pictures placed by position are looked for in once each
+	composed uint64
+	// Rows of the screen as last turned into text, the block of an empty stage and the readout as last drawn
+	printed printed
+	emptied laidEmpty
+	reading strip[readoutKey]
+	// Colors faded toward the surface by the dim of a card, and darkened under the veil, by the strength they were made at
+	faded, dimmed shadeCache
+	// Which cells of a row being drawn belong to a picture drawn in cells, of the card being drawn and of the stage under it, and the
+	// share of the veil the stage is under while what goes over the veil is drawn, none before
+	marks, below []bool
+	veiled       float64
+	// The screen as last drawn, handed back while nothing that shows changed since: a pointer moving over nothing that answers it, or a
+	// frame that moved nothing. Whether the message being handled changed nothing that shows, and whether one handled since the screen
+	// was last drawn did change it: the view is asked for at most once a frame, so several messages may pass before it is, and one that
+	// changed nothing never hides what one before it changed
+	view    tea.View
+	viewed  bool
+	unmoved bool
+	owed    bool
+	// Bar as last fitted, kept while nothing it fits from changed, and the text of the field of an open palette as last drawn
+	fitted     barFit
+	typed      laidInput
+	fieldWords fieldWords
+	// The manager's own commands, made once
+	builtins []Command
+	// Text the last sweep with the mouse copied and when, kept for a copy command run after it
+	lastSel   string
+	lastSelAt time.Time
+	// How the bar fitted last frame, kept until it fits more loosely with room to spare, and the widest each dial has been with its text
+	// padded to it, by the count of the fits that saw it last
 	barLevel, barKept, barField, barCompact int
-	dialWidths                              map[string]int
-}
-
-// Passes what an owned card returns for every message it takes through route, a nil command included, so an app with several owners hears
-// which of them took a message and gets each answer back to the right one
-func (m *Model) SetRoute(route func(owner any, cmd tea.Cmd) tea.Cmd) { m.route = route }
-
-// Runs fn with owner as the owner of every card it opens
-func (m *Model) As(owner any, fn func() tea.Cmd) tea.Cmd {
-	prev := m.owner
-	m.owner = owner
-	defer func() { m.owner = prev }()
-	return fn()
-}
-
-// Owner the card was opened under, nil for a card with none or one not open
-func (m *Model) OwnerOf(c Card) any {
-	if m.overlay != nil && m.overlay.card == c {
-		return m.overlay.owner
-	}
-	for _, h := range m.covered {
-		if h.card == c {
-			return h.owner
-		}
-	}
-	if e := m.entryOf(c); e != nil {
-		return e.owner
-	}
-	return nil
-}
-
-// What an entry's card returned for a message through the route of its owner, the route hearing of the message even when the card returned nothing
-func (m *Model) routed(e *entry, cmd tea.Cmd) tea.Cmd {
-	if m.route == nil || e.owner == nil {
-		return cmd
-	}
-	return m.route(e.owner, cmd)
+	dialWidths                              map[dialKey]dialWidth
+	dialGen                                 uint64
+	// Rows the bar is fitted from each frame, kept from frame to frame: the dials that say something and the same padded to their widths
+	barDials, steadied []Segment
+	// Lanes of the bar with the workspaces holding a waiting sheet marked, and the words of the waiting item the first of them makes
+	sheetLanes map[*Workspace]Lane
+	sheetNote  sheetNote
 }
 
 // Configures the manager at construction
@@ -182,11 +201,6 @@ type Option func(*Model)
 // Replaces the Blackwall palette
 func WithTheme(t theme.Theme) Option {
 	return func(m *Model) { m.SetTheme(t) }
-}
-
-// Scales every animation, one for full springs and zero for layouts that snap into place
-func WithMotion(scale float64) Option {
-	return func(m *Model) { m.SetMotion(scale); m.motionSet = true }
 }
 
 // Sets the terminal window title
@@ -211,16 +225,17 @@ func New(opts ...Option) *Model {
 		main:    1,
 		now:     time.Now,
 		keys:    keys.Default(),
-		empty:   []string{"palette"},
+		empty:   []string{"palette", keys.LeaderID},
 		chipX:   fast(0),
 		chipW:   fast(0),
 		fieldX:  fast(0),
 		fieldW:  fast(0),
 		caret:   -1,
 		veil:    anim.NewValueWith(0, anim.Gentle),
+		mouse:   tea.MouseModeAllMotion,
 		rings:   map[int][]color.Color{},
 		glyphs:  map[string]uv.Cell{},
-		memoed:  map[color.Color]color.Color{},
+		mirror:  true,
 	}
 	m.SetTheme(theme.Blackwall())
 	for _, o := range opts {
@@ -234,6 +249,10 @@ func (m *Model) Init() tea.Cmd { return m.wake() }
 
 // Routes frames to the animation, keys to the focused card, and the mouse to the card under it
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Any message may change what shows, unless the handling of it below finds it changed nothing; one that did leaves the screen owed
+	// a drawing until it is drawn
+	m.unmoved = false
+	defer m.owe()
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.SetSize(msg.Width, msg.Height)
@@ -241,12 +260,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case anim.FrameMsg:
 		frame, ok := m.clock.Accept(msg)
 		if !ok {
+			// A frame of a schedule a later one replaced changes nothing
+			m.unmoved = true
 			return m, nil
 		}
+		before := m.flow()
 		moving := m.Advance(frame.DT)
+		// A spring comes to rest on its target on the first frame that reports nothing moving, which may move what shows by a shade or a
+		// cell, so only a frame after one that moved nothing either is known to move nothing
+		still := !moving && !m.moved
+		m.moved = moving
 		m.idle++
 		if moving {
 			m.idle = 0
+		}
+		// A frame that moved nothing, with no card on the stage asking for frames and the flow turning nothing that shows, draws what the
+		// frame before it drew
+		if still && !m.awake() {
+			if now := m.flow(); !now.live && now == before {
+				m.unmoved = true
+			}
 		}
 		if m.idle > 1 && m.canRest() {
 			m.resting = true
@@ -258,12 +291,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyReleaseMsg, tea.PasteMsg, tea.PasteStartMsg, tea.PasteEndMsg:
 		return m, m.after(m.sendFocused(msg))
 	case tea.MouseMsg:
-		return m, m.after(m.handleMouse(msg))
+		cmd := m.handleMouse(msg)
+		// A pointer moving over nothing that answers it changes nothing that shows, so it wakes no frames, unless the flow of the frames
+		// shows on screen, which input keeps going a while longer
+		if m.unmoved && !m.flow().shows() {
+			return m, cmd
+		}
+		return m, m.after(cmd)
 	case tea.FocusMsg:
-		m.blurred = false
+		m.blurred, m.focusSeen = false, true
 		return m, tea.Batch(m.sendFocused(msg), m.wake())
 	case tea.BlurMsg:
-		m.blurred = true
+		m.blurred, m.focusSeen = true, true
 		return m, m.sendFocused(msg)
 	case tea.KeyboardEnhancementsMsg:
 		m.kittyKeys = msg.SupportsKeyDisambiguation()
@@ -276,6 +315,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.wake()
 	case sheetTickMsg:
 		return m, m.wake()
+	case leaderTickMsg:
+		return m, m.leaderRanOut(msg)
 	case sweepTickMsg:
 		return m, m.after(m.sweepStep(msg))
 	case Addressed:
@@ -284,6 +325,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if s := m.sheetEntry(msg.Addressee()); s != nil {
 			return m, m.after(m.send(s, msg))
+		}
+		if o := m.overlayOf(msg.Addressee()); o != nil {
+			return m, m.after(m.send(o, msg))
 		}
 		if c := msg.Addressee(); c != nil {
 			c.Update(msg)
@@ -310,28 +354,103 @@ func (m *Model) after(cmd tea.Cmd) tea.Cmd {
 // Frames with nothing moving and no input after which the ambient flow of the frames stops, eight seconds at the idle rate
 const ambientRestFrames = 240
 
-// Reports whether the clock may stop between frames: once the terminal is blurred or motion is off, and with motion on once nothing moved
-// and nothing was typed or clicked for a while, so a window left alone costs no frames. Input starts the clock again
+// Reports whether the clock may stop between frames: once the terminal is blurred or motion is off, at once while nothing on screen
+// follows the flow of the frames, and with the flow showing once nothing moved and nothing was typed or clicked for a while, so a window
+// left alone costs no frames. Input starts the clock again, and a toast's own tick wakes it to see the toast out. A card on the stage that
+// asks for frames or beats with an urgency keeps it going
 func (m *Model) canRest() bool {
-	if len(m.toasts) > 0 || m.awake() {
+	if m.awake() || m.beating() {
 		return false
 	}
-	return m.blurred || m.motion == 0 || m.idle > ambientRestFrames
+	return m.blurred || m.motion == 0 || m.idle > ambientRestFrames || !m.flow().shows()
 }
 
-// Whether a card on the stage or the overlay needs frames while nothing moves
+// Whether a card on the stage, the sheet in view in one, or the overlay needs frames while nothing moves
 func (m *Model) awake() bool {
 	if m.overlay != nil && wakes(m.overlay.card) {
 		return true
 	}
 	if ws := m.Active(); ws != nil {
-		for _, e := range ws.entries() {
-			if wakes(e.card) {
+		for _, list := range [2][]*entry{ws.tiles, ws.floats} {
+			for _, e := range list {
+				if wakes(e.card) {
+					return true
+				}
+				if s := showing(e); s != nil && wakes(s.card) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Whether a card on the stage beats with an urgency, which keeps the frames coming at the idle rate however long nothing else moves
+func (m *Model) beating() bool {
+	ws := m.Active()
+	if ws == nil || m.motion == 0 {
+		return false
+	}
+	for _, list := range [2][]*entry{ws.tiles, ws.floats} {
+		for _, e := range list {
+			if e.urgency != Calm && !e.closing && !hidden(e) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// What on screen follows the flow of the frames now: the turn of the gradient around the lit ring and the spinner frame of a working lane
+// or waiting item, -1 where none shows, and whether something that changes with every frame shows, an urgency beating or the cascade
+type flowLook struct {
+	turn, spin int
+	live       bool
+}
+
+// Whether anything on screen follows the flow of the frames
+func (f flowLook) shows() bool { return f.live || f.turn >= 0 || f.spin >= 0 }
+
+// What on screen follows the flow of the frames now, nothing with motion off, where the flow stands still
+func (m *Model) flow() flowLook {
+	out := flowLook{turn: -1, spin: -1}
+	if m.motion == 0 {
+		return out
+	}
+	t := m.theme
+	if m.beating() || m.cascade && m.focused() != nil && !t.Plain {
+		out.live = true
+	}
+	lit := m.overlay
+	if lit == nil {
+		lit = m.focused()
+	}
+	if lit != nil && m.flowing && stepped(lit.lit.Pos, fadeSteps) > 0 {
+		if _, _, w, h := lit.rect.Cells(); w >= 3 && h >= 3 {
+			out.turn = m.turn(2*(w+h) - 4)
+		}
+	}
+	spins := false
+	for _, c := range m.chips {
+		switch {
+		case c.ws.urgent, c.lane.Signal == Blocked:
+			out.live = true
+		case c.lane.Signal == Working:
+			spins = true
+		}
+	}
+	if m.docked() == nil && m.notice.Text != "" {
+		switch m.notice.Signal {
+		case Blocked:
+			out.live = true
+		case Working:
+			spins = true
+		}
+	}
+	if spins && len(t.Glyphs.Spinner) > 0 {
+		out.spin = int(m.phase * spinRate)
+	}
+	return out
 }
 
 // Starts the frame clock again when it stopped, for an app whose card began to move without any input reaching the window manager
@@ -341,9 +460,6 @@ func (m *Model) Wake() tea.Cmd {
 	}
 	return m.wake()
 }
-
-// Reports whether the clock has stopped scheduling frames
-func (m *Model) Resting() bool { return m.resting }
 
 // Schedules a frame now and leaves the rest state
 func (m *Model) wake() tea.Cmd {
@@ -366,16 +482,6 @@ func (m *Model) ActiveIndex() int { return m.active }
 // Workspaces in order
 func (m *Model) Workspaces() []*Workspace { return append([]*Workspace(nil), m.spaces...) }
 
-// Workspace bound to the id, nil when none is
-func (m *Model) WorkspaceByID(id string) *Workspace {
-	for _, ws := range m.spaces {
-		if ws.ID == id {
-			return ws
-		}
-	}
-	return nil
-}
-
 // Index of the workspace, -1 when it is not held
 func (m *Model) IndexOf(ws *Workspace) int { return slices.Index(m.spaces, ws) }
 
@@ -393,7 +499,7 @@ func (m *Model) AddWorkspace(id string, cards ...Card) (*Workspace, tea.Cmd) {
 		if ws.focus == nil {
 			ws.focus = e
 		}
-		cmds = append(cmds, m.routed(e, c.Init()))
+		cmds = append(cmds, c.Init())
 	}
 	if len(m.spaces) == 1 {
 		m.active = 0
@@ -499,39 +605,7 @@ func (m *Model) OpenFrom(ws *Workspace, c Card, origin Box) tea.Cmd {
 		}
 	}
 	e := m.adopt(ws, c, origin)
-	cmds := []tea.Cmd{m.routed(e, c.Init()), m.focusEntry(e), m.focusToast(e)}
-	m.retarget(ws)
-	return tea.Batch(append(cmds, m.wake())...)
-}
-
-// Opens the card in a hidden workspace without switching to it, the card waiting there as its focus
-func (m *Model) OpenAside(ws *Workspace, c Card, origin Box) tea.Cmd {
-	if ws == nil || c == nil || ws == m.Active() {
-		return m.OpenFrom(ws, c, origin)
-	}
-	var cmds []tea.Cmd
-	e := ws.find(keyOf(c))
-	for _, other := range m.spaces {
-		if have := other.find(keyOf(c)); e == nil && have != nil {
-			e = have
-			wasFocus := other.focus == have
-			cmds = m.carry(have, ws)
-			if wasFocus && other == m.Active() && other.focus != nil {
-				other.focus.decode = 0
-				cmds = append(cmds, m.send(other.focus, FocusMsg{Focused: true}))
-			}
-		}
-	}
-	if e == nil {
-		e = m.adopt(ws, c, origin)
-		cmds = append(cmds, m.routed(e, c.Init()))
-	}
-	ws.focus = e
-	if e.floating {
-		ws.raise(e)
-	} else if ws.zoom != nil && ws.zoom != e {
-		ws.zoom = nil
-	}
+	cmds := []tea.Cmd{c.Init(), m.focusEntry(e), m.trimFloats(ws)}
 	m.retarget(ws)
 	return tea.Batch(append(cmds, m.wake())...)
 }
@@ -547,10 +621,21 @@ func (m *Model) adopt(ws *Workspace, c Card, origin Box) *entry {
 	e.floating = true
 	e.fbox = m.floatBox(c, Box{})
 	ws.addFloat(e)
-	if len(ws.floats) > maxFloatPile {
-		ws.floats = ws.floats[len(ws.floats)-maxFloatPile:]
-	}
 	return e
+}
+
+// Closes the oldest floats of a workspace whose pile grew past its bound, each told it closed as any closed card is, so none is let go of
+// while it still runs what it started
+func (m *Model) trimFloats(ws *Workspace) tea.Cmd {
+	var cmds []tea.Cmd
+	for over := ws.liveFloats() - maxFloatPile; over > 0; over-- {
+		at := slices.IndexFunc(ws.floats, func(e *entry) bool { return !e.closing && e != ws.focus })
+		if at < 0 {
+			break
+		}
+		cmds = append(cmds, m.closeEntry(ws.floats[at]))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Opens the card in the workspace on the stage
@@ -563,14 +648,6 @@ func (m *Model) Close(c Card) tea.Cmd {
 	}
 	if e := m.entryOf(c); e != nil {
 		return m.closeEntry(e)
-	}
-	return nil
-}
-
-// Closes the card with the key wherever it is open
-func (m *Model) CloseKey(key string) tea.Cmd {
-	if c, _ := m.Find(key); c != nil {
-		return m.Close(c)
 	}
 	return nil
 }
@@ -599,23 +676,13 @@ func (m *Model) Focus(c Card) tea.Cmd {
 	return m.focusEntry(e)
 }
 
-// Box the frame of the card is painted in on its stage right now, false when it is not open
-func (m *Model) FrameOf(c Card) (Box, bool) {
-	e := m.entryOf(c)
-	if e == nil || !e.placed {
-		return Box{}, false
+// Cell of the screen the terminal last reported the pointer at and when, false while the terminal is not asked to report its every move,
+// or reported none yet
+func (m *Model) Pointer() (x, y int, at time.Time, ok bool) {
+	if m.mouse != tea.MouseModeAllMotion || m.pointer.at.IsZero() {
+		return 0, 0, time.Time{}, false
 	}
-	return e.frame(), true
-}
-
-// Box the frame of the card covers on the screen, the bar rows above the stage counted, false when it is not open
-func (m *Model) ScreenFrameOf(c Card) (Box, bool) {
-	f, ok := m.FrameOf(c)
-	if !ok {
-		return Box{}, false
-	}
-	f.Y += barHeight
-	return f, true
+	return m.pointer.x, m.pointer.y, m.pointer.at, true
 }
 
 // Screen box the toasts take now, the right half of the rows they stack in, false while none shows
@@ -624,7 +691,11 @@ func (m *Model) ToastRegion() (Box, bool) {
 		return Box{}, false
 	}
 	w := max(10, m.width/2) + m.gapOutX + 2
-	return Box{X: max(m.width-w, 0), Y: barHeight, W: min(w, m.width), H: len(m.toasts) * toastGap}, true
+	rows := 0
+	for _, tt := range m.toasts {
+		rows += len(m.toastRows(tt).lines) + toastGap - 1
+	}
+	return Box{X: max(m.width-w, 0), Y: barHeight, W: min(w, m.width), H: rows}, true
 }
 
 // Card with the key and the workspace holding it, a tab of a group included
@@ -898,17 +969,6 @@ func (m *Model) Ratio() float64 {
 	return m.ratio
 }
 
-// Sets the master share of the workspace on the stage
-func (m *Model) SetRatio(r float64) tea.Cmd {
-	ws := m.Active()
-	if ws == nil {
-		return nil
-	}
-	ws.ratio = clampRatio(r)
-	m.retarget(ws)
-	return m.wake()
-}
-
 // Lights the frame of the card with an urgency until it is focused, Calm turning it off
 func (m *Model) Attention(c Card, u Urgency) tea.Cmd {
 	e := m.entryOf(c)
@@ -941,37 +1001,83 @@ func (m *Model) UrgencyOf(c Card) Urgency {
 // Replaces the palette, border set and padding, repainting every card
 func (m *Model) SetTheme(t theme.Theme) {
 	m.theme = t
+	m.look++
 	m.padX, m.padY = 2, 1
 	m.rings = map[int][]color.Color{}
-	m.memoed = map[color.Color]color.Color{}
-	m.Repaint()
-	for _, e := range []*entry{m.overlay, m.parting} {
-		if e == nil {
-			continue
+	// A ring of one color, or of stops all alike, is the same color all the way round, so it neither keeps a gradient for each length nor
+	// shows the flow turning it
+	m.flowing = !t.Plain && len(t.Ring) > 1 && slices.ContainsFunc(t.Ring[1:], func(c color.Color) bool { return c != t.Ring[0] })
+	m.stillRing = []color.Color{t.Ice}
+	if !t.Plain && len(t.Ring) > 0 && t.Ring[0] != nil {
+		m.stillRing = []color.Color{t.Ring[0]}
+	}
+	// Every card is drawn again and tinted anew, since the surface and text colors of the theme are laid into its content even where its
+	// own view reads the same; the palettes and tab groups the manager made paint with the theme themselves
+	m.each(func(e *entry) {
+		e.dirty, e.dim = true, -1
+		switch c := e.card.(type) {
+		case *Palette:
+			c.setTheme(t)
+		case *Tabs:
+			c.SetTheme(t)
+			c.glyph = t.Glyphs.Card
 		}
-		if p, ok := e.card.(*Palette); ok {
-			p.theme = t
-		}
+	})
+}
+
+// Notes, as the handling of a message ends, that the screen is owed a drawing unless the message changed nothing that shows
+func (m *Model) owe() {
+	if !m.unmoved {
+		m.owed = true
 	}
 }
 
 // Draws every card again on the next render, for state they show that changed outside them
 func (m *Model) Repaint() {
-	for _, ws := range m.spaces {
-		for _, e := range ws.entries() {
-			e.dirty = true
-		}
-	}
-	if m.overlay != nil {
-		m.overlay.dirty = true
-	}
-	if m.parting != nil {
-		m.parting.dirty = true
-	}
+	m.owed = true
+	m.each(func(e *entry) { e.dirty = true })
 }
 
-// Palette in use
-func (m *Model) Theme() theme.Theme { return m.theme }
+// Draws the screen again on the next render with the cards as they are drawn, for what the window manager draws around them that
+// changed outside any message to it, such as the readout in its corner
+func (m *Model) Redraw() { m.owed = true }
+
+// Draws the card, or the card holding it, again on the next render and no other: for what it shows that changed outside any message to
+// it, such as what work done for it alone brought. No card is drawn again for one no longer on screen anywhere
+func (m *Model) Touch(c Card) tea.Cmd {
+	e := m.entryOf(c)
+	if e == nil {
+		e = m.sheetEntry(c)
+	}
+	if e == nil {
+		e = m.overlayOf(c)
+	}
+	// The screen is drawn again either way, as the work may have changed what the window manager draws itself
+	m.owed = true
+	if e == nil {
+		return nil
+	}
+	e.dirty = true
+	return m.after(nil)
+}
+
+// Visits every entry the manager holds: the cards of every workspace with the sheets waiting in them, the overlay, the overlays it
+// covers and the one on its way out
+func (m *Model) each(fn func(e *entry)) {
+	for _, ws := range m.spaces {
+		for _, e := range ws.entries() {
+			fn(e)
+			for _, s := range e.sheets {
+				fn(s)
+			}
+		}
+	}
+	for _, e := range append([]*entry{m.overlay, m.parting}, m.covered...) {
+		if e != nil {
+			fn(e)
+		}
+	}
+}
 
 // Scales every animation, zero snapping layouts, decodes and the focus ring into place
 func (m *Model) SetMotion(scale float64) {
@@ -981,19 +1087,23 @@ func (m *Model) SetMotion(scale float64) {
 	}
 }
 
-func (m *Model) Motion() float64 { return m.motion }
+// Turns the comet that runs round the frame of the focused card on or off, which shows while motion is on and the theme is not plain
+func (m *Model) SetCascade(on bool) {
+	if m.cascade != on {
+		m.cascade = on
+		m.owed = true
+	}
+}
 
-// Turns the flowing energy comet on the focused card's border on or off
-func (m *Model) SetCascade(on bool) { m.cascade = on }
-
-// Reports whether the flowing energy comet is enabled
-func (m *Model) Cascade() bool { return m.cascade }
-
-// Reports the program state to the terminal, nil clearing it
-func (m *Model) SetStatus(ps *tea.ProgramStatus) { m.status = ps }
-
-// Shows a progress bar in the terminal, nil clearing it
-func (m *Model) SetProgress(pb *tea.ProgressBar) { m.progress = pb }
+// Reports what the program does to the terminal by the Program Status Protocol, nil clearing it: each report replaces the one before
+// whole, so a report that stays the same is no change
+func (m *Model) SetStatus(ps *tea.ProgramStatus) {
+	if ps == nil && m.status == nil || ps != nil && m.status != nil && *ps == *m.status {
+		return
+	}
+	m.status = ps
+	m.owed = true
+}
 
 // Sets the terminal window title
 func (m *Model) SetWindowTitle(title string) { m.title = title }
@@ -1044,15 +1154,28 @@ func (m *Model) settling() bool { return m.hold > 0 }
 
 func (m *Model) stageHeight() int { return max(m.height-barHeight, 0) }
 
-// Reports whether an overlay holds the input
-func (m *Model) Capturing() bool { return m.overlay != nil }
-
 func (m *Model) focused() *entry {
 	ws := m.Active()
 	if ws == nil {
 		return nil
 	}
 	return ws.focus
+}
+
+// Overlay on top or held beneath it that is the card or holds it, such as a dialog with views stacked in it, nil for none
+func (m *Model) overlayOf(c Card) *entry {
+	if c == nil {
+		return nil
+	}
+	for _, e := range append([]*entry{m.overlay}, m.covered...) {
+		if e == nil {
+			continue
+		}
+		if h, ok := e.card.(Holder); e.card == c || ok && h.Holds(c) {
+			return e
+		}
+	}
+	return nil
 }
 
 func (m *Model) entryOf(c Card) *entry {
@@ -1068,7 +1191,7 @@ func (m *Model) entryOf(c Card) *entry {
 }
 
 func (m *Model) newEntry(c Card, ws *Workspace) *entry {
-	e := &entry{id: m.nextID, card: c, owner: m.owner, ws: ws, rect: anim.NewRect(0, 0, 0, 0), open: fast(0), lit: fast(0), hover: fast(0), pulse: fast(0), hide: fast(0), shake: anim.NewValueWith(0, anim.Rattle), weight: 1, dim: -1, dirty: true}
+	e := &entry{id: m.nextID, card: c, ws: ws, rect: anim.NewRect(0, 0, 0, 0), open: fast(0), lit: fast(0), hover: fast(0), pulse: fast(0), hide: fast(0), shake: anim.NewValueWith(0, anim.Rattle), weight: 1, dim: -1, dirty: true}
 	m.nextID++
 	e.open.Set(1)
 	return e
@@ -1134,7 +1257,7 @@ func (m *Model) closeEntry(e *entry) tea.Cmd {
 			ws.focus = next
 			next.decode = 0
 			if ws == m.Active() {
-				cmds = append(cmds, m.send(next, FocusMsg{Focused: true}), m.focusToast(next))
+				cmds = append(cmds, m.send(next, FocusMsg{Focused: true}))
 			}
 		}
 	}
@@ -1342,16 +1465,12 @@ func (m *Model) letGo() {
 }
 
 func (m *Model) send(e *entry, msg tea.Msg) tea.Cmd {
-	// A card the card opens while it handles the message belongs to the same owner
-	prev := m.owner
-	m.owner = e.owner
 	c, cmd := e.card.Update(msg)
-	m.owner = prev
 	if c != nil {
 		e.card = c
 	}
 	e.dirty = true
-	return m.routed(e, cmd)
+	return cmd
 }
 
 // Delivers a message to the overlay when one is up and otherwise to the focused card
@@ -1365,7 +1484,8 @@ func (m *Model) sendFocused(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// Delivers a message to every card in every workspace and the overlay
+// Delivers a message to every card in every workspace with the sheets waiting in them, the overlay and the overlays it covers, which show
+// again once it closes
 func (m *Model) broadcast(msg tea.Msg) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, ws := range m.spaces {
@@ -1376,8 +1496,10 @@ func (m *Model) broadcast(msg tea.Msg) tea.Cmd {
 			}
 		}
 	}
-	if m.overlay != nil {
-		cmds = append(cmds, m.send(m.overlay, msg))
+	for _, e := range append([]*entry{m.overlay}, m.covered...) {
+		if e != nil {
+			cmds = append(cmds, m.send(e, msg))
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -1434,19 +1556,17 @@ func (m *Model) NewWorkspace() tea.Cmd {
 
 // Closes the workspace on the stage through the app's workspace.close command, else directly
 func (m *Model) CloseWorkspace() tea.Cmd {
-	for _, c := range m.Commands() {
-		if c.ID == "workspace.close" {
-			if !c.Ready() {
-				return m.nudge()
-			}
-			m.remember(c.ID)
-			return c.Run()
+	if c, ok := m.command("workspace.close"); ok {
+		if !c.Ready() {
+			return m.nudge()
 		}
+		return c.Run()
 	}
 	return m.RemoveWorkspace(m.active)
 }
 
-// Advances every animation by dt seconds and reports whether anything is still moving
+// Advances every animation by dt seconds and reports whether anything on screen is still moving, the cards of the workspaces off the stage
+// moving on without counting
 func (m *Model) Advance(dt float64) bool {
 	moving := false
 	for i, ws := range m.spaces {
@@ -1459,7 +1579,7 @@ func (m *Model) Advance(dt float64) bool {
 			}
 			continue
 		}
-		moving = m.animateCards(ws, dt) || moving
+		m.animateCards(ws, dt)
 	}
 	if m.overlay != nil {
 		moving = m.step(m.overlay, dt, true, false) || moving
@@ -1474,7 +1594,7 @@ func (m *Model) Advance(dt float64) bool {
 	if m.motion == 0 {
 		m.veil.Snap()
 	} else {
-		moving = m.veil.Step(dt/m.motion) || moving
+		moving = m.veil.StepLevels(dt/m.motion, fadeSteps) || moving
 	}
 	moving = m.stepToasts(dt) || moving
 	moving = m.stepBar(dt) || moving
@@ -1493,12 +1613,16 @@ func (m *Model) stepWorkspace(ws *Workspace, dt float64, shown bool) bool {
 	if m.motion == 0 {
 		ws.shift.Snap()
 	} else {
-		moving = ws.shift.Step(dt/m.motion) || moving
+		moving = ws.shift.StepCells(dt/m.motion) || moving
 	}
 	for _, e := range ws.entries() {
 		focused := shown && ws.focus == e && m.overlay == nil
 		hovered := shown && m.hover == e
 		moving = m.step(e, dt, focused, hovered) || moving
+		// The sheet in view in a card moves on its own as well, such as the spinner beside work it waits for
+		if s := showing(e); s != nil {
+			moving = m.animate(s, dt) || moving
+		}
 		if e.closing && e.open.Settled() && e.open.Pos < 0.01 {
 			m.drop(e)
 		}
@@ -1506,13 +1630,16 @@ func (m *Model) stepWorkspace(ws *Workspace, dt float64, shown bool) bool {
 	return moving
 }
 
-// Keeps the cards of a workspace off the stage in step so they are at rest when shown again
-func (m *Model) animateCards(ws *Workspace, dt float64) bool {
-	moving := false
+// Keeps the cards of a workspace off the stage in step so they are at rest when shown again, a card closed there leaving at once since
+// nobody sees it pop out. Nothing of it shows, so nothing of it keeps the clock going
+func (m *Model) animateCards(ws *Workspace, dt float64) {
 	for _, e := range ws.entries() {
-		moving = m.animate(e, dt) || moving
+		if e.closing {
+			m.drop(e)
+			continue
+		}
+		m.animate(e, dt)
 	}
-	return moving
 }
 
 // Steps the card's own motion when it has any, repainting it and keeping the clock going when its view changed
@@ -1561,19 +1688,19 @@ func (m *Model) step(e *entry, dt float64, focused, hovered bool) bool {
 	if !e.held {
 		moving = e.rect.Step(dt)
 	}
-	moving = e.open.Step(dt) || moving
+	// The fades are drawn in a few shades and rest once they show their target's, and the rattle shows in whole cells and rests once it
+	// can no longer move the frame by one. An urgency beats with the flow of the frames, which beating keeps going without counting it
+	// as motion
+	moving = e.open.StepLevels(dt, fadeSteps) || moving
 	e.lit.Set(flag(focused))
-	moving = e.lit.Step(dt) || moving
+	moving = e.lit.StepLevels(dt, fadeSteps) || moving
 	e.hover.Set(flag(hovered))
-	moving = e.hover.Step(dt) || moving
+	moving = e.hover.StepLevels(dt, fadeSteps) || moving
 	e.pulse.Set(flag(e.urgency != Calm))
-	moving = e.pulse.Step(dt) || moving
+	moving = e.pulse.StepLevels(dt, fadeSteps) || moving
 	e.hide.Set(flag(hidden(e)))
-	moving = e.hide.Step(dt) || moving
-	moving = e.shake.Step(dt) || moving
-	if e.urgency != Calm {
-		moving = true
-	}
+	moving = e.hide.StepLevels(dt, fadeSteps) || moving
+	moving = e.shake.StepCells(dt) || moving
 	if e.decode < 1 {
 		e.decode = min(1, e.decode+dt/decodeTime)
 		moving = true

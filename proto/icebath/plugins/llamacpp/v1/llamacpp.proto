@@ -1,0 +1,368 @@
+syntax = "proto3";
+
+package icebath.plugins.llamacpp.v1;
+
+// The local models of the computer the server runs on: llama.cpp's server icebath runs, the engines that run it, the models of its folder,
+// the catalog to pick from, Hugging Face to search, other servers of models a person runs, and the jobs that bring engines and models.
+// Jobs run in the server and are followed through Jobs
+service LocalModelsService {
+  // How the local models stand: the computer, the engines, the server and what it holds, the models of the folder and the jobs
+  rpc Overview(OverviewRequest) returns (OverviewResponse);
+  // Models of the catalog with how each fits this computer and why, the pick for it marked
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
+  // Reads the catalog again from icebath.app
+  rpc Refresh(RefreshRequest) returns (ActionResponse);
+  // Repositories of GGUF models on Hugging Face that match the words
+  rpc Search(SearchRequest) returns (SearchResponse);
+  // Builds of a repository of Hugging Face with how each fits, and its licence
+  rpc Files(FilesRequest) returns (FilesResponse);
+  // Licence the card of a repository of Hugging Face gives its models, such as the repository of a model of the catalog
+  rpc License(LicenseRequest) returns (LicenseResponse);
+  // Other servers of models that run on this computer, and the models they serve
+  rpc Servers(ServersRequest) returns (ServersResponse);
+  // Adds one of them to the profile as a provider
+  rpc AddServer(AddServerRequest) returns (ActionResponse);
+  // Installs the engine this computer runs, down its ladder
+  rpc Install(InstallRequest) returns (JobResponse);
+  // Downloads a model of the catalog, or a build of a repository of Hugging Face
+  rpc Download(DownloadRequest) returns (JobResponse);
+  // Makes a model the one of new chats: the engine and the model brought where they are missing, the server started and the model loaded
+  rpc Use(ModelRequest) returns (JobResponse);
+  // Makes a model on disk the one of new chats, starting nothing
+  rpc Choose(ModelRequest) returns (ActionResponse);
+  // Checks the files of a model against the sha256 they were downloaded with
+  rpc Check(ModelRequest) returns (JobResponse);
+  // Loads a model into the server, starting the server where it is not running
+  rpc Load(ModelRequest) returns (JobResponse);
+  // Unloads a model from the server
+  rpc Unload(ModelRequest) returns (ActionResponse);
+  // Deletes a model from the folder, unloading it first
+  rpc Delete(ModelRequest) returns (ActionResponse);
+  // Starts the server, and stops it
+  rpc Start(StartRequest) returns (JobResponse);
+  rpc Stop(StopRequest) returns (ActionResponse);
+  // Lets an engine that did not start be tried again
+  rpc Retry(RetryRequest) returns (ActionResponse);
+  // Jobs of the server, those running and those that ended lately
+  rpc Jobs(JobsRequest) returns (JobsResponse);
+  // Pauses a job, a download keeping what came down
+  rpc Pause(JobRequest) returns (ActionResponse);
+}
+
+message OverviewRequest {
+  string profile = 1;
+}
+
+// A graphics device of the computer
+message Gpu {
+  string name = 1;
+  string vendor = 2;
+  // Bytes of its own memory and of what is free of it, 0 for one that works in the computer's memory
+  int64 memory = 3;
+  int64 free = 4;
+  bool shared = 5;
+  string driver = 6;
+  // CUDA version its driver runs, empty for none
+  string cuda = 7;
+  // Share of the time it is busy, out of 100, -1 when not known
+  int32 busy = 8;
+}
+
+message Battery {
+  // The computer has a battery
+  bool present = 1;
+  int32 percent = 2;
+  // It runs on the battery now
+  bool draining = 3;
+}
+
+// One engine of the ladder of this computer, best first
+message Rung {
+  string backend = 1;
+  string title = 2;
+  string about = 3;
+  // Why it stands where it does, or why it is out
+  string why = 4;
+  bool out = 5;
+  // Build installed, empty while it is not
+  string installed = 6;
+  // Why it last did not start, empty when it did
+  string failed = 7;
+}
+
+message Server {
+  bool running = 1;
+  int32 pid = 2;
+  int32 port = 3;
+  string backend = 4;
+  string version = 5;
+  int64 since_unix = 6;
+  // Models it holds at once at the most
+  int32 most = 7;
+  // Address of its API, which takes its own key alone
+  string address = 8;
+  // Times it ended without being stopped in the last day
+  int32 restarts = 9;
+  string log = 10;
+}
+
+// A model the server holds or loads
+message Loaded {
+  string id = 1;
+  // loaded, loading, or another word the server uses
+  string status = 2;
+  // Window the presets give it, the one the server granted, and why it is what it is
+  int32 window = 3;
+  int32 granted = 4;
+  string reason = 5;
+  // Bytes it holds
+  int64 memory = 6;
+  // Its weights spill to the computer's memory, and its layers on the graphics and in all
+  bool spilled = 7;
+  int32 layers = 8;
+  int32 of = 9;
+  // How far its load is while it loads
+  string stage = 10;
+  int32 percent = 11;
+  int64 used_unix = 12;
+}
+
+// A model of the folder
+message Model {
+  string id = 1;
+  string path = 2;
+  int64 size = 3;
+  string name = 4;
+  string architecture = 5;
+  string quant = 6;
+  // Window it was trained for, and the one it can grow to on this computer
+  int64 trained = 7;
+  int32 reach = 8;
+  bool tools = 9;
+  bool thinks = 10;
+  bool sees = 11;
+  // Why it can't be loaded, empty when it can
+  string problem = 12;
+  // Model of the catalog it is a build of, empty for none
+  string entry = 13;
+}
+
+message Job {
+  string id = 1;
+  // install, download, use, check, load or serve
+  string kind = 2;
+  string title = 3;
+  string model = 4;
+  string phase = 5;
+  string detail = 6;
+  int64 done = 7;
+  int64 total = 8;
+  // Bytes a second, and seconds left, 0 when not known
+  double rate = 9;
+  int64 left_seconds = 10;
+  // running, paused, done or failed
+  string state = 11;
+  string error = 12;
+  int64 started_unix = 13;
+  int64 ended_unix = 14;
+  bool pausable = 15;
+}
+
+message OverviewResponse {
+  repeated Gpu gpus = 1;
+  int64 memory_total = 2;
+  int64 memory_available = 3;
+  Battery battery = 4;
+  // Instruction sets of the processor the engines use
+  repeated string cpu = 5;
+  // Bytes the models may plan with on the graphics and in the computer's memory besides, and the graphics work in the computer's memory
+  int64 budget_gpu = 6;
+  int64 budget_ram = 7;
+  bool unified = 8;
+  // Engine the settings ask for, auto for the best one
+  string choice = 9;
+  repeated Rung ladder = 10;
+  // Engine a start takes and its build, empty while none is installed
+  string engine = 11;
+  string engine_version = 12;
+  Server server = 13;
+  repeated Loaded loaded = 14;
+  repeated Model models = 15;
+  string folder = 16;
+  int64 folder_size = 17;
+  // Bytes free on the disk of the folder
+  int64 free = 18;
+  // The server starts by itself when a session asks for a local model
+  bool enabled = 19;
+  // Model of new chats where it is a local one
+  string primary = 20;
+  repeated Job jobs = 21;
+  // Why the supervision of the server is not well, empty when it is
+  string unready = 22;
+}
+
+message CatalogRequest {
+  string profile = 1;
+}
+
+// A model of the catalog as it fits this computer
+message Fit {
+  string id = 1;
+  string name = 2;
+  // What it is good for
+  string description = 3;
+  string repo = 4;
+  // The build that fits, else the smallest, and the bytes it downloads
+  string quant = 5;
+  int64 size = 6;
+  bool fits = 7;
+  bool spilled = 8;
+  int32 window = 9;
+  // Tokens a second it is expected to write, 0 when not known
+  double speed = 10;
+  // What it is here, a sentence: the window it gets and how it runs, or why it does not fit
+  string why = 11;
+  bool recommended = 12;
+  string reason = 13;
+  // Model id of its build on disk, empty while none is downloaded
+  string downloaded = 14;
+  // Engine build it needs where the one in use is older
+  string needs = 15;
+  bool sees = 16;
+  int32 quality = 17;
+}
+
+message CatalogResponse {
+  repeated Fit fits = 1;
+}
+
+message RefreshRequest {
+  string profile = 1;
+}
+
+message SearchRequest {
+  string profile = 1;
+  string words = 2;
+}
+
+message Repo {
+  string id = 1;
+  int64 downloads = 2;
+  int64 likes = 3;
+  int64 updated_unix = 4;
+  // It asks a person to accept its terms on Hugging Face before a download
+  bool gated = 5;
+}
+
+message SearchResponse {
+  repeated Repo repos = 1;
+}
+
+message FilesRequest {
+  string profile = 1;
+  string repo = 2;
+}
+
+// One build of a repository: its files, the parts of a split together
+message Build {
+  string quant = 1;
+  repeated string paths = 2;
+  int64 size = 3;
+  string fit = 4;
+  bool fits = 5;
+}
+
+message FilesResponse {
+  repeated Build builds = 1;
+  // Licence its card gives its models, empty when it gives none
+  string license = 2;
+}
+
+message LicenseRequest {
+  string profile = 1;
+  string repo = 2;
+}
+
+message LicenseResponse {
+  // Empty when the card gives none or Hugging Face does not answer
+  string license = 1;
+}
+
+message ServersRequest {
+  string profile = 1;
+}
+
+// A server of models a person runs on this computer
+message Other {
+  // llama.cpp, LM Studio, Ollama or vLLM
+  string kind = 1;
+  string address = 2;
+  int32 port = 3;
+  repeated string models = 4;
+  repeated string loaded = 5;
+  // It asks for a key, so its models are not listed without one
+  bool keyed = 6;
+  // Provider of the profile at its address, empty for none
+  string provider = 7;
+}
+
+message ServersResponse {
+  repeated Other servers = 1;
+}
+
+message AddServerRequest {
+  string profile = 1;
+  int32 port = 2;
+}
+
+message InstallRequest {
+  string profile = 1;
+}
+
+message DownloadRequest {
+  string profile = 1;
+  // A model of the catalog by its id, or files of a build of a repository of Hugging Face
+  string entry = 2;
+  string repo = 3;
+  repeated string paths = 4;
+}
+
+message ModelRequest {
+  string profile = 1;
+  string model = 2;
+}
+
+message StartRequest {
+  string profile = 1;
+}
+
+message StopRequest {
+  string profile = 1;
+}
+
+message RetryRequest {
+  string profile = 1;
+  string backend = 2;
+}
+
+message JobsRequest {
+  string profile = 1;
+}
+
+message JobsResponse {
+  repeated Job jobs = 1;
+}
+
+message JobRequest {
+  string profile = 1;
+  string id = 2;
+}
+
+message JobResponse {
+  Job job = 1;
+}
+
+// What an action did, a sentence
+message ActionResponse {
+  string said = 1;
+}

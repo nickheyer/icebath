@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package icebath.plugins.loops.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service LoopsService {
+  // Loops and heartbeats of the profile's sessions
+  rpc List(ListRequest) returns (ListResponse);
+  // Sets a loop on a session in place of the one it had
+  rpc SetLoop(SetLoopRequest) returns (ChangeResponse);
+  // Sets a heartbeat on a session in place of the one it had
+  rpc SetHeartbeat(SetHeartbeatRequest) returns (ChangeResponse);
+  // Pauses the loop or the heartbeat of a session
+  rpc Pause(LoopRequest) returns (ChangeResponse);
+  // Goes on with the loop or the heartbeat of a session that was paused
+  rpc Resume(LoopRequest) returns (ChangeResponse);
+  // Ends the loop or the heartbeat of a session, and its wakeup running
+  rpc Stop(LoopRequest) returns (ChangeResponse);
+}
+
+message Loop {
+  string session = 1;
+  // Title of the session, empty for one with none
+  string title = 2;
+  // loop or heartbeat
+  string kind = 3;
+  string prompt = 4;
+  // active, paused or done
+  string state = 5;
+  // How often it comes back, in words
+  string cadence = 6;
+  // Wakeups made, and the most it makes, zero for no end
+  int32 runs = 7;
+  int32 times = 8;
+  // What ends a loop once the judge finds it met
+  string until = 9;
+  // When it comes back next, unset when it waits for the chat to sit idle or is not on
+  google.protobuf.Timestamp next = 10;
+  google.protobuf.Timestamp last = 11;
+  // Why it paused or ended
+  string reason = 12;
+  // A wakeup of it runs now
+  bool running = 13;
+}
+
+message ListRequest {
+  // Profile of the sessions, the one in use when empty
+  string profile = 1;
+}
+
+message ListResponse {
+  repeated Loop loops = 1;
+}
+
+message SetLoopRequest {
+  string profile = 1;
+  string session = 2;
+  // How often it comes back as typed, such as 5m, empty for a loop that sets its own pace
+  string every = 3;
+  string prompt = 4;
+  // Most wakeups, zero for no end
+  int32 times = 5;
+  // What ends it once the judge finds it met, empty for none
+  string until = 6;
+}
+
+message SetHeartbeatRequest {
+  string profile = 1;
+  string session = 2;
+  // How long the chat sits idle before it comes back, as typed, such as 10m
+  string every = 3;
+  string prompt = 4;
+}
+
+// The loop or the heartbeat of a session
+message LoopRequest {
+  string profile = 1;
+  string session = 2;
+  // loop or heartbeat
+  string kind = 3;
+}
+
+message ChangeResponse {
+  // What the chat would be told of it
+  string message = 1;
+}

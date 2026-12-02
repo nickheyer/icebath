@@ -1,3 +1,7 @@
+# Releases of icebath: what the self-update (internal/install/release.go), the install scripts, the packages of every platform and the site
+# read. .github/workflows/release.yml runs it for a stable tag vX.Y.Z, a build of main vX.Y.Z-main.N and a channel's build vX.Y.Z-<channel>.N,
+# with the variables it names there: RELEASE_BRANCH, RELEASE_CHANNEL, COSIGN_KEY_FILE, COSIGN_PASSWORD, REPO_GPG_KEY_FILE, APK_RSA_KEY_FILE,
+# AUR_KEY, HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY, and the runner's ANDROID_NDK_LATEST_HOME.
 version: 2
 project_name: icebath
 
@@ -5,64 +9,212 @@ before:
   hooks:
     - go mod download
 
+# The three tiers the Makefile builds, with its flags and tags, cgo off so the program needs no C library beyond the system's own. Go stamps
+# the version, the commit and the tags into the build info of each program from the tagged checkout, which is how an update knows what runs
 builds:
-  - id: icebath
+  - id: full
     main: ./cmd/icebath
     binary: icebath
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
-    # Compiles in the pure Go olm that Matrix end to end encryption needs
     tags: [goolm]
-    ldflags: ["-s -w -X main.version={{ .Tag }}"]
+    ldflags: ["-s -w"]
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
-  # Container init, supervisor and s6 verbs shipped only inside the image
-  - id: icebath-init
-    main: ./cmd/icebath-init
-    binary: icebath-init
+  - id: noextras
+    main: ./cmd/icebath
+    binary: icebath
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
+    tags: [goolm, icebath_noextras]
     ldflags: ["-s -w"]
-    goos: [linux]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: core
+    main: ./cmd/icebath
+    binary: icebath
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    tags: [goolm, icebath_core]
+    ldflags: ["-s -w"]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  # Termux's builds, each tier for the four architectures Android runs on: cgo with the NDK's clang for Android 7 (API 24, Termux's
+  # floor), as Go resolves names through bionic and purego loads libraries only through cgo there
+  - id: full-android
+    main: ./cmd/icebath
+    binary: icebath
+    env: &android
+      - CGO_ENABLED=1
+      - >-
+        CC={{ .Env.ANDROID_NDK_LATEST_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/{{ if eq .Arch "arm64" }}aarch64-linux-android24{{ else if eq .Arch "arm" }}armv7a-linux-androideabi24{{ else if eq .Arch "amd64" }}x86_64-linux-android24{{ else }}i686-linux-android24{{ end }}-clang
+    flags: [-trimpath]
+    tags: [goolm]
+    ldflags: ["-s -w"]
+    goos: [android]
+    goarch: [arm64, arm, amd64, "386"]
+    goarm: ["7"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: noextras-android
+    main: ./cmd/icebath
+    binary: icebath
+    env: *android
+    flags: [-trimpath]
+    tags: [goolm, icebath_noextras]
+    ldflags: ["-s -w"]
+    goos: [android]
+    goarch: [arm64, arm, amd64, "386"]
+    goarm: ["7"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+  - id: core-android
+    main: ./cmd/icebath
+    binary: icebath
+    env: *android
+    flags: [-trimpath]
+    tags: [goolm, icebath_core]
+    ldflags: ["-s -w"]
+    goos: [android]
+    goarch: [arm64, arm, amd64, "386"]
+    goarm: ["7"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
+# Named as install.Archive names them: icebath_<version>_<os>_<arch> for every part, icebath-noextras_… and icebath-core_… for the others,
+# a zip on Windows, the program at the root; every file dated by the commit, so a build of the tag makes the same bytes
 archives:
-  - id: archive
-    ids: [icebath]
+  - id: full
+    ids: [full, full-android]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
         formats: [zip]
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, THIRD_PARTY_NOTICES, README.md, SETTINGS.md, cli-config.yaml.example, .env.example]
-  - id: binary
-    ids: [icebath]
-    formats: [binary]
-    name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
+    name_template: "icebath_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info:
+          mtime: "{{ .CommitDate }}"
+  - id: noextras
+    ids: [noextras, noextras-android]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "icebath-noextras_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info:
+          mtime: "{{ .CommitDate }}"
+  - id: core
+    ids: [core, core-android]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "icebath-core_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info:
+          mtime: "{{ .CommitDate }}"
 
+# The tree at the tag, which the AUR's source package builds from
 source:
   enabled: true
 
+# What each archive holds, for the advisories a person or a scanner looks the release up in
+sboms:
+  - id: archives
+    artifacts: archive
+
+# The sha256 and the name of every asset, two spaces between, as install.ChecksumOf reads it
 checksum:
   name_template: checksums.txt
 
+# checksums.txt.sig: the base64 signature cosign 2 writes, ECDSA P-256 over the SHA-256 of the file, made with the release key whose public
+# half internal/install/keys.go trusts (install.Verify)
+signs:
+  - id: checksums
+    artifacts: checksum
+    cmd: cosign
+    args:
+      - sign-blob
+      - "--key={{ .Env.COSIGN_KEY_FILE }}"
+      - "--output-signature=${signature}"
+      - "${artifact}"
+      - "--yes"
+    stdin: "{{ .Env.COSIGN_PASSWORD }}"
+
 changelog:
-  use: github-native
+  use: git
+  sort: asc
+  abbrev: 7
+  filters:
+    exclude:
+      - "^Merge "
+      - "^nix: vendor hash"
+      - "^releases: "
 
 release:
   github:
     owner: nickheyer
     name: icebath
-  extra_files:
-    - glob: "{{ .Env.TERMUX_POOL_DIR }}/termux-*"
+  # vX.Y.Z is a release, any tag with a prerelease part (main.N, <channel>.N) a prerelease; only a release is the latest
+  prerelease: auto
+  make_latest: "{{ if .Prerelease }}false{{ else }}true{{ end }}"
+  # The branch the tag's commit is on, which the main channel and every channel that follows a branch look releases up by
+  target_commitish: "{{ .Env.RELEASE_BRANCH }}"
+  name_template: "icebath {{ .Version }}"
+  header: |
+    ## icebath {{ .Version }}
 
+    Linux, macOS, WSL: `curl -fsSL https://icebath.app | sh`{{ if .Prerelease }} (this build: `curl -fsSL https://icebath.app | sh -s -- --version {{ .Version }}`){{ end }}
+    Windows, in PowerShell: `irm https://icebath.app | iex`
+    Container: `docker run -it --rm -v icebath:/opt/data ghcr.io/nickheyer/icebath:{{ .Version }}`
+    Nix: `nix profile install github:nickheyer/icebath/{{ .Tag }}`
+    {{ if not .Prerelease }}
+    Homebrew `brew install --cask nickheyer/tap/icebath`, Scoop `scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket` then
+    `scoop install nickheyer/icebath`, the AUR `paru -S icebath-bin`, and the deb, rpm, apk and Arch packages below.
+    {{ end }}
+  footer: |
+    ## Checking a download
+
+    `checksums.txt` lists the sha256 of every file here, and `checksums.txt.sig` is its signature, made with the release key icebath
+    trusts (https://icebath.app/keys/release.pub). icebath checks both before an update; to check a download yourself:
+
+    ```sh
+    base64 -d checksums.txt.sig > checksums.txt.der
+    openssl dgst -sha256 -verify release.pub -signature checksums.txt.der checksums.txt
+    sha256sum --ignore-missing -c checksums.txt
+    ```
+
+    The images are signed with the same key: `cosign verify --key release.pub ghcr.io/nickheyer/icebath:{{ .Version }}`.
+
+# The Linux packages: the program in /usr/lib/icebath with /usr/bin/icebath leading to it, and the stamp beside it that tells icebath which
+# package manager holds it and the package's name, for the words of its update and removal
 nfpms:
-  - id: packages
-    ids: [icebath]
+  - id: linux
+    ids: [full]
     package_name: icebath
-    file_name_template: "{{ .ConventionalFileName }}"
+    # The conventional names of each package manager for a release; a prerelease is named by its version as the tag writes it, as the
+    # conventional names write its prerelease with a ~ that GitHub turns into a dot, which checksums.txt would then not name
+    file_name_template: >-
+      {{ if .Prerelease }}{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ .ConventionalExtension }}{{ else }}{{ .ConventionalFileName }}{{ end }}
     vendor: Nicholas W. Heyer
     homepage: https://icebath.app
     maintainer: Nicholas W. Heyer <nick@heyer.app>
@@ -72,27 +224,24 @@ nfpms:
     formats: [deb, rpm, apk]
     dependencies: [ca-certificates]
     bindir: /usr/lib/icebath
+    mtime: "{{ .CommitDate }}"
     contents:
       - src: /usr/lib/icebath/icebath
         dst: /usr/bin/icebath
         type: symlink
-      - src: packaging/install_method/dpkg
-        dst: /usr/lib/icebath/.install_method
+      - src: packaging/stamps/dpkg
+        dst: /usr/lib/icebath/.icebath-install
         packager: deb
-      - src: packaging/install_method/rpm
-        dst: /usr/lib/icebath/.install_method
+      - src: packaging/stamps/rpm
+        dst: /usr/lib/icebath/.icebath-install
         packager: rpm
-      - src: packaging/install_method/apk
-        dst: /usr/lib/icebath/.install_method
+      - src: packaging/stamps/apk
+        dst: /usr/lib/icebath/.icebath-install
         packager: apk
-      - src: cli-config.yaml.example
-        dst: /usr/lib/icebath/cli-config.yaml.example
-      - src: .env.example
-        dst: /usr/lib/icebath/.env.example
       - src: LICENSE
         dst: /usr/share/licenses/icebath/LICENSE
-      - src: THIRD_PARTY_NOTICES
-        dst: /usr/share/licenses/icebath/THIRD_PARTY_NOTICES
+      - src: README.md
+        dst: /usr/share/doc/icebath/README.md
     rpm:
       signature:
         key_file: "{{ .Env.REPO_GPG_KEY_FILE }}"
@@ -101,42 +250,93 @@ nfpms:
         key_file: "{{ .Env.APK_RSA_KEY_FILE }}"
         key_name: icebath
     overrides:
-      # purego makes the linker emit a glibc dynamic binary even without cgo, so musl Alpine needs gcompat's loader to start it
+      # The program is a glibc program even with cgo off, as purego links the system's C library at its start, so Alpine needs gcompat
       apk:
         dependencies: [ca-certificates, gcompat]
+  - id: arch
+    ids: [full]
+    package_name: icebath
+    file_name_template: >-
+      {{ if .Prerelease }}{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ .ConventionalExtension }}{{ else }}{{ .ConventionalFileName }}{{ end }}
+    vendor: Nicholas W. Heyer
+    homepage: https://icebath.app
+    maintainer: Nicholas W. Heyer <nick@heyer.app>
+    description: A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall
+    license: MIT
+    formats: [archlinux]
+    dependencies: [ca-certificates]
+    bindir: /usr/lib/icebath
+    mtime: "{{ .CommitDate }}"
+    contents:
+      - src: /usr/lib/icebath/icebath
+        dst: /usr/bin/icebath
+        type: symlink
+      - src: packaging/stamps/pacman
+        dst: /usr/lib/icebath/.icebath-install
+      - src: LICENSE
+        dst: /usr/share/licenses/icebath/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/icebath/README.md
 
+# The image of the Dockerfile, for amd64 and arm64 under one name: a release is also latest, X.Y and X; a build of main is main; a build of
+# another channel is that channel's name
 dockers_v2:
-  - ids: [icebath, icebath-init]
+  - id: image
+    ids: [full]
+    dockerfile: Dockerfile
     images: [ghcr.io/nickheyer/icebath]
-    tags: ["{{ .Version }}", latest]
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}{{ .Major }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+      - "{{ .Env.RELEASE_CHANNEL }}"
     platforms: [linux/amd64, linux/arm64]
-    extra_files: [LICENSE, THIRD_PARTY_NOTICES, README.md, SETTINGS.md, cli-config.yaml.example, .env.example, docker/SOUL.md, docker/profile-icebath-path.sh]
+    # The package manager's pins the image carries the archives of
+    extra_files:
+      - internal/packages/runtimes.json
+      - internal/plugins/defaults/tools/browser/packages/lock.json
+      - internal/speech/packages/lock.json
+      - internal/plugins/defaults/tools/files/packages/lock.json
+    # The base image the release was built on, as goreleaser reads it from the Dockerfile
+    annotations:
+      org.opencontainers.image.base.name: "{{ .BaseImage }}"
+      org.opencontainers.image.base.digest: "{{ .BaseImageDigest }}"
     build_args:
       BINARY_SOURCE: release
       VERSION: "{{ .Version }}"
       REVISION: "{{ .FullCommit }}"
-    labels:
-      org.opencontainers.image.source: https://github.com/nickheyer/icebath
-      org.opencontainers.image.description: Tiling agentic harness and netrunner toolkit
-      org.opencontainers.image.licenses: MIT
-      org.opencontainers.image.version: "{{ .Version }}"
+      CREATED: "{{ .CommitDate }}"
+      TIER: full
+      SOURCE_DATE_EPOCH: "{{ .CommitTimestamp }}"
 
+# The images signed with the release key
+docker_signs:
+  - cmd: cosign
+    args:
+      - sign
+      - "--key={{ .Env.COSIGN_KEY_FILE }}"
+      - "${artifact}@${digest}"
+      - "--yes"
+    stdin: "{{ .Env.COSIGN_PASSWORD }}"
+
+# Homebrew's cask, which keeps the program in its Caskroom (how icebath knows Homebrew holds it); stable releases alone
 homebrew_casks:
   - name: icebath
-    ids: [archive]
+    ids: [full]
     binaries: [icebath]
     homepage: https://icebath.app
-    description: Tiling agentic harness and netrunner toolkit
+    description: A tiling agentic harness and netrunner toolkit
     license: MIT
+    skip_upload: auto
     commit_author:
       name: nickheyer
       email: nick@heyer.app
     hooks:
       post:
-        install: |
-          File.write("#{staged_path}/.install_method", "homebrew\n")
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/icebath"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/icebath"]
           end
     repository:
       owner: nickheyer
@@ -146,14 +346,14 @@ homebrew_casks:
         url: git@github.com:nickheyer/homebrew-tap.git
         private_key: "{{ .Env.HOMEBREW_TAP_KEY }}"
 
+# Scoop's manifest, which keeps the program in scoop\apps (how icebath knows Scoop holds it); stable releases alone
 scoops:
   - name: icebath
-    ids: [archive]
-    post_install:
-      - "Set-Content -Path \"$dir\\.install_method\" -Value 'scoop' -Encoding ascii"
+    ids: [full]
     homepage: https://icebath.app
-    description: Tiling agentic harness and netrunner toolkit
+    description: A tiling agentic harness and netrunner toolkit
     license: MIT
+    skip_upload: auto
     commit_author:
       name: nickheyer
       email: nick@heyer.app
@@ -165,16 +365,18 @@ scoops:
         url: git@github.com:nickheyer/scoop-bucket.git
         private_key: "{{ .Env.SCOOP_BUCKET_KEY }}"
 
+# The AUR's binary package, as the Arch package of the release lays it out, its stamp naming icebath-bin; stable releases alone
 aurs:
   - name: icebath-bin
-    ids: [archive]
+    ids: [full]
     homepage: https://icebath.app
-    description: Tiling agentic harness and netrunner toolkit
+    description: A tiling agentic harness and netrunner toolkit
     license: MIT
     maintainers: ["Nicholas W. Heyer <nick at heyer dot app>"]
     provides: [icebath]
     conflicts: [icebath]
-    depends: [glibc]
+    depends: [glibc, ca-certificates]
+    skip_upload: auto
     private_key: "{{ .Env.AUR_KEY }}"
     git_url: ssh://aur@aur.archlinux.org/icebath-bin.git
     commit_author:
@@ -182,24 +384,24 @@ aurs:
       email: nick@heyer.app
     package: |-
       install -Dm755 ./icebath "${pkgdir}/usr/lib/icebath/icebath"
-      printf 'pacman\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.install_method"
-      install -Dm644 ./cli-config.yaml.example "${pkgdir}/usr/lib/icebath/cli-config.yaml.example"
-      install -Dm644 ./.env.example "${pkgdir}/usr/lib/icebath/.env.example"
+      printf 'method=pacman\npackage=icebath-bin\nrepository=https://github.com/nickheyer/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"
       install -dm755 "${pkgdir}/usr/bin"
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
-      install -Dm644 ./THIRD_PARTY_NOTICES "${pkgdir}/usr/share/licenses/icebath/THIRD_PARTY_NOTICES"
 
+# The AUR's source package, built by makepkg from the tree at the tag with the Makefile's tags; the tree has no repository, so the version
+# is given with -X as install.Running reads a build with no stamp of version control. Stable releases alone
 aur_sources:
   - name: icebath
     homepage: https://icebath.app
-    description: Tiling agentic harness and netrunner toolkit
+    description: A tiling agentic harness and netrunner toolkit
     license: MIT
     maintainers: ["Nicholas W. Heyer <nick at heyer dot app>"]
     provides: [icebath]
     conflicts: [icebath-bin]
-    depends: [glibc]
+    depends: [glibc, ca-certificates]
     makedepends: [go]
+    skip_upload: auto
     private_key: "{{ .Env.AUR_KEY }}"
     git_url: ssh://aur@aur.archlinux.org/icebath.git
     commit_author:
@@ -213,38 +415,10 @@ aur_sources:
       export CGO_CXXFLAGS="${CXXFLAGS}"
       export CGO_LDFLAGS="${LDFLAGS}"
       export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
-      go build -tags goolm -o icebath -ldflags="-linkmode=external -X main.version=v${pkgver}" ./cmd/icebath
+      go build -tags goolm -o icebath -ldflags="-linkmode=external -X github.com/nickheyer/icebath/internal/install.tagged=v${pkgver}" ./cmd/icebath
     package: |-
       install -Dm755 ./icebath "${pkgdir}/usr/lib/icebath/icebath"
-      printf 'pacman\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.install_method"
-      install -Dm644 ./cli-config.yaml.example "${pkgdir}/usr/lib/icebath/cli-config.yaml.example"
-      install -Dm644 ./.env.example "${pkgdir}/usr/lib/icebath/.env.example"
+      printf 'method=pacman\npackage=icebath\nrepository=https://github.com/nickheyer/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"
       install -dm755 "${pkgdir}/usr/bin"
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
-      install -Dm644 ./THIRD_PARTY_NOTICES "${pkgdir}/usr/share/licenses/icebath/THIRD_PARTY_NOTICES"
-
-nix:
-  - name: icebath
-    ids: [archive]
-    homepage: https://icebath.app
-    description: Tiling agentic harness and netrunner toolkit
-    license: mit
-    main_program: icebath
-    extra_install: |-
-      printf 'nix\n' > $out/bin/.install_method
-      install -Dm644 ./cli-config.yaml.example $out/bin/cli-config.yaml.example
-      install -Dm644 ./.env.example $out/bin/.env.example
-      install -Dm644 ./LICENSE $out/share/licenses/icebath/LICENSE
-      install -Dm644 ./THIRD_PARTY_NOTICES $out/share/licenses/icebath/THIRD_PARTY_NOTICES
-    path: pkgs/icebath/default.nix
-    commit_author:
-      name: nickheyer
-      email: nick@heyer.app
-    repository:
-      owner: nickheyer
-      name: nixpkg
-      branch: main
-      git:
-        url: git@github.com:nickheyer/nixpkg.git
-        private_key: "{{ .Env.NIXPKG_KEY }}"
