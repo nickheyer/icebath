@@ -1,6 +1,6 @@
 #!/bin/sh
-# Submits a folder of WinGet manifests to microsoft/winget-pkgs: the fork nickheyer/winget-pkgs synced with it, a branch of the version made
-# from its master, the manifests put there in one commit, and a pull request opened on microsoft/winget-pkgs that closes the open ones of
+# Submits a folder of WinGet manifests to microsoft/winget-pkgs from the fork nickheyer/winget-pkgs: a branch of the version made from the
+# fork's master, the manifests put there in one commit, and a pull request opened on microsoft/winget-pkgs that closes the open ones of
 # this package it replaces. Each step looks first, so a run repeated after a failure finishes what the last one began
 set -eu
 [ $# -eq 1 ] || { printf 'usage: submit.sh <manifest dir>\n' >&2; exit 2; }
@@ -82,10 +82,8 @@ call GET "/repos/$fork"
 [ "$(jq -r '.permissions.push' "$body")" = true ] ||
     { printf 'submit: WINGET_TOKEN can not push to %s; give it the public_repo scope of that account\n' "$fork" >&2; exit 1; }
 
-call POST "/repos/$fork/merge-upstream" "$(jq -n --arg b "$base" '{branch: $b}')"
-[ "$code" = 200 ] || refuse POST "/repos/$fork/merge-upstream"
-printf 'submit: %s %s synced with %s (%s)\n' "$fork" "$base" "$upstream" "$(jq -r '.merge_type' "$body")"
-
+# The fork is not synced with microsoft/winget-pkgs first. GitHub refuses that to a token without the workflow scope once
+# microsoft/winget-pkgs has changed a workflow, and the pull request needs no sync: the manifests are new files in a folder of their own
 call GET "/repos/$fork/git/ref/heads/$branch"
 case $code in
     200)

@@ -98,7 +98,9 @@ jobs:
           MACHINE: ${{ matrix.machine }}
         run: |
           deb=$(ls termux-packages/output/icebath_*_"${{ matrix.arch }}".deb)
-          dpkg-deb -c "$deb" | grep -q '\./data/data/com\.termux/files/usr/bin/icebath$' \
+          # Listed into a file and read there: piped into grep -q, dpkg-deb is cut off when grep leaves at its match, and fails the step
+          dpkg-deb -c "$deb" > "$RUNNER_TEMP/listing"
+          grep -q '\./data/data/com\.termux/files/usr/bin/icebath$' "$RUNNER_TEMP/listing" \
             || { echo "::error::$deb holds no bin/icebath under Termux's prefix"; exit 1; }
           dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
           program=$RUNNER_TEMP/deb/data/data/com.termux/files/usr/bin/icebath

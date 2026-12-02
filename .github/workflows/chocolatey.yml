@@ -128,7 +128,7 @@ jobs:
             exit 0
           }
           if ($status -like '403*') {
-            $reason = "push.chocolatey.org answered $status: an earlier version of icebath is still in moderation, or CHOCOLATEY_API_KEY has no rights to the package. Once the earlier version is approved, run this workflow again for $env:TAG."
+            $reason = "push.chocolatey.org answered ${status}: an earlier version of icebath is still in moderation, or CHOCOLATEY_API_KEY has no rights to the package. Once the earlier version is approved, run this workflow again for $env:TAG."
             Write-Host "::warning title=Chocolatey push waits::$($nupkg.Name) was not pushed. $reason"
             @("### Chocolatey push waits", '', "$($nupkg.Name) was not pushed. $reason", '', '```text', $out, '```') | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
             exit 0

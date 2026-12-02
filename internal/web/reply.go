@@ -79,11 +79,15 @@ func Object(data []byte, v any) error {
 type Texts []string
 
 func (t *Texts) UnmarshalJSON(data []byte) error {
-	items := []json.RawMessage{data}
+	// A list is read into a slice of its own. Read into one that already holds data, its first item would be written into data itself,
+	// over the bytes of the document being read, which whoever reads the document still holds
+	var items []json.RawMessage
 	if Kind(data) == KindList {
 		if err := json.Unmarshal(data, &items); err != nil {
 			return err
 		}
+	} else {
+		items = []json.RawMessage{data}
 	}
 	*t = nil
 	for _, item := range items {
