@@ -1,8 +1,3 @@
-// Command documents writes what icebath.app publishes for the program into dist/site of the checkout it runs in (ICEBATH_SITE_OUT names
-// another folder), each document from the package that reads it and checked by that package: the catalogs of models, local models and
-// extensions and the archive of the official optional skills under api, the skills index rebuilt from the registries it covers (GitHub read with
-// GITHUB_TOKEN when it is set), the client metadata document of the sign-ins to MCP servers under oauth, and the keys releases are signed
-// with under keys
 package main
 
 import (

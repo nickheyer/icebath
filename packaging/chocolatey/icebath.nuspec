@@ -3,7 +3,7 @@
   <metadata>
     <id>icebath</id>
     <version>@VERSION@</version>
-    <packageSourceUrl>https://github.com/nickheyer/icebath/tree/@TAG@/packaging/chocolatey</packageSourceUrl>
+    <packageSourceUrl>https://github.com/nickheyer/icebath/tree/@SOURCE@/packaging/chocolatey</packageSourceUrl>
     <owners>nickheyer</owners>
     <title>icebath (Portable)</title>
     <authors>Nicholas W. Heyer</authors>

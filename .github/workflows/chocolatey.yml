@@ -65,6 +65,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
+      - uses: actions/checkout@v7
+        with:
+          path: .packaging
+          sparse-checkout: packaging/chocolatey
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -85,7 +89,8 @@ jobs:
       - name: Pack the package
         run: |
           $commit = git rev-parse HEAD
-          ./packaging/chocolatey/pack.ps1 -Tag $env:TAG -Checksums "$env:RUNNER_TEMP/release/checksums.txt" -Commit $commit -Out "$env:RUNNER_TEMP/nupkg"
+          $source = git -C .packaging rev-parse HEAD
+          ./.packaging/packaging/chocolatey/pack.ps1 -Tag $env:TAG -Checksums "$env:RUNNER_TEMP/release/checksums.txt" -Commit $commit -Source $source -Out "$env:RUNNER_TEMP/nupkg"
       - name: Install the package, check what it put in place, and remove it
         run: |
           choco install icebath --source "$env:RUNNER_TEMP/nupkg" -y --no-progress

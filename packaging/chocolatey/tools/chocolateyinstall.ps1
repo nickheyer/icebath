@@ -3,10 +3,8 @@ $ErrorActionPreference = 'Stop'
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $program = Join-Path $toolsDir 'icebath.exe'
 
-# The Windows archives of the release, by architecture, with their SHA-256
-$archives = @{
-@ARCHIVES@
-}
+# The architectures this release has a Windows archive for
+$built = @(@ARCHITECTURES@)
 
 # The architecture of Windows itself, which a shell run under emulation does not change
 try {
@@ -20,8 +18,8 @@ switch ($os) {
   'AMD64' { $arch = 'amd64' }
   default { throw "icebath has no build for Windows on $os." }
 }
-if (-not $archives.ContainsKey($arch)) {
-  if ($arch -eq 'arm64' -and $archives.ContainsKey('amd64')) {
+if ($built -notcontains $arch) {
+  if ($arch -eq 'arm64' -and $built -contains 'amd64') {
     Write-Warning 'This release of icebath has no build for ARM64, so the x64 build is installed and runs under the emulation of Windows.'
     $arch = 'amd64'
   } else {
@@ -34,12 +32,11 @@ if ($running.Count -gt 0) {
   throw "icebath runs from this package (process $($running.Id -join ', ')), and Windows keeps a running program from being replaced. Close every icebath window and stop its server, then try again."
 }
 
-$archive = $archives[$arch]
-Install-ChocolateyZipPackage -PackageName $env:ChocolateyPackageName -UnzipLocation $toolsDir `
-  -Url $archive.Url -Checksum $archive.Checksum -ChecksumType 'sha256' `
-  -Url64bit $archive.Url -Checksum64 $archive.Checksum -ChecksumType64 'sha256'
+switch ($arch) {
+@DOWNLOADS@
+}
 if (-not (Test-Path -LiteralPath $program -PathType Leaf)) {
-  throw "The archive $($archive.Url) holds no icebath.exe."
+  throw "The archive of icebath for $arch holds no icebath.exe."
 }
 
 # The stamp icebath reads to know Chocolatey installed it, which version and when
