@@ -8,15 +8,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	bitwardenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/config"
-	secretsapp "github.com/nickheyer/icebath/internal/secrets/app"
-	bitwardenv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/bitwarden/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	secretsapp "github.com/nickheyer/icebath/v2/internal/secrets/app"
+	bitwardenv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Address of the Bitwarden cloud in the European Union

@@ -8,10 +8,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	base "github.com/nickheyer/icebath/pkg/lang"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/lang"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	base "github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Folder of the bundled catalogs below the root of the module, and the domain files of the kit and of the forms of a language

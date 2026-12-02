@@ -13,9 +13,9 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Another coding agent of this computer whose conversations icebath imports, such as Claude Code: what an importer plugin registers

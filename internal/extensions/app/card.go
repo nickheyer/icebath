@@ -15,17 +15,17 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/protobuf/proto"
 
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
-	extensionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1/extensionsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/keys"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1/extensionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // A widget shown: where it is, its state as its extension last answered it, the lines it last rendered and what was drawn of them

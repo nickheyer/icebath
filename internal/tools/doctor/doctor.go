@@ -6,11 +6,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type checks struct {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
 
 // A field of cron of the form N/S with no range, which fires at N alone in OpenBot but at every step from N elsewhere

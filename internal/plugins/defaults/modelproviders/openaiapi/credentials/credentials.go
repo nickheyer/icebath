@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	openaiapiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openaiapi/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	openaiapiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
 )
 
 func Register(registry *credentials.Registry) {

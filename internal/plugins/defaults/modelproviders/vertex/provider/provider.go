@@ -3,9 +3,9 @@ package provider
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	vertexconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/vertex/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	vertexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/vertex/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

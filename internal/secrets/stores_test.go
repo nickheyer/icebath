@@ -12,8 +12,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 )
 
 // A store that fills named variables from keeper:// references, with a credential whose variable its section names; it is never fetched

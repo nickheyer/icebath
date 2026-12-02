@@ -9,8 +9,8 @@ import (
 	"slices"
 	"sync"
 
-	contextsconfig "github.com/nickheyer/icebath/internal/contexts/config"
-	"github.com/nickheyer/icebath/internal/tools"
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Toolset of the tools context engines give the model

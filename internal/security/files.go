@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What people other than the owner of a file or folder may do with it

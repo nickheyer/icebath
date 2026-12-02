@@ -8,11 +8,11 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	lspconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/lsp/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Shortest idle time a server is stopped after, as the idle setting's help says; its setting can't hold it as its least, which would also

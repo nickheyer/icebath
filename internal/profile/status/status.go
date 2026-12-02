@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/profile/home"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/profile/home"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

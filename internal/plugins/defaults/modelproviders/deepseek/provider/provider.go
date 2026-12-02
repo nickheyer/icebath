@@ -1,8 +1,8 @@
 package provider
 
 import (
-	deepseekconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/deepseek/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	deepseekconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepseek/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

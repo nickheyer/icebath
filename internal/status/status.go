@@ -13,8 +13,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	statusconfig "github.com/nickheyer/icebath/internal/status/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
 )
 
 // How much of the install a report says

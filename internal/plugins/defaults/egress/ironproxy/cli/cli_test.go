@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	ironconfig "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/config"
+	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 )
 
 // Where the keys come from is said in words, and as the settings write it where they name a variable

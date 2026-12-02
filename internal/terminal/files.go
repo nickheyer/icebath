@@ -12,9 +12,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Where a sandbox keeps the profile folder's files when its backend says nothing else

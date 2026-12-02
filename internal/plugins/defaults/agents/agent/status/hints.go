@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	agenttools "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/tools"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agenttools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/tools"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The hints of the folders the agent's work first enters

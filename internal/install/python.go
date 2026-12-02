@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Name icebath is published under on PyPI, and the name its files carry in a Python environment

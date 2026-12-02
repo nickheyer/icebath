@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/security"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct{}

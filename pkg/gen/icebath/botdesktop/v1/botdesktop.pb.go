@@ -1434,8 +1434,8 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\aInstall\x12%.icebath.botdesktop.v1.InstallRequest\x1a#.icebath.botdesktop.v1.InstallEvent0\x01\x12X\n" +
 	"\bPassword\x12&.icebath.botdesktop.v1.PasswordRequest\x1a$.icebath.botdesktop.v1.PasswordReply\x12R\n" +
 	"\x06Switch\x12$.icebath.botdesktop.v1.SwitchRequest\x1a\".icebath.botdesktop.v1.SwitchReply\x12M\n" +
-	"\x05Watch\x12#.icebath.botdesktop.v1.WatchRequest\x1a\x1d.icebath.botdesktop.v1.Change0\x01B\xeb\x01\n" +
-	"\x19com.icebath.botdesktop.v1B\x0fBotdesktopProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/botdesktop/v1;botdesktopv1\xa2\x02\x03IBX\xaa\x02\x15Icebath.Botdesktop.V1\xca\x02\x15Icebath\\Botdesktop\\V1\xe2\x02!Icebath\\Botdesktop\\V1\\GPBMetadata\xea\x02\x17Icebath::Botdesktop::V1b\x06proto3"
+	"\x05Watch\x12#.icebath.botdesktop.v1.WatchRequest\x1a\x1d.icebath.botdesktop.v1.Change0\x01B\xee\x01\n" +
+	"\x19com.icebath.botdesktop.v1B\x0fBotdesktopProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1;botdesktopv1\xa2\x02\x03IBX\xaa\x02\x15Icebath.Botdesktop.V1\xca\x02\x15Icebath\\Botdesktop\\V1\xe2\x02!Icebath\\Botdesktop\\V1\\GPBMetadata\xea\x02\x17Icebath::Botdesktop::V1b\x06proto3"
 
 var (
 	file_icebath_botdesktop_v1_botdesktop_proto_rawDescOnce sync.Once

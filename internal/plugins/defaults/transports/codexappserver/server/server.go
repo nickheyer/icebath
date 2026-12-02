@@ -9,15 +9,15 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/appserver"
-	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
-	codexapptransport "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/transport"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/server"
-	codexappserverv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/codexappserver/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/codexappserver/v1/codexappserverv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
+	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	codexappserverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/codexappserver/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/codexappserver/v1/codexappserverv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {

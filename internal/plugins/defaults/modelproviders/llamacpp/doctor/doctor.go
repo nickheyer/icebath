@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	llamacppconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/engine"
-	llamacpppackages "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/packages"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Bytes the disk of the models folder keeps free at the least before nothing more fits

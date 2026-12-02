@@ -3,9 +3,9 @@ package app
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tools"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // One thing the transcript holds, a message of the session or a notice of the server, with where it stands among the others

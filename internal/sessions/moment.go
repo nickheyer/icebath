@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // How a filter of sessions reads a moment, said where one is asked for

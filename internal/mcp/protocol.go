@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Revisions the initialize handshake negotiates, newest last

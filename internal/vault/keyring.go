@@ -1,6 +1,6 @@
 package vault
 
-import "github.com/nickheyer/icebath/pkg/strs"
+import "github.com/nickheyer/icebath/v2/pkg/strs"
 
 // Keychain service every vault key is filed under
 const keychainService = "icebath vault key"

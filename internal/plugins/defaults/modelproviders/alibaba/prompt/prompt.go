@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	alibabaconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/alibaba/config"
-	"github.com/nickheyer/icebath/internal/prompt"
+	alibabaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 type sections struct{}

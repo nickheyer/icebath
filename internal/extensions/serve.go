@@ -21,13 +21,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/extensionsdk/wire"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 const (

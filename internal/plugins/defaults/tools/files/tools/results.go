@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Error result with the text cut to the error budget and the extra keys after it, in order

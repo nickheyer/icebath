@@ -17,16 +17,16 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/browser"
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	"github.com/nickheyer/icebath/internal/config"
-	camofoxconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/config"
-	sessionstore "github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	sessionstore "github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

@@ -4,8 +4,8 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Efforts of Moonshot's K3 models, with the level a missing one maps to

@@ -5,13 +5,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 const toolset = "terminal"

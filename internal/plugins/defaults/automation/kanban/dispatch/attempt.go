@@ -15,17 +15,17 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	kanbanconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/runner"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One attempt this icebath runs at a task: its board, the run it holds, the session its turns go on in, and what stops it

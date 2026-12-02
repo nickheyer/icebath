@@ -2884,8 +2884,8 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\x04Info\x12\x1f.icebath.profile.v1.InfoRequest\x1a .icebath.profile.v1.InfoResponse\x12R\n" +
 	"\aBundled\x12\".icebath.profile.v1.BundledRequest\x1a#.icebath.profile.v1.BundledResponse\x12^\n" +
 	"\vSyncImports\x12&.icebath.profile.v1.SyncImportsRequest\x1a'.icebath.profile.v1.SyncImportsResponse\x12Q\n" +
-	"\x06Attend\x12!.icebath.profile.v1.AttendRequest\x1a\".icebath.profile.v1.AttendResponse0\x01B\xd3\x01\n" +
-	"\x16com.icebath.profile.v1B\fProfileProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/profile/v1;profilev1\xa2\x02\x03IPX\xaa\x02\x12Icebath.Profile.V1\xca\x02\x12Icebath\\Profile\\V1\xe2\x02\x1eIcebath\\Profile\\V1\\GPBMetadata\xea\x02\x14Icebath::Profile::V1b\x06proto3"
+	"\x06Attend\x12!.icebath.profile.v1.AttendRequest\x1a\".icebath.profile.v1.AttendResponse0\x01B\xd6\x01\n" +
+	"\x16com.icebath.profile.v1B\fProfileProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1;profilev1\xa2\x02\x03IPX\xaa\x02\x12Icebath.Profile.V1\xca\x02\x12Icebath\\Profile\\V1\xe2\x02\x1eIcebath\\Profile\\V1\\GPBMetadata\xea\x02\x14Icebath::Profile::V1b\x06proto3"
 
 var (
 	file_icebath_profile_v1_profile_proto_rawDescOnce sync.Once

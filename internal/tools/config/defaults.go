@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the settings of the tools: tools lists every tool, sets the toolsets and tools of a profile a toolset may be made of, and places
 // the places whose sessions get tools, such as the terminal app and each chat app

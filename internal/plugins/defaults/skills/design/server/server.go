@@ -6,13 +6,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	designconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/slash"
-	designv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/design/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/design/v1/designv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	designv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1/designv1connect"
 )
 
 type service struct {

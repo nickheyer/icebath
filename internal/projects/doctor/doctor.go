@@ -3,10 +3,10 @@ package doctor
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/projects"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 type checks struct {

@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 func TestFieldsOfGroups(t *testing.T) {

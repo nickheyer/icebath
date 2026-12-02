@@ -6,14 +6,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/models"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/status"
-	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1/providerv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

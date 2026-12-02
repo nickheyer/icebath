@@ -3,8 +3,8 @@ package skills
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/sessions/insights"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 )
 
 // What insights count of the skills of the profile of the settings: the tools that load a skill and change one, and every skill the profile

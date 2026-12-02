@@ -6,14 +6,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/sessions/export"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Formats of an export as the form offers them

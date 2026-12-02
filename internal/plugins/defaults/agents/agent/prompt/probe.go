@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/prompt"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 const (

@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Provider name a chat app of Microsoft gives its sign-in under, which Graph shares

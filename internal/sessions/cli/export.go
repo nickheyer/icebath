@@ -10,13 +10,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/sessions/export"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {

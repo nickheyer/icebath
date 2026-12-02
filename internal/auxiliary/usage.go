@@ -6,8 +6,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // What the calls of one task of a profile took in this process, on every route they answered on

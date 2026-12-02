@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Words /system takes

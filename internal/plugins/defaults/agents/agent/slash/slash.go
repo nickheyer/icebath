@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/reach"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/internal/update"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/update"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type Agent interface {

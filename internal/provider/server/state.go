@@ -4,9 +4,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/provider"
-	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
 // State of a provider in one to three words and as the sentence its page starts with, by the one function every page, command and message

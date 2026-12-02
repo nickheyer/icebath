@@ -10,7 +10,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/internal/speech/native"
+	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
 // What libdave calls sound and its codec, the answer that says a call went well, the transition that needs no go ahead, and how long

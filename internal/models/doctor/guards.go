@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/models"
 )
 
 // Every model a setting of the profile picks that the guards warn of and nobody accepted: one the settings never allow is refused wherever

@@ -13,11 +13,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const toolset = "skills"

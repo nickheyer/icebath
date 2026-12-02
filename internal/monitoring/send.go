@@ -33,9 +33,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	monitoringconfig "github.com/nickheyer/icebath/internal/monitoring/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How one signal goes to the collector, as the screen, the doctor and the report of the install say it

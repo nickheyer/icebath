@@ -4,8 +4,8 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/nickheyer/icebath/pkg/ui/mosaic"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // Banner art in text is cells of one width in the colors its tags name, #rrggbb or a part of the style and the ground after on, the text

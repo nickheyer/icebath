@@ -1,8 +1,8 @@
 package provider
 
 import (
-	aigatewayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/aigateway/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	aigatewayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/aigateway/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

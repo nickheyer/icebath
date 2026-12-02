@@ -1,11 +1,11 @@
 package commandcode
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/commandcode/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/commandcode/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/commandcode/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/commandcode/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

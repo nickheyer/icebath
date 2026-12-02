@@ -9,14 +9,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/app"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/sessions"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // How often the app looks at what the server's open sessions do: while one works, and while none does

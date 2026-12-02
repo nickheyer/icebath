@@ -14,15 +14,15 @@ import (
 	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/app"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/anim"
-	"github.com/nickheyer/icebath/pkg/ui/brand"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/mosaic"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/anim"
+	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // How the splash comes into view: its rows rise from the foot of the banner up, a band of them at a time, each row drawn once as it is

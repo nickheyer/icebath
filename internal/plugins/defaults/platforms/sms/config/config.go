@@ -1,6 +1,6 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
 // Name of the app, which its sessions record as their source
 const Name = "sms"

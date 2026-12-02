@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 )
 
 // Endings of a variable's name a profile suffixed secret may carry before the profile's name, OPENAI_API_KEY_WORK

@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/security"
-	"github.com/nickheyer/icebath/internal/sessions/export"
-	"github.com/nickheyer/icebath/internal/trajectories"
-	"github.com/nickheyer/icebath/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
+	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 type checks struct{}

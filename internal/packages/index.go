@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Body of an upstream index page a package's newest versions are read from, remembered within one operation

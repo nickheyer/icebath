@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/packages"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 )
 
 // What befalls the updates of an install, as the windows follow it

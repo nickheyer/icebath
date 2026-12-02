@@ -20,15 +20,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs"
-	"github.com/nickheyer/icebath/internal/profile"
-	trajectoriesconfig "github.com/nickheyer/icebath/internal/trajectories/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/jsonx"
-	"github.com/nickheyer/icebath/pkg/logx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Files of a compression in its folder: what it does and how it stands, each trajectory it finished, its log, the lock the icebath that

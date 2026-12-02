@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Upstage models with no reasoning control, and the efforts Solar takes

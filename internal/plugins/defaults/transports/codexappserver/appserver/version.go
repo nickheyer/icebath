@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Oldest release of Codex the runtime takes: the first whose app server carries every request and answer it uses

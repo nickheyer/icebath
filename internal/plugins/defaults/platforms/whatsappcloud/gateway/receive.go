@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What Meta posts: what people wrote to the number and what became of the messages it sent, among other things it tells of

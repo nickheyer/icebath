@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // Text the connection says, such as why it fell, what it waits on the person for or what it logs, with the value each setting of the app's

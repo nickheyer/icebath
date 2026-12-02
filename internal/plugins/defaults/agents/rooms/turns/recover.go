@@ -8,10 +8,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/files"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/files"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Whether a run of the try of the origin goes on now, in this icebath or another of this computer

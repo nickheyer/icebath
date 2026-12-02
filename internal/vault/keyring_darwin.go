@@ -8,8 +8,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Item not found, as the security tool exits for errSecItemNotFound

@@ -18,16 +18,16 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 type Hub struct {

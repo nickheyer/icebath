@@ -20,21 +20,21 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	"github.com/nickheyer/icebath/internal/extensions/manifests"
-	"github.com/nickheyer/icebath/internal/extensions/packs"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/extensionsdk/wire"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
+	"github.com/nickheyer/icebath/v2/internal/extensions/packs"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // Module of icebath a Go extension requires for the extensionsdk
-const sdkModule = "github.com/nickheyer/icebath"
+const sdkModule = "github.com/nickheyer/icebath/v2"
 
 // What a validation of an extension's folder or of a pack found, for the person writing it
 type Report struct {

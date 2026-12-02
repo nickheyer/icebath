@@ -4,10 +4,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	logsconfig "github.com/nickheyer/icebath/internal/logs/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // Layout of the time a line of a feature's log starts with

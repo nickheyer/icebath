@@ -13,16 +13,16 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/toggle"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 // Lines of a tool's result shown before the rest folds away

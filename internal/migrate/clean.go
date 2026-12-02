@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Puts the folder of the program aside at the person's ask, as OpenClaw's cleanup renames it so neither the program nor the agent takes it

@@ -6,9 +6,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/kittentts/config"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/kittentts/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Worker that loads a model, then speaks each request line into a WAV at 24 kHz

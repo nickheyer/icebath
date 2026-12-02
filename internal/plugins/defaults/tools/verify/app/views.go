@@ -4,12 +4,12 @@ import (
 	"strconv"
 	"strings"
 
-	verifytools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // Lines of what a step that failed printed last shown in the chat, its end kept

@@ -13,11 +13,11 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Provider a profile has, kept under providers and its name there: a kind of provider with a title, base URL, default model, models and

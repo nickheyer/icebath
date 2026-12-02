@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // One look at the credentials of providers, for a page or an answer that tells of many accounts at once and asks after the same account

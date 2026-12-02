@@ -14,9 +14,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	mattermostconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/mattermost/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	mattermostconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/mattermost/config"
 )
 
 // A Mattermost server of the test's own: its socket sends the events given once the bot signed in, and its API keeps what the bot asks

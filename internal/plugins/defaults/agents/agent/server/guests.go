@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/delegation"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Why nobody can answer questions in a session, a whole sentence a person reads

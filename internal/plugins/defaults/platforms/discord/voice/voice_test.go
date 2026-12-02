@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/voice/voicetest"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
 )
 
 // A codec that needs no library

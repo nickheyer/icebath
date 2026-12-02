@@ -3,8 +3,8 @@ package packages
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Files a feature downloaded once into icebath's folder and keeps for every profile, such as the tokenizer of a model: listed with the

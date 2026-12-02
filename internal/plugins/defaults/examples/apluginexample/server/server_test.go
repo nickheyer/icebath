@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	apluginexampleconfig "github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/config"
-	apluginexamplev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/apluginexample/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	apluginexampleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/config"
+	apluginexamplev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/apluginexample/v1"
 )
 
 // The greeting is answered as the settings write it, every ${NAME} kept, never as the value of the variable it names

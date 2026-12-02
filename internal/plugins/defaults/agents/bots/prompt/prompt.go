@@ -3,9 +3,9 @@ package prompt
 import (
 	"context"
 
-	botsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/internal/prompt"
+	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // The teammate rules of a bot, in the prompt of its Bot Chat alone: who its teammates are, how it messages them and how it answers them

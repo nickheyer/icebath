@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/pkg/tui"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Saving the keys sends the keys of an action that did not change as the setting writes them, every ${NAME} kept, and the rest as they are

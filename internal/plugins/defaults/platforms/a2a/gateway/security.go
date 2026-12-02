@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Who may ask the agent, and how they prove who they are

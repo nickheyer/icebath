@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/git"
+	"github.com/nickheyer/icebath/v2/internal/git"
 )
 
 // Git here only looks at a project, which may be anyone's: it runs in the environments of internal/git, which never prompt, page, open an

@@ -18,12 +18,12 @@ import (
 	"github.com/spf13/cast"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a retry armed for a login's reset waits again when it finds its session busy

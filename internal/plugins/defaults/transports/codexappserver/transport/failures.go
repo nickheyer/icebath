@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/appserver"
-	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/acp"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
+	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/acp"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Words of a refused or broken sign-in, in what the program says of a failure or writes to its standard error

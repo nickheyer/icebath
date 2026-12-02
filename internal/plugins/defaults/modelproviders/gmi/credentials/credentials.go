@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	gmiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/gmi/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	gmiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi/config"
 )
 
 func Register(registry *credentials.Registry) {

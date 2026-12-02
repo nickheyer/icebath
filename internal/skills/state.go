@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // An app a skill can be turned off in alone: the name a session's surface has, what a person calls it, and the other surfaces of its

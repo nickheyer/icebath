@@ -14,10 +14,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Largest request taken, and how often a caller that follows a task is sent a line so its connection stays open

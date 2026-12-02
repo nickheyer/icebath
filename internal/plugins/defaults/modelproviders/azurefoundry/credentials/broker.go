@@ -26,10 +26,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/azurefoundry/msalruntime"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/msalruntime"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

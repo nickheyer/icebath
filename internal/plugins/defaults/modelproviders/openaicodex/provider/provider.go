@@ -3,10 +3,10 @@ package provider
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	openaicodexconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openaicodex/config"
-	codexmodels "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openaicodex/models"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	openaicodexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
+	codexmodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/models"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

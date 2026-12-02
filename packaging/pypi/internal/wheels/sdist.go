@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
 // Build backend the sdist carries, which builds the program from the source with Go

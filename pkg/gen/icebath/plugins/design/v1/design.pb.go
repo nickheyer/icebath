@@ -925,8 +925,8 @@ const file_icebath_plugins_design_v1_design_proto_rawDesc = "" +
 	"\x04Pack\x12&.icebath.plugins.design.v1.PackRequest\x1a'.icebath.plugins.design.v1.PackResponse\x12]\n" +
 	"\x06Engine\x12(.icebath.plugins.design.v1.EngineRequest\x1a).icebath.plugins.design.v1.EngineResponse\x12W\n" +
 	"\x04Lint\x12&.icebath.plugins.design.v1.LintRequest\x1a'.icebath.plugins.design.v1.LintResponse\x12`\n" +
-	"\aCommand\x12).icebath.plugins.design.v1.CommandRequest\x1a*.icebath.plugins.design.v1.CommandResponseB\xfc\x01\n" +
-	"\x1dcom.icebath.plugins.design.v1B\vDesignProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/design/v1;designv1\xa2\x02\x03IPD\xaa\x02\x19Icebath.Plugins.Design.V1\xca\x02\x19Icebath\\Plugins\\Design\\V1\xe2\x02%Icebath\\Plugins\\Design\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Design::V1b\x06proto3"
+	"\aCommand\x12).icebath.plugins.design.v1.CommandRequest\x1a*.icebath.plugins.design.v1.CommandResponseB\xff\x01\n" +
+	"\x1dcom.icebath.plugins.design.v1B\vDesignProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1;designv1\xa2\x02\x03IPD\xaa\x02\x19Icebath.Plugins.Design.V1\xca\x02\x19Icebath\\Plugins\\Design\\V1\xe2\x02%Icebath\\Plugins\\Design\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Design::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_design_v1_design_proto_rawDescOnce sync.Once

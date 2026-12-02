@@ -15,14 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	emailconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/email/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest sending one mail may take, and the largest file an answer carries

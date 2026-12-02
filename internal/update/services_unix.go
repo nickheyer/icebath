@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
 // Starts a server again through the supervisor that runs it, which stops the old program and starts the new one: systemd without waiting

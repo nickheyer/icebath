@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs"
-	logsconfig "github.com/nickheyer/icebath/internal/logs/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs"
+	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How far back a process that ended without stopping is told of

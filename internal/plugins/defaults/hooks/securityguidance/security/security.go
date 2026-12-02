@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	securityguidanceconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/securityguidance/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/securityguidance/guidance"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct{}

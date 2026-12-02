@@ -1,9 +1,9 @@
 package backup
 
 import (
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/languages"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/languages"
 )
 
 type kept struct{}

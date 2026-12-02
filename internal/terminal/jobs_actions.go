@@ -12,10 +12,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Kill signals need a moment to land before survivors can be judged

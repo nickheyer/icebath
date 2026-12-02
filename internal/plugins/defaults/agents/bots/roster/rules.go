@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	botsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // Heading of the teammate rules in the prompt of a Bot Chat

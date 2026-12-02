@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
 // States of a service, in the words every page and command says them in

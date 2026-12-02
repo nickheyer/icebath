@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
 // Hands over the emergency stop: why the replies of a profile may not start while icebath is paused, the notice of the stop; empty while

@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name the answer to a change of a file is asked under

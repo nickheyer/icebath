@@ -11,9 +11,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // What the settings of a profile say of who may write to one of its chat apps, read as a message asks

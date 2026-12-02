@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	kanbanconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
 // A renamed profile takes its place in the settings of the board as they are written: a name a variable gives keeps its reference, and

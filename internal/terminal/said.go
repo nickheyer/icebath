@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Text of the setting under the key as the settings write it, trimmed, every ${NAME} kept: what a message or a log says of its value, never

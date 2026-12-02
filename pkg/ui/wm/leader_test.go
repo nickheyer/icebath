@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
 // Card that keeps every message handed to it

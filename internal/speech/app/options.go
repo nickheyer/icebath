@@ -6,8 +6,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
 
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // Sections whose settings the area of Voice lists among its own, each the page of a part of Voice

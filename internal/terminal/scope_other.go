@@ -2,7 +2,7 @@
 
 package terminal
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Background commands go in scopes of their own only under the systemd of Linux
 type scopes struct{}

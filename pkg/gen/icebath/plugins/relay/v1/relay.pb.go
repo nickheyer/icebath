@@ -730,9 +730,9 @@ const file_icebath_plugins_relay_v1_relay_proto_rawDesc = "" +
 	"\tAddClient\x12*.icebath.plugins.relay.v1.AddClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\x12]\n" +
 	"\vRenewClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\x12g\n" +
 	"\fRemoveClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a..icebath.plugins.relay.v1.RemoveClientResponse\x12[\n" +
-	"\x06Models\x12'.icebath.plugins.relay.v1.ModelsRequest\x1a(.icebath.plugins.relay.v1.ModelsResponseB\xf4\x01\n" +
+	"\x06Models\x12'.icebath.plugins.relay.v1.ModelsRequest\x1a(.icebath.plugins.relay.v1.ModelsResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.relay.v1B\n" +
-	"RelayProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/relay/v1;relayv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Relay.V1\xca\x02\x18Icebath\\Plugins\\Relay\\V1\xe2\x02$Icebath\\Plugins\\Relay\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Relay::V1b\x06proto3"
+	"RelayProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1;relayv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Relay.V1\xca\x02\x18Icebath\\Plugins\\Relay\\V1\xe2\x02$Icebath\\Plugins\\Relay\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Relay::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_relay_v1_relay_proto_rawDescOnce sync.Once

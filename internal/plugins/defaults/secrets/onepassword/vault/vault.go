@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/config"
-	onepasswordsecrets "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/secrets"
-	"github.com/nickheyer/icebath/internal/secrets"
-	"github.com/nickheyer/icebath/internal/vault"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	"github.com/nickheyer/icebath/v2/internal/vault"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest one op call may take

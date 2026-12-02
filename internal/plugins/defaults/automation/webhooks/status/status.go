@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/server"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/hooksig"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

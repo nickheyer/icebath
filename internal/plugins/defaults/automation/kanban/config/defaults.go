@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 func Register(cfg *config.Config) {

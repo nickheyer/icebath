@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 // Settings with the agent's sections registered as the agent registers them, a profile with no providers, personalities or chat apps in use

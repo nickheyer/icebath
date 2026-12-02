@@ -17,8 +17,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What the files of rooms keep at most

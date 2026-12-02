@@ -3,10 +3,10 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/botdesktop"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/botdesktop"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Who may hold an agent desktop, as the label names them

@@ -9,9 +9,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/logx"
-	"github.com/nickheyer/icebath/pkg/ui/tty"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 const (

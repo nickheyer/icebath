@@ -5,8 +5,8 @@ package speak
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/languages/testdata/guard/monitor"
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/internal/languages/testdata/guard/monitor"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // A screen that keeps its language in a field

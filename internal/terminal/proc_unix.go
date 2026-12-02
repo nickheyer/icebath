@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Processes of this host have groups a whole tree is signalled through

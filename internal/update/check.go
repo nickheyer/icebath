@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/power"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Wait before a look that failed is tried again

@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
 // What a container or cloud sandbox is given, as the profile's settings say

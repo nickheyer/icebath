@@ -8,10 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/internal/tools/fuzzy"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kinds of V4A operation

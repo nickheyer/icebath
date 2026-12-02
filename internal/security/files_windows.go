@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Rights of an entry that read the file or list the folder, and those that change it or what is in it

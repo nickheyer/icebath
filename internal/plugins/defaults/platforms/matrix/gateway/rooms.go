@@ -11,8 +11,8 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	matrixconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
 )
 
 // What is known of a room

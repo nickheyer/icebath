@@ -1992,8 +1992,8 @@ const file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc = "" +
 	"\x05Enter\x12*.icebath.plugins.worktrees.v1.EnterRequest\x1a+.icebath.plugins.worktrees.v1.EnterResponse\x12`\n" +
 	"\x05State\x12*.icebath.plugins.worktrees.v1.StateRequest\x1a+.icebath.plugins.worktrees.v1.StateResponse\x12c\n" +
 	"\x06Settle\x12+.icebath.plugins.worktrees.v1.SettleRequest\x1a,.icebath.plugins.worktrees.v1.SettleResponse\x12i\n" +
-	"\bRecreate\x12-.icebath.plugins.worktrees.v1.RecreateRequest\x1a..icebath.plugins.worktrees.v1.RecreateResponseB\x94\x02\n" +
-	" com.icebath.plugins.worktrees.v1B\x0eWorktreesProtoP\x01ZMgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/worktrees/v1;worktreesv1\xa2\x02\x03IPW\xaa\x02\x1cIcebath.Plugins.Worktrees.V1\xca\x02\x1cIcebath\\Plugins\\Worktrees\\V1\xe2\x02(Icebath\\Plugins\\Worktrees\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Worktrees::V1b\x06proto3"
+	"\bRecreate\x12-.icebath.plugins.worktrees.v1.RecreateRequest\x1a..icebath.plugins.worktrees.v1.RecreateResponseB\x97\x02\n" +
+	" com.icebath.plugins.worktrees.v1B\x0eWorktreesProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1;worktreesv1\xa2\x02\x03IPW\xaa\x02\x1cIcebath.Plugins.Worktrees.V1\xca\x02\x1cIcebath\\Plugins\\Worktrees\\V1\xe2\x02(Icebath\\Plugins\\Worktrees\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Worktrees::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_worktrees_v1_worktrees_proto_rawDescOnce sync.Once

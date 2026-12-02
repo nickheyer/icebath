@@ -5,15 +5,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	agentprompt "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/prompt"
-	agentreferences "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/references"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/slashmatch"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	agentreferences "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/references"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The profiles /profile switches to, the one in use said so

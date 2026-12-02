@@ -8,8 +8,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // What the hand-off of a goal task is told when the judge rules its goal not met yet, and when it rules the goal can't be met, by tool; the

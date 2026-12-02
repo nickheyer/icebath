@@ -838,8 +838,8 @@ const file_icebath_plugins_onepassword_v1_onepassword_proto_rawDesc = "" +
 	"\x05State\x12,.icebath.plugins.onepassword.v1.StateRequest\x1a-.icebath.plugins.onepassword.v1.StateResponse\x12m\n" +
 	"\bAccounts\x12/.icebath.plugins.onepassword.v1.AccountsRequest\x1a0.icebath.plugins.onepassword.v1.AccountsResponse\x12d\n" +
 	"\x05Setup\x12,.icebath.plugins.onepassword.v1.SetupRequest\x1a-.icebath.plugins.onepassword.v1.SetupResponse\x12d\n" +
-	"\x05Token\x12,.icebath.plugins.onepassword.v1.TokenRequest\x1a-.icebath.plugins.onepassword.v1.TokenResponseB\xa4\x02\n" +
-	"\"com.icebath.plugins.onepassword.v1B\x10OnepasswordProtoP\x01ZQgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/onepassword/v1;onepasswordv1\xa2\x02\x03IPO\xaa\x02\x1eIcebath.Plugins.Onepassword.V1\xca\x02\x1eIcebath\\Plugins\\Onepassword\\V1\xe2\x02*Icebath\\Plugins\\Onepassword\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Onepassword::V1b\x06proto3"
+	"\x05Token\x12,.icebath.plugins.onepassword.v1.TokenRequest\x1a-.icebath.plugins.onepassword.v1.TokenResponseB\xa7\x02\n" +
+	"\"com.icebath.plugins.onepassword.v1B\x10OnepasswordProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1;onepasswordv1\xa2\x02\x03IPO\xaa\x02\x1eIcebath.Plugins.Onepassword.V1\xca\x02\x1eIcebath\\Plugins\\Onepassword\\V1\xe2\x02*Icebath\\Plugins\\Onepassword\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Onepassword::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_onepassword_v1_onepassword_proto_rawDescOnce sync.Once

@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	cuconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // A driver the settings name by a reference runs from the program the variable names, and is said as the settings write it

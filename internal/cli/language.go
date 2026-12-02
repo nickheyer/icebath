@@ -6,7 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Has the help of every command, its flags and the groups of the root said in the language: under the structural name cli:<path>:short,

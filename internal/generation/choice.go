@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	generationconfig "github.com/nickheyer/icebath/internal/generation/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How a service stands for a profile, in the words every page and message says it in

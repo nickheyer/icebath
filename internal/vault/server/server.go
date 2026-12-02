@@ -6,11 +6,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/vault"
-	vaultv1 "github.com/nickheyer/icebath/pkg/gen/icebath/vault/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/vault/v1/vaultv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/vault"
+	vaultv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
 )
 
 type service struct {

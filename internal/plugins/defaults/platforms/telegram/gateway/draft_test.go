@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
 func TestDraftsAndTheirStopButton(t *testing.T) {

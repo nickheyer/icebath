@@ -3,10 +3,10 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/extensions"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Happening of each request an extension made that a feature of icebath answers, as it ended

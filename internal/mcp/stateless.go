@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The answer of a stateless call holds no JSON-RPC response this client recognizes

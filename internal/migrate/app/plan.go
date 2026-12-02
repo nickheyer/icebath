@@ -10,14 +10,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	migratev1 "github.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1/migratev1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	migratev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Page of what bringing in one program would do: every thing it holds grouped by kind, each with where it comes from and where it goes,

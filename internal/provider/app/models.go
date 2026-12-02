@@ -10,17 +10,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/models"
-	"github.com/nickheyer/icebath/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Cells of the bar of a usage window

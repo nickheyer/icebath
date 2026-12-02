@@ -1,22 +1,22 @@
 package nemorelay
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/runtimes"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/tools"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/transport"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/transport"
 )
 
 // NeMo Relay: plugins of the person's that see every prompt, reply, model request and tool call of a profile's sessions and may change them,

@@ -18,8 +18,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Argv of this machine that runs the rest inside the environment, nil when the environment can't

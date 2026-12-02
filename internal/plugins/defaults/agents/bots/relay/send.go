@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most a caller waits for a delivery to end in one call

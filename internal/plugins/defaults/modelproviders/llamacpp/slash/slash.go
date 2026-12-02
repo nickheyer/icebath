@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/engine"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const usage = "[status|models|catalog|servers|jobs|use|download|load|unload|delete|start|stop|install|check|pause|add …]"

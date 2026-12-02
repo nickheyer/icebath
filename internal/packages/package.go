@@ -13,10 +13,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A tool or runtime a feature needs, and how the archives of its pin become a working store entry

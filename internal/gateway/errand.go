@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Things a feature does in a chat of the profile's apps beside the agent's own replies, such as an extension, by the word it names each by

@@ -13,7 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // Brings a done or archived task back, the tasks that build on it with it; it starts over, its failures, blocks and wake time forgotten

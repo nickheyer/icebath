@@ -13,13 +13,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/skills"
-	curatorv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/curator/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/curator/v1/curatorv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	curatorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1/curatorv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Runs the status lists, newest first

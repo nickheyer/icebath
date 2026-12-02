@@ -1,10 +1,10 @@
 package app
 
 import (
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
-	webv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/web/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/web/v1/webv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	webv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Argument of the web search screen that opens the page of the blocked sites

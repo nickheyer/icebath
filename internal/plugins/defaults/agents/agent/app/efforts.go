@@ -3,8 +3,8 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Where the effort of the chat comes from, after the effort on its row: Reasoning by model, or the profile's Reasoning effort; nothing for

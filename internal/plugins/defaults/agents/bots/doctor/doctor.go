@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a message may wait with no icebath taking it up before the doctor says so

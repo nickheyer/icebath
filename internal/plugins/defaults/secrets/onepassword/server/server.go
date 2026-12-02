@@ -10,13 +10,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/config"
-	onepasswordsecrets "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/secrets"
-	"github.com/nickheyer/icebath/internal/secrets"
-	"github.com/nickheyer/icebath/internal/server"
-	onepasswordv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/onepassword/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/onepassword/v1/onepasswordv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1/onepasswordv1connect"
 )
 
 type service struct {

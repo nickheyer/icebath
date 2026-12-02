@@ -23,7 +23,7 @@ import (
 	"github.com/ulikunitz/xz"
 	"golang.org/x/text/encoding/charmap"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Desktop metadata that never decides a package's layout or digest

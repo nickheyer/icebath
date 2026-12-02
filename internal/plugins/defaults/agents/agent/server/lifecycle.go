@@ -14,13 +14,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/contexts"
-	"github.com/nickheyer/icebath/internal/sessions"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

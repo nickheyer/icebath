@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // A connection whose messages can be changed and taken back, which keeps what was done through it

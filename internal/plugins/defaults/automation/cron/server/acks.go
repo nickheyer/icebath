@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/incidents"
-	"github.com/nickheyer/icebath/internal/server"
-	cronv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/cron/v1"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
 )
 
 // The incident as the app shows it, named by its job

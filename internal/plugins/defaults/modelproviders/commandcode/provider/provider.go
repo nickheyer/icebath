@@ -1,8 +1,8 @@
 package provider
 
 import (
-	commandcodeconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/commandcode/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	commandcodeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

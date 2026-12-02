@@ -3,9 +3,9 @@ package server
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Answer to a slash word no command has: the nearest names among the commands of the session's profile, its quick commands among them,

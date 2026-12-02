@@ -3,8 +3,8 @@ package prompt
 import (
 	"strings"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/prompt"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // Universal guidance to finish the job and never fabricate blocked output

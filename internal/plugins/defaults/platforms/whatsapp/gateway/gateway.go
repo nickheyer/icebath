@@ -25,12 +25,12 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	_ "modernc.org/sqlite"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	whatsappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/whatsapp/config"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	whatsappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most a message holds where the profile does not say, how many choices one poll offers, the longest label of a choice and the longest

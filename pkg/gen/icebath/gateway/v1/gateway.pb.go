@@ -709,8 +709,8 @@ const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x04List\x12\x1f.icebath.gateway.v1.ListRequest\x1a .icebath.gateway.v1.ListResponse\x12X\n" +
 	"\tReconnect\x12$.icebath.gateway.v1.ReconnectRequest\x1a%.icebath.gateway.v1.ReconnectResponse\x12I\n" +
 	"\x04Turn\x12\x1f.icebath.gateway.v1.TurnRequest\x1a .icebath.gateway.v1.TurnResponse\x12L\n" +
-	"\x05Chats\x12 .icebath.gateway.v1.ChatsRequest\x1a!.icebath.gateway.v1.ChatsResponseB\xd3\x01\n" +
-	"\x16com.icebath.gateway.v1B\fGatewayProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/gateway/v1;gatewayv1\xa2\x02\x03IGX\xaa\x02\x12Icebath.Gateway.V1\xca\x02\x12Icebath\\Gateway\\V1\xe2\x02\x1eIcebath\\Gateway\\V1\\GPBMetadata\xea\x02\x14Icebath::Gateway::V1b\x06proto3"
+	"\x05Chats\x12 .icebath.gateway.v1.ChatsRequest\x1a!.icebath.gateway.v1.ChatsResponseB\xd6\x01\n" +
+	"\x16com.icebath.gateway.v1B\fGatewayProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1;gatewayv1\xa2\x02\x03IGX\xaa\x02\x12Icebath.Gateway.V1\xca\x02\x12Icebath\\Gateway\\V1\xe2\x02\x1eIcebath\\Gateway\\V1\\GPBMetadata\xea\x02\x14Icebath::Gateway::V1b\x06proto3"
 
 var (
 	file_icebath_gateway_v1_gateway_proto_rawDescOnce sync.Once

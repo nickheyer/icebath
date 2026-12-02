@@ -3,10 +3,10 @@ package status
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/delegation"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

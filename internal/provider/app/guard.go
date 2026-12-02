@@ -6,9 +6,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Choices of the confirmation of a model the guards warn of

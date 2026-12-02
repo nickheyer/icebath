@@ -1,9 +1,9 @@
 package backup
 
 import (
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	diagnosticsconfig "github.com/nickheyer/icebath/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 )
 
 type kept struct{}

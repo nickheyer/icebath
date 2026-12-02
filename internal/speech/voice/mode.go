@@ -12,9 +12,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/speech"
-	speechv1 "github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1/speechv1connect"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 )
 
 // Silent recordings in a row that end voice chat

@@ -1,11 +1,11 @@
 package stepfun
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/stepfun/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/stepfun/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/stepfun/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/stepfun/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

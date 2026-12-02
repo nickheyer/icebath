@@ -3,7 +3,7 @@ package provider
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Effort at the top on the OpenAI compatible vocabulary, none the only way to turn thinking off and an unasked effort left out

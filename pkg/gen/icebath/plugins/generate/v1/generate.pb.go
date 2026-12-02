@@ -885,8 +885,8 @@ const file_icebath_plugins_generate_v1_generate_proto_rawDesc = "" +
 	"\x04List\x12(.icebath.plugins.generate.v1.ListRequest\x1a).icebath.plugins.generate.v1.ListResponse\x12a\n" +
 	"\x06Models\x12*.icebath.plugins.generate.v1.ModelsRequest\x1a+.icebath.plugins.generate.v1.ModelsResponse\x12a\n" +
 	"\x06Choose\x12*.icebath.plugins.generate.v1.ChooseRequest\x1a+.icebath.plugins.generate.v1.ChooseResponse\x12a\n" +
-	"\x06Videos\x12*.icebath.plugins.generate.v1.VideosRequest\x1a+.icebath.plugins.generate.v1.ChooseResponseB\x8c\x02\n" +
-	"\x1fcom.icebath.plugins.generate.v1B\rGenerateProtoP\x01ZKgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/generate/v1;generatev1\xa2\x02\x03IPG\xaa\x02\x1bIcebath.Plugins.Generate.V1\xca\x02\x1bIcebath\\Plugins\\Generate\\V1\xe2\x02'Icebath\\Plugins\\Generate\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Generate::V1b\x06proto3"
+	"\x06Videos\x12*.icebath.plugins.generate.v1.VideosRequest\x1a+.icebath.plugins.generate.v1.ChooseResponseB\x8f\x02\n" +
+	"\x1fcom.icebath.plugins.generate.v1B\rGenerateProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1;generatev1\xa2\x02\x03IPG\xaa\x02\x1bIcebath.Plugins.Generate.V1\xca\x02\x1bIcebath\\Plugins\\Generate\\V1\xe2\x02'Icebath\\Plugins\\Generate\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Generate::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_generate_v1_generate_proto_rawDescOnce sync.Once

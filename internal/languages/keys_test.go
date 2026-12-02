@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/text/feature/plural"
 
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // A catalog entry is judged by what its key stands for, as lang.Parts reads it: words under a key of two lines are the words of a text, the

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/crontab"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 var (

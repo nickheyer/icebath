@@ -11,10 +11,10 @@ import (
 
 	"github.com/slack-go/slack"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	slackconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/slack/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most a message shows of blocks, of the text of a section and of a heading, of the Markdown of a block of Markdown, and of the rows,

@@ -15,12 +15,12 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Commands the user kept approving are mined from the sessions into entries the allowlist could hold, never for classes too risky to allow

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	sqliteconfig "github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/config"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
 // A database file that is no whole path is refused naming it as the settings write it, ${NAME} and all, never the variable's value

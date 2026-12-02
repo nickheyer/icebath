@@ -15,9 +15,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/internal/speech/sherpa"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Size and sha256 of a voice archive

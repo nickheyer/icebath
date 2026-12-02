@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/memory"
-	review "github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
 // Source of the sessions of subagents

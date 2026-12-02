@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/generation"
-	xaiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/generators/xai/config"
-	xaigenerate "github.com/nickheyer/icebath/internal/plugins/defaults/generators/xai/generate"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/generation"
+	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
+	xaigenerate "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/generate"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Tools of xAI's own video workflows, which video_generate does not cover

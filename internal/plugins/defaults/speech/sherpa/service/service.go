@@ -14,12 +14,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	piperconfig "github.com/nickheyer/icebath/internal/plugins/defaults/speech/piper/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/sherpa/config"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/internal/speech/sherpa"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/tokenizers/sentencepiece"
+	piperconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
 )
 
 // Keyword spotting model of the speech engine project, pinned

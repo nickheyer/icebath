@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // DeepSeek models sent DeepSeek's own reasoning controls, as the deepseek kind shapes them for the id without its vendor; other families none

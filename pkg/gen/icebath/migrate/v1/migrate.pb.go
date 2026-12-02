@@ -2480,8 +2480,8 @@ const file_icebath_migrate_v1_migrate_proto_rawDesc = "" +
 	"\x05Again\x12 .icebath.migrate.v1.AgainRequest\x1a!.icebath.migrate.v1.ApplyResponse0\x01\x12L\n" +
 	"\x04Undo\x12\x1f.icebath.migrate.v1.UndoRequest\x1a!.icebath.migrate.v1.ApplyResponse0\x01\x12L\n" +
 	"\x05Clean\x12 .icebath.migrate.v1.CleanRequest\x1a!.icebath.migrate.v1.CleanResponse\x12R\n" +
-	"\aImports\x12\".icebath.migrate.v1.ImportsRequest\x1a#.icebath.migrate.v1.ImportsResponseB\xd3\x01\n" +
-	"\x16com.icebath.migrate.v1B\fMigrateProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1;migratev1\xa2\x02\x03IMX\xaa\x02\x12Icebath.Migrate.V1\xca\x02\x12Icebath\\Migrate\\V1\xe2\x02\x1eIcebath\\Migrate\\V1\\GPBMetadata\xea\x02\x14Icebath::Migrate::V1b\x06proto3"
+	"\aImports\x12\".icebath.migrate.v1.ImportsRequest\x1a#.icebath.migrate.v1.ImportsResponseB\xd6\x01\n" +
+	"\x16com.icebath.migrate.v1B\fMigrateProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1;migratev1\xa2\x02\x03IMX\xaa\x02\x12Icebath.Migrate.V1\xca\x02\x12Icebath\\Migrate\\V1\xe2\x02\x1eIcebath\\Migrate\\V1\\GPBMetadata\xea\x02\x14Icebath::Migrate::V1b\x06proto3"
 
 var (
 	file_icebath_migrate_v1_migrate_proto_rawDescOnce sync.Once

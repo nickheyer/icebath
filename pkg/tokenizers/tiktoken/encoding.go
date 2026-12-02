@@ -13,7 +13,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
 const maxRank = math.MaxInt

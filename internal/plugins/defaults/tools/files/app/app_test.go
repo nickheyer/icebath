@@ -3,8 +3,8 @@ package app
 import (
 	"testing"
 
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // Diffs show unless the setting is off, a toggle written as ${NAME} coming as the text its variable holds

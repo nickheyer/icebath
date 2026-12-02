@@ -7,14 +7,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Opens the variables a store fills from its references: a row per variable with the reference it is filled from as it is written, enter

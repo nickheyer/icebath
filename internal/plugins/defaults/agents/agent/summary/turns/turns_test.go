@@ -3,8 +3,8 @@ package turns
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/summary"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Replies of the agent that carry what their calls took, each at the tier given

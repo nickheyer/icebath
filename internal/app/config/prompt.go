@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Settings of the box a message is typed in: how long a paste is before it folds into a chip, by its lines and by its characters, and

@@ -8,14 +8,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/trajectories"
-	batchv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/batch/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/batch/v1/batchv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
+	batchv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/batch/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/batch/v1/batchv1connect"
 )
 
 // Rows a page of them holds when the request names no limit

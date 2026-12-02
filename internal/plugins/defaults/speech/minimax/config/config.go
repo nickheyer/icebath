@@ -1,6 +1,6 @@
 package config
 
-import speechconfig "github.com/nickheyer/icebath/internal/speech/config"
+import speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 
 const (
 	Name          = "minimax"

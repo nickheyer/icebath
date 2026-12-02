@@ -6,11 +6,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/config"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/footer"
-	"github.com/nickheyer/icebath/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/footer"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Hears of every call that returned, to keep the edits of files that failed in the turn running and to clear those a later edit of the

@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kinds of call by how long a window waits on them

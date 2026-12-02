@@ -7,10 +7,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	terminalv1 "github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1/terminalv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
+	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Commands of the background processes the summary as the app quits names at most, the rest counted

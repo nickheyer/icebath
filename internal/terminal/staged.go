@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Sandbox path a command's stdin is staged at in the temp folder, for a backend that can't hand a process stdin but can write a file

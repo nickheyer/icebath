@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/app"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/ui/gfx"
-	"github.com/nickheyer/icebath/pkg/ui/tty"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
 // How long ago a window told what its terminal draws for the doctor still to judge it

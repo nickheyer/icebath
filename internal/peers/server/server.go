@@ -7,11 +7,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/peers"
-	"github.com/nickheyer/icebath/internal/server"
-	peersv1 "github.com/nickheyer/icebath/pkg/gen/icebath/peers/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/peers/v1/peersv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/peers"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	peersv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
 )
 
 type service struct {

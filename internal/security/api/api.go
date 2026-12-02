@@ -4,10 +4,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/api"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/security"
-	securityserver "github.com/nickheyer/icebath/internal/security/server"
+	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	securityserver "github.com/nickheyer/icebath/v2/internal/security/server"
 )
 
 // Programs reach the security audit over the HTTP API, as a pipeline checks an installation: the last report, an audit now, the repairs

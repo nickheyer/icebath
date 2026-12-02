@@ -7,8 +7,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // A rule that has chats of a profile's accounts answered by another profile: the app, chat, thread and person it is for, each empty for

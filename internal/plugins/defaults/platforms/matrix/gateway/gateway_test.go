@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	matrixconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
 )
 
 // A homeserver of the test's own: it takes the device's keys, tells one sync of an invite and a message, and keeps what is sent

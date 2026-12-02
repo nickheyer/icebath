@@ -10,10 +10,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/bridge"
-	nemorelayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
+	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 )
 
 // What the host keeps of one session: the runtime its scope was opened in, the session that started it for a subagent's, its turns and

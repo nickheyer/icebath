@@ -12,9 +12,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 func TestDeclaredSecretsMasked(t *testing.T) {

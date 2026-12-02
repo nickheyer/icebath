@@ -6,9 +6,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Sections of the settings of the extensions a profile installed, one for each under extensions.<name>: whether it loads, and the

@@ -3,7 +3,7 @@ package engine_test
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
 )
 
 // OLLAMA_HOST read by Ollama's own rules (envconfig.Host of github.com/ollama/ollama, fetched Dec 1, 2026), with an address that listens on

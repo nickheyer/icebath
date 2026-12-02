@@ -11,10 +11,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/credentials"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
-	signinsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/signins/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/signins/v1/signinsv1connect"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
+	signinsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/signins/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/signins/v1/signinsv1connect"
 )
 
 // Longest the providers screen waits to learn the sign-ins the extensions bring as it opens

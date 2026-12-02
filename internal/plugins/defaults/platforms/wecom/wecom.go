@@ -1,9 +1,9 @@
 package wecom
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/wecom/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/wecom/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/gateway"
 )
 
 // WeCom: a bot of the profile's own in WeCom that hears over a socket it keeps open, made by a scanned code where none is set, and the

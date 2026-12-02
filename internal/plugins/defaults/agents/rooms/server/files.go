@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // Keeps a file in the room for a message sent next, under the id of the upload, one the store makes for it when empty: the same bytes

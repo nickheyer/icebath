@@ -8,9 +8,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Times Continue reads how the discussion stands again when the log moved on before its event was written

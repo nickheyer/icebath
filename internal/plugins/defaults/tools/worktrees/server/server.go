@@ -11,16 +11,16 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/git"
-	"github.com/nickheyer/icebath/internal/projects"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/worktrees"
-	worktreesconfig "github.com/nickheyer/icebath/internal/worktrees/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	worktreesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/worktrees/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/git"
+	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/worktrees"
+	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	worktreesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
 )
 
 type service struct {

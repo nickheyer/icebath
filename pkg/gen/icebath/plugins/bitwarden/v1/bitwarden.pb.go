@@ -1050,8 +1050,8 @@ const file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc = "" +
 	"\tSaveToken\x12..icebath.plugins.bitwarden.v1.SaveTokenRequest\x1a/.icebath.plugins.bitwarden.v1.SaveTokenResponse\x12i\n" +
 	"\bProjects\x12-.icebath.plugins.bitwarden.v1.ProjectsRequest\x1a..icebath.plugins.bitwarden.v1.ProjectsResponse\x12Z\n" +
 	"\x05Setup\x12*.icebath.plugins.bitwarden.v1.SetupRequest\x1a%.icebath.plugins.bitwarden.v1.Preview\x12`\n" +
-	"\x05Token\x12*.icebath.plugins.bitwarden.v1.TokenRequest\x1a+.icebath.plugins.bitwarden.v1.TokenResponseB\x94\x02\n" +
-	" com.icebath.plugins.bitwarden.v1B\x0eBitwardenProtoP\x01ZMgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/bitwarden/v1;bitwardenv1\xa2\x02\x03IPB\xaa\x02\x1cIcebath.Plugins.Bitwarden.V1\xca\x02\x1cIcebath\\Plugins\\Bitwarden\\V1\xe2\x02(Icebath\\Plugins\\Bitwarden\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Bitwarden::V1b\x06proto3"
+	"\x05Token\x12*.icebath.plugins.bitwarden.v1.TokenRequest\x1a+.icebath.plugins.bitwarden.v1.TokenResponseB\x97\x02\n" +
+	" com.icebath.plugins.bitwarden.v1B\x0eBitwardenProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1;bitwardenv1\xa2\x02\x03IPB\xaa\x02\x1cIcebath.Plugins.Bitwarden.V1\xca\x02\x1cIcebath\\Plugins\\Bitwarden\\V1\xe2\x02(Icebath\\Plugins\\Bitwarden\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Bitwarden::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescOnce sync.Once

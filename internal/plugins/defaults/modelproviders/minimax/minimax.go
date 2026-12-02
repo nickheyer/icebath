@@ -1,13 +1,13 @@
 package minimax
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Lines of the file /prompt opens that are not sent: they start with this

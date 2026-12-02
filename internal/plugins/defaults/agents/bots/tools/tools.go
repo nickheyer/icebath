@@ -7,12 +7,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	botsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Toolset of the message tool

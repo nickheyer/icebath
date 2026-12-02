@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
 // One split of the input, fixed once it is an added token with its id

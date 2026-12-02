@@ -208,8 +208,8 @@ const file_icebath_server_v1_server_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x10\n" +
 	"\x03why\x18\x03 \x01(\tR\x03why2^\n" +
 	"\rServerService\x12M\n" +
-	"\x06Health\x12 .icebath.server.v1.HealthRequest\x1a!.icebath.server.v1.HealthResponseB\xcb\x01\n" +
-	"\x15com.icebath.server.v1B\vServerProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/server/v1;serverv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Server.V1\xca\x02\x11Icebath\\Server\\V1\xe2\x02\x1dIcebath\\Server\\V1\\GPBMetadata\xea\x02\x13Icebath::Server::V1b\x06proto3"
+	"\x06Health\x12 .icebath.server.v1.HealthRequest\x1a!.icebath.server.v1.HealthResponseB\xce\x01\n" +
+	"\x15com.icebath.server.v1B\vServerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1;serverv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Server.V1\xca\x02\x11Icebath\\Server\\V1\xe2\x02\x1dIcebath\\Server\\V1\\GPBMetadata\xea\x02\x13Icebath::Server::V1b\x06proto3"
 
 var (
 	file_icebath_server_v1_server_proto_rawDescOnce sync.Once

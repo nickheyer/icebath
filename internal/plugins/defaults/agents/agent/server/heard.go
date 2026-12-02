@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // Tells the session a finding of the scanner was made in of it, as a notice among its messages: a file the prompt was to carry, a project's

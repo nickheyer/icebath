@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	meetconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/config"
-	"github.com/nickheyer/icebath/internal/speech"
+	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Most bytes of audio one script hands the page at once

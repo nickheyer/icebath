@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Most rounds or replies a discussion may be given: a room keeps no more events than this, so no discussion ever takes more

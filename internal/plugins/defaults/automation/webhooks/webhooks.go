@@ -1,18 +1,18 @@
 package webhooks
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/graph"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/pause"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/graph"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/pause"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/status"
 )
 
 // Webhooks: addresses other services post events to, each event a run of the agent, a message delivered as it is or a scheduled job run

@@ -3,7 +3,7 @@ package skills
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Scans a folder from the source with the guard of the hub, such as a plugin being installed: false when no registrant scans

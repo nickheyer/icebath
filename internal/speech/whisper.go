@@ -9,7 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/text/cases"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Sizes of the Whisper model a local engine runs, the first the default

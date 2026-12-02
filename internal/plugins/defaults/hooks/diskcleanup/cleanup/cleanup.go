@@ -15,12 +15,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // Folder of a profile the record and the audit log are kept in, the record, the copy of it kept before each change, the lock its changes

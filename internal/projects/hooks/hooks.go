@@ -3,9 +3,9 @@ package hooks
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/projects"
 )
 
 // Has the hook point on_session_move hear of every session that moved to work in another folder, and the extensions that hook it with it

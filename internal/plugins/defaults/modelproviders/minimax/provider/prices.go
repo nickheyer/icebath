@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/internal/provider"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
 // Prices MiniMax publishes for its models
 var prices = map[string]provider.Price{

@@ -10,15 +10,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/dlclark/regexp2/v2"
 
-	shellhooks "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/shellhooks/hooks"
-	toolsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/tools/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/tools/v1/toolsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	shellhooks "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // The tools icebath has, which a pattern of the tools of a hook or a webhook picks from: read when a page needs them, and kept so a pattern

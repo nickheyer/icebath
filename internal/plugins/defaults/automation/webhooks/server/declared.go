@@ -13,11 +13,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webhooksconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/hookroutes"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/hookroutes"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File of the profile's webhooks folder the secrets of declared routes of kinds icebath carries are made from, never written into the routes

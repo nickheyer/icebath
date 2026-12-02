@@ -19,10 +19,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Longest any one request of a catalog or probe takes, its whole body included

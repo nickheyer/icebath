@@ -1393,8 +1393,8 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x03Use\x12'.icebath.plugins.projects.v1.UseRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12_\n" +
 	"\x05Enter\x12).icebath.plugins.projects.v1.EnterRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12]\n" +
 	"\x04Bind\x12(.icebath.plugins.projects.v1.BindRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12d\n" +
-	"\aCommand\x12+.icebath.plugins.projects.v1.CommandRequest\x1a,.icebath.plugins.projects.v1.CommandResponseB\x8c\x02\n" +
-	"\x1fcom.icebath.plugins.projects.v1B\rProjectsProtoP\x01ZKgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/projects/v1;projectsv1\xa2\x02\x03IPP\xaa\x02\x1bIcebath.Plugins.Projects.V1\xca\x02\x1bIcebath\\Plugins\\Projects\\V1\xe2\x02'Icebath\\Plugins\\Projects\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Projects::V1b\x06proto3"
+	"\aCommand\x12+.icebath.plugins.projects.v1.CommandRequest\x1a,.icebath.plugins.projects.v1.CommandResponseB\x8f\x02\n" +
+	"\x1fcom.icebath.plugins.projects.v1B\rProjectsProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1;projectsv1\xa2\x02\x03IPP\xaa\x02\x1bIcebath.Plugins.Projects.V1\xca\x02\x1bIcebath\\Plugins\\Projects\\V1\xe2\x02'Icebath\\Plugins\\Projects\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Projects::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_projects_v1_projects_proto_rawDescOnce sync.Once

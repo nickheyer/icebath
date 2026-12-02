@@ -1,8 +1,8 @@
 package models
 
 import (
-	"github.com/nickheyer/icebath/internal/models"
-	huggingfaceconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/huggingface/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	huggingfaceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/config"
 )
 
 func Register(registry *models.Registry) {

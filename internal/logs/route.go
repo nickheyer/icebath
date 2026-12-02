@@ -15,10 +15,10 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/nickheyer/icebath/internal/config"
-	logsconfig "github.com/nickheyer/icebath/internal/logs/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // How long the records of a profile go to the files of the icebath folder once its folder is about to move, for a move that never said it

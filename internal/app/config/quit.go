@@ -1,7 +1,7 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Settings of what the app does as a person quits it: whether it says what the sessions written to did and how to come back to them, and

@@ -1,20 +1,20 @@
 package spotify
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/account"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/profile"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/tools"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/account"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/profile"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/uninstall"
 )
 
 // Spotify: the seven tools the agent plays, finds and keeps music with on the Spotify account of a profile, offered once it is signed in;

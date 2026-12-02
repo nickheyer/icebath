@@ -10,11 +10,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	apiconfig "github.com/nickheyer/icebath/internal/api/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/runner"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What a program asks of the agent the way the responses API of OpenAI has it, and the answers kept of it

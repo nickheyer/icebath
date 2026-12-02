@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	relayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most bytes of the body of a request

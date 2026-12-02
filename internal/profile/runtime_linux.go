@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The folder only the account may use while it runs, its XDG_RUNTIME_DIR: the container's, else the one a login of the account gets,

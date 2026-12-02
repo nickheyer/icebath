@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What became of one leftover in an uninstall

@@ -7,9 +7,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	base "github.com/nickheyer/icebath/pkg/lang"
-	"github.com/nickheyer/icebath/pkg/ui/gfx"
-	"github.com/nickheyer/icebath/pkg/ui/lang"
+	base "github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
 // A card whose content keeps the order it is drawn in when the window is drawn right to left, such as a terminal whose program lays out

@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Usage of /stash, which the chat answers a mistake with

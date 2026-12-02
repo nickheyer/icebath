@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	emailconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/email/config"
-	"github.com/nickheyer/icebath/internal/security"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type checks struct{}

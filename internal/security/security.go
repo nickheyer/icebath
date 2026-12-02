@@ -16,9 +16,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	securityconfig "github.com/nickheyer/icebath/internal/security/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How serious a finding is, most serious last

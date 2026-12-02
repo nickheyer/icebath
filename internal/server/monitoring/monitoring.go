@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // How often the health of the server is looked at for what changed

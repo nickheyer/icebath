@@ -17,12 +17,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Import paths of the module and of the hooks host, as the files of the tree import them
 const (
-	modulePath = "github.com/nickheyer/icebath"
+	modulePath = "github.com/nickheyer/icebath/v2"
 	hostPath   = modulePath + "/internal/hooks"
 )
 

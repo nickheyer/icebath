@@ -1,9 +1,9 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	generationconfig "github.com/nickheyer/icebath/internal/generation/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 func Register(cfg *config.Config, providers *provider.Registry) {

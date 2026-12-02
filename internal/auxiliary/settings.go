@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 )
 
 // Settings of a task as they apply to a call, each read for use

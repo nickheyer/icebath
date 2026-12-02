@@ -9,10 +9,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/server"
-	appv1 "github.com/nickheyer/icebath/pkg/gen/icebath/app/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/app/v1/appv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 )
 
 // Folder of a profile its own styles are kept in, one YAML file each

@@ -1,10 +1,10 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	llamacppconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/engine"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 // Variable a llama.cpp server a person runs reads its key from, which icebath reads it from as well

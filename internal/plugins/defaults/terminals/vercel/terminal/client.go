@@ -19,7 +19,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 const api = "https://api.vercel.com"

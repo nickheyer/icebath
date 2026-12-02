@@ -7,17 +7,17 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	packagesapp "github.com/nickheyer/icebath/internal/packages/app"
-	"github.com/nickheyer/icebath/internal/skills"
-	packagesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/packages/v1"
-	skillsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
+	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Opens the page of a category over the page of the area: how many of its skills are on as its first line, then one switch per skill,

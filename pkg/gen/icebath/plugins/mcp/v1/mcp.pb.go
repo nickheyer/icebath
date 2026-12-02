@@ -4401,8 +4401,8 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"ServeTools\x12).icebath.plugins.mcp.v1.ServeToolsRequest\x1a*.icebath.plugins.mcp.v1.ServeToolsResponse\x12W\n" +
 	"\x06Bridge\x12%.icebath.plugins.mcp.v1.BridgeRequest\x1a&.icebath.plugins.mcp.v1.BridgeResponse\x12W\n" +
 	"\x06Events\x12%.icebath.plugins.mcp.v1.EventsRequest\x1a&.icebath.plugins.mcp.v1.EventsResponse\x12f\n" +
-	"\vEventAction\x12*.icebath.plugins.mcp.v1.EventActionRequest\x1a+.icebath.plugins.mcp.v1.EventActionResponseB\xe4\x01\n" +
-	"\x1acom.icebath.plugins.mcp.v1B\bMcpProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/mcp/v1;mcpv1\xa2\x02\x03IPM\xaa\x02\x16Icebath.Plugins.Mcp.V1\xca\x02\x16Icebath\\Plugins\\Mcp\\V1\xe2\x02\"Icebath\\Plugins\\Mcp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Mcp::V1b\x06proto3"
+	"\vEventAction\x12*.icebath.plugins.mcp.v1.EventActionRequest\x1a+.icebath.plugins.mcp.v1.EventActionResponseB\xe7\x01\n" +
+	"\x1acom.icebath.plugins.mcp.v1B\bMcpProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1;mcpv1\xa2\x02\x03IPM\xaa\x02\x16Icebath.Plugins.Mcp.V1\xca\x02\x16Icebath\\Plugins\\Mcp\\V1\xe2\x02\"Icebath\\Plugins\\Mcp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Mcp::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_mcp_v1_mcp_proto_rawDescOnce sync.Once

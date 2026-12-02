@@ -13,11 +13,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	bdconfig "github.com/nickheyer/icebath/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Files of the screen's folder: what the launcher's own idle check reads, and the epoch of a person's hold it judged abandoned as it

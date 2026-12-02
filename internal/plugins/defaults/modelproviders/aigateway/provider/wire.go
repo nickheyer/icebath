@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/internal/provider"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
 // Host of Vercel's gateway, which takes reasoning for every model it serves
 const gatewayHost = "ai-gateway.vercel.sh"

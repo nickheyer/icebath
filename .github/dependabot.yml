@@ -1,5 +1,5 @@
 # Keeps the pins of the release current: the base images of the image and of the sandbox image, pinned by tag and digest, and the actions
-# of the workflows
+# of the workflows and of the actions the workflows share (.github/actions)
 version: 2
 updates:
   - package-ecosystem: docker
@@ -9,6 +9,9 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/go
+      - /.github/actions/go/save
     schedule:
       interval: weekly

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The hosts a pin asks: the provider host, whose Primary names the settings of the main model a pin takes, and the models host, whose

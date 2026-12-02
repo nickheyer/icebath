@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	discordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // A Discord of the test's own: what was asked of it, and what its application says the bot may see

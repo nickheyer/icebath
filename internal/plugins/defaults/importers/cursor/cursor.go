@@ -1,8 +1,8 @@
 package cursor
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/importers/cursor/migrate"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/importers/cursor/migrate"
 )
 
 func Register(registries *plugins.Registries) {

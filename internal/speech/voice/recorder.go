@@ -16,10 +16,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Folder recordings are written to until they are transcribed, in the temporary folder of the computer

@@ -3,8 +3,8 @@ package server
 import (
 	"github.com/rs/zerolog/log"
 
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
-	"github.com/nickheyer/icebath/pkg/proc"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Takes up the processes orphaned below this server and reaps them as they end: the first process of its container does from its start,

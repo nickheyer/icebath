@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	extensionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File of an extension's folder saying where it came from

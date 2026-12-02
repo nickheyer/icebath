@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Largest picture and largest file Feishu takes

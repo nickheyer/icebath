@@ -1256,8 +1256,8 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\bDisallow\x12%.icebath.approvals.v1.DisallowRequest\x1a&.icebath.approvals.v1.DisallowResponse\x12S\n" +
 	"\x06Change\x12#.icebath.approvals.v1.ChangeRequest\x1a$.icebath.approvals.v1.ChangeResponse\x12M\n" +
 	"\x04Mode\x12!.icebath.approvals.v1.ModeRequest\x1a\".icebath.approvals.v1.ModeResponse\x12M\n" +
-	"\x04Skip\x12!.icebath.approvals.v1.SkipRequest\x1a\".icebath.approvals.v1.SkipResponseB\xe3\x01\n" +
-	"\x18com.icebath.approvals.v1B\x0eApprovalsProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1;approvalsv1\xa2\x02\x03IAX\xaa\x02\x14Icebath.Approvals.V1\xca\x02\x14Icebath\\Approvals\\V1\xe2\x02 Icebath\\Approvals\\V1\\GPBMetadata\xea\x02\x16Icebath::Approvals::V1b\x06proto3"
+	"\x04Skip\x12!.icebath.approvals.v1.SkipRequest\x1a\".icebath.approvals.v1.SkipResponseB\xe6\x01\n" +
+	"\x18com.icebath.approvals.v1B\x0eApprovalsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1;approvalsv1\xa2\x02\x03IAX\xaa\x02\x14Icebath.Approvals.V1\xca\x02\x14Icebath\\Approvals\\V1\xe2\x02 Icebath\\Approvals\\V1\\GPBMetadata\xea\x02\x16Icebath::Approvals::V1b\x06proto3"
 
 var (
 	file_icebath_approvals_v1_approvals_proto_rawDescOnce sync.Once

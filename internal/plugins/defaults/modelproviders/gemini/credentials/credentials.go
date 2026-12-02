@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	geminiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/gemini/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	geminiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/config"
 )
 
 func Register(registry *credentials.Registry) {

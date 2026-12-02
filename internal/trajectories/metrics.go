@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/nickheyer/icebath/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // What the compression of one trajectory came to

@@ -5988,8 +5988,8 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x05Trust\x12'.icebath.plugins.skills.v1.TrustRequest\x1a(.icebath.plugins.skills.v1.TrustResponse\x12`\n" +
 	"\aWaiting\x12).icebath.plugins.skills.v1.WaitingRequest\x1a*.icebath.plugins.skills.v1.WaitingResponse\x12]\n" +
 	"\x06Answer\x12(.icebath.plugins.skills.v1.AnswerRequest\x1a).icebath.plugins.skills.v1.AnswerResponse\x12]\n" +
-	"\x06Revise\x12(.icebath.plugins.skills.v1.ReviseRequest\x1a).icebath.plugins.skills.v1.ReviseResponseB\xfc\x01\n" +
-	"\x1dcom.icebath.plugins.skills.v1B\vSkillsProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1;skillsv1\xa2\x02\x03IPS\xaa\x02\x19Icebath.Plugins.Skills.V1\xca\x02\x19Icebath\\Plugins\\Skills\\V1\xe2\x02%Icebath\\Plugins\\Skills\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Skills::V1b\x06proto3"
+	"\x06Revise\x12(.icebath.plugins.skills.v1.ReviseRequest\x1a).icebath.plugins.skills.v1.ReviseResponseB\xff\x01\n" +
+	"\x1dcom.icebath.plugins.skills.v1B\vSkillsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1;skillsv1\xa2\x02\x03IPS\xaa\x02\x19Icebath.Plugins.Skills.V1\xca\x02\x19Icebath\\Plugins\\Skills\\V1\xe2\x02%Icebath\\Plugins\\Skills\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Skills::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_skills_v1_skills_proto_rawDescOnce sync.Once

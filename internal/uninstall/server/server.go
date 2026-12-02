@@ -8,11 +8,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/uninstall"
-	uninstallv1 "github.com/nickheyer/icebath/pkg/gen/icebath/uninstall/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/uninstall/v1/uninstallv1connect"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	uninstallv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1/uninstallv1connect"
 )
 
 type service struct {

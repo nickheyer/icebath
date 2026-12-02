@@ -4,8 +4,8 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Where a package or a Python set stands on this machine

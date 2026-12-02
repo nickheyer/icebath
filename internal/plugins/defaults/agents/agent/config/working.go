@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // What the chats of the terminal app do while the agent works: ring the bell of the terminal as a reply ends and as the agent waits on the

@@ -1,7 +1,7 @@
 package traces
 
 import (
-	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
 // Tokens a model call took as Langfuse counts them: the input not read from a cache, the output with the reasoning taken out so the parts

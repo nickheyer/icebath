@@ -10,11 +10,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/mcp"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/events"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Wake channels of the refresh loops of event subscriptions running, by profile and server

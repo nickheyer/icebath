@@ -16,7 +16,7 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
-	"github.com/nickheyer/icebath/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
 // The SDK the spans say they come from, as alpha said it: Langfuse's ingestion reads the attributes of spans of this scope as its own

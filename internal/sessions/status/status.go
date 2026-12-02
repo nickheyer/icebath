@@ -4,12 +4,12 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/internal/sessions"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
-	"github.com/nickheyer/icebath/internal/sessions/export"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

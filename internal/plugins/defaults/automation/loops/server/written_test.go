@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	loopsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
 )
 
 // What a loop says of its settings is what the settings write when they name a variable, while the loop runs on what the variable holds

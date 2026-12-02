@@ -16,8 +16,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
 )
 
 // A recording of Opus in Ogg whose packets are of the sizes given, each twenty milliseconds of sound, as many to a page as said

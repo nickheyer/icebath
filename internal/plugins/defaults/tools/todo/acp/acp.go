@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/acp"
-	"github.com/nickheyer/icebath/internal/config"
-	todotools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/todo/tools"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/acp"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	todotools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/todo/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // The list of things to do the agent keeps is the plan a code editor shows beside the session, told again each time a call of the tool

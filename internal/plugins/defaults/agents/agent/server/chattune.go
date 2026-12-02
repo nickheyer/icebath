@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 )
 
 // Has the session of a chat follow what the rules of its chat say from now on. The instructions are kept as the session's own setting

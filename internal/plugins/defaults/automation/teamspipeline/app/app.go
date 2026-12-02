@@ -9,17 +9,17 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/app"
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	pipelineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	teamspipelinev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/teamspipeline/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/teamspipeline/v1/teamspipelinev1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/keys"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	teamspipelinev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1/teamspipelinev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Screen of the summaries of Teams meetings

@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/internal/uninstall"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What /uninstall takes

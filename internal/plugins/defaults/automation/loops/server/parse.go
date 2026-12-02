@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What the agent ends a wakeup's reply with to end its loop

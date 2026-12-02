@@ -15,15 +15,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/extensions"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	"github.com/nickheyer/icebath/internal/memory"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	installedtools "github.com/nickheyer/icebath/internal/plugins/defaults/extensions/installed/tools"
-	"github.com/nickheyer/icebath/internal/tools"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	installedtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kind of the memory services of extensions, as a call names it

@@ -18,8 +18,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/speech/native"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/speech/native"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Way audio flows through a device or a stream

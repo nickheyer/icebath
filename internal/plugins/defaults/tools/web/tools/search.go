@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Result counts a search asks a backend for, the caller's limit rounded up to one of them so nearby limits share a cached answer

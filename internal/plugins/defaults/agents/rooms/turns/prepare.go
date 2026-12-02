@@ -6,10 +6,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	roomsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/pkg/strs"
+	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a discussion goes before it pauses, as the settings have it now, the index made to hold as much of one discussion as that

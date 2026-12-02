@@ -7,12 +7,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	curatorconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/curator/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/curator/v1/curatorv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1/curatorv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Screen of the curator

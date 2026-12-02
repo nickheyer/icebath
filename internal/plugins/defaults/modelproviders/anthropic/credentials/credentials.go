@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/credentials"
-	anthropicconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/anthropic/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // How long before its expiry a sign-in of icebath's own is renewed

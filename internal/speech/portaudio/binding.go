@@ -3,7 +3,7 @@ package portaudio
 import (
 	"unsafe"
 
-	"github.com/nickheyer/icebath/internal/speech/native"
+	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
 // PortAudio constants the binding passes or compares against

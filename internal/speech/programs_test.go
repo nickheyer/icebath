@@ -12,8 +12,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // Programs of yours that read text aloud, in the settings of a profile whose settings file holds the text, written once as icebath writes

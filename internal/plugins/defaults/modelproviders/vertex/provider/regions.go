@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Regions Vertex AI serves models in, global first
 func regions() []config.Option {

@@ -11,9 +11,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	runnerconfig "github.com/nickheyer/icebath/internal/runner/config"
-	"github.com/nickheyer/icebath/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
 // The settings folder of a test

@@ -1337,8 +1337,8 @@ const file_icebath_plugins_spotify_v1_spotify_proto_rawDesc = "" +
 	"\x05Paste\x12(.icebath.plugins.spotify.v1.PasteRequest\x1a).icebath.plugins.spotify.v1.PasteResponse\x12q\n" +
 	"\fCancelSignIn\x12/.icebath.plugins.spotify.v1.CancelSignInRequest\x1a0.icebath.plugins.spotify.v1.CancelSignInResponse\x12b\n" +
 	"\aSignOut\x12*.icebath.plugins.spotify.v1.SignOutRequest\x1a+.icebath.plugins.spotify.v1.SignOutResponse\x12b\n" +
-	"\aCommand\x12*.icebath.plugins.spotify.v1.CommandRequest\x1a+.icebath.plugins.spotify.v1.CommandResponseB\x84\x02\n" +
-	"\x1ecom.icebath.plugins.spotify.v1B\fSpotifyProtoP\x01ZIgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/spotify/v1;spotifyv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Spotify.V1\xca\x02\x1aIcebath\\Plugins\\Spotify\\V1\xe2\x02&Icebath\\Plugins\\Spotify\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Spotify::V1b\x06proto3"
+	"\aCommand\x12*.icebath.plugins.spotify.v1.CommandRequest\x1a+.icebath.plugins.spotify.v1.CommandResponseB\x87\x02\n" +
+	"\x1ecom.icebath.plugins.spotify.v1B\fSpotifyProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/spotify/v1;spotifyv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Spotify.V1\xca\x02\x1aIcebath\\Plugins\\Spotify\\V1\xe2\x02&Icebath\\Plugins\\Spotify\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Spotify::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_spotify_v1_spotify_proto_rawDescOnce sync.Once

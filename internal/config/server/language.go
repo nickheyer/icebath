@@ -3,8 +3,8 @@ package server
 import (
 	"strings"
 
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/lang"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // The listing in the language of the request: every group, section, setting and option said by its structural name, else by its English

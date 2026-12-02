@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Fields of a Messages request the count_tokens endpoint reads; the others shape a reply, which a count makes none of

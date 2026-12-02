@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // Sample rate every wake engine hears, 16 kHz mono 16 bit

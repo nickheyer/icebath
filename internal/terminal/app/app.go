@@ -5,10 +5,10 @@ package app
 import (
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1/terminalv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type screens struct{}

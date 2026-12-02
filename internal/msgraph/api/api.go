@@ -3,10 +3,10 @@ package api
 import (
 	"net/http"
 
-	"github.com/nickheyer/icebath/internal/api"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
+	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
 )
 
 // Microsoft posts the change notifications of a profile's subscriptions, and the news of the subscriptions themselves, to the API, which

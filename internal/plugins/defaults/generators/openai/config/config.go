@@ -1,6 +1,6 @@
 package config
 
-import generationconfig "github.com/nickheyer/icebath/internal/generation/config"
+import generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 
 const (
 	Key = generationconfig.ImageKey + ".openai"

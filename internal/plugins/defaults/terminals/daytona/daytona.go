@@ -1,10 +1,10 @@
 package daytona
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/daytona/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/daytona/terminal"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/daytona/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/terminal"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/uninstall"
 )
 
 func Register(registries *plugins.Registries) {

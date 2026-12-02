@@ -15,8 +15,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 )
 
 // Routes that tell which profile each request reached them for, one of them open to anyone

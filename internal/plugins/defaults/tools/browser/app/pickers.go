@@ -7,11 +7,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
 
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	browserv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Id of the choice that types a value the list lacks

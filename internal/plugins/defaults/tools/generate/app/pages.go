@@ -3,9 +3,9 @@ package app
 import (
 	"strings"
 
-	generatev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/generate/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/generate/v1/generatev1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	generatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1/generatev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Pages inside Images or Videos that a search of Settings finds: the page of each service, which shows the settings of its section and its

@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
 // One event a hook or a webhook hears of: its name in the settings file, what a person calls it, what a hook of it does, and the heading it

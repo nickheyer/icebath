@@ -3,7 +3,7 @@ package provider
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Efforts Ollama's cloud takes, with the level a missing one maps to

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What a program that keeps bots, such as Grok Bot or OpenBot, holds of one bot, as its export or its database tells it

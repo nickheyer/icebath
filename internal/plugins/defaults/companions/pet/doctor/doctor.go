@@ -7,13 +7,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	petconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/hatchery"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/pkg/pet"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Ways of drawing a setting may ask for, by the names a window reports the ways its terminal draws under

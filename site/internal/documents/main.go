@@ -25,14 +25,14 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/extensions"
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/mcp"
-	"github.com/nickheyer/icebath/internal/models"
-	localcatalog "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/catalog"
-	optional "github.com/nickheyer/icebath/internal/plugins/defaults/skills/optional/skills"
-	hub "github.com/nickheyer/icebath/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	localcatalog "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
+	optional "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional/skills"
+	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
 // Folder of the checkout the documents are written into unless ICEBATH_SITE_OUT names another, the folder the site's worker serves

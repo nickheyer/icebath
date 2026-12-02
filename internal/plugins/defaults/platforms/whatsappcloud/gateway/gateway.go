@@ -14,12 +14,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	cloudconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/whatsappcloud/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	cloudconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsappcloud/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most a message, a caption and the text over buttons hold, and how many buttons and rows of a list WhatsApp shows

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tools/schema"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/tools/schema"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Arguments image_generate gives every service, besides the creative controls, which no service's own argument may take

@@ -8,11 +8,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	sessionsapp "github.com/nickheyer/icebath/internal/sessions/app"
-	"github.com/nickheyer/icebath/internal/sessions/export"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
+	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // What /save says when run bare or with a format it doesn't know: what it does, how it is typed, the formats, where the file goes, the

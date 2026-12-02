@@ -9,9 +9,9 @@ import (
 
 	"github.com/slack-go/slack"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	slackconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/slack/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most characters Slack takes in one piece of a stream, and how long a reply that shows being written may go without growing before what

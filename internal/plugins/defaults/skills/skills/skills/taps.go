@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // GitHub repositories the user added to the ones the hub searches, in the order added

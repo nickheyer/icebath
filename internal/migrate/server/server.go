@@ -7,11 +7,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/migrate"
-	"github.com/nickheyer/icebath/internal/server"
-	migratev1 "github.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/migrate/v1/migratev1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	migratev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
 )
 
 type service struct {

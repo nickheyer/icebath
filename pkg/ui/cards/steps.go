@@ -5,7 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // One job in steps under its own title, each step a form or a list to pick from shown in the place of the one before. A hub reads the step

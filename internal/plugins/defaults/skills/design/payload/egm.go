@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
 // Folder of Google's Elephant-Goldfish Model among the projects

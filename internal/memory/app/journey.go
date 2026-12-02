@@ -9,16 +9,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/memory"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	memoryv1 "github.com/nickheyer/icebath/pkg/gen/icebath/memory/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/memory/v1/memoryv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1/memoryv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // The journey of one profile: what the agent learned, newest first, each thing opened to read, change or remove

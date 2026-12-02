@@ -13,9 +13,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/credentials/aws"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Where a Messages request is served: Anthropic's API or an endpoint speaking it, Claude on Bedrock, or Claude on Vertex AI

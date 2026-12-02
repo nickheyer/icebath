@@ -4,9 +4,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	langfuseconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How the traces of one profile stand: where they go and with what, how sending went, and what is open and waiting in this icebath

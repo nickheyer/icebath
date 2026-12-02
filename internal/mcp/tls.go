@@ -18,8 +18,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // TLS settings of a server: verification on against the authorities the environment of the profile trusts, off, or against a CA bundle

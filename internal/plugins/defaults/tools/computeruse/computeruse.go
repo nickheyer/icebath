@@ -1,18 +1,18 @@
 package computeruse
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/programs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/tools"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/programs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/uninstall"
 )
 
 func Register(registries *plugins.Registries) {

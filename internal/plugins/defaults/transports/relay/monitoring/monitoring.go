@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
-	relayserver "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/server"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
 )
 
 // Name of the event of a request the relay served

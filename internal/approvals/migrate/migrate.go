@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
 
 type landers struct {

@@ -9,12 +9,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	cronconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/incidents"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Changes of incidents this process told of, the newest kept, which monitoring reads

@@ -1,8 +1,8 @@
 package models
 
 import (
-	"github.com/nickheyer/icebath/internal/models"
-	minimaxconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	minimaxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/config"
 )
 
 func Register(registry *models.Registry) {

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/credentials"
-	azurefoundryconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/azurefoundry/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Sign-in of an Azure Foundry account with Microsoft Entra ID: a service principal the account keeps, or the Azure sign-ins this machine

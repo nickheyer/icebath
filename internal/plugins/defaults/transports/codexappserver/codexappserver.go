@@ -1,21 +1,21 @@
 package codexappserver
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/programs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/transport"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/uninstall"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/views"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/programs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/views"
 )
 
 func Register(registries *plugins.Registries) {

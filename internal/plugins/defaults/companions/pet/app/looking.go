@@ -4,9 +4,9 @@ import (
 	"image"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/pet"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // How long the pointer stays worth a look after it last moved

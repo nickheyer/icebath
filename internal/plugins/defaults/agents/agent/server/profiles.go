@@ -3,7 +3,7 @@ package server
 import (
 	"fmt"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Why a profile can't start on a model of the provider named, empty when it can: the provider is none the profile has, nor a kind a plugin

@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
 // One subscription a feature keeps for a profile

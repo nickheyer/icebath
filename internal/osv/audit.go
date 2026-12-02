@@ -21,10 +21,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	osvconfig "github.com/nickheyer/icebath/internal/osv/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // One package of an ecosystem OSV knows, at the version installed, each as that ecosystem writes it: Go, npm, PyPI, crates.io

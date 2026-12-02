@@ -499,8 +499,8 @@ const file_icebath_plugins_computeruse_v1_computeruse_proto_rawDesc = "" +
 	"\x06Status\x12-.icebath.plugins.computeruse.v1.StatusRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12`\n" +
 	"\x06Doctor\x12-.icebath.plugins.computeruse.v1.DoctorRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12j\n" +
 	"\vPermissions\x122.icebath.plugins.computeruse.v1.PermissionsRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12^\n" +
-	"\x05Grant\x12,.icebath.plugins.computeruse.v1.GrantRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01B\xa4\x02\n" +
-	"\"com.icebath.plugins.computeruse.v1B\x10ComputeruseProtoP\x01ZQgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
+	"\x05Grant\x12,.icebath.plugins.computeruse.v1.GrantRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01B\xa7\x02\n" +
+	"\"com.icebath.plugins.computeruse.v1B\x10ComputeruseProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescOnce sync.Once

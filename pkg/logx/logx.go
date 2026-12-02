@@ -245,8 +245,8 @@ func caller() string {
 	}
 }
 
-// Package path of a function as the runtime names it, such as github.com/nickheyer/icebath/internal/gateway of
-// github.com/nickheyer/icebath/internal/gateway.(*Link).Receive; empty for a name that holds none
+// Package path of a function as the runtime names it, such as github.com/nickheyer/icebath/v2/internal/gateway of
+// github.com/nickheyer/icebath/v2/internal/gateway.(*Link).Receive; empty for a name that holds none
 func packageOf(function string) string {
 	slash := strings.LastIndexByte(function, '/')
 	dot := strings.IndexByte(function[slash+1:], '.')

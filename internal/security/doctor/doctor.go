@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/security"
-	securityconfig "github.com/nickheyer/icebath/internal/security/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
 )
 
 type checks struct {

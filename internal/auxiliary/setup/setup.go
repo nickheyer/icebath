@@ -4,12 +4,12 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/setup"
-	"github.com/nickheyer/icebath/pkg/firstrun"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/setup"
+	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type steps struct {

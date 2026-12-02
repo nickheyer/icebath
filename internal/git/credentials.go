@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Hosts whose credentials a GitHub token is

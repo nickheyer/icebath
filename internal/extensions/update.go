@@ -11,11 +11,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	"github.com/nickheyer/icebath/internal/git"
-	"github.com/nickheyer/icebath/internal/power"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/git"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // How often the profiles looked after are gone over for the checks of updates that are due

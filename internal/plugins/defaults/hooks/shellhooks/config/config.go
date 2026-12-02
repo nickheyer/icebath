@@ -1,6 +1,6 @@
 package config
 
-import hooksconfig "github.com/nickheyer/icebath/internal/hooks/config"
+import hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
 
 const (
 	Key = hooksconfig.Key + ".shell"

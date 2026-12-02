@@ -1,13 +1,13 @@
 # The icebath program built from this checkout with the Makefile's tag, goolm for Matrix encryption. Nix's own Go and C toolchain link it,
-# so it starts on NixOS. The source has no repository in it, so the commit is given with -X, as install.Running reads a build with no stamp
-# of version control
+# so it starts on NixOS. The source has no repository in it, so the commit is given with -X as install.built takes it, the value a build
+# with no stamp of version control is given: the version, the commit and the commit's time, each followed by its comma
 {
   lib,
   buildGoModule,
   rev ? null,
 }:
 let
-  stamp = "github.com/nickheyer/icebath/internal/install";
+  built = "github.com/nickheyer/icebath/v2/internal/install.built";
 in
 buildGoModule {
   pname = "icebath";
@@ -33,7 +33,7 @@ buildGoModule {
     "-s"
     "-w"
   ]
-  ++ lib.optional (rev != null) "-X ${stamp}.revision=${rev}";
+  ++ lib.optional (rev != null) "-X ${built}=icebath-build,,${rev},,";
   # The stamp beside the program says Nix installed it, so updates and uninstalls give Nix's words
   postInstall = ''
     {

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Least time between two posts in one chat, as Telegram lets a bot post about once a second there, the longest Telegram may have the bot

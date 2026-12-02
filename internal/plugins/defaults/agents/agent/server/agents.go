@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/delegation"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Rows of one kind /agents lists before it says how many more there are

@@ -1,10 +1,10 @@
 package extensions
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/extensions/installed"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/extensions/program"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/extensions/wasm"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/program"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/wasm"
 )
 
 func Register(registries *plugins.Registries) {

@@ -3,16 +3,16 @@
 package browser
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/tools"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/uninstall"
 )
 
 func Register(registries *plugins.Registries) {

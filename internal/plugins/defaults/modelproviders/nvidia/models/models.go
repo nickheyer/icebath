@@ -1,8 +1,8 @@
 package models
 
 import (
-	"github.com/nickheyer/icebath/internal/models"
-	nvidiaconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/nvidia/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	nvidiaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/config"
 )
 
 func Register(registry *models.Registry) {

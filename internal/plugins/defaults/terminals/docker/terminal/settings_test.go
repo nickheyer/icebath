@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	dockerconfig "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	dockerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
 // Settings of a home of the test's own with the sandbox and Docker sections, on the profile default, no variable of the environment

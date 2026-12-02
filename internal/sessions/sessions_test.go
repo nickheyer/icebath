@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
 // Storage the settings name by a reference to a variable is refused naming it as written, never the variable's value

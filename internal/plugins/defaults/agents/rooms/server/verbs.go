@@ -8,14 +8,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/peers"
-	roomsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/turns"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/peers"
+	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The rooms as the screens, the chats and the HTTP API reach them: each verb on the store and the runtime, and the words of /rooms

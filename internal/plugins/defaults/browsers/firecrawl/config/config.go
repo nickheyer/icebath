@@ -1,6 +1,6 @@
 package config
 
-import browserconfig "github.com/nickheyer/icebath/internal/browser/config"
+import browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 
 const (
 	Key = browserconfig.Key + ".firecrawl"

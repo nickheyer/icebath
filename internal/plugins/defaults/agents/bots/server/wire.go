@@ -5,8 +5,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	botsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/bots/v1"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
 )
 
 // A time as the proto carries it, unset for the zero time

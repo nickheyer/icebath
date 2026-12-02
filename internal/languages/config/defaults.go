@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the settings of the languages, the language a profile speaks named among those it has
 func Register(cfg *config.Config, languages func(values *config.Config) []config.Option) {

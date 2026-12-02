@@ -5,8 +5,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 )
 
 // One chat of an app of a profile

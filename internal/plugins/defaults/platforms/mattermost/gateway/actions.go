@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	mattermostconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/mattermost/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	mattermostconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/mattermost/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most a post of the server to icebath may hold; how long the server is kept waiting for what a press did before it hears nothing, the

@@ -5,11 +5,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/clip"
-	"github.com/nickheyer/icebath/pkg/ui/wheel"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // Screen that follows the settings of the window and its terminal, each at once: whether copies go through the clipboard sequence of the

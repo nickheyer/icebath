@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Nothing keeps routes services post events to, so a feature that has a service send it events can't subscribe

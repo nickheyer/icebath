@@ -5,9 +5,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/config"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
 
 // What Whisper writes for silence or noise, which counts as nothing said

@@ -8,13 +8,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway/access"
-	"github.com/nickheyer/icebath/internal/pause"
-	pauseconfig "github.com/nickheyer/icebath/internal/pause/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	"github.com/nickheyer/icebath/v2/internal/pause"
+	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Words that lift the stop when they are all the command is given

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // A voice of the test's own as an extension's voice reaches the speech host: it lists its voices and streams a sentence as numbered

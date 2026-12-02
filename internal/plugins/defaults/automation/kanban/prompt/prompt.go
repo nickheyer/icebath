@@ -5,8 +5,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // How a worker of the board works its task, after the lead that names the task, its workspace and its branch; the workspace's folder and

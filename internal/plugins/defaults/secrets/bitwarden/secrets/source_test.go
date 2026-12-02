@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	bitwardenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/config"
-	"github.com/nickheyer/icebath/internal/secrets"
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
 func TestTokenIsNamedAsWritten(t *testing.T) {

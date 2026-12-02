@@ -13,12 +13,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	terminalv1 "github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1/terminalv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // How long a process that ended stays in the dock

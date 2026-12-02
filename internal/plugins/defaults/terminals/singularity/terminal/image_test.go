@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	singularityconfig "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/singularity/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/internal/terminal/sandbox"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	singularityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/singularity/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
 )
 
 // The image instances start from is the one its variable names, and is told as the setting writes it, made a docker URL as the image is

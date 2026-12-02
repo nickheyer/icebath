@@ -1,6 +1,6 @@
 package speak
 
-import "github.com/nickheyer/icebath/internal/languages/testdata/guard/helper"
+import "github.com/nickheyer/icebath/v2/internal/languages/testdata/guard/helper"
 
 func helped() string {
 	return helper.Language().T("Helped.") // want message "Helped."

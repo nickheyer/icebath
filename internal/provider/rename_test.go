@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	contextsconfig "github.com/nickheyer/icebath/internal/contexts/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	modelsconfig "github.com/nickheyer/icebath/internal/models/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 // A profile with providers of the test's kind and the settings that name them as other plugins' do: the limits by provider and the

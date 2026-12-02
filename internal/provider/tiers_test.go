@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // The slow tier's word and its value on each vendor's wire, from the vendors' pages fetched on Dec 1, 2026: OpenAI's own API takes

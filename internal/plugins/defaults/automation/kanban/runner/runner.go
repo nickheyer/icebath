@@ -1,9 +1,9 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/dispatch"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/notify"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/notify"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The dispatcher passes over the boards while the server runs and starts the ready tasks of the profiles whose schedules this icebath runs,

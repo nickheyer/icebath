@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // Settings of who may write to a profile's chat apps that every app shares

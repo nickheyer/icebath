@@ -4,10 +4,10 @@ package app
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/mcp"
-	installedtools "github.com/nickheyer/icebath/internal/plugins/defaults/extensions/installed/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	installedtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 func Register(registry *toolsapp.Registry) {

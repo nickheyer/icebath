@@ -17,15 +17,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/packages"
-	designconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/engine"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Names of the packs, the namespaces their skills are served under

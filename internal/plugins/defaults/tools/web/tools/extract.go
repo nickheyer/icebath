@@ -11,13 +11,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/tools/document"
-	"github.com/nickheyer/icebath/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/document"
+	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Pages of URLs that passed the safety checks: fresh cached ones as they are, the rest read by the backend, in the order asked

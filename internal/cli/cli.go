@@ -15,9 +15,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/nickheyer/icebath/internal/launch"
-	"github.com/nickheyer/icebath/pkg/lang"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/launch"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Groups the root's help lists its commands under, most used first; a command that names none is listed under More

@@ -12,11 +12,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
 // How long the signing keys of Microsoft are used before they are fetched again; Microsoft turns them over daily

@@ -3,7 +3,7 @@ package server
 import (
 	"github.com/rs/zerolog/log"
 
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 )
 
 // What the system lets this process have of what Open files and Memory arenas ask, as Limit left it

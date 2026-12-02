@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // What a swap of the program is about to do, written before it starts and removed once it is over, so a swap a kill cut short is finished

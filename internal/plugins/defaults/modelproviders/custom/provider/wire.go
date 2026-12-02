@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	customconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/custom/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Hosts of servers that refuse every reasoning field of a replayed message

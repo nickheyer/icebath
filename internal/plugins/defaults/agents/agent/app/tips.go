@@ -7,13 +7,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	setupconfig "github.com/nickheyer/icebath/internal/setup/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	setupconfig "github.com/nickheyer/icebath/v2/internal/setup/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 // Least a tool call runs before the chat tips that /verbose gives fewer tool lines, alpha's half minute

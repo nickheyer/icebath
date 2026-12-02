@@ -3,8 +3,8 @@ package api
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // Why a run of the API an icebath left cut off was not finished, as the program that asks how it stands reads it

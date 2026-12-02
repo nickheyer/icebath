@@ -7,14 +7,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	contextsconfig "github.com/nickheyer/icebath/internal/contexts/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Kind of context engine a plugin adds: what keeps a long conversation within the model's limit. Each session runs an engine of the kind

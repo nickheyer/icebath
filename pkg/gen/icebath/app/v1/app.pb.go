@@ -179,8 +179,8 @@ const file_icebath_app_v1_app_proto_rawDesc = "" +
 	"\x05skins\x18\x01 \x03(\v2\x14.icebath.app.v1.SkinR\x05skins2R\n" +
 	"\n" +
 	"AppService\x12D\n" +
-	"\x05Skins\x12\x1c.icebath.app.v1.SkinsRequest\x1a\x1d.icebath.app.v1.SkinsResponseB\xb3\x01\n" +
-	"\x12com.icebath.app.v1B\bAppProtoP\x01Z9github.com/nickheyer/icebath/pkg/gen/icebath/app/v1;appv1\xa2\x02\x03IAX\xaa\x02\x0eIcebath.App.V1\xca\x02\x0eIcebath\\App\\V1\xe2\x02\x1aIcebath\\App\\V1\\GPBMetadata\xea\x02\x10Icebath::App::V1b\x06proto3"
+	"\x05Skins\x12\x1c.icebath.app.v1.SkinsRequest\x1a\x1d.icebath.app.v1.SkinsResponseB\xb6\x01\n" +
+	"\x12com.icebath.app.v1B\bAppProtoP\x01Z<github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1;appv1\xa2\x02\x03IAX\xaa\x02\x0eIcebath.App.V1\xca\x02\x0eIcebath\\App\\V1\xe2\x02\x1aIcebath\\App\\V1\\GPBMetadata\xea\x02\x10Icebath::App::V1b\x06proto3"
 
 var (
 	file_icebath_app_v1_app_proto_rawDescOnce sync.Once

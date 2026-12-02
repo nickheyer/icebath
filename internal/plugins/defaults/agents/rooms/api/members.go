@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/api"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/link"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/seats"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/server"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/seats"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // What other icebaths reach the rooms of this one at: the seats its profiles take in their rooms, under the grants this icebath gives,

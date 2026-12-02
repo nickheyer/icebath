@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"syscall"
 
-	"golang.org/x/sys/windows"
+	system "golang.org/x/sys/windows"
 )
 
 // Hands the kernel an inheritable SYNCHRONIZE handle to icebath, which its watchdog waits on to exit with it; the release closes icebath's
 // copy once the kernel started
 func parentHandle(env map[string]string, cmd *exec.Cmd) func() {
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, true, windows.GetCurrentProcessId())
+	h, err := system.OpenProcess(system.SYNCHRONIZE, true, system.GetCurrentProcessId())
 	if err != nil || h == 0 {
 		delete(env, "ICEBATH_KERNEL_PARENT_PROCESS_HANDLE")
 		return func() {}
@@ -23,5 +23,5 @@ func parentHandle(env map[string]string, cmd *exec.Cmd) func() {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.AdditionalInheritedHandles = append(cmd.SysProcAttr.AdditionalInheritedHandles, syscall.Handle(h))
-	return func() { windows.CloseHandle(h) }
+	return func() { system.CloseHandle(h) }
 }

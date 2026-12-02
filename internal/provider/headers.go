@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 // A header a kind's providers send from a variable or a setting of the provider, such as OpenAI-Project from OPENAI_PROJECT_ID

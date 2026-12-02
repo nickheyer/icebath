@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the package manager's settings
 func Register(cfg *config.Config) {

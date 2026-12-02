@@ -10,13 +10,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	petconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	petv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
 // Screens of the pets and of /hatch

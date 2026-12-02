@@ -3,9 +3,9 @@ package slash
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	doctorserver "github.com/nickheyer/icebath/internal/doctor/server"
-	"github.com/nickheyer/icebath/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	doctorserver "github.com/nickheyer/icebath/v2/internal/doctor/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
 type commands struct {

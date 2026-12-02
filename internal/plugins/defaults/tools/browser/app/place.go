@@ -6,17 +6,17 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	"github.com/nickheyer/icebath/internal/profile"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	browserv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Row of the page of a service: using it, an option, a key kept elsewhere, or the row of its advanced options

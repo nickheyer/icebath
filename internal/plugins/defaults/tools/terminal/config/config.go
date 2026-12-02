@@ -1,8 +1,8 @@
 package config
 
 import (
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 const (

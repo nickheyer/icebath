@@ -3,9 +3,9 @@ package worktrees
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	worktreesconfig "github.com/nickheyer/icebath/internal/worktrees/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
 )
 
 // How long archives are kept reads the variable the settings name, and is said as the settings write it

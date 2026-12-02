@@ -13,11 +13,11 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/contexts"
-	trajectoriesconfig "github.com/nickheyer/icebath/internal/trajectories/config"
-	"github.com/nickheyer/icebath/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // Start of every summary a compression puts in the place of turns, and the summary given when none could be had

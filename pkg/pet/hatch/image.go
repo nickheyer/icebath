@@ -10,7 +10,7 @@ import (
 
 	_ "golang.org/x/image/webp"
 
-	"github.com/nickheyer/icebath/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
 // A box of pixels as its left, top, right and bottom edges, the right and bottom ones past it

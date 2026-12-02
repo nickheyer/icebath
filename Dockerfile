@@ -32,10 +32,8 @@ if command -v git >/dev/null 2>&1 && git config --global --add safe.directory /s
     vcs=true
 else
     vcs=false
-    stamp=github.com/nickheyer/icebath/internal/install
-    [ -z "$VERSION" ] || ldflags="$ldflags -X $stamp.tagged=v${VERSION#v}"
-    [ -z "$REVISION" ] || ldflags="$ldflags -X $stamp.revision=$REVISION"
-    [ -z "$COMMITTED" ] || ldflags="$ldflags -X $stamp.dated=$COMMITTED"
+    # The version, the commit and the commit's time as install.built takes them: each followed by its comma, empty where none is given
+    ldflags="$ldflags -X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,${VERSION:+v${VERSION#v}},$REVISION,$COMMITTED,"
 fi
 mkdir -p /out
 CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
@@ -114,7 +112,10 @@ printf '%s\n' "$program" > /etc/icebath/chromium-executable-path
 chmod -R a+rX,go-w /opt/icebath /etc/icebath
 EOF
 
-FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+# What the image holds that is no part of a release: the system's packages, Chromium's policy, the account and the image's settings. A
+# stage of its own, so a release builds it for each platform on a computer of that platform (docker buildx build --target system) and
+# the build of the image takes it from there
+FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS system
 # The agent desktop (TigerVNC's Xvnc and the core of Xfce) is built in, as the published image carries it; 0 builds an image without it
 ARG ICEBATH_DESKTOP=1
 ARG DEBIAN_FRONTEND=noninteractive
@@ -170,6 +171,7 @@ esac
 export PATH
 EOF
 
+FROM system AS runtime
 COPY --from=downloads /opt/icebath/ /opt/icebath/
 COPY --from=downloads /etc/icebath/chromium-executable-path /etc/icebath/chromium-executable-path
 

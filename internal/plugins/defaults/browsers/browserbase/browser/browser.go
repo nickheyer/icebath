@@ -14,10 +14,10 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
-	bbconfig "github.com/nickheyer/icebath/internal/plugins/defaults/browsers/browserbase/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	bbconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/browsers/browserbase/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const title = "Browserbase"

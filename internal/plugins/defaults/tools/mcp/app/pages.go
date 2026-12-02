@@ -1,10 +1,10 @@
 package app
 
 import (
-	mcpconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/config"
-	mcpv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/mcp/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Pages inside MCP servers that a search of Settings finds: the page of each server. Listing the servers reads the catalog and the servers

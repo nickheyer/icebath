@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The moment a person means by a time to resume: a length from now such as 3h, 2d or in 45m; a time of day such as 9am or 17:30, at its

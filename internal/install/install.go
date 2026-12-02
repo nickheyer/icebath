@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // File an installer writes last into the folder it made for the program, which marks that folder as one an installer made: lines of

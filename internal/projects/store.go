@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // How long a change waits for another icebath to let go of the lock of the projects

@@ -1,9 +1,9 @@
 package piper
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/piper/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/piper/service"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/service"
 )
 
 func Register(registries *plugins.Registries) {

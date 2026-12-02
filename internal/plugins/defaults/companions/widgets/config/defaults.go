@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/feeds"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
 )
 
 // Shortest the weather is asked again: two questions a refresh stay far under Open-Meteo's 600 a minute and 10,000 a day

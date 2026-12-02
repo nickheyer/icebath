@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Part of the system prompt a section goes in. Parts are joined in this order, what changes least first, so a provider's prompt cache keeps

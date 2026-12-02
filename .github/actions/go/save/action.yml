@@ -1,0 +1,25 @@
+# Keeps what a job of release.yml leaves for its next run, after .github/actions/go set the job up: the modules of go.sum where no cache
+# held them, and the job's build cache with only what this job used or made, so it stays the size of one build. Only a run of a branch
+# keeps them: a cache a tag's run writes is read by that tag alone
+name: go save
+description: Keeps the modules and the build cache of a job that .github/actions/go set up, for its next run
+runs:
+  using: composite
+  steps:
+    - name: Drop what this job did not use from the build cache
+      if: github.ref_type == 'branch' && env.GO_BUILDS_KEY != '' && env.GO_BUILDS_HELD != 'true'
+      shell: bash
+      run: |
+        if [ -d "$GO_BUILDS_FOLDER" ]; then
+          find "$GO_BUILDS_FOLDER" -type f ! -newer "$GO_BUILDS_MARK" -delete
+        fi
+    - if: github.ref_type == 'branch' && env.GO_BUILDS_KEY != '' && env.GO_BUILDS_HELD != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.GO_BUILDS_FOLDER }}
+        key: ${{ env.GO_BUILDS_KEY }}
+    - if: github.ref_type == 'branch' && env.GO_MODULES_KEY != '' && env.GO_MODULES_HELD != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.GO_MODULES_FOLDER }}
+        key: ${{ env.GO_MODULES_KEY }}

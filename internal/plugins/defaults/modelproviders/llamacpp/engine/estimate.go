@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/gguf"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/gguf"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Bytes of one element of the key and value cache, quantized to q8_0 and in f16

@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/clipimage"
-	"github.com/nickheyer/icebath/pkg/pdfpages"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/clipimage"
+	"github.com/nickheyer/icebath/v2/pkg/pdfpages"
 )
 
 // What a chat attaches with the programs of this computer and what closes its replies, told in the full report: how images on the

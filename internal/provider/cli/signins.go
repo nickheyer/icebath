@@ -3,7 +3,7 @@ package cli
 import (
 	"os"
 
-	"github.com/nickheyer/icebath/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 )
 
 // Ways a plugin adds to sign the accounts of its kinds in from the command line

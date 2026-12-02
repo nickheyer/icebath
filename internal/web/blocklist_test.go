@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
 // The blocklist matches what its variables name, and says a rule and a file the settings name by a variable as they write them

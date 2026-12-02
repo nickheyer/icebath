@@ -19,9 +19,9 @@ import (
 	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
 
-	"github.com/nickheyer/icebath/internal/config"
-	languagesconfig "github.com/nickheyer/icebath/internal/languages/config"
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Catalogs bundled with icebath, a folder of domain files for each language, and the domains of the folders of the tree

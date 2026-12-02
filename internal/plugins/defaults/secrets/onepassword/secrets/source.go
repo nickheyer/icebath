@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/config"
-	"github.com/nickheyer/icebath/internal/secrets"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
 )
 
 const (

@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 const (

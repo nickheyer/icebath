@@ -5,9 +5,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	packagesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/packages/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // A streamed job of the package service

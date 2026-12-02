@@ -7,7 +7,7 @@ package camofoxv1connect
 import (
 	connect "connectrpc.com/connect/v2"
 	context "context"
-	v1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/camofox/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1"
 	sync "sync"
 )
 

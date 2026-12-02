@@ -11,9 +11,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	homeconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/homeassistant/config"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	homeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // A Home Assistant of the test's own: the things in it, what was asked of it, and how often its registries were read

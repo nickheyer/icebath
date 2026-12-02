@@ -6,7 +6,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 )
 
 func TestRenameSendsTheTableAsWritten(t *testing.T) {

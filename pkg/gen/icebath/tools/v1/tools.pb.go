@@ -1496,9 +1496,9 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\x04List\x12\x1d.icebath.tools.v1.ListRequest\x1a\x1e.icebath.tools.v1.ListResponse\x12E\n" +
 	"\x04Turn\x12\x1d.icebath.tools.v1.TurnRequest\x1a\x1e.icebath.tools.v1.TurnResponse\x12K\n" +
 	"\x06Search\x12\x1f.icebath.tools.v1.SearchRequest\x1a .icebath.tools.v1.SearchResponse\x12N\n" +
-	"\aArrange\x12 .icebath.tools.v1.ArrangeRequest\x1a!.icebath.tools.v1.ArrangeResponseB\xc3\x01\n" +
+	"\aArrange\x12 .icebath.tools.v1.ArrangeRequest\x1a!.icebath.tools.v1.ArrangeResponseB\xc6\x01\n" +
 	"\x14com.icebath.tools.v1B\n" +
-	"ToolsProtoP\x01Z=github.com/nickheyer/icebath/pkg/gen/icebath/tools/v1;toolsv1\xa2\x02\x03ITX\xaa\x02\x10Icebath.Tools.V1\xca\x02\x10Icebath\\Tools\\V1\xe2\x02\x1cIcebath\\Tools\\V1\\GPBMetadata\xea\x02\x12Icebath::Tools::V1b\x06proto3"
+	"ToolsProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1;toolsv1\xa2\x02\x03ITX\xaa\x02\x10Icebath.Tools.V1\xca\x02\x10Icebath\\Tools\\V1\xe2\x02\x1cIcebath\\Tools\\V1\\GPBMetadata\xea\x02\x12Icebath::Tools::V1b\x06proto3"
 
 var (
 	file_icebath_tools_v1_tools_proto_rawDescOnce sync.Once

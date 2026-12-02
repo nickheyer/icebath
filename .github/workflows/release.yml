@@ -4,6 +4,11 @@
 # install reads it. A channel's build is written into the channel archive on main; a stable release goes on to WinGet, Chocolatey, Termux's
 # packages, PyPI and the site.
 #
+# Nothing that can run beside something else waits for it. While the tests run, every target is compiled in a job of its own (build), each
+# with the build cache its last run on main left, and the layers of the image that hold no part of the release are built for each
+# platform on a runner of that platform (layers). The job that publishes (goreleaser) takes the programs and the layers from those jobs,
+# so it compiles nothing and emulates nothing but the one step that puts the program into the arm64 image.
+#
 # Secrets, named once here and checked by preflight before anything is published (scripts/release/setup.sh makes and sets them):
 #   COSIGN_PRIVATE_KEY, COSIGN_PASSWORD  the release key (cosign generate-key-pair), whose public half internal/install/keys.go trusts
 #   REPO_GPG_KEY, REPO_GPG_PASSPHRASE    the OpenPGP key the rpm packages are signed with (the passphrase empty for a key without one)
@@ -44,6 +49,7 @@ jobs:
   # channel, the branch the commit is on, and the tag before it of the same kind for the changelog
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       kind: ${{ steps.plan.outputs.kind }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -134,6 +140,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Require the secrets of the release
         env:
@@ -163,12 +170,137 @@ jobs:
     needs: plan
     if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
           go-version: ${{ env.GO_VERSION }}
+          cache: test
       - run: make test
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go/save
+
+  # Every target of .goreleaser.yaml compiled in a job of its own, by goreleaser as the release compiles it (goreleaser build for the one
+  # target TARGET names), beside the tests and beside every other target. Nothing is published here: the program is handed to the job
+  # that publishes, which checks it is the build it asked for (scripts/release/go.sh). A target that does not compile fails its own job
+  # within minutes, and every other target still says whether it compiles
+  build:
+    needs: plan
+    if: needs.plan.outputs.kind != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The targets as goreleaser names them, which are the folders of dist: every goos and goarch of the builds of .goreleaser.yaml
+        target:
+          - linux_amd64_v1
+          - linux_arm64_v8.0
+          - darwin_amd64_v1
+          - darwin_arm64_v8.0
+          - windows_amd64_v1
+          - windows_arm64_v8.0
+          - android_arm64_v8.0
+          - android_arm_7
+          - android_amd64_v1
+          - android_386_sse2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Go stamps the program with the tag of its commit, so the tag the job that publishes gives a build of main is made here too,
+      # in this checkout alone
+      - name: Tag the build of main in this checkout
+        if: needs.plan.outputs.kind == 'main' && github.ref_type == 'branch'
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "icebath $VERSION" "$COMMIT"
+      - uses: ./.github/actions/go
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: ${{ matrix.target }}
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: ${{ env.GORELEASER_VERSION }}
+          args: build --single-target --clean
+        env:
+          TARGET: ${{ matrix.target }}
+          GORELEASER_CURRENT_TAG: ${{ needs.plan.outputs.tag }}
+          GORELEASER_PREVIOUS_TAG: ${{ needs.plan.outputs.previous }}
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/go/save
+      - name: Take the program out of dist under the folder goreleaser built it into
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          folders=(dist/*_"$TARGET")
+          [ "${#folders[@]}" = 1 ] || { echo "::error::goreleaser built ${#folders[@]} folders for $TARGET in dist, not one."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/programs"
+          cp -R "${folders[0]}" "$RUNNER_TEMP/programs/"
+          ls -l "$RUNNER_TEMP/programs"/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.target }}
+          path: ${{ runner.temp }}/programs
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # The layers of the image that hold no part of the release, the Dockerfile's system stage: the system's packages, Chromium's policy,
+  # the account and the image's settings. Each platform's are built on a runner of that platform, with the arguments the release gives
+  # the build, and handed to the job that publishes as a build cache, so apt never runs under emulation there. They are built anew for
+  # every release, as the release built them before. A platform whose build fails here is built by the job that publishes
+  layers:
+    needs: plan
+    if: needs.plan.outputs.kind != 'none'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+        with:
+          version: latest
+      - name: Build the system stage for linux/${{ matrix.arch }}
+        id: build
+        continue-on-error: true
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # The stage copies nothing in, so it is built from an empty context; the time of the commit is the release's SOURCE_DATE_EPOCH
+          context="$RUNNER_TEMP/context"
+          mkdir -p "$context"
+          docker buildx build --platform "linux/$ARCH" --target system -f Dockerfile \
+            --build-arg BINARY_SOURCE=release --build-arg "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" \
+            --cache-to "type=local,dest=$RUNNER_TEMP/layers/$ARCH,mode=max" --output type=cacheonly "$context"
+      - if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-layers-${{ matrix.arch }}
+          path: ${{ runner.temp }}/layers
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
   # The sandbox image of the Docker terminal, built from the Dockerfile the program embeds and published under its digest, once for each
   # Dockerfile: the program pulls it rather than building it on a first sandbox
@@ -176,6 +308,7 @@ jobs:
     needs: [plan, preflight]
     if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -213,10 +346,13 @@ jobs:
           printf '%s' "$COSIGN_PASSWORD" | cosign sign --key "$key" "$image" --yes
           rm -f "$key"
 
+  # The release itself: goreleaser archives, packages, signs and publishes the programs the build jobs compiled, and builds the image on
+  # the layers the layers jobs built
   goreleaser:
-    needs: [plan, preflight, test]
+    needs: [plan, preflight, test, build, layers]
     if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: write
       packages: write
@@ -224,22 +360,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Tag the build of main
-        if: needs.plan.outputs.kind == 'main' && github.ref_type == 'branch'
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          COMMIT: ${{ needs.plan.outputs.commit }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "icebath $VERSION" "$COMMIT"
-          git push origin "refs/tags/$TAG"
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
           go-version: ${{ env.GO_VERSION }}
       - uses: docker/setup-qemu-action@v4
+      # The version of buildx the layers jobs built with, so the image's build describes the system stage as theirs did
       - uses: docker/setup-buildx-action@v4
+        with:
+          version: latest
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -267,12 +395,53 @@ jobs:
             echo "REPO_GPG_KEY_FILE=$RUNNER_TEMP/repo-gpg.key"
             echo "APK_RSA_KEY_FILE=$RUNNER_TEMP/icebath.rsa"
           } >> "$GITHUB_ENV"
+      # The program of every target, each under the folder of dist its build job built it into
+      - name: Take the programs the build jobs compiled
+        uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/programs
+      - name: Take the layers of the image the layers jobs built
+        id: layers
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: image-layers-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/layers
+      # IMAGE_LAYERS_AMD64 and IMAGE_LAYERS_ARM64, which the image of .goreleaser.yaml reads its build cache from, for each platform a
+      # layers job left its layers for; none when they did not all arrive whole
+      - name: Name the layers that were built
+        env:
+          TAKEN: ${{ steps.layers.outcome }}
+        run: |
+          for arch in amd64 arm64; do
+            if [ "$TAKEN" = success ] && [ -f "$RUNNER_TEMP/layers/$arch/index.json" ]; then
+              echo "IMAGE_LAYERS_${arch^^}=$RUNNER_TEMP/layers/$arch" >> "$GITHUB_ENV"
+            else
+              echo "::warning::The layers of linux/$arch did not arrive from a layers job, so the image's system stage is built for it here."
+            fi
+          done
+      # Made once everything the release is published from is here, so a job that fails before leaves no tag behind
+      - name: Tag the build of main
+        if: needs.plan.outputs.kind == 'main' && github.ref_type == 'branch'
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "icebath $VERSION" "$COMMIT"
+          git push origin "refs/tags/$TAG"
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: ${{ env.GORELEASER_VERSION }}
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_PREBUILT: ${{ runner.temp }}/programs
           GORELEASER_CURRENT_TAG: ${{ needs.plan.outputs.tag }}
           GORELEASER_PREVIOUS_TAG: ${{ needs.plan.outputs.previous }}
           RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
@@ -292,6 +461,7 @@ jobs:
     needs: [plan, goreleaser]
     if: needs.plan.outputs.kind == 'channel'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -299,7 +469,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
           go-version: ${{ env.GO_VERSION }}
       - uses: sigstore/cosign-installer@v4.1.4
@@ -342,6 +512,7 @@ jobs:
     needs: [plan, goreleaser]
     if: needs.plan.outputs.kind != 'none'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # The image is pulled signed in, as GitHub makes a package private when it is first published and until its owner makes it public
     permissions:
       contents: read
@@ -355,7 +526,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.commit }}
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Install jq
@@ -385,8 +556,11 @@ jobs:
           tar -xzf "dist/release/icebath_${VERSION}_linux_amd64.tar.gz" -C "$dir"
           info=$(go version -m "$dir/icebath")
           printf '%s\n' "$info"
-          grep -qE "^[[:space:]]*mod[[:space:]]+github.com/nickheyer/icebath[[:space:]]+$TAG([[:space:]]|$)" <<< "$info" \
-            || { echo "::error::icebath does not name $TAG as its version."; exit 1; }
+          # The module as go.mod names it, whose path carries the major version of the tag from v2 on: Go stamps a tag as the version
+          # of a program only where the two agree
+          module=$(go list -m)
+          grep -qE "^[[:space:]]*mod[[:space:]]+$module[[:space:]]+$TAG([[:space:]]|$)" <<< "$info" \
+            || { echo "::error::icebath does not name $TAG of $module as its version."; exit 1; }
           grep -q "vcs.revision=$COMMIT" <<< "$info" || { echo "::error::icebath was not built from $COMMIT."; exit 1; }
       - uses: docker/login-action@v4
         with:

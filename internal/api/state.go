@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Most conversations and most answers kept for requests sent again, of one profile, the oldest going first, and how long an answer is

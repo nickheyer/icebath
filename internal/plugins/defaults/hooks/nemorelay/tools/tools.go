@@ -3,8 +3,8 @@ package tools
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/runtimes"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 type pipeline struct {

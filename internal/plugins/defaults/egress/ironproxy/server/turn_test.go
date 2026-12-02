@@ -3,8 +3,8 @@ package server
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	ironconfig "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 )
 
 // A setting the setup would write the value it holds already is left as it is written when it names a variable, so the reference is never

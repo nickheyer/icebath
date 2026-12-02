@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	verifyconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	verifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct{}

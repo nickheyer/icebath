@@ -3,9 +3,9 @@ package app
 import (
 	"connectrpc.com/connect/v2"
 
-	minimaxconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/config"
-	minimaxcredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/minimax/credentials"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
+	minimaxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/config"
+	minimaxcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/credentials"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 )
 
 type connectors struct{}

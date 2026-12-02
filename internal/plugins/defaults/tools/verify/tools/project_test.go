@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/recipes"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // The tool is sent required arguments of none as an empty list and its phases as every step a run takes, so no provider refuses a request

@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Fields of a Converse request the CountTokens operation reads

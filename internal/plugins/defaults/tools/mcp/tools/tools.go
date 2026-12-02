@@ -6,12 +6,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	"github.com/nickheyer/icebath/internal/mcp"
-	mcpconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Name of the tool that connects the user to MCP servers

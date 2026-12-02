@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Takes back an import into the profile of the settings, the one of the id, else the newest of the source and place: what each thing of

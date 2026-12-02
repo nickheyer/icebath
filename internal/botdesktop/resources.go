@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	bdconfig "github.com/nickheyer/icebath/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

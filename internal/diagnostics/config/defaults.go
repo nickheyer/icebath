@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 func Register(cfg *config.Config) {
@@ -24,7 +24,7 @@ func Register(cfg *config.Config) {
 				Help: "The profile of a large heap takes much disk space. /heapdump always writes one.", Default: false,
 				Env: []string{DumpProfilesVariable}, Advanced: true},
 			{Key: DumpSpace, Title: "Dump space", About: "How much space the dumps may take before the oldest are deleted.",
-				Help: "The newest dump is always kept.", Default: 2 << 30, Counts: config.Bytes, Least: config.Num(1),
+				Help: "The newest dump is always kept.", Default: int64(2 << 30), Counts: config.Bytes, Least: config.Num(1),
 				Env: []string{DumpSpaceVariable}, Advanced: true},
 			{Key: DumpPause, Title: "Pause between dumps", About: "The shortest wait between two dumps the memory watch writes.",
 				Help: "The dump written before icebath ends for lack of memory is never held back.", Default: 10 * time.Minute,

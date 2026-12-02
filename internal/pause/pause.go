@@ -20,10 +20,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	pauseconfig "github.com/nickheyer/icebath/internal/pause/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File a stop in force is kept in: in the settings folder every profile shares for a stop of everything, in a profile's folder for a stop

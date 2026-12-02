@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Happenings of the traces, by the kind the traces tell

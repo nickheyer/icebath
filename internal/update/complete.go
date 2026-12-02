@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/power"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // What waits for the wall while the programs are not brought to the versions the new program pins, as Status and the doctor list it

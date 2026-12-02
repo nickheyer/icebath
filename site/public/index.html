@@ -209,7 +209,7 @@ scoop install nickheyer/icebath</pre><button type="button" class="copy" data-cop
       <li><span>pipx<small>Python</small></span><pre id="way-pipx">pipx install icebath-cli</pre><button type="button" class="copy" data-copy="way-pipx" hidden>Copy</button></li>
       <li><span>Docker<small>the server</small></span><pre id="way-docker">docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/nickheyer/icebath</pre><button type="button" class="copy" data-copy="way-docker" hidden>Copy</button></li>
       <li><span>Termux<small>Android</small></span><pre id="way-termux">pkg install proot-distro && proot-distro install debian && proot-distro login debian -- sh -c 'apt-get update && apt-get install -y curl ca-certificates && curl -fsSL https://icebath.app | sh'</pre><button type="button" class="copy" data-copy="way-termux" hidden>Copy</button></li>
-      <li><span>Go<small>from source</small></span><pre id="way-go">go install -tags goolm github.com/nickheyer/icebath/cmd/icebath@latest</pre><button type="button" class="copy" data-copy="way-go" hidden>Copy</button></li>
+      <li><span>Go<small>from source</small></span><pre id="way-go">go install -tags goolm github.com/nickheyer/icebath/v2/cmd/icebath@latest</pre><button type="button" class="copy" data-copy="way-go" hidden>Copy</button></li>
     </ul>
   </section>
 

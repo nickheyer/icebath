@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	relayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/config"
-	relayserver "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/server"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
+	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What /relay takes

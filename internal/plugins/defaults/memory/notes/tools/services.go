@@ -7,9 +7,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // The tools every kind of outside service brings, each offered while the profile uses its kind and handled by the service open for the

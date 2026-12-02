@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Gives the user back the settings folder an update run as administrator on Windows left to the administrators: every entry of its tree

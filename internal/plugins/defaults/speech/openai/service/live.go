@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/openai/config"
-	"github.com/nickheyer/icebath/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Rate OpenAI's realtime transcription takes

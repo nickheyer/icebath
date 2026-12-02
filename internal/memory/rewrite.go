@@ -12,10 +12,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/internal/config"
-	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 )
 
 // Bounds of the rewrite, alpha's: the message given whole up to the first, else its head and tail; the longest question taken; the tokens

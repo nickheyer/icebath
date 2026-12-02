@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/install"
-	monitoringconfig "github.com/nickheyer/icebath/internal/monitoring/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 )
 
 // How a measure counts

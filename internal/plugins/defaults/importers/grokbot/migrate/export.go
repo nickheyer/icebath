@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/migrate"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
 )
 
 // What an export names itself by in its format field

@@ -1,10 +1,10 @@
 package app
 
 import (
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1/secretsv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Pages inside Secret stores that a search of Settings finds: the order of the stores, the page of each store, the parts of a store, and

@@ -6,10 +6,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
 // The skills of the design packs that are on, each pack's served in place from the tree under its name

@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	batchconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/batch/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A toolset distribution: the chance in percent each entry is given to a row, an entry being toolsets or tools given together, joined by +

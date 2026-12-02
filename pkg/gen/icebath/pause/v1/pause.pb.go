@@ -563,9 +563,9 @@ const file_icebath_pause_v1_pause_proto_rawDesc = "" +
 	"\fPauseService\x12B\n" +
 	"\x03Get\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\x12H\n" +
 	"\x05Pause\x12\x1e.icebath.pause.v1.PauseRequest\x1a\x1f.icebath.pause.v1.PauseResponse\x12N\n" +
-	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponseB\xc3\x01\n" +
+	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponseB\xc6\x01\n" +
 	"\x14com.icebath.pause.v1B\n" +
-	"PauseProtoP\x01Z=github.com/nickheyer/icebath/pkg/gen/icebath/pause/v1;pausev1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Pause.V1\xca\x02\x10Icebath\\Pause\\V1\xe2\x02\x1cIcebath\\Pause\\V1\\GPBMetadata\xea\x02\x12Icebath::Pause::V1b\x06proto3"
+	"PauseProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/pause/v1;pausev1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Pause.V1\xca\x02\x10Icebath\\Pause\\V1\xe2\x02\x1cIcebath\\Pause\\V1\\GPBMetadata\xea\x02\x12Icebath::Pause::V1b\x06proto3"
 
 var (
 	file_icebath_pause_v1_pause_proto_rawDescOnce sync.Once

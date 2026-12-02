@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	langfuseconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
 )
 
 // Path of Langfuse's OpenTelemetry ingestion of traces below its address

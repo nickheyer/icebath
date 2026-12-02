@@ -1,6 +1,6 @@
 package mcp
 
-import "github.com/nickheyer/icebath/internal/mcp"
+import "github.com/nickheyer/icebath/v2/internal/mcp"
 
 func Register(host *mcp.MCP) *mcp.Registry {
 	registry := new(mcp.Registry)

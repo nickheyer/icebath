@@ -1,20 +1,20 @@
 package langfuse
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/uninstall"
 )
 
 // Langfuse: the sessions of a profile traced to a Langfuse project the person owns, once they set its keys and turned it on: a trace per

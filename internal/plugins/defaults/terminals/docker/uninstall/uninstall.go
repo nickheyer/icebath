@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nickheyer/icebath/internal/config"
-	dockerterminal "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/terminal"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/terminal/sandbox"
-	"github.com/nickheyer/icebath/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	dockerterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/terminal"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
 type left struct {

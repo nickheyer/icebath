@@ -3,9 +3,9 @@ package security
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct {

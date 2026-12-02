@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/models"
-	modelsconfig "github.com/nickheyer/icebath/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 )
 
 type checks struct {

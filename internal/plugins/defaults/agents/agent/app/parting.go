@@ -10,12 +10,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/app"
-	agentsummary "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/summary"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/summary/turns"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	agentsummary "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary/turns"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Sessions written to that the chats of the window left, the newest last, each once

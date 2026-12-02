@@ -3,9 +3,9 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
 func Register(cfg *config.Config) {

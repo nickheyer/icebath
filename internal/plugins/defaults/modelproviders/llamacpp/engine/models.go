@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/catalog"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/gguf"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/gguf"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // One model of the folder the server serves

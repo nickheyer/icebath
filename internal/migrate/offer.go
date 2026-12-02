@@ -5,9 +5,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	migrateconfig "github.com/nickheyer/icebath/internal/migrate/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	migrateconfig "github.com/nickheyer/icebath/v2/internal/migrate/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A program whose setup is on this computer, with the places it keeps it and what the profile did with each

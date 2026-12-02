@@ -1,7 +1,7 @@
 package contexts
 
 import (
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // What counts tokens for the session's model with the model's own tokenizer, each count saying whether the tokenizer made it or it is

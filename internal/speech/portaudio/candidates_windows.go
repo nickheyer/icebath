@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // PortAudio DLLs in the order tried: portaudio and a conda bin\libportaudio-2.dll in each PATH folder, then the 64 bit build beside the

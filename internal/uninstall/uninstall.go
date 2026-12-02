@@ -7,9 +7,9 @@ import (
 	"os"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	uninstallconfig "github.com/nickheyer/icebath/internal/uninstall/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
 )
 
 // Part of icebath a leftover belongs to, which decides the uninstalls that remove it; a leftover may belong to both

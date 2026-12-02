@@ -4,7 +4,7 @@ import (
 	"os"
 	"slices"
 
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // Sizes the files the sweep looks at had at its last look, by path

@@ -3,7 +3,7 @@ package config
 import (
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
 // Folder of the images a chat attaches that no file of the person's holds, images pasted from the clipboard and pages rendered from PDFs,

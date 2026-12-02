@@ -1,9 +1,9 @@
 package buzz
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/buzz/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/buzz/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/gateway"
 )
 
 // Buzz: an account of the profile's in a Buzz community, reached through the buzz program, which runs in the environment the profile's

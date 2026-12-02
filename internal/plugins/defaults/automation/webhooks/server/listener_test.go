@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webhooksconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
 )
 
 // The listener takes the address its variable names, while every address a person is told of it, of the listener and of each webhook,

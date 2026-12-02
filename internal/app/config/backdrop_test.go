@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/ui/brand"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
 )
 
 // The art and the logo of each size are settings on the page of Theme, icebath's by default but for the art of the smallest size, which

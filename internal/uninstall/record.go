@@ -11,8 +11,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File in the settings folder recording what an uninstall left behind, when that folder stayed

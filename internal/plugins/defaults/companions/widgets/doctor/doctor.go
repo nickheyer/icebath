@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	widgetsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/feeds"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/service"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	widgetsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/service"
 )
 
 type checks struct {

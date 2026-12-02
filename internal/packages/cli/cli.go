@@ -14,11 +14,11 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	packagesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/packages/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/packages/v1/packagesv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Exit status a command ends with, its lines already printed

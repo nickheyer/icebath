@@ -62,6 +62,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
       - name: Check the checksums of the release against their signature
         run: |
           dir=$RUNNER_TEMP/release
@@ -80,6 +81,7 @@ jobs:
           name: winget-${{ env.TAG }}
           path: ${{ runner.temp }}/winget
           if-no-files-found: error
+          overwrite: true
       - name: Submit the manifests to microsoft/winget-pkgs
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}

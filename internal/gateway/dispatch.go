@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
 // The moments of the chat apps the hook points hear of, which the hooks screen and Doctor say of each point

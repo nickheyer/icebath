@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/web"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
 // A service that searches and reads pages

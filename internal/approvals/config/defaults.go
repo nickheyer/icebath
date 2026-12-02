@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Longest wait every platform can express: a DWORD of milliseconds on Windows, a year elsewhere

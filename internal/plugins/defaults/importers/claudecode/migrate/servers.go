@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/migrate"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // A name as Claude Code writes it into the names of an MCP server's tools, every character but letters and digits an underscore

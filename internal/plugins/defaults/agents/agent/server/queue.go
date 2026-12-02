@@ -10,8 +10,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Why what waits in a session's queue is held out of line, as the chat says it after "held because"

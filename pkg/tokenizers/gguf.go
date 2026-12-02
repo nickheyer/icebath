@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/tokenizers/sentencepiece"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
 )
 
 // The metadata of a GGUF model file: every key of its header with its value, read without its tensors (ggml's docs/gguf.md)

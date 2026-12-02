@@ -1524,8 +1524,8 @@ const file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc = "" +
 	"\x06SignIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\x12h\n" +
 	"\bSignedIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\x12g\n" +
 	"\aSignOut\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\x12h\n" +
-	"\aCommand\x12-.icebath.plugins.googlemeet.v1.CommandRequest\x1a..icebath.plugins.googlemeet.v1.CommandResponseB\x9c\x02\n" +
-	"!com.icebath.plugins.googlemeet.v1B\x0fGooglemeetProtoP\x01ZOgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/googlemeet/v1;googlemeetv1\xa2\x02\x03IPG\xaa\x02\x1dIcebath.Plugins.Googlemeet.V1\xca\x02\x1dIcebath\\Plugins\\Googlemeet\\V1\xe2\x02)Icebath\\Plugins\\Googlemeet\\V1\\GPBMetadata\xea\x02 Icebath::Plugins::Googlemeet::V1b\x06proto3"
+	"\aCommand\x12-.icebath.plugins.googlemeet.v1.CommandRequest\x1a..icebath.plugins.googlemeet.v1.CommandResponseB\x9f\x02\n" +
+	"!com.icebath.plugins.googlemeet.v1B\x0fGooglemeetProtoP\x01ZRgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1;googlemeetv1\xa2\x02\x03IPG\xaa\x02\x1dIcebath.Plugins.Googlemeet.V1\xca\x02\x1dIcebath\\Plugins\\Googlemeet\\V1\xe2\x02)Icebath\\Plugins\\Googlemeet\\V1\\GPBMetadata\xea\x02 Icebath::Plugins::Googlemeet::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescOnce sync.Once

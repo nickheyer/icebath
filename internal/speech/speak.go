@@ -12,8 +12,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most bytes of PCM one sentence streams before the rest is dropped

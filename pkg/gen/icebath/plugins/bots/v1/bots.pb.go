@@ -2172,8 +2172,8 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\x04Stop\x12$.icebath.plugins.bots.v1.StopRequest\x1a%.icebath.plugins.bots.v1.StopResponse\x12Y\n" +
 	"\x06Resend\x12&.icebath.plugins.bots.v1.ResendRequest\x1a'.icebath.plugins.bots.v1.ResendResponse\x12\\\n" +
 	"\aUnpause\x12'.icebath.plugins.bots.v1.UnpauseRequest\x1a(.icebath.plugins.bots.v1.UnpauseResponse\x12\\\n" +
-	"\aCommand\x12'.icebath.plugins.bots.v1.CommandRequest\x1a(.icebath.plugins.bots.v1.CommandResponseB\xec\x01\n" +
-	"\x1bcom.icebath.plugins.bots.v1B\tBotsProtoP\x01ZCgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/bots/v1;botsv1\xa2\x02\x03IPB\xaa\x02\x17Icebath.Plugins.Bots.V1\xca\x02\x17Icebath\\Plugins\\Bots\\V1\xe2\x02#Icebath\\Plugins\\Bots\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Bots::V1b\x06proto3"
+	"\aCommand\x12'.icebath.plugins.bots.v1.CommandRequest\x1a(.icebath.plugins.bots.v1.CommandResponseB\xef\x01\n" +
+	"\x1bcom.icebath.plugins.bots.v1B\tBotsProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1;botsv1\xa2\x02\x03IPB\xaa\x02\x17Icebath.Plugins.Bots.V1\xca\x02\x17Icebath\\Plugins\\Bots\\V1\xe2\x02#Icebath\\Plugins\\Bots\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Bots::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_bots_v1_bots_proto_rawDescOnce sync.Once

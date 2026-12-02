@@ -3,8 +3,8 @@ package app
 import (
 	"testing"
 
-	onepasswordv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/onepassword/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 func TestHeldAccountIsOffered(t *testing.T) {

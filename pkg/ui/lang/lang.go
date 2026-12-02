@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	base "github.com/nickheyer/icebath/pkg/lang"
+	base "github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Language the window speaks, English while it has named none

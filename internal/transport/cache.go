@@ -13,9 +13,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	transportconfig "github.com/nickheyer/icebath/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 // Scaffolds kept for cache boundaries, and the characters they may hold together

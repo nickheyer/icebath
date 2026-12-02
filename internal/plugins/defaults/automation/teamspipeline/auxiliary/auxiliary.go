@@ -1,8 +1,8 @@
 package auxiliary
 
 import (
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
 )
 
 type tasks struct{}

@@ -6,11 +6,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	parallelconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/parallel/config"
-	"github.com/nickheyer/icebath/internal/web"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	parallelconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

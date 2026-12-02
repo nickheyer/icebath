@@ -11,12 +11,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
-	review "github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name of the memory tool

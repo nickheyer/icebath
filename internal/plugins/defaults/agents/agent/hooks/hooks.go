@@ -1,8 +1,8 @@
 package hooks
 
 import (
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
 // The moments the agent fires hook points at, told to the hooks so the hooks screen and Doctor say what fires each point

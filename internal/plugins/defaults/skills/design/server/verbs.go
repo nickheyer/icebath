@@ -9,14 +9,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	designconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/engine"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Words of the slash commands the verbs are typed after

@@ -3,9 +3,9 @@ package update
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/install"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // How the updates of the install stand, as the Update page, the status and the doctor read them

@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	monitoringconfig "github.com/nickheyer/icebath/internal/monitoring/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Route of the server the measures are served at, in the Prometheus text format

@@ -1,9 +1,9 @@
 package app
 
 import (
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/ui/gfx"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 )
 
 // The kit's picture of a picture a result holds, nil where the window has no terminal to draw it in

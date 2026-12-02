@@ -2,17 +2,17 @@
 package lmstudio
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/loader"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

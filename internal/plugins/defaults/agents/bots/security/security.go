@@ -3,11 +3,11 @@ package security
 import (
 	"context"
 
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/config"
-	botsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/internal/security"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 // What makes the bot of a profile unsafe as it is set up: messages of other bots, of this icebath and of every peer, that drive it to run

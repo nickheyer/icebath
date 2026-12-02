@@ -3,8 +3,8 @@ package tools
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // What becomes of the run of an event of an MCP server an icebath left cut off: its session goes on from where it was, told it was cut

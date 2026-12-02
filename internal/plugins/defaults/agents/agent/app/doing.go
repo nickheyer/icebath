@@ -8,11 +8,11 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	agentlaunch "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/launch"
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // What happened last in the session a chat shows, which what reacts to the chat reads

@@ -10,10 +10,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	"github.com/nickheyer/icebath/internal/install"
-	shellpathconfig "github.com/nickheyer/icebath/internal/shellpath/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	shellpathconfig "github.com/nickheyer/icebath/v2/internal/shellpath/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Writes the completion scripts of icebath for the shells the person uses, with the marked lines that load them where a shell loads none

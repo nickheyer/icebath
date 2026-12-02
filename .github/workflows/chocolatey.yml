@@ -68,6 +68,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
       - name: Check the checksums and the Windows archives of the release
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'release'
@@ -96,8 +97,10 @@ jobs:
           if (-not (Test-Path -LiteralPath $shim)) { throw "Chocolatey made no shim at $shim" }
           $stamp = Get-Content (Join-Path $folder 'tools\.icebath-install')
           if ($stamp -notcontains 'method=chocolatey' -or $stamp -notcontains "version=$env:TAG") { throw "the stamp says '$($stamp -join '; ')'" }
+          $module = go list -m
+          if ($LASTEXITCODE -ne 0) { throw "go list -m exited $LASTEXITCODE" }
           $built = go version -m $program
-          if (-not ($built -match "^\s*mod\s+github.com/nickheyer/icebath\s+$([regex]::Escape($env:TAG))(\s|$)")) {
+          if (-not ($built -match "^\s*mod\s+$([regex]::Escape($module))\s+$([regex]::Escape($env:TAG))(\s|$)")) {
             throw "the program the package installed is no build of $env:TAG of icebath: $($built -join '; ')"
           }
           choco uninstall icebath -y --no-progress
@@ -108,6 +111,7 @@ jobs:
           name: chocolatey-${{ env.TAG }}
           path: ${{ runner.temp }}/nupkg
           if-no-files-found: error
+          overwrite: true
       - name: Push the package to the community repository
         env:
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}

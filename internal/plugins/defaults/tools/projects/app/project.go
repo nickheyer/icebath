@@ -10,11 +10,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	projectsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/projects/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	projectsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // What the screen makes of a change once the service made it

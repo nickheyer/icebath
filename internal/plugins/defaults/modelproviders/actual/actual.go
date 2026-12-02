@@ -1,11 +1,11 @@
 package actual
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

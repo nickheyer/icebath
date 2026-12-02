@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/ui/keys"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
 // A saved shortcut the keys of this app refuse, and why in a sentence a person reads

@@ -1,8 +1,8 @@
 package auxiliary
 
 import (
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	curatorconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/curator/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
 )
 
 // The helper model of the merge pass, which runs as a session of its own

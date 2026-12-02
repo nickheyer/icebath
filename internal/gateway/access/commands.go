@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The command that tells the sender who they are to the app and which commands they may run

@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/internal/speech/native"
+	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
 // The C library's stderr variable and a stream into the debug log to point it at, its pipe drained by a goroutine and never closed so a

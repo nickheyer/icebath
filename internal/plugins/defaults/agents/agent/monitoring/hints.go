@@ -1,8 +1,8 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/internal/monitoring"
-	agenttools "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/tools"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	agenttools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/tools"
 )
 
 // Name of the event of a hint of a folder given or held back

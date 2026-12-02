@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Refusal of bringing in again what was never brought in

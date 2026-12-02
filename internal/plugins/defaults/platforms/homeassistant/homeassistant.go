@@ -1,10 +1,10 @@
 package homeassistant
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/homeassistant/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/homeassistant/gateway"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/homeassistant/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/tools"
 )
 
 // Home Assistant: the changes of the things in the person's home that the profile watches arrive as messages, answers go back as

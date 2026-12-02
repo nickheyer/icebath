@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kinds of text the scanner of attacks on the agent reads: the result of a tool, a file of instructions loaded into the prompt, a note the

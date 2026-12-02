@@ -16,8 +16,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"modernc.org/sqlite"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // How a repair went: ok, repaired, corrupt or missing; for a check, mendable in place of repaired, for damage a repair mends

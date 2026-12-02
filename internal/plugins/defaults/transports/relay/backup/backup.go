@@ -1,9 +1,9 @@
 package backup
 
 import (
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	relayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/config"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
 )
 
 type kept struct{}

@@ -9,10 +9,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/references"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools/document"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/references"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools/document"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // @file: of a document the reader of the read_file tool reads, such as a PDF, a Word or an Excel file or an EPUB: its text as that reader

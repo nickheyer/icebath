@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Host of NVIDIA's cloud, which bills requests to the application that sent them

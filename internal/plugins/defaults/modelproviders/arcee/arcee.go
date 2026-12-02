@@ -1,11 +1,11 @@
 package arcee
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/arcee/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/arcee/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/arcee/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/arcee/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

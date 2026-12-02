@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a run of a reply this icebath answers for a room elsewhere is told, past its end

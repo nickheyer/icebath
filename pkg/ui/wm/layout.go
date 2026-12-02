@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/ui/anim"
+	"github.com/nickheyer/icebath/v2/pkg/ui/anim"
 )
 
 // Rectangle of whole cells

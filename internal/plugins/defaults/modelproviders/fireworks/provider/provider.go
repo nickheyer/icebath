@@ -1,8 +1,8 @@
 package provider
 
 import (
-	fireworksconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/fireworks/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	fireworksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/fireworks/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

@@ -10,17 +10,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	petconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/hatchery"
-	petmonitoring "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/server"
-	petv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1/petv1connect"
-	"github.com/nickheyer/icebath/pkg/pet"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	petmonitoring "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
 type service struct {

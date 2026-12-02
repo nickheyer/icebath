@@ -1,16 +1,16 @@
 package loops
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/pause"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/pause"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/status"
 )
 
 // Loops and heartbeats: prompts that come back to a chat on their own through the runner host, set with /loop and /heartbeat, and the

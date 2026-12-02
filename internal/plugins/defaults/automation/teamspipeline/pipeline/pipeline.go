@@ -20,17 +20,17 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	pipelineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/internal/transport"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Source the deliveries of the summaries name

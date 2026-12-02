@@ -19,9 +19,9 @@ import (
 
 	"golang.org/x/text/encoding/htmlindex"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How deep the parts of a mail are read into each other

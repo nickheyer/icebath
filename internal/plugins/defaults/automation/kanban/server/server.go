@@ -13,15 +13,15 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/dispatch"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/triage"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/server"
-	kanbanv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/kanban/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/kanban/v1/kanbanv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1/kanbanv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The boards as the screens reach them: their tasks, what a person does to them, and the words of /kanban

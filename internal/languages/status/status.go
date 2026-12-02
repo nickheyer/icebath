@@ -3,9 +3,9 @@ package status
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/languages"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/internal/languages"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 type report struct {

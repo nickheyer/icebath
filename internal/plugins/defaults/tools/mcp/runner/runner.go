@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The event subscriptions of MCP servers take what the servers deliver to their routes, start the run of each occurrence through the

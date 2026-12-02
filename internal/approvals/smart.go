@@ -7,8 +7,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/auxiliary"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 )
 
 // In smart mode a helper model reviews a flagged command first: what it approves runs, what it denies is asked about with only a one time

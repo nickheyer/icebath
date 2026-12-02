@@ -13,8 +13,8 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 )
 
 // A flag of the launch

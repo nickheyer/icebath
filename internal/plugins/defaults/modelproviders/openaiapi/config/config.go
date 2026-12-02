@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/provider"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
 const (
 	Name         = "openai-api"

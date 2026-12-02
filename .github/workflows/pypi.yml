@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
+      module: ${{ steps.module.outputs.module }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -64,6 +65,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      - name: Name the module of the program, which its build info carries with the version
+        id: module
+        run: echo "module=$(go list -m)" >> "$GITHUB_OUTPUT"
       - name: Download and check the release's archives and source
         run: |
           version=${TAG#v}
@@ -81,6 +86,7 @@ jobs:
           name: pypi-${{ env.TAG }}
           path: dist/wheels
           if-no-files-found: error
+          overwrite: true
 
   check:
     needs: build
@@ -91,6 +97,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       TAG: ${{ needs.build.outputs.tag }}
+      MODULE: ${{ needs.build.outputs.module }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -102,6 +109,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false
       - name: Install the wheel of this computer, check the program it puts on PATH, and remove it
         run: |
           python -m venv venv
@@ -109,7 +117,7 @@ jobs:
           "$bin/python" -m pip install --disable-pip-version-check --no-index --find-links wheels --only-binary :all: "icebath-cli==${TAG#v}"
           [ -f "$program" ] || { echo "::error::the wheel put no $program"; exit 1; }
           [ -x "$program" ] || { echo "::error::$program can't be run"; exit 1; }
-          go version -m "$program" | grep -Eq "^[[:space:]]*mod[[:space:]]+github.com/nickheyer/icebath[[:space:]]+$TAG([[:space:]]|$)" \
+          go version -m "$program" | grep -Eq "^[[:space:]]*mod[[:space:]]+$MODULE[[:space:]]+$TAG([[:space:]]|$)" \
             || { echo "::error::$program is no build of $TAG"; go version -m "$program"; exit 1; }
           "$bin/python" -m pip uninstall --disable-pip-version-check -y icebath-cli
           [ ! -e "$program" ] || { echo "::error::pip uninstall left $program"; exit 1; }
@@ -130,12 +138,15 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
+          cache: false
       - name: Build a wheel from the sdist with Go, install it, and check the program it builds
         run: |
           python -m venv venv
           venv/bin/python -m pip wheel --disable-pip-version-check --no-deps -w built "wheels/icebath_cli-${TAG#v}.tar.gz"
           venv/bin/python -m pip install --disable-pip-version-check --no-index --find-links built "icebath-cli==${TAG#v}"
-          go version -m venv/bin/icebath | grep -q "internal/install.tagged=$TAG" \
+          # The backend gives the program its version as install.built takes it, which a program built with -trimpath carries in its
+          # bytes and not in its build info
+          grep -aqF "icebath-build,$TAG," venv/bin/icebath \
             || { echo "::error::the program the sdist built does not name $TAG"; go version -m venv/bin/icebath; exit 1; }
 
   publish:

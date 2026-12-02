@@ -1,8 +1,8 @@
 package provider
 
 import (
-	kimicodingconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/kimicoding/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	kimicodingconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

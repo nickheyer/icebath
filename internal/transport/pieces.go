@@ -14,7 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/nickheyer/icebath/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 // Headers of a model request no registrant standing on the wire is shown or may set: credentials, and what the HTTP client sets itself

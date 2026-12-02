@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // alpha's switches: what each word after /timestamps, /battery, /mouse, /statusbar, /density, /verbose, /detail and /indicator makes of the

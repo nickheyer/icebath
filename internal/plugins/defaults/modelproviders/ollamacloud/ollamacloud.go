@@ -1,11 +1,11 @@
 package ollamacloud
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/ollamacloud/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/ollamacloud/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/ollamacloud/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/ollamacloud/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

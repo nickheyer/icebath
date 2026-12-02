@@ -15,9 +15,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nickheyer/icebath/internal/config"
-	falconfig "github.com/nickheyer/icebath/internal/plugins/defaults/generators/fal/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const (

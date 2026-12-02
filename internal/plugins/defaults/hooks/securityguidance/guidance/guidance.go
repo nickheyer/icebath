@@ -12,8 +12,8 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	securityguidanceconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/securityguidance/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
 )
 
 // Longest one pattern may take on one text, past which it counts as no match

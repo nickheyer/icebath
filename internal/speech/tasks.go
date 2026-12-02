@@ -7,8 +7,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // Helper model tasks of speech

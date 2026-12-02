@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // What the system says of this process; -1 for what it does not say here

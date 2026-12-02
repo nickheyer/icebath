@@ -4,9 +4,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	packagesapp "github.com/nickheyer/icebath/internal/packages/app"
-	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/internal/profile"
+	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
+	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 type programs struct{}

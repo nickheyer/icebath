@@ -18,10 +18,10 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	telegramconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/telegram/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One thing Telegram tells the bot of

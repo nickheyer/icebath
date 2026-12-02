@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 // Facts the status line of a chat says, by the names Status facts takes (alpha's display.status_bar.fields, with the tree's own): the

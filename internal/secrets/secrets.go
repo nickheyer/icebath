@@ -15,9 +15,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest one fetch of a store may take unless its timeout_seconds says otherwise

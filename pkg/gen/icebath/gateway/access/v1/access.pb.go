@@ -987,8 +987,8 @@ const file_icebath_gateway_access_v1_access_proto_rawDesc = "" +
 	"\x06Revoke\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.RevokeResponse\x12\\\n" +
 	"\x05Block\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\x12^\n" +
 	"\aUnblock\x12(.icebath.gateway.access.v1.PersonRequest\x1a).icebath.gateway.access.v1.PersonResponse\x12Z\n" +
-	"\x05Clear\x12'.icebath.gateway.access.v1.ClearRequest\x1a(.icebath.gateway.access.v1.ClearResponseB\xfc\x01\n" +
-	"\x1dcom.icebath.gateway.access.v1B\vAccessProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/gateway/access/v1;accessv1\xa2\x02\x03IGA\xaa\x02\x19Icebath.Gateway.Access.V1\xca\x02\x19Icebath\\Gateway\\Access\\V1\xe2\x02%Icebath\\Gateway\\Access\\V1\\GPBMetadata\xea\x02\x1cIcebath::Gateway::Access::V1b\x06proto3"
+	"\x05Clear\x12'.icebath.gateway.access.v1.ClearRequest\x1a(.icebath.gateway.access.v1.ClearResponseB\xff\x01\n" +
+	"\x1dcom.icebath.gateway.access.v1B\vAccessProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/access/v1;accessv1\xa2\x02\x03IGA\xaa\x02\x19Icebath.Gateway.Access.V1\xca\x02\x19Icebath\\Gateway\\Access\\V1\xe2\x02%Icebath\\Gateway\\Access\\V1\\GPBMetadata\xea\x02\x1cIcebath::Gateway::Access::V1b\x06proto3"
 
 var (
 	file_icebath_gateway_access_v1_access_proto_rawDescOnce sync.Once

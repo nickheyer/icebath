@@ -4,7 +4,7 @@ package dotted
 import (
 	"context"
 
-	. "github.com/nickheyer/icebath/pkg/lang"
+	. "github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 func dotted(ctx context.Context, n int) []string {

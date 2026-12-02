@@ -7,9 +7,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/peers"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
+	"github.com/nickheyer/icebath/v2/internal/peers"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 )
 
 // The peers of the profile a room may be shared with or seat members of, the peers the room of the id is shared with when one is named,

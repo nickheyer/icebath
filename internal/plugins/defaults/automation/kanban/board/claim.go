@@ -9,9 +9,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // Error of a claim another worker made first

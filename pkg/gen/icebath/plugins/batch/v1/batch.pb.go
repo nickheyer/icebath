@@ -1610,9 +1610,9 @@ const file_icebath_plugins_batch_v1_batch_proto_rawDesc = "" +
 	"\x05Start\x12&.icebath.plugins.batch.v1.StartRequest\x1a'.icebath.plugins.batch.v1.BatchResponse\x12W\n" +
 	"\x04Stop\x12%.icebath.plugins.batch.v1.NameRequest\x1a(.icebath.plugins.batch.v1.ChangeResponse\x12Z\n" +
 	"\bContinue\x12%.icebath.plugins.batch.v1.NameRequest\x1a'.icebath.plugins.batch.v1.BatchResponse\x12Y\n" +
-	"\x06Remove\x12%.icebath.plugins.batch.v1.NameRequest\x1a(.icebath.plugins.batch.v1.ChangeResponseB\xf4\x01\n" +
+	"\x06Remove\x12%.icebath.plugins.batch.v1.NameRequest\x1a(.icebath.plugins.batch.v1.ChangeResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.batch.v1B\n" +
-	"BatchProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/batch/v1;batchv1\xa2\x02\x03IPB\xaa\x02\x18Icebath.Plugins.Batch.V1\xca\x02\x18Icebath\\Plugins\\Batch\\V1\xe2\x02$Icebath\\Plugins\\Batch\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Batch::V1b\x06proto3"
+	"BatchProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/batch/v1;batchv1\xa2\x02\x03IPB\xaa\x02\x18Icebath.Plugins.Batch.V1\xca\x02\x18Icebath\\Plugins\\Batch\\V1\xe2\x02$Icebath\\Plugins\\Batch\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Batch::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_batch_v1_batch_proto_rawDescOnce sync.Once

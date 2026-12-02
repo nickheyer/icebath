@@ -1,8 +1,8 @@
 package openainative
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/openainative/web"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/openainative/web"
 )
 
 func Register(registries *plugins.Registries) {

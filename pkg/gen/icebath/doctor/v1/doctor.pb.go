@@ -1127,8 +1127,8 @@ const file_icebath_doctor_v1_doctor_proto_rawDesc = "" +
 	"\rDoctorService\x12M\n" +
 	"\x06Checks\x12 .icebath.doctor.v1.ChecksRequest\x1a!.icebath.doctor.v1.ChecksResponse\x12F\n" +
 	"\x03Run\x12\x1d.icebath.doctor.v1.RunRequest\x1a\x1e.icebath.doctor.v1.RunResponse0\x01\x12P\n" +
-	"\aDismiss\x12!.icebath.doctor.v1.DismissRequest\x1a\".icebath.doctor.v1.DismissResponseB\xcb\x01\n" +
-	"\x15com.icebath.doctor.v1B\vDoctorProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/doctor/v1;doctorv1\xa2\x02\x03IDX\xaa\x02\x11Icebath.Doctor.V1\xca\x02\x11Icebath\\Doctor\\V1\xe2\x02\x1dIcebath\\Doctor\\V1\\GPBMetadata\xea\x02\x13Icebath::Doctor::V1b\x06proto3"
+	"\aDismiss\x12!.icebath.doctor.v1.DismissRequest\x1a\".icebath.doctor.v1.DismissResponseB\xce\x01\n" +
+	"\x15com.icebath.doctor.v1B\vDoctorProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1;doctorv1\xa2\x02\x03IDX\xaa\x02\x11Icebath.Doctor.V1\xca\x02\x11Icebath\\Doctor\\V1\xe2\x02\x1dIcebath\\Doctor\\V1\\GPBMetadata\xea\x02\x13Icebath::Doctor::V1b\x06proto3"
 
 var (
 	file_icebath_doctor_v1_doctor_proto_rawDescOnce sync.Once

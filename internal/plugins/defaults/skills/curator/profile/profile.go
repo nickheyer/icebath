@@ -2,8 +2,8 @@
 package profile
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/curator/server"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 type holder struct {

@@ -12,11 +12,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/prompt"
-	"github.com/nickheyer/icebath/internal/server"
-	promptv1 "github.com/nickheyer/icebath/pkg/gen/icebath/prompt/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/prompt/v1/promptv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	promptv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1/promptv1connect"
 )
 
 type service struct {

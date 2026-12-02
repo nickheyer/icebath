@@ -1,6 +1,6 @@
 package install
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Words of what removes a program of the Nix store: the options of the system that declares icebath when one does, else the flake or the
 // profile that holds it

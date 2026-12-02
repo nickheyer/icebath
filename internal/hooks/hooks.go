@@ -16,10 +16,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	hooksconfig "github.com/nickheyer/icebath/internal/hooks/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Hook points, by the names hooks are set on

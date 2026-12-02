@@ -1,9 +1,9 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	customconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/custom/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 type source struct{}

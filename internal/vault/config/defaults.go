@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the settings of the vault. Where its key is changes only by moving the key, which the page of the vault and icebath vault key
 // move do, the setting following where the key is

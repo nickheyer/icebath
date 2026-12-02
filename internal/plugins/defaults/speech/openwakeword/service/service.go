@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/openwakeword/config"
-	"github.com/nickheyer/icebath/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openwakeword/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Where openWakeWord is installed

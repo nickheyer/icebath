@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cast"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 var (

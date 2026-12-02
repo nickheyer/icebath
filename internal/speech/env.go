@@ -1,9 +1,9 @@
 package speech
 
 import (
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Environment of a program speech runs for the profile: its own, without the credentials programs may not see, extra on top

@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	feishuconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/feishu/config"
-	feishu "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/feishu/gateway"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	feishuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
+	feishu "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Toolsets the tools belong to: reading a document, and the comments on one

@@ -1,6 +1,6 @@
 package config
 
-import webconfig "github.com/nickheyer/icebath/internal/web/config"
+import webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 
 const (
 	Key    = webconfig.Key + ".exa"

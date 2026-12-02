@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	dockerconfig "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/profile"
-	"github.com/nickheyer/icebath/internal/security"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	dockerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/profile"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 type checks struct{}

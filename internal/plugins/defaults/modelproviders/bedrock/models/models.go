@@ -13,14 +13,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials/aws"
-	"github.com/nickheyer/icebath/internal/models"
-	bedrockconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/bedrock/config"
-	bedrockprovider "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/bedrock/provider"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
+	bedrockprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Windows of the model families Bedrock serves, the longest name the model holds winning

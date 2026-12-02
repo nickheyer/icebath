@@ -4,11 +4,11 @@ import (
 	"sync"
 	"time"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // How long the sections and settings read for the pages of one area serve those of the next: a search of Settings asks every area for

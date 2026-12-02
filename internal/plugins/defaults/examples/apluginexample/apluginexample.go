@@ -1,12 +1,12 @@
 package apluginexample
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/status"
 )
 
 func Register(registries *plugins.Registries) {

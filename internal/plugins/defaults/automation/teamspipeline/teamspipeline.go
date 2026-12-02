@@ -1,21 +1,21 @@
 package teamspipeline
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/auxiliary"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/msgraph"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pause"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pipeline"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pause"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/status"
 )
 
 // Teams pipeline: Microsoft tells of each Teams meeting's transcript through a subscription of Microsoft Graph, kept renewed and taken

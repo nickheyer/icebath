@@ -9,8 +9,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	hooksconfig "github.com/nickheyer/icebath/internal/hooks/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
 )
 
 // Events one stream observer may have waiting, the oldest dropped past it

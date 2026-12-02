@@ -6,13 +6,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	securityguidanceconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/securityguidance/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/securityguidance/guidance"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/slash"
-	securityguidancev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/securityguidance/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/securityguidance/v1/securityguidancev1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	securityguidancev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1/securityguidancev1connect"
 )
 
 type service struct {

@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
 // A step of an update as the one who asked hears it

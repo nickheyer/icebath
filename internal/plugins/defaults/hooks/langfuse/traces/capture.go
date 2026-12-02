@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	langfuseconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
+	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 // Most items of one map or list a trace keeps, as alpha kept them

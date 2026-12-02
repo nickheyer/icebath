@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 func Register(cfg *config.Config) {

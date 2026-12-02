@@ -13,7 +13,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/nickheyer/icebath/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
 // Most points of the line Discord draws for a voice message

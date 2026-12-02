@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/nickheyer/icebath/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
 const (

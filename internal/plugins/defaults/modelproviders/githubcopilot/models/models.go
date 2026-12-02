@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/models"
-	githubcopilotconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/githubcopilot/config"
-	copilotcredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
-	copilotprovider "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/githubcopilot/provider"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	githubcopilotconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/config"
+	copilotcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
+	copilotprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 const (

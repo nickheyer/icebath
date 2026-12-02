@@ -9,13 +9,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	pipelineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pipeline"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/words"
-	"github.com/nickheyer/icebath/internal/server"
-	teamspipelinev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/teamspipeline/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/teamspipeline/v1/teamspipelinev1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/words"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	teamspipelinev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1/teamspipelinev1connect"
 )
 
 type service struct {

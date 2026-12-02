@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The other icebath processes of the install and what the update does with each: a server its service manager runs is started again

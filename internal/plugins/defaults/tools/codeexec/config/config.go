@@ -1,6 +1,6 @@
 package config
 
-import toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+import toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 
 const (
 	Key = toolsconfig.Key + ".code_execution"

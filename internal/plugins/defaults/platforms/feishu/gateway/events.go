@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	feishuconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/feishu/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	feishuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Names Feishu gives the emoji a message is marked with, by the emoji

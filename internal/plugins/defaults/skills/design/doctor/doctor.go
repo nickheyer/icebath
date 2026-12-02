@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	designconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type checks struct {

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	llamacppconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/config"
-	llamacpppackages "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/packages"
-	"github.com/nickheyer/icebath/pkg/proc"
+	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 const (

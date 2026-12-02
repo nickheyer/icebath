@@ -5,12 +5,12 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/acp"
-	acpconfig "github.com/nickheyer/icebath/internal/acp/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/acp"
+	acpconfig "github.com/nickheyer/icebath/v2/internal/acp/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Id editors know the option by that says when the agent asks before it changes a file

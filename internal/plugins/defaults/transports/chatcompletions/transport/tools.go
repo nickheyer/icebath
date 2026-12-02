@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Tools of the request shaped for the route: those whose names the kind keeps for its own sent under other names, and Moonshot models given

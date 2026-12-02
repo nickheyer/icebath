@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Text a setting or a variable of the profile holds as it is kept, a credential unmasked; empty when nothing holds it. A value that is no

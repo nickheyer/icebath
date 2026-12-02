@@ -1,12 +1,12 @@
 package worktrees
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/worktrees/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/worktrees/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/worktrees/launch"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/worktrees/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/worktrees/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees/launch"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees/tools"
 )
 
 func Register(registries *plugins.Registries) {

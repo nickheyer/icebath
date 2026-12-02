@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // What a backup or a restore cut short left in a folder goes by the names it wrote for a moment: of a process that no longer runs, and of

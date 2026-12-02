@@ -3,10 +3,10 @@ package tools
 import (
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/worktrees"
-	worktreesconfig "github.com/nickheyer/icebath/internal/worktrees/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/worktrees"
+	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Brings back the removed worktree a session works in as its tools are readied, so its commands and files have their folder again

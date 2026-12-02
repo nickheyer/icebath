@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	bitwardenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/config"
-	bitwardensecrets "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/secrets"
-	"github.com/nickheyer/icebath/internal/secrets"
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	bitwardensecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
 // The Bitwarden service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only

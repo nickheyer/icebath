@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nickheyer/icebath/internal/gateway/access"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 )
 
 // The live connection of the profile's account on an app, for what the app's own plugin does beside chatting, such as a tool the

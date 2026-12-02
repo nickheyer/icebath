@@ -1,8 +1,8 @@
 package secretcommands
 
 import (
-	"github.com/nickheyer/icebath/internal/cli"
-	secretscli "github.com/nickheyer/icebath/internal/secrets/cli"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 )
 
 func Register(host *secretscli.Commands) *cli.Registry {

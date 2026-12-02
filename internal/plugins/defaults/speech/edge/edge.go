@@ -1,9 +1,9 @@
 package edge
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/edge/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/edge/service"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/edge/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/edge/service"
 )
 
 func Register(registries *plugins.Registries) {

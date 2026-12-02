@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	diagnosticsconfig "github.com/nickheyer/icebath/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

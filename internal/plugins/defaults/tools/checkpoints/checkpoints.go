@@ -1,17 +1,17 @@
 package checkpoints
 
 import (
-	checkpointsconfig "github.com/nickheyer/icebath/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/launch"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/profile"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/sessions"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/checkpoints/tools"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/launch"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/profile"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/sessions"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/checkpoints/tools"
 )
 
 func Register(registries *plugins.Registries) {

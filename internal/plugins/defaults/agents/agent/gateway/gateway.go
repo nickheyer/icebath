@@ -1,8 +1,8 @@
 package gateway
 
 import (
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
 // The agent answers the people who write in the chat apps: what they send goes into the session their chat talks to, and what the agent

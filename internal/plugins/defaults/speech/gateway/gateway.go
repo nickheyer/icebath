@@ -1,9 +1,9 @@
 package gateway
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/gateway/gateway"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/gateway/service"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/gateway/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/gateway/service"
 )
 
 // Speech of the chat apps: the chats hear voice messages and rooms and read replies aloud through the services of speech, and speech

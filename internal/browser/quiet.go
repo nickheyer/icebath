@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Loopback port Chromium refuses to dial, so a service endpoint moved there fails without leaving the machine

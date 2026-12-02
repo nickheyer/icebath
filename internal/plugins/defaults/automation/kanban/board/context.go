@@ -13,8 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // Most the worker context shows: closed attempts, comments, and characters of a summary, error or metadata, of the body and of one comment

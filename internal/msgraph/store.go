@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
 // Longest a change of what a profile keeps waits for another icebath's

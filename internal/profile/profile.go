@@ -14,12 +14,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/config"
-	profileconfig "github.com/nickheyer/icebath/internal/profile/config"
-	"github.com/nickheyer/icebath/internal/profile/home"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
+	"github.com/nickheyer/icebath/v2/internal/profile/home"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What a feature keeps for each profile, removed with it when it is deleted, and removed again by purge-identity when that failed. Removing

@@ -420,8 +420,8 @@ const file_icebath_references_v1_references_proto_rawDesc = "" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled2\xcd\x01\n" +
 	"\x11ReferencesService\x12[\n" +
 	"\bComplete\x12&.icebath.references.v1.CompleteRequest\x1a'.icebath.references.v1.CompleteResponse\x12[\n" +
-	"\bPrefixes\x12&.icebath.references.v1.PrefixesRequest\x1a'.icebath.references.v1.PrefixesResponseB\xeb\x01\n" +
-	"\x19com.icebath.references.v1B\x0fReferencesProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/references/v1;referencesv1\xa2\x02\x03IRX\xaa\x02\x15Icebath.References.V1\xca\x02\x15Icebath\\References\\V1\xe2\x02!Icebath\\References\\V1\\GPBMetadata\xea\x02\x17Icebath::References::V1b\x06proto3"
+	"\bPrefixes\x12&.icebath.references.v1.PrefixesRequest\x1a'.icebath.references.v1.PrefixesResponseB\xee\x01\n" +
+	"\x19com.icebath.references.v1B\x0fReferencesProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1;referencesv1\xa2\x02\x03IRX\xaa\x02\x15Icebath.References.V1\xca\x02\x15Icebath\\References\\V1\xe2\x02!Icebath\\References\\V1\\GPBMetadata\xea\x02\x17Icebath::References::V1b\x06proto3"
 
 var (
 	file_icebath_references_v1_references_proto_rawDescOnce sync.Once

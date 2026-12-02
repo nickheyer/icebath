@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Longest the registrants may take, all together, to say what they have to as the app quits

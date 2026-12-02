@@ -17,15 +17,16 @@ termux_step_make() {
 	commit="$(git -C "$TERMUX_PKG_SRCDIR" rev-parse HEAD)"
 	committed="$(git -C "$TERMUX_PKG_SRCDIR" log -1 --format=%cI)"
 
+	# The version, the commit and the commit's time are given as install.built takes them, each followed by its comma, and Go leaves
+	# its own stamp of the source's repository out, so the program is the build of the release whatever the builder did to the tree
 	go build \
 		-trimpath \
+		-buildvcs=false \
 		-mod=readonly \
 		-modcacherw \
 		-tags goolm \
 		-ldflags "-s -w \
-		-X github.com/nickheyer/icebath/internal/install.tagged=v${TERMUX_PKG_VERSION} \
-		-X github.com/nickheyer/icebath/internal/install.revision=${commit} \
-		-X github.com/nickheyer/icebath/internal/install.dated=${committed} \
+		-X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v${TERMUX_PKG_VERSION},${commit},${committed}, \
 		" \
 		-o icebath \
 		./cmd/icebath

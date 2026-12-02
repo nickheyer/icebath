@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/server"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name of the kind, as a webhook keeps it

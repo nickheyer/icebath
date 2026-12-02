@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/credentials/aws"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // MiniMax's Anthropic endpoints, global and China

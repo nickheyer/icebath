@@ -3,7 +3,7 @@ package tools
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Toolsets every place that suits the whole agent gets: alpha's core tools, each by the toolset that holds it here

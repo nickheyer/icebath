@@ -16,7 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Enter as a program on a Windows pseudo console reads it

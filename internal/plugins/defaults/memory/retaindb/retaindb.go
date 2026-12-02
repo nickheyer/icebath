@@ -1,10 +1,10 @@
 package retaindb
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/retaindb/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/retaindb/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/retaindb/memory"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/retaindb/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/retaindb/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/retaindb/memory"
 )
 
 func Register(registries *plugins.Registries) {

@@ -1506,8 +1506,8 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\x04Test\x12(.icebath.plugins.webhooks.v1.TestRequest\x1a).icebath.plugins.webhooks.v1.TestResponse\x12m\n" +
 	"\n" +
 	"Deliveries\x12..icebath.plugins.webhooks.v1.DeliveriesRequest\x1a/.icebath.plugins.webhooks.v1.DeliveriesResponse\x12]\n" +
-	"\x05Renew\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a*.icebath.plugins.webhooks.v1.RenewResponseB\x8c\x02\n" +
-	"\x1fcom.icebath.plugins.webhooks.v1B\rWebhooksProtoP\x01ZKgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/webhooks/v1;webhooksv1\xa2\x02\x03IPW\xaa\x02\x1bIcebath.Plugins.Webhooks.V1\xca\x02\x1bIcebath\\Plugins\\Webhooks\\V1\xe2\x02'Icebath\\Plugins\\Webhooks\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Webhooks::V1b\x06proto3"
+	"\x05Renew\x12(.icebath.plugins.webhooks.v1.NameRequest\x1a*.icebath.plugins.webhooks.v1.RenewResponseB\x8f\x02\n" +
+	"\x1fcom.icebath.plugins.webhooks.v1B\rWebhooksProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1;webhooksv1\xa2\x02\x03IPW\xaa\x02\x1bIcebath.Plugins.Webhooks.V1\xca\x02\x1bIcebath\\Plugins\\Webhooks\\V1\xe2\x02'Icebath\\Plugins\\Webhooks\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Webhooks::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_webhooks_v1_webhooks_proto_rawDescOnce sync.Once

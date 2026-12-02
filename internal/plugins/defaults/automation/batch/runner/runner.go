@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/batch/server"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/server"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The batches name the runs of their rows, keep a row whose run an icebath that ended cut off as stopped in its session, and hold the

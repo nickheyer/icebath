@@ -907,8 +907,8 @@ const file_icebath_security_v1_security_proto_rawDesc = "" +
 	"\x05Audit\x12!.icebath.security.v1.AuditRequest\x1a\".icebath.security.v1.AuditResponse\x12Q\n" +
 	"\x06Report\x12\".icebath.security.v1.ReportRequest\x1a#.icebath.security.v1.ReportResponse\x12Q\n" +
 	"\x06Repair\x12\".icebath.security.v1.RepairRequest\x1a#.icebath.security.v1.RepairResponse\x12T\n" +
-	"\aDismiss\x12#.icebath.security.v1.DismissRequest\x1a$.icebath.security.v1.DismissResponseB\xdb\x01\n" +
-	"\x17com.icebath.security.v1B\rSecurityProtoP\x01ZCgithub.com/nickheyer/icebath/pkg/gen/icebath/security/v1;securityv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Security.V1\xca\x02\x13Icebath\\Security\\V1\xe2\x02\x1fIcebath\\Security\\V1\\GPBMetadata\xea\x02\x15Icebath::Security::V1b\x06proto3"
+	"\aDismiss\x12#.icebath.security.v1.DismissRequest\x1a$.icebath.security.v1.DismissResponseB\xde\x01\n" +
+	"\x17com.icebath.security.v1B\rSecurityProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1;securityv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Security.V1\xca\x02\x13Icebath\\Security\\V1\xe2\x02\x1fIcebath\\Security\\V1\\GPBMetadata\xea\x02\x15Icebath::Security::V1b\x06proto3"
 
 var (
 	file_icebath_security_v1_security_proto_rawDescOnce sync.Once

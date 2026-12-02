@@ -1,8 +1,8 @@
 package export
 
 import (
-	guard "github.com/nickheyer/icebath/internal/prompt"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	guard "github.com/nickheyer/icebath/v2/internal/prompt"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Notices of what the scanner of injected instructions found in a tool result, as the chat shows them beside it. The host of the prompt is

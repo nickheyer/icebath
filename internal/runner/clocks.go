@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // What decides when the jobs of a profile fire: the clock of the scheduler of jobs in this process, or a scheduler outside icebath a plugin

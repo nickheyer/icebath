@@ -567,8 +567,8 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\bMARK_BAD\x10\x042\xa7\x01\n" +
 	"\rStatusService\x12M\n" +
 	"\x06Report\x12 .icebath.status.v1.ReportRequest\x1a!.icebath.status.v1.ReportResponse\x12G\n" +
-	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponseB\xcb\x01\n" +
-	"\x15com.icebath.status.v1B\vStatusProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
+	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponseB\xce\x01\n" +
+	"\x15com.icebath.status.v1B\vStatusProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
 
 var (
 	file_icebath_status_v1_status_proto_rawDescOnce sync.Once

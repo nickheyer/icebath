@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // What calls learn as they go, kept while icebath runs: providers out of service for a while, and what each route turned down. One is kept

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // How long a lease of a room lasts once taken or renewed. The icebath that holds it renews it at half that, and another takes the

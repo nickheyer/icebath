@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/clocks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/outages"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // When a job runs: on a cron expression, every so often, or once at a time

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Resets as each vendor writes them, from their pages fetched on Dec 1, 2026: OpenAI's "1s" and "6m0s", Azure's "10" and "300" and its

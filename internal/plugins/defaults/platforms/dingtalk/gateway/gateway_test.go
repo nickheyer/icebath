@@ -15,9 +15,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	dingconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/dingtalk/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	dingconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/dingtalk/config"
 )
 
 // A DingTalk of the test's own: it signs the robot in, hands out a socket, sends what the test queues over it and keeps what is called

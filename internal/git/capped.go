@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Runs git as Run does with no input, its output read up to the bytes given: a run that writes more is stopped with every process it

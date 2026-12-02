@@ -8,7 +8,7 @@ import (
 
 	"github.com/yuin/goldmark-emoji/definition"
 
-	"github.com/nickheyer/icebath/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
 // The mark that asks for the coloured form of an emoji, which the names of Mattermost leave out

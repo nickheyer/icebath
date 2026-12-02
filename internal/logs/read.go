@@ -18,7 +18,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // One record of a log as a person reads it: a record of icebath, or a line of another log with the lines after it that say no time

@@ -4,7 +4,7 @@ package packages
 import (
 	_ "embed"
 
-	"github.com/nickheyer/icebath/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
 //go:embed extras.json

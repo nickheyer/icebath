@@ -3,11 +3,11 @@ package tools
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/internal/config"
-	visionconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/vision/config"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	visionconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // The model an analysis names in the log and in a failure is the one the settings write, every ${NAME} kept

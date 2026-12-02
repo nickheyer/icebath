@@ -7,7 +7,7 @@
 package agentv1
 
 import (
-	v1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -9377,9 +9377,9 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\vSteerQueued\x12,.icebath.plugins.agent.v1.SteerQueuedRequest\x1a-.icebath.plugins.agent.v1.SteerQueuedResponse\x12m\n" +
 	"\fReleaseQueue\x12-.icebath.plugins.agent.v1.ReleaseQueueRequest\x1a..icebath.plugins.agent.v1.ReleaseQueueResponse\x12g\n" +
 	"\n" +
-	"ClearQueue\x12+.icebath.plugins.agent.v1.ClearQueueRequest\x1a,.icebath.plugins.agent.v1.ClearQueueResponseB\xf4\x01\n" +
+	"ClearQueue\x12+.icebath.plugins.agent.v1.ClearQueueRequest\x1a,.icebath.plugins.agent.v1.ClearQueueResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.agent.v1B\n" +
-	"AgentProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1;agentv1\xa2\x02\x03IPA\xaa\x02\x18Icebath.Plugins.Agent.V1\xca\x02\x18Icebath\\Plugins\\Agent\\V1\xe2\x02$Icebath\\Plugins\\Agent\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Agent::V1b\x06proto3"
+	"AgentProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1;agentv1\xa2\x02\x03IPA\xaa\x02\x18Icebath.Plugins.Agent.V1\xca\x02\x18Icebath\\Plugins\\Agent\\V1\xe2\x02$Icebath\\Plugins\\Agent\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Agent::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_agent_v1_agent_proto_rawDescOnce sync.Once

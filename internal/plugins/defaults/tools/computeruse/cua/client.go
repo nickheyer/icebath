@@ -13,7 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 )
 
 // The stream to the driver's MCP server is gone

@@ -5,10 +5,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/security"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 )
 
 // The checks of what updating can make unsafe; who may change the program and its folder is the audit's own system.program

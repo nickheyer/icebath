@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // One request a client sends its provider over HTTP, as it is about to go out

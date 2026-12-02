@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Folder of the Go files the guard is proved on, read as a tree of their own

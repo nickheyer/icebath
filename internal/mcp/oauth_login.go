@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Callback ports held from the moment a provider chose them until a sign in listens on them

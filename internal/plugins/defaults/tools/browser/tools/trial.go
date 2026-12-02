@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Starts a Chromium of its own for the profile in a throwaway profile, waits until it answers over DevTools and stops it again, as a check

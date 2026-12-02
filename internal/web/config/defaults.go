@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the web settings, the backend choices offered from the backends of the profile whose settings are read serving the capability,
 // every backend for none

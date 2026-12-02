@@ -10,13 +10,13 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	monitoringconfig "github.com/nickheyer/icebath/internal/monitoring/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/server"
-	monitoringv1 "github.com/nickheyer/icebath/pkg/gen/icebath/monitoring/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/monitoring/v1/monitoringv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	monitoringv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/monitoring/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/monitoring/v1/monitoringv1connect"
 )
 
 type service struct {

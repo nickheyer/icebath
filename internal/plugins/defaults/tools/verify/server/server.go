@@ -9,14 +9,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/recipes"
-	verifytools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/tools"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/terminal"
-	verifyv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/verify/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
+	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
 )
 
 type service struct {

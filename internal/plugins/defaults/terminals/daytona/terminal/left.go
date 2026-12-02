@@ -10,7 +10,7 @@ import (
 	"github.com/daytona/clients/sdk-go/pkg/daytona"
 	sdkerrors "github.com/daytona/clients/sdk-go/pkg/errors"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Label every sandbox icebath makes on Daytona carries, naming the task it serves

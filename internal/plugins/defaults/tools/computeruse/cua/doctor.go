@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	cuconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 var (

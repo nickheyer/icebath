@@ -1,8 +1,8 @@
 package provider
 
 import (
-	actualconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

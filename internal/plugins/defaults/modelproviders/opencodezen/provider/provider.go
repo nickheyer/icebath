@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	opencodezenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/opencodezen/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	opencodezenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type rule struct {

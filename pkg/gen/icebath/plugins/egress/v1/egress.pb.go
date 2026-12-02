@@ -1230,8 +1230,8 @@ const file_icebath_plugins_egress_v1_egress_proto_rawDesc = "" +
 	"\x05Start\x12'.icebath.plugins.egress.v1.StartRequest\x1a(.icebath.plugins.egress.v1.StartResponse\x12W\n" +
 	"\x04Stop\x12&.icebath.plugins.egress.v1.StopRequest\x1a'.icebath.plugins.egress.v1.StopResponse\x12]\n" +
 	"\x06Reload\x12(.icebath.plugins.egress.v1.ReloadRequest\x1a).icebath.plugins.egress.v1.ReloadResponse\x12W\n" +
-	"\x04Text\x12&.icebath.plugins.egress.v1.TextRequest\x1a'.icebath.plugins.egress.v1.TextResponseB\xfc\x01\n" +
-	"\x1dcom.icebath.plugins.egress.v1B\vEgressProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/egress/v1;egressv1\xa2\x02\x03IPE\xaa\x02\x19Icebath.Plugins.Egress.V1\xca\x02\x19Icebath\\Plugins\\Egress\\V1\xe2\x02%Icebath\\Plugins\\Egress\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Egress::V1b\x06proto3"
+	"\x04Text\x12&.icebath.plugins.egress.v1.TextRequest\x1a'.icebath.plugins.egress.v1.TextResponseB\xff\x01\n" +
+	"\x1dcom.icebath.plugins.egress.v1B\vEgressProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1;egressv1\xa2\x02\x03IPE\xaa\x02\x19Icebath.Plugins.Egress.V1\xca\x02\x19Icebath\\Plugins\\Egress\\V1\xe2\x02%Icebath\\Plugins\\Egress\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Egress::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_egress_v1_egress_proto_rawDescOnce sync.Once

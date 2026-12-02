@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	checkpointsconfig "github.com/nickheyer/icebath/internal/checkpoints/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Settings service whose options are written as ${NAME}, answered raw as the numbers they come to for use

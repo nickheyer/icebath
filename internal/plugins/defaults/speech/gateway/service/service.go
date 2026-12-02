@@ -1,9 +1,9 @@
 package service
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Speech hears of the chat apps there are, so its settings name every app where they keep something for each, and of the kind of file

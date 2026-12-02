@@ -1,8 +1,8 @@
 package sessions
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite"
 )
 
 func Register(registries *plugins.Registries) {

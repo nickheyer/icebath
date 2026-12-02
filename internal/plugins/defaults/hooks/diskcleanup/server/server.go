@@ -6,13 +6,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/cleanup"
-	diskcleanupconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/config"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/slash"
-	diskcleanupv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/diskcleanup/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/diskcleanup/v1/diskcleanupv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
+	diskcleanupconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	diskcleanupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/diskcleanup/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/diskcleanup/v1/diskcleanupv1connect"
 )
 
 type service struct {

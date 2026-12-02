@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/projects"
 )
 
 // What a link did: whether the child waits on the parent now

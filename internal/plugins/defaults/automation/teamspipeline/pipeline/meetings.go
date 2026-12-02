@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
 )
 
 // A meeting, transcript or recording Graph does not have, or does not have yet

@@ -1,15 +1,15 @@
 package terminal
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/prompt"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/tools"
 )
 
 func Register(registries *plugins.Registries) {

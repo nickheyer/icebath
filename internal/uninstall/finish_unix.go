@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // POSIX script that finishes an uninstall: its standard input ends once icebath ended, then it waits for the window that asked, at most an

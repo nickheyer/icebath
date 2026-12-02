@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most voices the list of a catalog's setting holds, the most one page of a search holds, and what a page of find_voices holds when the

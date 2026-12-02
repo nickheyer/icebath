@@ -641,8 +641,8 @@ const file_icebath_languages_v1_languages_proto_rawDesc = "" +
 	"\x04List\x12!.icebath.languages.v1.ListRequest\x1a\".icebath.languages.v1.ListResponse\x12V\n" +
 	"\aCatalog\x12$.icebath.languages.v1.CatalogRequest\x1a%.icebath.languages.v1.CatalogResponse\x12V\n" +
 	"\aResolve\x12$.icebath.languages.v1.ResolveRequest\x1a%.icebath.languages.v1.ResolveResponse\x12S\n" +
-	"\x06Export\x12#.icebath.languages.v1.ExportRequest\x1a$.icebath.languages.v1.ExportResponseB\xe3\x01\n" +
-	"\x18com.icebath.languages.v1B\x0eLanguagesProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/languages/v1;languagesv1\xa2\x02\x03ILX\xaa\x02\x14Icebath.Languages.V1\xca\x02\x14Icebath\\Languages\\V1\xe2\x02 Icebath\\Languages\\V1\\GPBMetadata\xea\x02\x16Icebath::Languages::V1b\x06proto3"
+	"\x06Export\x12#.icebath.languages.v1.ExportRequest\x1a$.icebath.languages.v1.ExportResponseB\xe6\x01\n" +
+	"\x18com.icebath.languages.v1B\x0eLanguagesProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1;languagesv1\xa2\x02\x03ILX\xaa\x02\x14Icebath.Languages.V1\xca\x02\x14Icebath\\Languages\\V1\xe2\x02 Icebath\\Languages\\V1\\GPBMetadata\xea\x02\x16Icebath::Languages::V1b\x06proto3"
 
 var (
 	file_icebath_languages_v1_languages_proto_rawDescOnce sync.Once

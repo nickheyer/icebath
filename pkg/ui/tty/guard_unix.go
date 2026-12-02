@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Guard of a POSIX shell, its control lines on descriptor 3, its answer on 4, the capture on 5, the real stderr on 6 and the terminal ends

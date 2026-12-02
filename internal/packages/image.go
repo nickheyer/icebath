@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Variable naming a folder of archives by their sha256, as the image of icebath carries the pinned archives of its programs: an install

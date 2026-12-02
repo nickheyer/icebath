@@ -1,8 +1,8 @@
 package config
 
 import (
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 const (

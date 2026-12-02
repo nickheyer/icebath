@@ -1285,8 +1285,8 @@ const file_icebath_plugins_codexappserver_v1_codexappserver_proto_rawDesc = "" +
 	"\aAccount\x121.icebath.plugins.codexappserver.v1.AccountRequest\x1a2.icebath.plugins.codexappserver.v1.AccountResponse\x12m\n" +
 	"\x06SignIn\x120.icebath.plugins.codexappserver.v1.SignInRequest\x1a1.icebath.plugins.codexappserver.v1.SignInResponse\x12p\n" +
 	"\aSignOut\x121.icebath.plugins.codexappserver.v1.SignOutRequest\x1a2.icebath.plugins.codexappserver.v1.SignOutResponse\x12m\n" +
-	"\x06Extras\x120.icebath.plugins.codexappserver.v1.ExtrasRequest\x1a1.icebath.plugins.codexappserver.v1.ExtrasResponseB\xbc\x02\n" +
-	"%com.icebath.plugins.codexappserver.v1B\x13CodexappserverProtoP\x01ZWgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/codexappserver/v1;codexappserverv1\xa2\x02\x03IPC\xaa\x02!Icebath.Plugins.Codexappserver.V1\xca\x02!Icebath\\Plugins\\Codexappserver\\V1\xe2\x02-Icebath\\Plugins\\Codexappserver\\V1\\GPBMetadata\xea\x02$Icebath::Plugins::Codexappserver::V1b\x06proto3"
+	"\x06Extras\x120.icebath.plugins.codexappserver.v1.ExtrasRequest\x1a1.icebath.plugins.codexappserver.v1.ExtrasResponseB\xbf\x02\n" +
+	"%com.icebath.plugins.codexappserver.v1B\x13CodexappserverProtoP\x01ZZgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/codexappserver/v1;codexappserverv1\xa2\x02\x03IPC\xaa\x02!Icebath.Plugins.Codexappserver.V1\xca\x02!Icebath\\Plugins\\Codexappserver\\V1\xe2\x02-Icebath\\Plugins\\Codexappserver\\V1\\GPBMetadata\xea\x02$Icebath::Plugins::Codexappserver::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_codexappserver_v1_codexappserver_proto_rawDescOnce sync.Once

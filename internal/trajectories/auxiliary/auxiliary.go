@@ -1,8 +1,8 @@
 package auxiliary
 
 import (
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	trajectoriesconfig "github.com/nickheyer/icebath/internal/trajectories/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
 )
 
 type tasks struct{}

@@ -1,6 +1,6 @@
 package app
 
-import "github.com/nickheyer/icebath/internal/app"
+import "github.com/nickheyer/icebath/v2/internal/app"
 
 func Register(host *app.App) *app.Registry {
 	registry := new(app.Registry)

@@ -4,9 +4,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/clocks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Whether the process that made the claim ran on this computer and ended, so its claim no longer holds the fire, as alpha's dead owner

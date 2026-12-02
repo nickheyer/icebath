@@ -12,7 +12,7 @@ import (
 
 	"github.com/slack-go/slack"
 
-	"github.com/nickheyer/icebath/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
 // Most pages of a thread read to find the messages before one, each as many as Slack hands out at once

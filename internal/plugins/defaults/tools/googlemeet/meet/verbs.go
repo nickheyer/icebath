@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	meetconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
 )
 
 // What a verb tells of a call, wherever the bot sits in it

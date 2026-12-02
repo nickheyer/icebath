@@ -10,7 +10,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
 // A byte range of the text given to encode

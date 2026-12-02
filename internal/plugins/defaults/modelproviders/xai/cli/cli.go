@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	xaicredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/xai/credentials"
-	providercli "github.com/nickheyer/icebath/internal/provider/cli"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	xaicredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/credentials"
+	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 )
 
 type signins struct{}

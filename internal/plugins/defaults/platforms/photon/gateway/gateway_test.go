@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	"github.com/nickheyer/icebath/internal/hooks"
-	photonconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/photon/config"
-	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	photonconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // A program of the test's own in the place of the one that talks to Photon: it answers what icebath asks of it, keeps the calls, and

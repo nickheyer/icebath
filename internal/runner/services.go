@@ -16,8 +16,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	runnerconfig "github.com/nickheyer/icebath/internal/runner/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The ladder of starts after a service died: never sooner than a second after its last start, each wait twice the one before while its

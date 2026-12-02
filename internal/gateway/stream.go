@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The time now

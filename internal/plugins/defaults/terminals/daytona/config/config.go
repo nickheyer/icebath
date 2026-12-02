@@ -1,6 +1,6 @@
 package config
 
-import terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
+import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".daytona"

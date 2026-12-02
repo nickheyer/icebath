@@ -859,9 +859,9 @@ const file_icebath_setup_v1_setup_proto_rawDesc = "" +
 	"\x04Plan\x12\x1d.icebath.setup.v1.PlanRequest\x1a\x1e.icebath.setup.v1.PlanResponse\x12E\n" +
 	"\x04Mark\x12\x1d.icebath.setup.v1.MarkRequest\x1a\x1e.icebath.setup.v1.PlanResponse\x12H\n" +
 	"\x05Prove\x12\x1e.icebath.setup.v1.ProveRequest\x1a\x1f.icebath.setup.v1.ProveResponse\x12H\n" +
-	"\x05Blank\x12\x1e.icebath.setup.v1.BlankRequest\x1a\x1f.icebath.setup.v1.BlankResponseB\xc3\x01\n" +
+	"\x05Blank\x12\x1e.icebath.setup.v1.BlankRequest\x1a\x1f.icebath.setup.v1.BlankResponseB\xc6\x01\n" +
 	"\x14com.icebath.setup.v1B\n" +
-	"SetupProtoP\x01Z=github.com/nickheyer/icebath/pkg/gen/icebath/setup/v1;setupv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Setup.V1\xca\x02\x10Icebath\\Setup\\V1\xe2\x02\x1cIcebath\\Setup\\V1\\GPBMetadata\xea\x02\x12Icebath::Setup::V1b\x06proto3"
+	"SetupProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1;setupv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Setup.V1\xca\x02\x10Icebath\\Setup\\V1\xe2\x02\x1cIcebath\\Setup\\V1\\GPBMetadata\xea\x02\x12Icebath::Setup::V1b\x06proto3"
 
 var (
 	file_icebath_setup_v1_setup_proto_rawDescOnce sync.Once

@@ -1,9 +1,9 @@
 package ddgs
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/ddgs/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/ddgs/web"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/ddgs/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/ddgs/web"
 )
 
 func Register(registries *plugins.Registries) {

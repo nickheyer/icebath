@@ -11,7 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/tools/schema"
+	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
 var (

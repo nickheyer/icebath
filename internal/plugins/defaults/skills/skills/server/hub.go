@@ -8,10 +8,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	hub "github.com/nickheyer/icebath/internal/plugins/defaults/skills/skills/skills"
-	skillsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 func line(l hub.Line) *skillsv1.Line {

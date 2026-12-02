@@ -1,6 +1,6 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
 // Names of the two apps, which their sessions record as their source: a bot that hears over a socket, and an app of the organisation's
 // own that WeCom posts messages to

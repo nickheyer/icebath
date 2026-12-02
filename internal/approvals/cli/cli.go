@@ -14,11 +14,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	approvalsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1/approvalsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Exit code a command ends with, which main hands to the shell without printing anything

@@ -1,9 +1,9 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/turns"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The runtime of the rooms looks at them while the server runs and has the replies their members owe answered as runs of the source of

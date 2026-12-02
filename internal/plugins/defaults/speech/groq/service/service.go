@@ -8,10 +8,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/groq/config"
-	openaiservice "github.com/nickheyer/icebath/internal/plugins/defaults/speech/openai/service"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/groq/config"
+	openaiservice "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/service"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Models Groq does not serve, OpenAI's and a retired one of its own, swapped for its default

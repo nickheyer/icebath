@@ -3,9 +3,9 @@ package pause
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/pause"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/server"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/pause"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
 )
 
 type held struct {

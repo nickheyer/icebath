@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/api"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/seats"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/server"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/seats"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Programs reach the rooms over the HTTP API: they list the rooms, make one, read how one stands and its log, post a message to it and

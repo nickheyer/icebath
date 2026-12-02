@@ -1,7 +1,7 @@
 package terminal
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Has the session's commands run in the environments of the parent session, as a subagent works in the sandbox of the agent that delegated

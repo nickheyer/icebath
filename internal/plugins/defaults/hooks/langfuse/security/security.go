@@ -3,10 +3,10 @@ package security
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	langfuseconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct{}

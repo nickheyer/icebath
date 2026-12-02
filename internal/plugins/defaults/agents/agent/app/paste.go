@@ -3,7 +3,7 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
 // Action of the chat that attaches the image on the clipboard to the message, as /paste does

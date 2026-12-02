@@ -2238,8 +2238,8 @@ const file_icebath_plugins_curator_v1_curator_proto_rawDesc = "" +
 	"\fSnapshotDiff\x12+.icebath.plugins.curator.v1.SnapshotRequest\x1a0.icebath.plugins.curator.v1.SnapshotDiffResponse\x12q\n" +
 	"\x0fRestoreSnapshot\x122.icebath.plugins.curator.v1.RestoreSnapshotRequest\x1a*.icebath.plugins.curator.v1.ChangeResponse\x12i\n" +
 	"\x0eRemoveSnapshot\x12+.icebath.plugins.curator.v1.SnapshotRequest\x1a*.icebath.plugins.curator.v1.ChangeResponse\x12k\n" +
-	"\fTakeSnapshot\x12/.icebath.plugins.curator.v1.TakeSnapshotRequest\x1a*.icebath.plugins.curator.v1.ChangeResponseB\x84\x02\n" +
-	"\x1ecom.icebath.plugins.curator.v1B\fCuratorProtoP\x01ZIgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/curator/v1;curatorv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Curator.V1\xca\x02\x1aIcebath\\Plugins\\Curator\\V1\xe2\x02&Icebath\\Plugins\\Curator\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Curator::V1b\x06proto3"
+	"\fTakeSnapshot\x12/.icebath.plugins.curator.v1.TakeSnapshotRequest\x1a*.icebath.plugins.curator.v1.ChangeResponseB\x87\x02\n" +
+	"\x1ecom.icebath.plugins.curator.v1B\fCuratorProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1;curatorv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Curator.V1\xca\x02\x1aIcebath\\Plugins\\Curator\\V1\xe2\x02&Icebath\\Plugins\\Curator\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Curator::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_curator_v1_curator_proto_rawDescOnce sync.Once

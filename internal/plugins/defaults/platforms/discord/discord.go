@@ -1,10 +1,10 @@
 package discord
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/gateway"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/tools"
 )
 
 // Discord: a bot of the profile's own that people write to directly, in the channels of servers and in their threads, with tools for

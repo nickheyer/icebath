@@ -13,12 +13,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	lspconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/lsp/config"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	lspv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	lspv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Exit status a command ends with, its lines already printed
