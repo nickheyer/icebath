@@ -1,8 +1,5 @@
 name: pypi
 
-# Publishes a stable release to PyPI as icebath-cli: a wheel for every program of the full tier the release holds and the sdist that builds
-# the program from the release's source with Go, written by packaging/pypi/internal/wheels from the release's own files once they are
-# checked, installed on Linux, macOS and Windows runners to see they work, then published
 on:
   workflow_call:
     inputs:
@@ -141,18 +138,10 @@ jobs:
           go version -m venv/bin/icebath | grep -q "internal/install.tagged=$TAG" \
             || { echo "::error::the program the sdist built does not name $TAG"; go version -m venv/bin/icebath; exit 1; }
 
-  # PyPI's Trusted Publishing takes no reusable workflow as the publisher, so a release publishes from release.yml's own job pypi-publish,
-  # and this job publishes only when a person runs this workflow
   publish:
     needs: [build, check, sdist]
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/icebath-cli/
-    permissions:
-      contents: read
-      id-token: write
     env:
       TAG: ${{ needs.build.outputs.tag }}
     steps:

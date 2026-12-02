@@ -98,12 +98,27 @@ case $code in
     *) refuse GET "/repos/$upstream/contents/$path" ;;
 esac
 
+# The fork the pull request comes from, made here when the account has none: GitHub makes a fork in its own time, so it is asked for until
+# it is there
 call GET "/repos/$fork"
+if [ "$code" = 404 ]; then
+    call POST "/repos/$upstream/forks" '{"default_branch_only":true}'
+    [ "$code" = 202 ] || refuse POST "/repos/$upstream/forks"
+    printf 'submit: asked GitHub for %s, a fork of %s\n' "$fork" "$upstream"
+    tries=0
+    while :; do
+        sleep 10
+        call GET "/repos/$fork"
+        [ "$code" = 200 ] && break
+        tries=$((tries + 1))
+        [ "$tries" -lt 30 ] || refuse GET "/repos/$fork"
+    done
+fi
 [ "$code" = 200 ] || refuse GET "/repos/$fork"
 [ "$(jq -r '.fork' "$body")" = true ] && [ "$(jq -r '.parent.full_name' "$body")" = "$upstream" ] ||
-    { printf 'submit: %s is not a fork of %s; scripts/release/setup.sh makes it\n' "$fork" "$upstream" >&2; exit 1; }
+    { printf 'submit: %s is not a fork of %s\n' "$fork" "$upstream" >&2; exit 1; }
 [ "$(jq -r '.permissions.push' "$body")" = true ] ||
-    { printf 'submit: TERMUX_TOKEN can not push to %s; give it the public_repo scope of that account\n' "$fork" >&2; exit 1; }
+    { printf 'submit: the GitHub token can not push to %s; it needs the public_repo scope of that account\n' "$fork" >&2; exit 1; }
 
 call POST "/repos/$fork/merge-upstream" "$(jq -n --arg b "$base" '{branch: $b}')"
 [ "$code" = 200 ] || refuse POST "/repos/$fork/merge-upstream"

@@ -50,8 +50,8 @@ jobs:
           fi
           printf '%s\n' "$got" > nix/vendor-hash
           echo "changed=true" >> "$GITHUB_OUTPUT"
-      - name: Build every tier with the digest
-        run: nix build .#icebath .#icebath-noextras .#icebath-core --no-link -L
+      - name: Build with the digest
+        run: nix build .#icebath --no-link -L
       - name: Commit the digest to main
         if: steps.hash.outputs.changed == 'true' && github.ref == 'refs/heads/main'
         run: |

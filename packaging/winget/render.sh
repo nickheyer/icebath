@@ -1,6 +1,6 @@
 #!/bin/sh
-# Writes the WinGet manifests of a stable release into a folder: its version and date, one installer for every Windows archive of the full
-# tier its checksums list, the copyright of its LICENSE and the digest of its icon, both read from the checkout of its tag
+# Writes the WinGet manifests of a stable release into a folder: its version and date, one installer for every Windows archive its
+# checksums list, the copyright of its LICENSE and the digest of its icon, both read from the checkout of its tag
 set -eu
 usage='usage: render.sh <tag> <checksums.txt> <release date YYYY-MM-DD> <out dir>'
 [ $# -eq 4 ] || { printf '%s\n' "$usage" >&2; exit 2; }
@@ -37,7 +37,7 @@ icon_sha=$(sha256sum "$icon" | cut -d' ' -f1 | tr 'a-f' 'A-F')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# One line per Windows archive of the full tier the checksums list: its place among the installers, the WinGet architecture, the archive
+# One line per Windows archive the checksums list: its place among the installers, the WinGet architecture, the archive
 # and its digest in upper case
 awk -v prefix="icebath_${version}_windows_" '
     {

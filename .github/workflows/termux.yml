@@ -1,7 +1,5 @@
 name: termux
 
-# Proposes a stable release to the Termux package repository: the recipe rendered for the tag, built first for every architecture Termux
-# runs on with Termux's own builder, then proposed to termux/termux-packages from the fork nickheyer/termux-packages
 on:
   workflow_call:
     inputs:
@@ -11,7 +9,9 @@ on:
         required: true
     secrets:
       TERMUX_TOKEN:
-        required: true
+        required: false
+      WINGET_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -123,5 +123,5 @@ jobs:
         run: sh packaging/termux/render.sh "$TAG" "$RUNNER_TEMP/termux"
       - name: Propose the recipe to termux/termux-packages
         env:
-          TERMUX_TOKEN: ${{ secrets.TERMUX_TOKEN }}
+          TERMUX_TOKEN: ${{ secrets.TERMUX_TOKEN || secrets.WINGET_TOKEN }}
         run: sh packaging/termux/submit.sh "$RUNNER_TEMP/termux"

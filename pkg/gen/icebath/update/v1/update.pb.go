@@ -31,16 +31,14 @@ type Build struct {
 	Commit  string                 `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	Time    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=time,proto3" json:"time,omitempty"`
 	// Built from a tree with changes not committed
-	Modified bool `protobuf:"varint,5,opt,name=modified,proto3" json:"modified,omitempty"`
-	// full, noextras or core
-	Tier string `protobuf:"bytes,6,opt,name=tier,proto3" json:"tier,omitempty"`
-	Os   string `protobuf:"bytes,7,opt,name=os,proto3" json:"os,omitempty"`
-	Arch string `protobuf:"bytes,8,opt,name=arch,proto3" json:"arch,omitempty"`
-	Go   string `protobuf:"bytes,9,opt,name=go,proto3" json:"go,omitempty"`
+	Modified bool   `protobuf:"varint,5,opt,name=modified,proto3" json:"modified,omitempty"`
+	Os       string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
+	Arch     string `protobuf:"bytes,7,opt,name=arch,proto3" json:"arch,omitempty"`
+	Go       string `protobuf:"bytes,8,opt,name=go,proto3" json:"go,omitempty"`
 	// State its stores write
-	Epoch int32 `protobuf:"varint,10,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	Epoch int32 `protobuf:"varint,9,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// The build on one line
-	Line          string `protobuf:"bytes,11,opt,name=line,proto3" json:"line,omitempty"`
+	Line          string `protobuf:"bytes,10,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -108,13 +106,6 @@ func (x *Build) GetModified() bool {
 		return x.Modified
 	}
 	return false
-}
-
-func (x *Build) GetTier() string {
-	if x != nil {
-		return x.Tier
-	}
-	return ""
 }
 
 func (x *Build) GetOs() string {
@@ -2298,20 +2289,19 @@ var File_icebath_update_v1_update_proto protoreflect.FileDescriptor
 
 const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/update/v1/update.proto\x12\x11icebath.update.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8d\x02\n" +
+	"\x1eicebath/update/v1/update.proto\x12\x11icebath.update.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf9\x01\n" +
 	"\x05Build\x12\x14\n" +
 	"\x05shown\x18\x01 \x01(\tR\x05shown\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\x12.\n" +
 	"\x04time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1a\n" +
-	"\bmodified\x18\x05 \x01(\bR\bmodified\x12\x12\n" +
-	"\x04tier\x18\x06 \x01(\tR\x04tier\x12\x0e\n" +
-	"\x02os\x18\a \x01(\tR\x02os\x12\x12\n" +
-	"\x04arch\x18\b \x01(\tR\x04arch\x12\x0e\n" +
-	"\x02go\x18\t \x01(\tR\x02go\x12\x14\n" +
-	"\x05epoch\x18\n" +
-	" \x01(\x05R\x05epoch\x12\x12\n" +
-	"\x04line\x18\v \x01(\tR\x04line\"\x95\x01\n" +
+	"\bmodified\x18\x05 \x01(\bR\bmodified\x12\x0e\n" +
+	"\x02os\x18\x06 \x01(\tR\x02os\x12\x12\n" +
+	"\x04arch\x18\a \x01(\tR\x04arch\x12\x0e\n" +
+	"\x02go\x18\b \x01(\tR\x02go\x12\x14\n" +
+	"\x05epoch\x18\t \x01(\x05R\x05epoch\x12\x12\n" +
+	"\x04line\x18\n" +
+	" \x01(\tR\x04line\"\x95\x01\n" +
 	"\aInstall\x12\x18\n" +
 	"\aprogram\x18\x01 \x01(\tR\aprogram\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12\x18\n" +

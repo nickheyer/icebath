@@ -22,8 +22,6 @@ type Provenance struct {
 	Manager string `json:"manager"`
 	// The program of icebath the image carries, which the marker describes and no other; empty in a marker that names none
 	Program string `json:"program"`
-	// Part of icebath the program carries, as its build tags choose
-	Tier Tier `json:"tier"`
 }
 
 // File the container image of icebath carries, naming the image it is; one that does not parse still marks an image

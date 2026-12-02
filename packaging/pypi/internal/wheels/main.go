@@ -1,5 +1,5 @@
-// Command wheels writes the PyPI distributions of icebath-cli for a stable release: a wheel for every program of the full tier the release
-// archives hold, the program itself as the script pip, pipx and uv put on PATH, tagged for the platform the program file says it runs on,
+// Command wheels writes the PyPI distributions of icebath-cli for a stable release: a wheel for every program the release archives
+// hold, the program itself as the script pip, pipx and uv put on PATH, tagged for the platform the program file says it runs on,
 // and the sdist, which builds the program from the release's source with Go where no wheel fits. The workflow of PyPI runs it in the
 // checkout of the tag once the release's files are checked: RELEASE_DIR is the folder of checksums.txt, the archives and the source archive
 // (dist/release by default), RELEASE_TAG the tag (the version checksums.txt names by default), WHEELS_DIR the folder it writes (dist/wheels
@@ -26,7 +26,7 @@ func main() {
 	}
 }
 
-// Writes a wheel for every archive of the full tier of the release and the sdist of its source, saying the path of each
+// Writes a wheel for every archive of the release and the sdist of its source, saying the path of each
 func write() error {
 	dir := cmp.Or(os.Getenv("RELEASE_DIR"), "dist/release")
 	out := cmp.Or(os.Getenv("WHEELS_DIR"), "dist/wheels")
@@ -54,7 +54,7 @@ func write() error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	// An archive of the full tier of this version, and the OS and architecture of its program
+	// An archive of this version, and the OS and architecture of its program
 	archive := regexp.MustCompile(`^icebath_` + regexp.QuoteMeta(version) + `_([a-z0-9]+)_([a-z0-9]+)\.(?:tar\.gz|zip)$`)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -66,7 +66,7 @@ func write() error {
 		if m == nil || !entry.Type().IsRegular() {
 			continue
 		}
-		if entry.Name() != install.Archive(version, install.Full, m[1], m[2]) {
+		if entry.Name() != install.Archive(version, m[1], m[2]) {
 			continue
 		}
 		b, path, err := wheelOf(filepath.Join(dir, entry.Name()), sums, version, m[1], m[2], out, license)
