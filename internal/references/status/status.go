@@ -7,10 +7,10 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/references"
-	referencesconfig "github.com/nickheyer/icebath/internal/references/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/references"
+	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

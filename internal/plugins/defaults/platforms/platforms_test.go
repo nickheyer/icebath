@@ -6,17 +6,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/security"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tokenizers"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Settings of a profile nobody set anything up in, with every chat app registered, and the registries they registered in

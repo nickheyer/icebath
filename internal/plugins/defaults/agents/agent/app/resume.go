@@ -3,9 +3,9 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Sessions read to find the newest of a profile, the newest of them by when each last changed taken

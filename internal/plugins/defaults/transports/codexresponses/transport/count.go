@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Fields of a Responses request the input_tokens endpoint reads; the others shape a reply or how it is kept, which a count makes none of

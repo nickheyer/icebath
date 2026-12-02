@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	checkpointsconfig "github.com/nickheyer/icebath/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // A limit the settings write with a reference holds what the variable names, and is said as the settings write it

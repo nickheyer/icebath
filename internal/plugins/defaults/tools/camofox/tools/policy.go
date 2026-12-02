@@ -17,11 +17,11 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

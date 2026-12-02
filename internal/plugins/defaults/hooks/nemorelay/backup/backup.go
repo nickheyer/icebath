@@ -1,9 +1,9 @@
 package backup
 
 import (
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	nemorelayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/config"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 )
 
 type kept struct{}

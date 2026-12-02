@@ -10,16 +10,16 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/sessions"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	approvalsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1/approvalsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {

@@ -8,14 +8,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/browser"
-	spotifyv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/spotify/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/spotify/v1/spotifyv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/clip"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/browser"
+	spotifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/spotify/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/spotify/v1/spotifyv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Keymap context of a sign-in in progress

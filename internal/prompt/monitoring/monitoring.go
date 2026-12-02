@@ -3,8 +3,8 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // Happening of each finding of the scanner of injected instructions in text the agent read

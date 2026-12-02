@@ -12,13 +12,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	sqliteconfig "github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/internal/power"
-	"github.com/nickheyer/icebath/internal/sessions"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Share of pages a database must have free before automatic cleanup compacts it

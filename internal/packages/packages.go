@@ -12,9 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/nickheyer/icebath/internal/config"
-	packagesconfig "github.com/nickheyer/icebath/internal/packages/config"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Packages the host itself runs on, declared by it

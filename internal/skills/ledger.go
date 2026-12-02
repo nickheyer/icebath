@@ -18,10 +18,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
-	"github.com/nickheyer/icebath/internal/skills/snapshots"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/skills/snapshots"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Blobs no entry points to are kept this long before they are deleted, for a write in flight

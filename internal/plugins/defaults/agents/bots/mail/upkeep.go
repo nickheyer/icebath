@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a delivery that ended is kept, and how many that ended are kept of a profile past that

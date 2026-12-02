@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	llamacpppackages "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
 )
 
 func Register(cfg *config.Config) {

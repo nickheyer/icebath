@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // File in icebath's own folder of the light or dark of the background each terminal program had when last told, by the name the

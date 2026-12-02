@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // A day, the unit the ages of the rules are counted in

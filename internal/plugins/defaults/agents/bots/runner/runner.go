@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The relay has the messages into Bot Chats answered as runs of the source of the bots while the server runs, takes up those an icebath

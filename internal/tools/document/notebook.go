@@ -7,8 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Most characters of a code cell's outputs shown

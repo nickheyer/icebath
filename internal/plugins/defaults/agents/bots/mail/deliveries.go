@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // Most deliveries one list gives, and as many as it gives when it names none

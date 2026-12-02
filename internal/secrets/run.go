@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Longest a quick question to a helper program may take, such as its version

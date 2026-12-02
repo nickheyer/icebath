@@ -19,10 +19,10 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Box a picture of the screen fits in, and its JPEG quality

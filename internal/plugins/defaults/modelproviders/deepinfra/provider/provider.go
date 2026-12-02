@@ -1,8 +1,8 @@
 package provider
 
 import (
-	deepinfraconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/deepinfra/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

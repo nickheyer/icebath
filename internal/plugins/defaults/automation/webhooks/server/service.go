@@ -16,15 +16,15 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webhooksconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/server"
-	webhooksv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/webhooks/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/webhooks/v1/webhooksv1connect"
-	"github.com/nickheyer/icebath/pkg/hooksig"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	webhooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1/webhooksv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The webhooks of every profile: the kinds of webhook and how the events of each reach it, the one listener of this computer that services

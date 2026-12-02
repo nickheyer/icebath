@@ -17,7 +17,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Shell that reaps the process groups it was told of once icebath is gone, however it went

@@ -1,6 +1,6 @@
 package server
 
-import "github.com/nickheyer/icebath/internal/runner"
+import "github.com/nickheyer/icebath/v2/internal/runner"
 
 // Automations a person fills in and schedules, offered out of the box. Each prompt reads well to the person who picks it as well as to the
 // agent that runs it

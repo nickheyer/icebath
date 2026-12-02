@@ -13,8 +13,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Output ceilings of the model families, the longest name the model holds winning

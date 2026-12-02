@@ -5,12 +5,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	cronv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/cron/v1"
-	runnerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/runner/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
+	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // What an incident is, in a sentence: its id, how it stands, its kind of failure, how many failures since when, and what stops telling it

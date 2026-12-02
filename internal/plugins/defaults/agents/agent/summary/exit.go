@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What the summary printed as the app quits says of a session the person wrote to from the window: its id and title, the profile it runs

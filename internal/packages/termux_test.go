@@ -19,8 +19,8 @@ import (
 	"golang.org/x/crypto/openpgp/armor"
 	"golang.org/x/crypto/openpgp/clearsign"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/termux"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/termux"
 )
 
 // A phone of the test: its Termux's folder a temporary one, as PREFIX and TERMUX_VERSION name it in Termux's shells, holding the files given

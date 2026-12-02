@@ -10,9 +10,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/skills/pending"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/skills/pending"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A write of the memory tool held for the user: one target and its operations, each destructive one pinned to the entry it was picked

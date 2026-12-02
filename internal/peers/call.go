@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How an exchange with another icebath is bounded

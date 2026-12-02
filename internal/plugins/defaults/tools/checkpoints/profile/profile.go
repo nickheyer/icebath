@@ -1,10 +1,10 @@
 package profile
 
 import (
-	"github.com/nickheyer/icebath/internal/checkpoints"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/checkpoints"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Checkpoints as profiles come and go: kept in the profile's folder, so deleted with it, and their projects moved to their new paths when

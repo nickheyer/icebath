@@ -19,11 +19,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	setupconfig "github.com/nickheyer/icebath/internal/setup/config"
-	"github.com/nickheyer/icebath/pkg/firstrun"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	setupconfig "github.com/nickheyer/icebath/v2/internal/setup/config"
+	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File of a profile's folder the progress of its first run is kept in

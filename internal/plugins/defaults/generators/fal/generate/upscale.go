@@ -9,8 +9,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/generation"
-	falconfig "github.com/nickheyer/icebath/internal/plugins/defaults/generators/fal/config"
+	"github.com/nickheyer/icebath/v2/internal/generation"
+	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
 )
 
 // Factors the Clarity upscaler enlarges a picture by, of the 1 to 4 its upscale_factor takes as its schema states it

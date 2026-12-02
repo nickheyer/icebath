@@ -1,6 +1,6 @@
 package monitoring
 
-import "github.com/nickheyer/icebath/internal/monitoring"
+import "github.com/nickheyer/icebath/v2/internal/monitoring"
 
 func Register(host *monitoring.Monitoring) *monitoring.Registry {
 	registry := new(monitoring.Registry)

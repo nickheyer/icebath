@@ -3,7 +3,7 @@ package monitoring
 import (
 	"github.com/rs/zerolog"
 
-	"github.com/nickheyer/icebath/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/logs"
 )
 
 // Kinds of event of the warnings and errors the log of the process writes

@@ -15,12 +15,12 @@ import (
 	"time"
 	"unicode"
 
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	photonconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/photon/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	photonconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What icebath signs in to Photon as, and what it asks leave for

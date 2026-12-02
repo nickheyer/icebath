@@ -9,10 +9,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/client"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/client"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // icebath is made as a process makes it, over folders of the test's own, and never started. Every feature registers into the hosts in the

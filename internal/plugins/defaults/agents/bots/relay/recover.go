@@ -6,8 +6,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The record of the run of the origin among the runs of the profile, going on in an icebath of this computer or ended, and whether it goes

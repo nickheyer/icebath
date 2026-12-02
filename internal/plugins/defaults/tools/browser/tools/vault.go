@@ -12,11 +12,11 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/internal/vault"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/vault"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Key a page holder's secret script answers with when it threw, so nothing of the page reaches the result

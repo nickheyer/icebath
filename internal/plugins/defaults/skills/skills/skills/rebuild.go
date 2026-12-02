@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Registries the index icebath.app publishes covers, as its entries name their source, in the order the index writes them; well-known

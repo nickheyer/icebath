@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/nickheyer/icebath/pkg/ui/anim"
+	"github.com/nickheyer/icebath/v2/pkg/ui/anim"
 )
 
 // How urgently a card wants attention, driving the color its frame glows with

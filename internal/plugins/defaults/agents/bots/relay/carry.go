@@ -10,10 +10,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/peers"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/peers"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Timings of a delivery carried to the icebath of a peer

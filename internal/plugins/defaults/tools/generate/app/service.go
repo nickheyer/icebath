@@ -7,17 +7,17 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	extensionsapp "github.com/nickheyer/icebath/internal/extensions/app"
-	extensionsconfig "github.com/nickheyer/icebath/internal/extensions/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	generatev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/generate/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	extensionsapp "github.com/nickheyer/icebath/v2/internal/extensions/app"
+	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	generatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Row of the page of a service: using it, its account at a provider, the extension that brings it while that extension needs values, an

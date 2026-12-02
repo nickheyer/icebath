@@ -5,8 +5,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/tools/schema"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
 // Client whose requests reach its wire with every JSON schema in them in a form every provider takes, as the tools host's schema rules fit

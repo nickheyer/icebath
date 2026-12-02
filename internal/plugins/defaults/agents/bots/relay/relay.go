@@ -8,15 +8,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/peers"
-	botsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/internal/prompt"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/peers"
+	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Source of the runs that answer the deliveries into Bot Chats, and of the Bot Chats themselves

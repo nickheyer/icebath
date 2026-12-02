@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	langfuseconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Tries of each step of an upload, as alpha made them

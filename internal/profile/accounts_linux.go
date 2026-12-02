@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/server"
 )
 
 // The account databases of the image, and the lock glibc's lckpwdf and the shadow tools take before they change them

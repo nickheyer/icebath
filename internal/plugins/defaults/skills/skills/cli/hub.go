@@ -17,12 +17,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	hub "github.com/nickheyer/icebath/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	skillsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Sources and providers the hub's commands filter by

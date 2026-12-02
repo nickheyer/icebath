@@ -1,8 +1,8 @@
 package wasm
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/extensions/wasm/runtime"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/wasm/runtime"
 )
 
 func Register(registries *plugins.Registries) {

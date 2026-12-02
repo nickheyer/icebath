@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/reach"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What hears of each pick of a model a person made, such as what measures the agent

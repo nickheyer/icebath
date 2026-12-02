@@ -17,10 +17,10 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	modelsconfig "github.com/nickheyer/icebath/internal/models/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Online catalog as icebath ships it, what every read of it falls back to

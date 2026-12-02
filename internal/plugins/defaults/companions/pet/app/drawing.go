@@ -5,8 +5,8 @@ import (
 	"image/color"
 	"math"
 
-	"github.com/nickheyer/icebath/pkg/pet"
-	"github.com/nickheyer/icebath/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 )
 
 // One state of a pet as it is drawn: a picture of its frames over a box of cells, which the kit lays out as the terminal draws and the

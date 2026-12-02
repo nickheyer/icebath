@@ -2445,8 +2445,8 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\n" +
 	"Deliveries\x12$.icebath.runner.v1.DeliveriesRequest\x1a%.icebath.runner.v1.DeliveriesResponse\x12M\n" +
 	"\x06Resend\x12 .icebath.runner.v1.ResendRequest\x1a!.icebath.runner.v1.ResendResponse\x12G\n" +
-	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponseB\xcb\x01\n" +
-	"\x15com.icebath.runner.v1B\vRunnerProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/runner/v1;runnerv1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Runner.V1\xca\x02\x11Icebath\\Runner\\V1\xe2\x02\x1dIcebath\\Runner\\V1\\GPBMetadata\xea\x02\x13Icebath::Runner::V1b\x06proto3"
+	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponseB\xce\x01\n" +
+	"\x15com.icebath.runner.v1B\vRunnerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1;runnerv1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Runner.V1\xca\x02\x11Icebath\\Runner\\V1\xe2\x02\x1dIcebath\\Runner\\V1\\GPBMetadata\xea\x02\x13Icebath::Runner::V1b\x06proto3"
 
 var (
 	file_icebath_runner_v1_runner_proto_rawDescOnce sync.Once

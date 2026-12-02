@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	curatorconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/curator/config"
-	"github.com/nickheyer/icebath/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Changes answered when the request names no number

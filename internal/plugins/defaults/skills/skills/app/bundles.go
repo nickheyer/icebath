@@ -6,14 +6,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	"github.com/nickheyer/icebath/internal/skills"
-	skillsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/skills/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Bundle of the name as last read, nil for none

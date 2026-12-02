@@ -19,9 +19,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Columns of attachments in the order scanAttachment reads them

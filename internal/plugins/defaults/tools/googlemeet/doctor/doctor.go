@@ -5,11 +5,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	meetconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/meet"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a summary may stay owed before it is a problem

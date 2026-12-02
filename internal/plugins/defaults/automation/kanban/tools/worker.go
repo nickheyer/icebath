@@ -11,12 +11,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	kanbanconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Times a worker that ends its turn before it handed its task back is sent back to hand it in

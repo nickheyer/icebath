@@ -7,13 +7,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/slash"
-	slashv1 "github.com/nickheyer/icebath/pkg/gen/icebath/slash/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/slash/v1/slashv1connect"
-	"github.com/nickheyer/icebath/pkg/lang"
-	"github.com/nickheyer/icebath/pkg/slashmatch"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1/slashv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
 )
 
 type service struct {

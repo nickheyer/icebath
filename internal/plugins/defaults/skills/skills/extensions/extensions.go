@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/extensions"
-	hub "github.com/nickheyer/icebath/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type packs struct {

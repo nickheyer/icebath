@@ -18,10 +18,10 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	logsconfig "github.com/nickheyer/icebath/internal/logs/config"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // Names of the log files of icebath in a logs folder

@@ -3,14 +3,14 @@
 package notes
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/auxiliary"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/prompt"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/prompt"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/tools"
 )
 
 func Register(registries *plugins.Registries) {

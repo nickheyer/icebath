@@ -11,11 +11,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Key of the model settings of a session holding the shell of its client, as the session froze it

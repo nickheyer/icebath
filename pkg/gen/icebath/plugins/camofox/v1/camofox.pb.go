@@ -262,8 +262,8 @@ const file_icebath_plugins_camofox_v1_camofox_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\v2*.icebath.plugins.camofox.v1.StatusResponseR\x06status2\xcf\x01\n" +
 	"\x0eCamofoxService\x12_\n" +
 	"\x06Status\x12).icebath.plugins.camofox.v1.StatusRequest\x1a*.icebath.plugins.camofox.v1.StatusResponse\x12\\\n" +
-	"\x05Setup\x12(.icebath.plugins.camofox.v1.SetupRequest\x1a).icebath.plugins.camofox.v1.SetupResponseB\x84\x02\n" +
-	"\x1ecom.icebath.plugins.camofox.v1B\fCamofoxProtoP\x01ZIgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/camofox/v1;camofoxv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Camofox.V1\xca\x02\x1aIcebath\\Plugins\\Camofox\\V1\xe2\x02&Icebath\\Plugins\\Camofox\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Camofox::V1b\x06proto3"
+	"\x05Setup\x12(.icebath.plugins.camofox.v1.SetupRequest\x1a).icebath.plugins.camofox.v1.SetupResponseB\x87\x02\n" +
+	"\x1ecom.icebath.plugins.camofox.v1B\fCamofoxProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1;camofoxv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Camofox.V1\xca\x02\x1aIcebath\\Plugins\\Camofox\\V1\xe2\x02&Icebath\\Plugins\\Camofox\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Camofox::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_camofox_v1_camofox_proto_rawDescOnce sync.Once

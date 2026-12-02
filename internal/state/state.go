@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // File of the state of a profile in its folder: the server its windows run on, with that server's password, which no export carries

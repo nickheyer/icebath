@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Registers the settings of the model list; providers gives the providers of the profile whose settings are read by name with their titles,

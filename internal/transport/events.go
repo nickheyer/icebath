@@ -1,6 +1,6 @@
 package transport
 
-import "github.com/nickheyer/icebath/internal/provider"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
 // Sends one event on to the consumer of a stream, when there is one
 func Say(fn provider.StreamFunc, kind provider.EventKind, text string) {

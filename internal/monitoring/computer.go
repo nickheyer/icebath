@@ -4,7 +4,7 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Makers of graphics processors, as a label of their measures

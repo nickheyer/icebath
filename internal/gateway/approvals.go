@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // An approval prompt as its chat shows it: the message that carries its buttons, what it says, the answers it takes and when it was

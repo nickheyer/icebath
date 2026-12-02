@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // SHA-256 prefix of credential material a cache is keyed by, never shown

@@ -1,9 +1,9 @@
 package tools
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 const (

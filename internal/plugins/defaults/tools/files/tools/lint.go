@@ -17,14 +17,14 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Checks run where commands run, by extension; .tsx is left to a language server

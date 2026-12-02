@@ -3,11 +3,11 @@ package status
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The speed new chats ask their model for, with how long automatic and first reply speed stay fast, and the models whose provider refused

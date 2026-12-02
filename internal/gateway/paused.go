@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What holds the messages of the chats of a profile while icebath is paused, the emergency stop: what the chats of the profile are told and

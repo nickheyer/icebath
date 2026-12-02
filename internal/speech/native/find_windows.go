@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // First name or name.dll beside the executable, in the system directory, then in the PATH directories

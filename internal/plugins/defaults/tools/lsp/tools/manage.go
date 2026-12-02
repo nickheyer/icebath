@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	lspconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/lsp/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Fields an entry under Servers may hold, as the one declaration of them gives them: those of every server, and those only a server a

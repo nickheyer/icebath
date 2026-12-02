@@ -1,14 +1,14 @@
 package automation
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/batch"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/delivery"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/delivery"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks"
 )
 
 func Register(registries *plugins.Registries) {

@@ -3,8 +3,8 @@ package projects
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/internal/projects"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/internal/projects"
 )
 
 // The boards of the task board as projects bind them: listed with the project each is bound to, bound as a project asks, and let go of as

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // A session a member answers in, in the store of the sessions of its profile

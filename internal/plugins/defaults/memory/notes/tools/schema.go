@@ -3,7 +3,7 @@ package tools
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/memory"
+	"github.com/nickheyer/icebath/v2/internal/memory"
 )
 
 const description = "Save lasting facts to memory, which every later session starts with. Memory goes into every turn, so keep entries " +

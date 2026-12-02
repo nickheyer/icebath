@@ -8,7 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/ui/tty"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
 // What happened in a window that may deserve the person's attention: a reply ended, a reply failed, or the agent waits on the person for

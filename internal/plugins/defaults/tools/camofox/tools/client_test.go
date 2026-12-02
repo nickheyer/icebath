@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	"github.com/nickheyer/icebath/internal/config"
-	camofoxconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/config"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 )
 
 // Camofox at an address the settings name by a reference is called at the address the variable names, and an error says it as written

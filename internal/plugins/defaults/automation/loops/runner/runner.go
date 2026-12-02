@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/server"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/server"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The loops start the wakeups of the sessions' loops and heartbeats, looked for every little while as the server runs

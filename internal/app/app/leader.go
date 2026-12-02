@@ -6,8 +6,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
 // Keys after the leader the shortcuts answer: the list of every key, as alpha's help after the leader is

@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/internal/provider"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
 // Effort at the top as asked, none when thinking is turned off, nothing when unasked
 func shape(call *provider.Call) (map[string]any, map[string]any) {

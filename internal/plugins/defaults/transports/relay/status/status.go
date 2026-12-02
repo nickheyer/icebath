@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nickheyer/icebath/internal/config"
-	relayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/config"
-	relayserver "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/server"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
+	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

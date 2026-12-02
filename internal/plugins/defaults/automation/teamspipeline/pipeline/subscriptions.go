@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	pipelineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Feature word the subscriptions of the pipeline are kept under by the keeper of Microsoft Graph: teams_pipeline:<resource>

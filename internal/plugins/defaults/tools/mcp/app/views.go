@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/mcp"
-	mcptools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // Words a settled operation's head ends with, by how it settled

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/config"
-	hooksconfig "github.com/nickheyer/icebath/internal/hooks/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Bounds of a view hooks are handed: how deep it nests, how long its texts and lists run

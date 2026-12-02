@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // What the extension does in a chat of a chat app

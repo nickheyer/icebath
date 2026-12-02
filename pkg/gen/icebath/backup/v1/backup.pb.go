@@ -2068,8 +2068,8 @@ const file_icebath_backup_v1_backup_proto_rawDesc = "" +
 	"\x0eRemoveSnapshot\x12(.icebath.backup.v1.RemoveSnapshotRequest\x1a).icebath.backup.v1.RemoveSnapshotResponse\x12e\n" +
 	"\x0ePruneSnapshots\x12(.icebath.backup.v1.PruneSnapshotsRequest\x1a).icebath.backup.v1.PruneSnapshotsResponse\x12S\n" +
 	"\bContents\x12\".icebath.backup.v1.ContentsRequest\x1a#.icebath.backup.v1.ContentsResponse\x12D\n" +
-	"\x05Check\x12\x1f.icebath.backup.v1.CheckRequest\x1a\x18.icebath.backup.v1.Event0\x01B\xcb\x01\n" +
-	"\x15com.icebath.backup.v1B\vBackupProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/backup/v1;backupv1\xa2\x02\x03IBX\xaa\x02\x11Icebath.Backup.V1\xca\x02\x11Icebath\\Backup\\V1\xe2\x02\x1dIcebath\\Backup\\V1\\GPBMetadata\xea\x02\x13Icebath::Backup::V1b\x06proto3"
+	"\x05Check\x12\x1f.icebath.backup.v1.CheckRequest\x1a\x18.icebath.backup.v1.Event0\x01B\xce\x01\n" +
+	"\x15com.icebath.backup.v1B\vBackupProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1;backupv1\xa2\x02\x03IBX\xaa\x02\x11Icebath.Backup.V1\xca\x02\x11Icebath\\Backup\\V1\xe2\x02\x1dIcebath\\Backup\\V1\\GPBMetadata\xea\x02\x13Icebath::Backup::V1b\x06proto3"
 
 var (
 	file_icebath_backup_v1_backup_proto_rawDescOnce sync.Once

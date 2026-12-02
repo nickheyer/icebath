@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	smsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/sms/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	smsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/sms/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most one text message holds as Twilio takes it, which the phone networks carry in parts

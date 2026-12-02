@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Event that came before message_start, which a stream never sends but a broken endpoint does

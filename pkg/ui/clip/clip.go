@@ -12,7 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Longest a clipboard tool or the tmux buffer load may take before a copy goes on without it

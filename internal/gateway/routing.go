@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway/access"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Whether each person who writes in the chat talks to a session of their own there, as the profile's settings say: never in a direct

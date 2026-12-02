@@ -5,12 +5,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a connection may stand connecting before the doctor says it is stuck

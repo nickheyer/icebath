@@ -5,7 +5,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/launch"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 )
 
 // Snapshots on for every session of a launch, whatever the profile's settings say. The agent's launch carries the flag to each session it

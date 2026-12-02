@@ -3,7 +3,7 @@ package policy
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // Who writes the events of each kind, as the store has them written

@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/acp"
-	"github.com/nickheyer/icebath/pkg/logx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/acp"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Lines of what the program wrote to its standard error last that are kept to say why it failed, how long it is given to end on its own

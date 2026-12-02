@@ -5,8 +5,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/reach"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
 )
 
 // A pick for the person's next reply alone that the reply running took up: its record, with what the session held before, and the

@@ -1,13 +1,13 @@
 package docker
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/profile"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/terminal"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/terminals/docker/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/profile"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/terminal"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/uninstall"
 )
 
 func Register(registries *plugins.Registries) {

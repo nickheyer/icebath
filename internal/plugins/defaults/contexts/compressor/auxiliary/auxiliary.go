@@ -1,9 +1,9 @@
 package auxiliary
 
 import (
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/contexts/compressor/engine"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/contexts/compressor/engine"
 )
 
 type tasks struct{}

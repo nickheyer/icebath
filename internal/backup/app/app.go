@@ -10,13 +10,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	backupconfig "github.com/nickheyer/icebath/internal/backup/config"
-	backupv1 "github.com/nickheyer/icebath/pkg/gen/icebath/backup/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/backup/v1/backupv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	backupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 const (

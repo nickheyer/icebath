@@ -6,15 +6,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/profile"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // One thing the question of an account that ran out offers: its words, what it does, the word on its button and the doing

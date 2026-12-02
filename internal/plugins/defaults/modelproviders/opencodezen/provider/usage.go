@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/models"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Where an OpenCode Go subscription's windows are read

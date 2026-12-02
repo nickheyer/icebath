@@ -10,11 +10,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/engine"
-	"github.com/nickheyer/icebath/internal/server"
-	llamacppv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/llamacpp/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/llamacpp/v1/llamacppv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	llamacppv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1/llamacppv1connect"
 )
 
 type service struct {

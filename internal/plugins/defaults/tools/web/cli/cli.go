@@ -9,11 +9,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
-	webv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/web/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/web/v1/webv1connect"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	webv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
 )
 
 type commands struct{}

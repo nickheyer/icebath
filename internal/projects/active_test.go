@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	projectsconfig "github.com/nickheyer/icebath/internal/projects/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
 )
 
 // Where new sessions start written as a reference to a variable is judged by the project the variable names, refused naming the reference

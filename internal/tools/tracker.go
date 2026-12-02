@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Registrant whose tools keep what sessions read and wrote, such as the file tools: what tells an agent that a subagent changed files it

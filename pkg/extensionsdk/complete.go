@@ -7,7 +7,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // One question to a helper model of the profile: its system prompt and prompt, the most tokens of its answer, the model's own cap when

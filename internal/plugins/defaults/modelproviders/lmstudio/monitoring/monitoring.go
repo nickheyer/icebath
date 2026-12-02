@@ -3,8 +3,8 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/lmstudio/loader"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
 )
 
 type measures struct {

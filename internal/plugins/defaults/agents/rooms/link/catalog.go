@@ -11,12 +11,12 @@ import (
 	"slices"
 	"strings"
 
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Shape of an id of a seat, and of a sha256 digest in lower case hex

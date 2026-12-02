@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/config"
-	onepasswordsecrets "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/secrets"
-	"github.com/nickheyer/icebath/internal/secrets"
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
 // The 1Password service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes

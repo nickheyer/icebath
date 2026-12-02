@@ -7,13 +7,13 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/tokenizers"
-	trajectoriesconfig "github.com/nickheyer/icebath/internal/trajectories/config"
-	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tokenizers"
+	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // Kinds of file of trajectories, by what made it

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // What the agent was last sent, without the session it went to

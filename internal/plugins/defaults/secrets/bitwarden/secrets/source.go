@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/packages"
-	bitwardenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/config"
-	"github.com/nickheyer/icebath/internal/secrets"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const authRemedy = "Make a new access token in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens, then replace the " +

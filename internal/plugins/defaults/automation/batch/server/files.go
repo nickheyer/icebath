@@ -17,10 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	batchconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/batch/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // Files of a batch in its folder: the trajectories of each batch of rows, every one combined, where the run got to and the statistics, as

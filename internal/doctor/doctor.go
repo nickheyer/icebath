@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	doctorconfig "github.com/nickheyer/icebath/internal/doctor/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	doctorconfig "github.com/nickheyer/icebath/v2/internal/doctor/config"
 )
 
 // How a finding stands

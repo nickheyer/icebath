@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // What a plugin's tools ask the host: the live connection of an app, the chat a session talks to, who wrote there, and whom the

@@ -6,11 +6,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/terminal"
-	terminalv1 "github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
 type service struct {

@@ -6,8 +6,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
 // The agent as the skills host sees it: what runs sessions, with no skills of its own to bring

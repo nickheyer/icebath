@@ -12,10 +12,10 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // A hook's command starts without a console window

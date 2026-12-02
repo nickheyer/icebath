@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/browser"
 )
 
 // Longest one command to the browser takes

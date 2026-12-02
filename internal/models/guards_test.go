@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // The cases of alpha's model_guards_test.go, on the rules the host's guards are made of

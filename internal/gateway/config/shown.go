@@ -3,7 +3,7 @@ package config
 import (
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Section of how every chat app shows the work on a reply, as each app's own section has it: a value given here holds for every app that

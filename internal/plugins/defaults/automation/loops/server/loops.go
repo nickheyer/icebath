@@ -10,11 +10,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	loopsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/loops/config"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How often the loops of the profiles this icebath runs are looked at for a wakeup due

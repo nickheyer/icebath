@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/text/feature/plural"
 
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Every Go file of the tree parses, so what the tree says can be read for the catalogs. Fails naming each file that does not, with where

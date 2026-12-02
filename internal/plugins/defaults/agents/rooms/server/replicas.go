@@ -8,9 +8,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The copy kept here of the room of the id, false for a room this installation keeps as its own or keeps nothing of

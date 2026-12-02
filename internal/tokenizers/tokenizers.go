@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/contexts"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/provider"
-	tokenizersconfig "github.com/nickheyer/icebath/internal/tokenizers/config"
-	"github.com/nickheyer/icebath/internal/transport"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // How a count was had

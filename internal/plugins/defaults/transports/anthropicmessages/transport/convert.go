@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/transport"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Text that stands in for a block the API refuses empty

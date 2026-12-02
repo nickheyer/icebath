@@ -7,9 +7,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/cleanup"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // How often the schedules of the profiles are looked at

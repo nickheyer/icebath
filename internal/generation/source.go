@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Refusal of a source a service reads, worded for the model

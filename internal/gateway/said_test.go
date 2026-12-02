@@ -10,9 +10,9 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/pkg/logx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
 // What a connection says of its settings, why it fell and what it tells the person, names each value as the settings write it, ${NAME}

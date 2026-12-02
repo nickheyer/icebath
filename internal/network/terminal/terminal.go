@@ -3,9 +3,9 @@ package terminal
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Node.js's own switch for the order of a host's addresses, which every program running on it honours: Node itself, npm, npx and the

@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Files of the certificate an https redirect of this computer is served with, in the folder a sign-in keeps it in

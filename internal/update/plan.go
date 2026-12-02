@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // What one update is asked to do beyond what the settings say, the words alpha's icebath update took as flags

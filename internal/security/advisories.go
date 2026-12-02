@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/osv"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/osv"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name of the check of the known flaws and malware of every package the installation runs

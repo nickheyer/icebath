@@ -5,10 +5,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/appserver"
-	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
+	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // How long the models Codex offered are trusted before Codex is asked again

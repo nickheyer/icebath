@@ -12,11 +12,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	webhooksconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/hooksig"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Source of the runs webhooks start

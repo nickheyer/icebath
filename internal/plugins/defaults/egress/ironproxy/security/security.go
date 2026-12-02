@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	proxyconfig "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/config"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	proxyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct{}

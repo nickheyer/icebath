@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a certificate of resource data is used for new subscriptions before a new one takes its place

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What opens every structured update on the blackboard of a swarm, a comment on its root

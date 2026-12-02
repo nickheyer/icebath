@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // Programs of yours of one kind: where their entries are kept, the placeholders a command must name and the services whose names they

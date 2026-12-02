@@ -8,12 +8,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // What /memory takes in a chat app

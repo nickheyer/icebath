@@ -5,9 +5,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/peers"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/peers"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // What the rooms count on a peer for, and the routes of the rooms a check of a peer looks for

@@ -3,9 +3,9 @@ package auxiliary
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	visionconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/vision/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	visionconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision/config"
 )
 
 type tasks struct{}

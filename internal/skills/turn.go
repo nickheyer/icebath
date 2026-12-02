@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // Scope of a turn whose system prompt the env is made for: its profile, folder, surface, session and the tools offered

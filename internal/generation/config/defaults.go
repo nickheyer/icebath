@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the generation settings, the service choices offered from the services that make each kind. The service in use and whether
 // videos are made are changed on the pages of Images and Videos, and a model is a setting of each service's own. The choices are those of the

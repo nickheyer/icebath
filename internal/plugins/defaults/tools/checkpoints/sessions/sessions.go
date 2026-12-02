@@ -7,10 +7,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/checkpoints"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/checkpoints"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
 // Cleans up old snapshots of every profile as a long-lived server starts, and forgets what was snapshotted for a session once it is done

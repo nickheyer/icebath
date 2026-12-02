@@ -6,10 +6,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	bundledconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/bundled/config"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	bundledconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/bundled/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // The bundled skills, category folders of skill folders, packed with their executable bits

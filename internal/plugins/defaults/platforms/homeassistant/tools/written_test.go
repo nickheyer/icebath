@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	homeconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	homeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
 )
 
 // Home Assistant at an address the settings name by a reference is called at the address the variable names, and every refusal and

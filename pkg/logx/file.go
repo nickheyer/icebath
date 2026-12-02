@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // A log file several processes write: each record appended in one write of its own, and the file turned over once it would grow past its

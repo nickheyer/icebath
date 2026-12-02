@@ -11,8 +11,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/nickheyer/icebath/pkg/extensionsdk/wire"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // Scheduler outside icebath that decides when the jobs of the profile run, such as a service of triggers, which a person picks as

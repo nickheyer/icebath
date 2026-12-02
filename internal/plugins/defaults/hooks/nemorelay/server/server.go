@@ -11,14 +11,14 @@ import (
 	"github.com/spf13/cast"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/bridge"
-	nemorelayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/runtimes"
-	"github.com/nickheyer/icebath/internal/server"
-	nemorelayv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/nemorelay/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/nemorelay/v1/nemorelayv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
+	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	nemorelayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1/nemorelayv1connect"
 )
 
 // Longest a switch or an install of the runtime may take, a source build on a slow machine included

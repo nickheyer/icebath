@@ -16,7 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	"github.com/nickheyer/icebath/pkg/ui/mosaic"
+	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
 )
 
 const (

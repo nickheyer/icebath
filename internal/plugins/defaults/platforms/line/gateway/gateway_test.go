@@ -16,9 +16,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	lineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/line/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	lineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/line/config"
 )
 
 // A LINE of the test's own, which keeps what the account sends

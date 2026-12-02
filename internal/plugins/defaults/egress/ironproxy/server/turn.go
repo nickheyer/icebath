@@ -10,14 +10,14 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	ironconfig "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/config"
-	ironpackages "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/packages"
-	ironterminal "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/terminal"
-	"github.com/nickheyer/icebath/internal/server"
-	egressv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/egress/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
+	ironpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/packages"
+	ironterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/terminal"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	egressv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One turn of hiding the keys, saying each step as it goes

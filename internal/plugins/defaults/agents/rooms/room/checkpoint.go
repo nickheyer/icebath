@@ -8,7 +8,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // What the index of a log keeps for the policy. The policy decides the next reply of a room from the events of the one discussion that

@@ -6,17 +6,17 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/botdesktop"
-	"github.com/nickheyer/icebath/internal/browser"
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/profile"
-	sessionstore "github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/internal/vault"
+	"github.com/nickheyer/icebath/v2/internal/botdesktop"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	sessionstore "github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/vault"
 )
 
 // Names of the browser tools, which the views of the chat name too

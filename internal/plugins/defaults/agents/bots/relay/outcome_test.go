@@ -3,8 +3,8 @@ package relay
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 func TestARunItsIcebathLeftIsJudgedCut(t *testing.T) {

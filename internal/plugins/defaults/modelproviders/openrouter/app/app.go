@@ -3,9 +3,9 @@ package app
 import (
 	"connectrpc.com/connect/v2"
 
-	openrouterconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openrouter/config"
-	openroutercredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openrouter/credentials"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
+	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
+	openroutercredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/credentials"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 )
 
 type connectors struct{}

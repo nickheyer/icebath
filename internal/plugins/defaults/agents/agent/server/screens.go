@@ -5,8 +5,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/botdesktop"
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/botdesktop"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Tells the sessions of a profile held here of a change of the profile's Bot Desktop, the newest line going with each one's next message

@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/power"
-	powerconfig "github.com/nickheyer/icebath/internal/power/config"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	powerconfig "github.com/nickheyer/icebath/v2/internal/power/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Kinds of event of the power of this computer

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Files of each system library a backend loads, the first part of a name ending in * standing for any version

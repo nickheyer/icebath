@@ -15,8 +15,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/pkg/extensionsdk/wire"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // Place the agent's commands run, such as a sandbox service or a machine of another network, which a person picks in /sandbox as one of

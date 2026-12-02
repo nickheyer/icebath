@@ -2440,8 +2440,8 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\aAnother\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12Q\n" +
 	"\x04Keep\x12#.icebath.plugins.pet.v1.KeepRequest\x1a$.icebath.plugins.pet.v1.KeepResponse\x12X\n" +
 	"\aDiscard\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\x12W\n" +
-	"\x06Resume\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponseB\xe4\x01\n" +
-	"\x1acom.icebath.plugins.pet.v1B\bPetProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1;petv1\xa2\x02\x03IPP\xaa\x02\x16Icebath.Plugins.Pet.V1\xca\x02\x16Icebath\\Plugins\\Pet\\V1\xe2\x02\"Icebath\\Plugins\\Pet\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Pet::V1b\x06proto3"
+	"\x06Resume\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponseB\xe7\x01\n" +
+	"\x1acom.icebath.plugins.pet.v1B\bPetProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1;petv1\xa2\x02\x03IPP\xaa\x02\x16Icebath.Plugins.Pet.V1\xca\x02\x16Icebath\\Plugins\\Pet\\V1\xe2\x02\"Icebath\\Plugins\\Pet\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Pet::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_pet_v1_pet_proto_rawDescOnce sync.Once

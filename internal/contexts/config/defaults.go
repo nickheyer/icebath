@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 // Registers the settings of long sessions, engines the engines the profile of the settings may run

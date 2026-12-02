@@ -1,8 +1,8 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/references"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/references"
 )
 
 // Names of the events of a message whose references were expanded and of each of its references

@@ -16,12 +16,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	vercelconfig "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/vercel/config"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	vercelconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/vercel/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

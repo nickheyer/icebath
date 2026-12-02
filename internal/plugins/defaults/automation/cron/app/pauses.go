@@ -3,8 +3,8 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
-	cronv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/cron/v1"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Asks the time the job resumes at and sends it: a running job is paused until then, a paused one resumes then, and a one-time job that

@@ -6,14 +6,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/internal/speech/voice"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/speech/voice"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Row of the page of Voice: an option, a part of Voice that opens its page, the record key, or the row of the advanced options

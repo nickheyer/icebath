@@ -6,10 +6,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/api"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/server"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/server"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Programs reach the shared task board over the HTTP API: they list the boards and the tasks of one, read a task and add one, each

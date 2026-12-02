@@ -1,8 +1,8 @@
 package provider
 
 import (
-	huggingfaceconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/huggingface/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	huggingfaceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

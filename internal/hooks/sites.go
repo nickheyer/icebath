@@ -3,7 +3,7 @@ package hooks
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // A place a point is fired from: the point, the feature whose moment it is, and that moment, as a person reads them

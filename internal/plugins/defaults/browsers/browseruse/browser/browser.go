@@ -12,9 +12,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
-	buconfig "github.com/nickheyer/icebath/internal/plugins/defaults/browsers/browseruse/config"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	buconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/browsers/browseruse/config"
 )
 
 const (

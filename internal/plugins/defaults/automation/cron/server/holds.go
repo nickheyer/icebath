@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/outages"
-	"github.com/nickheyer/icebath/internal/server"
-	cronv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/cron/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
 )
 
 // What sets the job's next run apart from its schedule, as the app shows it: the rung its ladder waits for, and the hold that holds it

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What the copies of rooms other icebaths share with this one keep at most

@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What this icebath holds of the files of replies it answers for rooms elsewhere

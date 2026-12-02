@@ -12,12 +12,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What no mode, yolo or answer lets through: the hardline rules, deleting icebath's own program, guessing the sudo password on stdin and the

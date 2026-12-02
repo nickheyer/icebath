@@ -3,8 +3,8 @@ package terminal
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Whether the process runs and is no zombie waiting to be reaped

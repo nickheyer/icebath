@@ -5,12 +5,12 @@ package app
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/memory"
-	notestools "github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	notestools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 func Register(registry *toolsapp.Registry) {

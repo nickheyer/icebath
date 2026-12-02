@@ -16,12 +16,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/internal/terminal"
-	speechv1 "github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Capture format every recording is made in

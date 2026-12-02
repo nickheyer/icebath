@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	agentsummary "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/summary"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/summary/turns"
-	"github.com/nickheyer/icebath/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	agentsummary "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary/turns"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Adds what one of the session's own model calls took, its tokens and their cost, to what the next reply of the agent carries

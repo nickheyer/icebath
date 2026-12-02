@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/contexts"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // How often the service looks whether nothing has run long enough to give memory back

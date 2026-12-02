@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	backupconfig "github.com/nickheyer/icebath/internal/backup/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // What a backup does with what a feature keeps

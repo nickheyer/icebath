@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // One cell of a frame a test draws: its text and its colors, zero for the terminal's own

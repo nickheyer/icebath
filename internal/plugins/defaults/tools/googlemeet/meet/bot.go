@@ -12,10 +12,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
-	meetconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How often the bot looks at the page, the captions and what it is asked

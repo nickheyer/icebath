@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	xiaomiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/xiaomi/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	xiaomiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xiaomi/config"
 )
 
 func Register(registry *credentials.Registry) {

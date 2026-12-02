@@ -5,8 +5,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // What plugins show beside the transcript as last drawn: its rows, the columns of the gutter or the rows of the band it takes, the cell

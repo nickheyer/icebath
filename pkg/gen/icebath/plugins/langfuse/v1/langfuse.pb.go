@@ -644,8 +644,8 @@ const file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc = "" +
 	"\x06Status\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.StatusResponse\x12a\n" +
 	"\x06Switch\x12*.icebath.plugins.langfuse.v1.SwitchRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\x12^\n" +
 	"\x04Test\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a).icebath.plugins.langfuse.v1.TestResponse\x12a\n" +
-	"\x05Flush\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponseB\x8c\x02\n" +
-	"\x1fcom.icebath.plugins.langfuse.v1B\rLangfuseProtoP\x01ZKgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/langfuse/v1;langfusev1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Langfuse.V1\xca\x02\x1bIcebath\\Plugins\\Langfuse\\V1\xe2\x02'Icebath\\Plugins\\Langfuse\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Langfuse::V1b\x06proto3"
+	"\x05Flush\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponseB\x8f\x02\n" +
+	"\x1fcom.icebath.plugins.langfuse.v1B\rLangfuseProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1;langfusev1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Langfuse.V1\xca\x02\x1bIcebath\\Plugins\\Langfuse\\V1\xe2\x02'Icebath\\Plugins\\Langfuse\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Langfuse::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescOnce sync.Once

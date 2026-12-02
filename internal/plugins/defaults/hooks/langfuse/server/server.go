@@ -7,12 +7,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/internal/server"
-	langfusev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/langfuse/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/langfuse/v1/langfusev1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	langfusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1/langfusev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest a send asked for now waits for Langfuse

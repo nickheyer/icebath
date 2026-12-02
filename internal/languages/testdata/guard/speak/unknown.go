@@ -1,6 +1,6 @@
 package speak
 
-import "github.com/nickheyer/icebath/internal/languages/testdata/guard/missing"
+import "github.com/nickheyer/icebath/v2/internal/languages/testdata/guard/missing"
 
 func unknown(purpose string) error {
 	missing.Speaker().T("Unknown.") // want untyped

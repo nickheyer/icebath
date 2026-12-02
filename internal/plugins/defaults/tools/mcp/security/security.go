@@ -7,12 +7,12 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/osv"
-	mcpconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/internal/security"
-	"github.com/nickheyer/icebath/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/osv"
+	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 type checks struct {

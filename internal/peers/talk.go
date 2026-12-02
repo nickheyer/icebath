@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most bytes of what a run of a peer is asked, and most characters of an Idempotency-Key a run takes

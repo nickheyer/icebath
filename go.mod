@@ -1,4 +1,4 @@
-module github.com/nickheyer/icebath
+module github.com/nickheyer/icebath/v2
 
 go 1.27.0
 

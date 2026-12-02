@@ -1,14 +1,14 @@
 package generators
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/deepinfra"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/fal"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/krea"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/metaai"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/openai"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/openrouter"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/xai"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/metaai"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai"
 )
 
 // In the order the automatic choice takes them when several are set up, FAL first

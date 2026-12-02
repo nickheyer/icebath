@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/skills/snapshots"
+	"github.com/nickheyer/icebath/v2/internal/skills/snapshots"
 )
 
 // The copies of the profile's skills tree the curator takes before it changes it, kept beside the blobs of the change log

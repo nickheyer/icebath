@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	doctorserver "github.com/nickheyer/icebath/internal/doctor/server"
-	"github.com/nickheyer/icebath/internal/extensions"
-	"github.com/nickheyer/icebath/internal/slash"
-	extensionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	doctorserver "github.com/nickheyer/icebath/v2/internal/doctor/server"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The words of /extensions as a session or a chat app runs them, answered in text a person reads. What is fetched for the person's word

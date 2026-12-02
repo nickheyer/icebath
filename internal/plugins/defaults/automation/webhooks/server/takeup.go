@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // What becomes of the run of an event an icebath left cut off, as icebath stops or as one that ended is found: its session goes on from

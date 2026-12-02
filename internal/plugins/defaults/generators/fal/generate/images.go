@@ -11,10 +11,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/generation"
-	falconfig "github.com/nickheyer/icebath/internal/plugins/defaults/generators/fal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/generation"
+	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One picture model of FAL: its endpoints, how it takes a size, what it is sent by default and the keys it takes

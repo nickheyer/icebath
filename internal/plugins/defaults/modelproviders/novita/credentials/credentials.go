@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	novitaconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/novita/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	novitaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/novita/config"
 )
 
 func Register(registry *credentials.Registry) {

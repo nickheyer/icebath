@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
 // What a sandbox is given reads the variables its settings name, and a value that comes to no number is refused as it is written

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -44,8 +45,9 @@ const Private fs.FileMode = 0o700
 // Longest suffix the name of the folder takes
 const suffixMost = 48
 
-// Most id an owner may be given; -1 leaves an id as it is
-const idMost = 4294967294
+// Most id an owner may be given: the most a system numbers an owner with, or the most an int holds where that is less; -1 leaves an id
+// as it is
+const idMost = min(4294967294, math.MaxInt)
 
 // Name a profile's folder has, as the profiles are named
 var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

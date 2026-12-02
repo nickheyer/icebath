@@ -1,14 +1,14 @@
 package verify
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
 )
 
 func Register(registries *plugins.Registries) {

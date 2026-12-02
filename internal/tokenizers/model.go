@@ -7,10 +7,10 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/contexts"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	tokenize "github.com/nickheyer/icebath/pkg/tokenizers"
-	"github.com/nickheyer/icebath/pkg/tokenizers/chat"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
 )
 
 // A loaded tokenizer with what frames a request for its model

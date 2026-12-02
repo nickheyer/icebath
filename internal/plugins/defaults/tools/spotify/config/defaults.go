@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // Permissions a sign-in may ask for, the ones of the tools first

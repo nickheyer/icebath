@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	codexappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/config"
-	codexapptransport "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/transport"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct {

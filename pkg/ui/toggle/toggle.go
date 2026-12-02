@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Turns a switch on or off by the word typed after its slash word: nothing and toggle turn it over, on and off say which, as alpha's

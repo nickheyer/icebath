@@ -13,9 +13,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	runnerconfig "github.com/nickheyer/icebath/internal/runner/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // A run as every icebath sees it: kept in the profile's folder while it goes on, so another icebath lists and stops it, and once it ended,

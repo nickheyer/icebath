@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // Name of the app, which its sessions record as their source

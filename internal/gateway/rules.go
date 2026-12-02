@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/gateway/access"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Takes a message of the person as the one the reply under way answers, the session following what the profile's rules for the chat say

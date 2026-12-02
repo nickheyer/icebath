@@ -15,10 +15,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kinds of chat, by the names sessions record them under

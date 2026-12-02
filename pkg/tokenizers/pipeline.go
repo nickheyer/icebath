@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/tokenizers/pattern"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
 // The pipeline a tokenizer.json describes, of version 1.0 or 2.0: added tokens, normalizer, pre-tokenizer, model, post-processor and

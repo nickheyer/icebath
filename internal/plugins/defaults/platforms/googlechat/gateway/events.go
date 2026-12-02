@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Someone in Google Chat

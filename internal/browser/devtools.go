@@ -14,7 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Transports of the DevTools requests of each environment, by the transport httpx shares among environments of the same proxy and

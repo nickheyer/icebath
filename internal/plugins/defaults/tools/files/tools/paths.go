@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 const windows = runtime.GOOS == "windows"

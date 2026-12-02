@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/secrets"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 )
 
 // A store that fills named variables from keeper:// references, with a credential whose variable its section names; it is never fetched

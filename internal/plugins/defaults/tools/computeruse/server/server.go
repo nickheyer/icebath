@@ -7,11 +7,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/internal/server"
-	computerusev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/computeruse/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/computeruse/v1/computerusev1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1/computerusev1connect"
 )
 
 type service struct {

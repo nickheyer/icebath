@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	feishuconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/feishu/config"
-	feishu "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/feishu/gateway"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	feishuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
+	feishu "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // A bot of the test's own: what it was asked, and what it answers each path with

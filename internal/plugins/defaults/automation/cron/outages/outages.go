@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Waits before each run again of a job whose model could not be reached, alpha's 5, 15 and 30 minutes

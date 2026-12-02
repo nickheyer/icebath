@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	mcpconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/events"
-	mcptools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
+	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type commands struct {

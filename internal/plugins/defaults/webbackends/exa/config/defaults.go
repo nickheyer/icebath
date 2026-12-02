@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
 func Register(cfg *config.Config) {

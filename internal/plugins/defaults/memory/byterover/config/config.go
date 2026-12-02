@@ -1,6 +1,6 @@
 package config
 
-import memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
+import memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 
 const (
 	Key = memoryconfig.Key + ".byterover"

@@ -346,8 +346,8 @@ const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
 	"tool_bytes\x18\b \x01(\x03R\ttoolBytes\x126\n" +
 	"\btoolsets\x18\t \x03(\v2\x1a.icebath.prompt.v1.ToolsetR\btoolsets2X\n" +
 	"\rPromptService\x12G\n" +
-	"\x04Size\x12\x1e.icebath.prompt.v1.SizeRequest\x1a\x1f.icebath.prompt.v1.SizeResponseB\xcb\x01\n" +
-	"\x15com.icebath.prompt.v1B\vPromptProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/prompt/v1;promptv1\xa2\x02\x03IPX\xaa\x02\x11Icebath.Prompt.V1\xca\x02\x11Icebath\\Prompt\\V1\xe2\x02\x1dIcebath\\Prompt\\V1\\GPBMetadata\xea\x02\x13Icebath::Prompt::V1b\x06proto3"
+	"\x04Size\x12\x1e.icebath.prompt.v1.SizeRequest\x1a\x1f.icebath.prompt.v1.SizeResponseB\xce\x01\n" +
+	"\x15com.icebath.prompt.v1B\vPromptProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1;promptv1\xa2\x02\x03IPX\xaa\x02\x11Icebath.Prompt.V1\xca\x02\x11Icebath\\Prompt\\V1\xe2\x02\x1dIcebath\\Prompt\\V1\\GPBMetadata\xea\x02\x13Icebath::Prompt::V1b\x06proto3"
 
 var (
 	file_icebath_prompt_v1_prompt_proto_rawDescOnce sync.Once

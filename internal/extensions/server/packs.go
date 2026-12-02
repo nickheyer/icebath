@@ -8,11 +8,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/extensions"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	extensionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
 )
 
 func (s *service) ShowPack(ctx context.Context, request *extensionsv1.ShowPackRequest) (*extensionsv1.PackReview, error) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/debug"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/debug"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

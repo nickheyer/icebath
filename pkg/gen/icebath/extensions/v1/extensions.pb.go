@@ -7,7 +7,7 @@
 package extensionsv1
 
 import (
-	v1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -5488,8 +5488,8 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\fAllowProject\x12..icebath.extensions.v1.ProjectExtensionRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12i\n" +
 	"\vTurnProject\x12).icebath.extensions.v1.TurnProjectRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12p\n" +
 	"\rForgetProject\x12..icebath.extensions.v1.ProjectExtensionRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponse\x12u\n" +
-	"\x11SetProjectSetting\x12/.icebath.extensions.v1.SetProjectSettingRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponseB\xeb\x01\n" +
-	"\x19com.icebath.extensions.v1B\x0fExtensionsProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
+	"\x11SetProjectSetting\x12/.icebath.extensions.v1.SetProjectSettingRequest\x1a/.icebath.extensions.v1.ProjectExtensionResponseB\xee\x01\n" +
+	"\x19com.icebath.extensions.v1B\x0fExtensionsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
 
 var (
 	file_icebath_extensions_v1_extensions_proto_rawDescOnce sync.Once

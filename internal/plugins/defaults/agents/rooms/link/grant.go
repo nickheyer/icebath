@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // Version of the way two icebaths seat members in each other's rooms, which a grant, a catalog and a dispatch carry

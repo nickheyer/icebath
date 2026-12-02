@@ -3,6 +3,7 @@ package contexts
 import (
 	"cmp"
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,8 +12,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Texts of the handoff a compression leaves for the model
@@ -368,8 +369,11 @@ func Marker(omitted, total int) string {
 	return MarkerPrefix + " " + strs.Thousands(omitted) + " of " + strs.Thousands(total) + " chars omitted here by icebath's context compressor.⟫"
 }
 
+// Most a mark counts: under a terabyte, or the most an int holds where that is less
+const markerMost = min(1e12-1, math.MaxInt)
+
 // Widest mark any count under a terabyte renders, in code points
-var MarkerWidth = utf8.RuneCountInString(Marker(1e12-1, 1e12-1))
+var MarkerWidth = utf8.RuneCountInString(Marker(markerMost, markerMost))
 
 // Text cut to the limit in code points with the mark at its end, the mark alone when the limit can't hold it
 func Elide(text string, limit int) string {

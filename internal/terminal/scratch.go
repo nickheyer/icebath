@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Entries of the scratch folder idle this long are pruned

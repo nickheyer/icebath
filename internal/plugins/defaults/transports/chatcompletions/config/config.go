@@ -1,6 +1,6 @@
 package config
 
-import transportconfig "github.com/nickheyer/icebath/internal/transport/config"
+import transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 
 const (
 	Key = transportconfig.Key + ".chat_completions"

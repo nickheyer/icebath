@@ -671,8 +671,8 @@ const file_icebath_plugins_signins_v1_signins_proto_rawDesc = "" +
 	"\aMethods\x12*.icebath.plugins.signins.v1.MethodsRequest\x1a+.icebath.plugins.signins.v1.MethodsResponse\x12U\n" +
 	"\x05Start\x12(.icebath.plugins.signins.v1.StartRequest\x1a .icebath.plugins.signins.v1.Step0\x01\x12_\n" +
 	"\x06Answer\x12).icebath.plugins.signins.v1.AnswerRequest\x1a*.icebath.plugins.signins.v1.AnswerResponse\x12_\n" +
-	"\x06Cancel\x12).icebath.plugins.signins.v1.CancelRequest\x1a*.icebath.plugins.signins.v1.CancelResponseB\x84\x02\n" +
-	"\x1ecom.icebath.plugins.signins.v1B\fSigninsProtoP\x01ZIgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/signins/v1;signinsv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Signins.V1\xca\x02\x1aIcebath\\Plugins\\Signins\\V1\xe2\x02&Icebath\\Plugins\\Signins\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Signins::V1b\x06proto3"
+	"\x06Cancel\x12).icebath.plugins.signins.v1.CancelRequest\x1a*.icebath.plugins.signins.v1.CancelResponseB\x87\x02\n" +
+	"\x1ecom.icebath.plugins.signins.v1B\fSigninsProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/signins/v1;signinsv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Signins.V1\xca\x02\x1aIcebath\\Plugins\\Signins\\V1\xe2\x02&Icebath\\Plugins\\Signins\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Signins::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_signins_v1_signins_proto_rawDescOnce sync.Once

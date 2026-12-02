@@ -5,7 +5,7 @@ package app
 import (
 	"golang.org/x/sys/windows"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 )
 
 // Code page of UTF-8 on Windows

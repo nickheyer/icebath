@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/incidents"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/server"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/slash"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type commands struct {

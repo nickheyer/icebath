@@ -6,10 +6,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/memory"
-	notestools "github.com/nickheyer/icebath/internal/plugins/defaults/memory/notes/tools"
-	"github.com/nickheyer/icebath/internal/prompt"
-	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	notestools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/tools"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
 type sections struct {

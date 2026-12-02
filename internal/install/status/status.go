@@ -5,8 +5,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/status"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
 type report struct{}

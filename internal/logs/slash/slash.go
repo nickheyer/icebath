@@ -3,9 +3,9 @@ package slash
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs/server"
-	"github.com/nickheyer/icebath/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
 // Session source of the terminal app, on the computer icebath runs on, where every log is read

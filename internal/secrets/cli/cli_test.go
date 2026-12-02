@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Settings that say each value as the settings service lists it, a key they hold nothing of failing

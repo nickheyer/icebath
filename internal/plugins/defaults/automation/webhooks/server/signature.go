@@ -11,8 +11,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/pkg/hooksig"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Headers icebath's own webhooks name their event and delivery by, as the shell hooks post them

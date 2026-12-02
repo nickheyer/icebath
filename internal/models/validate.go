@@ -10,9 +10,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
 
 // What checking the model a switch names found: whether the switch goes ahead, and what the user is told of the model

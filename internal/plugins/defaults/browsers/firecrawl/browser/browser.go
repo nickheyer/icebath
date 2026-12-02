@@ -14,11 +14,11 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
-	fcconfig "github.com/nickheyer/icebath/internal/plugins/defaults/browsers/firecrawl/config"
-	firecrawlconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/firecrawl/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	fcconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/browsers/firecrawl/config"
+	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const title = "Firecrawl"

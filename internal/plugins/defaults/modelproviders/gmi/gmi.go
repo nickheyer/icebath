@@ -1,11 +1,11 @@
 package gmi
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/gmi/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/gmi/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/gmi/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/gmi/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

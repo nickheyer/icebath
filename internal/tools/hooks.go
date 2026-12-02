@@ -9,7 +9,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
 // Hook points of the tools' host, nil for a registry of no host

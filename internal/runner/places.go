@@ -1,6 +1,6 @@
 package runner
 
-import "github.com/nickheyer/icebath/internal/tools"
+import "github.com/nickheyer/icebath/v2/internal/tools"
 
 // Places runs come from, each source the registrants name with what a person calls it, so the tools host lists every one as a place a
 // person may set the tools of

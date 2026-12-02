@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	transportconfig "github.com/nickheyer/icebath/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 type Registrant interface {

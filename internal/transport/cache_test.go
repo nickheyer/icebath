@@ -5,7 +5,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // The scope of the provider's caches stays the same across the summaries that continue a conversation in new sessions, as alpha's

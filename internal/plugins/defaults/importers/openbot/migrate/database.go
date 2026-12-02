@@ -15,9 +15,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/nickheyer/icebath/internal/migrate"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // File of OpenBot's database in its folder

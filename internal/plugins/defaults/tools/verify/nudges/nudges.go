@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	verifyconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/config"
+	verifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
 )
 
 // Values of Check, as its setting names them: everywhere but in chat apps, always, never

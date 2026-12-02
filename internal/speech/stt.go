@@ -17,10 +17,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/hooks"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	speechpackages "github.com/nickheyer/icebath/internal/speech/packages"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechpackages "github.com/nickheyer/icebath/v2/internal/speech/packages"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name the recognizer in use takes when none can transcribe

@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
-	"github.com/nickheyer/icebath/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
 // The review's prompt with the user's focus and the tools it may call said at the end, and those tools: the skill tools, file reading and

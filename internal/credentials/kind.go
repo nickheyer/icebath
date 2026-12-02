@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Route of a tool's call to a kind of model provider, such as an image service that takes the OpenAI key: the profile's provider of the

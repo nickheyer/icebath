@@ -10,10 +10,10 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/extensionsdk/wire"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // Own data folder of the extension: its own where it has one, as an extension of a project or one a validation tries out, else the one of

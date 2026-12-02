@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Path a registry gave, with slashes, without empty and dot parts; an error for an empty, absolute or traversing path, one with a colon,

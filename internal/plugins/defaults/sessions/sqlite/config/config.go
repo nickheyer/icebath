@@ -1,6 +1,6 @@
 package config
 
-import sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
+import sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 
 const (
 	Key  = sessionsconfig.Key + ".sqlite"

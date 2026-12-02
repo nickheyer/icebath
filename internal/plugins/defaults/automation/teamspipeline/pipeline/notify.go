@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
 // Parts of Graph resources, alpha's patterns: the organizer and the meeting, quoted or not, and a transcript or a recording

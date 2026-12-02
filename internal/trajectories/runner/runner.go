@@ -3,8 +3,8 @@ package runner
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/trajectories"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
 )
 
 type holding struct {

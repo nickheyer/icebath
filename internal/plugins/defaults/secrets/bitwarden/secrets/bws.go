@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/packages"
-	bitwardenpackages "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/packages"
-	"github.com/nickheyer/icebath/internal/secrets"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	bitwardenpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

@@ -3,7 +3,7 @@ package openmodels
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 )
 
 func names(sources []tokenizers.Source) []string {

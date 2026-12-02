@@ -14,10 +14,10 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	monitoringconfig "github.com/nickheyer/icebath/internal/monitoring/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Addresses of a collector on this computer, the standard ones OpenTelemetry names, used when no address is set

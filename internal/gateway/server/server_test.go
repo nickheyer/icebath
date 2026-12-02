@@ -11,10 +11,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	gatewayv1 "github.com/nickheyer/icebath/pkg/gen/icebath/gateway/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
 )
 
 // A host of the test's own: the apps it says there are, how each stands, and what it was asked to connect again

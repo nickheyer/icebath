@@ -10,11 +10,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	modelsconfig "github.com/nickheyer/icebath/internal/models/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/server"
-	providerv1 "github.com/nickheyer/icebath/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
 // Limits and abilities set for the models of the profile's providers, by provider and model, the entry for every model of a provider first,

@@ -8,13 +8,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/meet"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/words"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/server"
-	googlemeetv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/googlemeet/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/googlemeet/v1/googlemeetv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/words"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	googlemeetv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1/googlemeetv1connect"
 )
 
 type service struct {

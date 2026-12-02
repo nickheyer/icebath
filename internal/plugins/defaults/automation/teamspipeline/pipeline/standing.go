@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	pipelineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // How the pipeline of a profile stands

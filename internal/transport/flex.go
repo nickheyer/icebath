@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest a request of the slower tier is waited on, the client timeout the vendors' flex guides give (OpenAI's and Microsoft's 15

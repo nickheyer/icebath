@@ -12,14 +12,14 @@ import (
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
-	speechv1 "github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1/speechv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type commands struct{}

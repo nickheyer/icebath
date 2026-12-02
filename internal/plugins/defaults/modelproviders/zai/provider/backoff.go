@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	zaiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/zai/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	zaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Retries of a Z.AI overload that keep the caller's own wait, then the waits of the long schedule after them

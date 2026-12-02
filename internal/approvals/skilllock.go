@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A skill the user locked can't be changed by the agent's commands: writes into its folder, changes to the lock record and unlocking are

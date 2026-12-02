@@ -6,12 +6,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	petconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/hatchery"
-	"github.com/nickheyer/icebath/internal/server"
-	petv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1/petv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
 )
 
 // The hatch as the service tells it

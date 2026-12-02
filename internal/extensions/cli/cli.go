@@ -13,14 +13,14 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	"github.com/nickheyer/icebath/internal/extensions"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
-	extensionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/extensions/v1/extensionsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1/extensionsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 type commands struct{}

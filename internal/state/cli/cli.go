@@ -4,8 +4,8 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	"github.com/nickheyer/icebath/internal/state"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/state"
 )
 
 type commands struct {

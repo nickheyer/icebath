@@ -11,15 +11,15 @@ import (
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
 
-	onepasswordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/onepassword/config"
-	secretsapp "github.com/nickheyer/icebath/internal/secrets/app"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
-	onepasswordv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/onepassword/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/onepassword/v1/onepasswordv1connect"
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	secretsapp "github.com/nickheyer/icebath/v2/internal/secrets/app"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1/onepasswordv1connect"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Where the token of a service account is made

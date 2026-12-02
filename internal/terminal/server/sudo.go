@@ -3,10 +3,10 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/terminal"
-	terminalv1 "github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
 // The sudo passwords the work of the profile the request names asks of whoever sits at a window of it, the window's profile for a request

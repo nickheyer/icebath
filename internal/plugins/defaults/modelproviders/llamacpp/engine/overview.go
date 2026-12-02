@@ -5,11 +5,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	llamacppconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/config"
-	llamacpppackages "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/packages"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // A model the server holds or loads: how it stands, the window it was given, its memory and its layers on the graphics

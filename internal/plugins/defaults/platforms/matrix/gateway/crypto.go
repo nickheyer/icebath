@@ -18,8 +18,8 @@ import (
 	"maunium.net/go/mautrix/id"
 	"maunium.net/go/mautrix/sqlstatestore"
 
-	matrixconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/matrix/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long an encrypted message waits for the key it was sent with to arrive: a moment at first, then longer once the key was asked for

@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Registers the settings of the browser, the cloud services offered to the profile of the values as given

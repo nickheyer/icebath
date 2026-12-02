@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/delegation"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
-	"github.com/nickheyer/icebath/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
 )
 
 type checks struct {

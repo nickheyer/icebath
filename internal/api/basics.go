@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	apiconfig "github.com/nickheyer/icebath/internal/api/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // What the API calls itself to the programs that ask

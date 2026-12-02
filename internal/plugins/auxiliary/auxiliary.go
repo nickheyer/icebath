@@ -1,6 +1,6 @@
 package auxiliary
 
-import "github.com/nickheyer/icebath/internal/auxiliary"
+import "github.com/nickheyer/icebath/v2/internal/auxiliary"
 
 func Register(host *auxiliary.Auxiliary) *auxiliary.Registry {
 	registry := new(auxiliary.Registry)

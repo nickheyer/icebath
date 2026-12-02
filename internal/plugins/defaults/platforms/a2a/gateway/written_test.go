@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	a2aconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/a2a/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 )
 
 // Connects an agent of settings with the values, giving the agent or why it could not be served and what it told the person

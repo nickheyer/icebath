@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	profileconfig "github.com/nickheyer/icebath/internal/profile/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 )
 
 // The profile icebath opens with written as a reference to a variable is judged by the profile the variable names, and refused naming the

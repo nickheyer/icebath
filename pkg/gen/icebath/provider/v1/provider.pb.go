@@ -4818,8 +4818,8 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\vMoveAccount\x12'.icebath.provider.v1.MoveAccountRequest\x1a(.icebath.provider.v1.MoveAccountResponse\x12f\n" +
 	"\rRenameAccount\x12).icebath.provider.v1.RenameAccountRequest\x1a*.icebath.provider.v1.RenameAccountResponse\x12Q\n" +
 	"\x06Status\x12\".icebath.provider.v1.StatusRequest\x1a#.icebath.provider.v1.StatusResponse\x12T\n" +
-	"\aKeepKey\x12#.icebath.provider.v1.KeepKeyRequest\x1a$.icebath.provider.v1.KeepKeyResponseB\xdb\x01\n" +
-	"\x17com.icebath.provider.v1B\rProviderProtoP\x01ZCgithub.com/nickheyer/icebath/pkg/gen/icebath/provider/v1;providerv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Provider.V1\xca\x02\x13Icebath\\Provider\\V1\xe2\x02\x1fIcebath\\Provider\\V1\\GPBMetadata\xea\x02\x15Icebath::Provider::V1b\x06proto3"
+	"\aKeepKey\x12#.icebath.provider.v1.KeepKeyRequest\x1a$.icebath.provider.v1.KeepKeyResponseB\xde\x01\n" +
+	"\x17com.icebath.provider.v1B\rProviderProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1;providerv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Provider.V1\xca\x02\x13Icebath\\Provider\\V1\xe2\x02\x1fIcebath\\Provider\\V1\\GPBMetadata\xea\x02\x15Icebath::Provider::V1b\x06proto3"
 
 var (
 	file_icebath_provider_v1_provider_proto_rawDescOnce sync.Once

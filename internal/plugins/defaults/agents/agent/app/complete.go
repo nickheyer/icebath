@@ -9,10 +9,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	slashv1 "github.com/nickheyer/icebath/pkg/gen/icebath/slash/v1"
-	"github.com/nickheyer/icebath/pkg/slashmatch"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
+	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Pause after the last key before the server is asked what the argument of a slash line takes, so a word typed fast asks once

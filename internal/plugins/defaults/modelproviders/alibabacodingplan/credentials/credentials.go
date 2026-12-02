@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	alibabacodingplanconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/alibabacodingplan/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	alibabacodingplanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibabacodingplan/config"
 )
 
 func Register(registry *credentials.Registry) {

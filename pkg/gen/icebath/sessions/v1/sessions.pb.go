@@ -7405,8 +7405,8 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\aDiscard\x12#.icebath.sessions.v1.DiscardRequest\x1a$.icebath.sessions.v1.DiscardResponse\x12P\n" +
 	"\x05Watch\x12!.icebath.sessions.v1.WatchRequest\x1a\".icebath.sessions.v1.WatchResponse0\x01\x12T\n" +
 	"\aNotices\x12#.icebath.sessions.v1.NoticesRequest\x1a$.icebath.sessions.v1.NoticesResponse\x12W\n" +
-	"\bInsights\x12$.icebath.sessions.v1.InsightsRequest\x1a%.icebath.sessions.v1.InsightsResponseB\xdb\x01\n" +
-	"\x17com.icebath.sessions.v1B\rSessionsProtoP\x01ZCgithub.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1;sessionsv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Sessions.V1\xca\x02\x13Icebath\\Sessions\\V1\xe2\x02\x1fIcebath\\Sessions\\V1\\GPBMetadata\xea\x02\x15Icebath::Sessions::V1b\x06proto3"
+	"\bInsights\x12$.icebath.sessions.v1.InsightsRequest\x1a%.icebath.sessions.v1.InsightsResponseB\xde\x01\n" +
+	"\x17com.icebath.sessions.v1B\rSessionsProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1;sessionsv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Sessions.V1\xca\x02\x13Icebath\\Sessions\\V1\xe2\x02\x1fIcebath\\Sessions\\V1\\GPBMetadata\xea\x02\x15Icebath::Sessions::V1b\x06proto3"
 
 var (
 	file_icebath_sessions_v1_sessions_proto_rawDescOnce sync.Once

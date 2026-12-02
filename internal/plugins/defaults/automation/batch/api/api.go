@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/api"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/batch/server"
+	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/server"
 )
 
 // Programs reach the batches over the HTTP API: they list them, start one over a dataset, read one with its statistics and its rows, stop,

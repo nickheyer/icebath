@@ -12,14 +12,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	hooksconfig "github.com/nickheyer/icebath/internal/hooks/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/engine"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // How long each check may take, as the hooks of Impeccable and Hallmark give them

@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	yuanbaoconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/yuanbao/config"
-	yuanbao "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/yuanbao/gateway"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	yuanbaoconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/config"
+	yuanbao "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Toolset the tools belong to

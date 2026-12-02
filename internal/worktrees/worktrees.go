@@ -8,12 +8,12 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/git"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/terminal"
-	worktreesconfig "github.com/nickheyer/icebath/internal/worktrees/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/git"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What a feature that works in trees adds to their upkeep, each part left nil when it has none

@@ -1,9 +1,9 @@
 package setup
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	memoryconfig "github.com/nickheyer/icebath/internal/memory/config"
-	"github.com/nickheyer/icebath/internal/setup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/setup"
 )
 
 type blank struct{}

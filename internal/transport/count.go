@@ -3,7 +3,7 @@ package transport
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // The count the provider of the client underneath gives of a request, as the request would be sent; ErrNoCount when its wire counts none

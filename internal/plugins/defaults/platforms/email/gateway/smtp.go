@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	emailconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/email/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Port SMTP is encrypted on from the start

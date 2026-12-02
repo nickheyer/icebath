@@ -13,10 +13,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/appserver"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Names the steps of Codex's own tools are shown and kept under: Codex's names of those tools after codex_, so none is taken for one of

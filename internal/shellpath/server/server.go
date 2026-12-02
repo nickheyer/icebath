@@ -5,10 +5,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/shellpath"
-	shellpathv1 "github.com/nickheyer/icebath/pkg/gen/icebath/shellpath/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/shellpath/v1/shellpathv1connect"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/shellpath"
+	shellpathv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1/shellpathv1connect"
 )
 
 type service struct {

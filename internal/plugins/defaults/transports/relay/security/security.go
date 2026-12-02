@@ -3,10 +3,10 @@ package security
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	relayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/config"
-	relayserver "github.com/nickheyer/icebath/internal/plugins/defaults/transports/relay/server"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
+	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct {

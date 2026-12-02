@@ -3,10 +3,10 @@ package app
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/firstrun"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/termsetup"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/termsetup"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // The step of the first run of the terminal the window runs in: whether it gives the app every key it acts on, which /terminal-setup sets

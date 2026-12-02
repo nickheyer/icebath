@@ -2875,8 +2875,8 @@ const file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDesc = "" +
 	"\x04Stop\x12(.icebath.plugins.llamacpp.v1.StopRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12_\n" +
 	"\x05Retry\x12).icebath.plugins.llamacpp.v1.RetryRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponse\x12[\n" +
 	"\x04Jobs\x12(.icebath.plugins.llamacpp.v1.JobsRequest\x1a).icebath.plugins.llamacpp.v1.JobsResponse\x12]\n" +
-	"\x05Pause\x12'.icebath.plugins.llamacpp.v1.JobRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponseB\x8c\x02\n" +
-	"\x1fcom.icebath.plugins.llamacpp.v1B\rLlamacppProtoP\x01ZKgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/llamacpp/v1;llamacppv1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Llamacpp.V1\xca\x02\x1bIcebath\\Plugins\\Llamacpp\\V1\xe2\x02'Icebath\\Plugins\\Llamacpp\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Llamacpp::V1b\x06proto3"
+	"\x05Pause\x12'.icebath.plugins.llamacpp.v1.JobRequest\x1a+.icebath.plugins.llamacpp.v1.ActionResponseB\x8f\x02\n" +
+	"\x1fcom.icebath.plugins.llamacpp.v1B\rLlamacppProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/llamacpp/v1;llamacppv1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Llamacpp.V1\xca\x02\x1bIcebath\\Plugins\\Llamacpp\\V1\xe2\x02'Icebath\\Plugins\\Llamacpp\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Llamacpp::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_llamacpp_v1_llamacpp_proto_rawDescOnce sync.Once

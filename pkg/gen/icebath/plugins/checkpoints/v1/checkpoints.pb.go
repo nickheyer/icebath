@@ -1333,8 +1333,8 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"\x06Status\x12-.icebath.plugins.checkpoints.v1.StatusRequest\x1a..icebath.plugins.checkpoints.v1.StatusResponse\x12d\n" +
 	"\x05Prune\x12,.icebath.plugins.checkpoints.v1.PruneRequest\x1a-.icebath.plugins.checkpoints.v1.PruneResponse\x12d\n" +
 	"\x05Clear\x12,.icebath.plugins.checkpoints.v1.ClearRequest\x1a-.icebath.plugins.checkpoints.v1.ClearResponse\x12v\n" +
-	"\vClearLegacy\x122.icebath.plugins.checkpoints.v1.ClearLegacyRequest\x1a3.icebath.plugins.checkpoints.v1.ClearLegacyResponseB\xa4\x02\n" +
-	"\"com.icebath.plugins.checkpoints.v1B\x10CheckpointsProtoP\x01ZQgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/checkpoints/v1;checkpointsv1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Checkpoints.V1\xca\x02\x1eIcebath\\Plugins\\Checkpoints\\V1\xe2\x02*Icebath\\Plugins\\Checkpoints\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Checkpoints::V1b\x06proto3"
+	"\vClearLegacy\x122.icebath.plugins.checkpoints.v1.ClearLegacyRequest\x1a3.icebath.plugins.checkpoints.v1.ClearLegacyResponseB\xa7\x02\n" +
+	"\"com.icebath.plugins.checkpoints.v1B\x10CheckpointsProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1;checkpointsv1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Checkpoints.V1\xca\x02\x1eIcebath\\Plugins\\Checkpoints\\V1\xe2\x02*Icebath\\Plugins\\Checkpoints\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Checkpoints::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDescOnce sync.Once

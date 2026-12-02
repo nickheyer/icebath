@@ -6,12 +6,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/server"
-	doctorv1 "github.com/nickheyer/icebath/pkg/gen/icebath/doctor/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/doctor/v1/doctorv1connect"
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 type service struct {

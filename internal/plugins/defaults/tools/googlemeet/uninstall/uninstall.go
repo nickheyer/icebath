@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/meet"
-	"github.com/nickheyer/icebath/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
 type left struct{}

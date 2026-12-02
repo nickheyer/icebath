@@ -18,11 +18,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	telegramconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/telegram/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A tag of the HTML the bot writes, which a message Telegram could not read as HTML is sent again without, and a link of it, whose

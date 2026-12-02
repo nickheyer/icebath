@@ -3,13 +3,13 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Screens of the Helper models and Subagents areas, and the job of the second that opens the choice of method over its page

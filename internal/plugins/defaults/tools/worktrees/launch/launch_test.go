@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	worktreesconfig "github.com/nickheyer/icebath/internal/worktrees/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Settings service that holds the toggle as it is written and answers it raw as what it comes to for use

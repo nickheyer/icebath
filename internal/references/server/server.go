@@ -6,13 +6,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/references"
-	referencesconfig "github.com/nickheyer/icebath/internal/references/config"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/sessions"
-	referencesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/references/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/references/v1/referencesv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/references"
+	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	referencesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1/referencesv1connect"
 )
 
 // Offers a completion gives when the request names no number

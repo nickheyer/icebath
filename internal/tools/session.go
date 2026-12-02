@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Variables naming the session a command runs for, which every command a session runs is given anew: those the session binds hold its

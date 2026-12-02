@@ -1,9 +1,9 @@
 package photon
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/photon/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/photon/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/gateway"
 )
 
 // Photon: iMessage through Photon's Spectrum, which a small Node program beside icebath talks to, set up by the package host and run as

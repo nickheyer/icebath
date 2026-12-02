@@ -17,9 +17,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	simplexconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/simplex/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	simplexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/simplex/config"
 )
 
 // A simplex-chat program of the test's own: it answers each command the way the program does, keeps the commands, and tells of what the

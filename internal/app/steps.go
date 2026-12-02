@@ -1,8 +1,8 @@
 package app
 
 import (
-	"github.com/nickheyer/icebath/pkg/firstrun"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // A registrant that also offers steps of the first run about the computer the window runs on, which the window alone can look at, such as

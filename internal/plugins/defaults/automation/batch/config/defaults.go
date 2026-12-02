@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/internal/config"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Registers the settings of batches, the distributions a batch may sample from listed by distributions as the profile has them

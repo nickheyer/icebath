@@ -3202,8 +3202,8 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\aPreview\x12'.icebath.plugins.cron.v1.PreviewRequest\x1a(.icebath.plugins.cron.v1.PreviewResponse\x12b\n" +
 	"\tIncidents\x12).icebath.plugins.cron.v1.IncidentsRequest\x1a*.icebath.plugins.cron.v1.IncidentsResponse\x12P\n" +
 	"\x03Ack\x12#.icebath.plugins.cron.v1.AckRequest\x1a$.icebath.plugins.cron.v1.AckResponse\x12S\n" +
-	"\x04Lift\x12$.icebath.plugins.cron.v1.LiftRequest\x1a%.icebath.plugins.cron.v1.LiftResponseB\xec\x01\n" +
-	"\x1bcom.icebath.plugins.cron.v1B\tCronProtoP\x01ZCgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/cron/v1;cronv1\xa2\x02\x03IPC\xaa\x02\x17Icebath.Plugins.Cron.V1\xca\x02\x17Icebath\\Plugins\\Cron\\V1\xe2\x02#Icebath\\Plugins\\Cron\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Cron::V1b\x06proto3"
+	"\x04Lift\x12$.icebath.plugins.cron.v1.LiftRequest\x1a%.icebath.plugins.cron.v1.LiftResponseB\xef\x01\n" +
+	"\x1bcom.icebath.plugins.cron.v1B\tCronProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1;cronv1\xa2\x02\x03IPC\xaa\x02\x17Icebath.Plugins.Cron.V1\xca\x02\x17Icebath\\Plugins\\Cron\\V1\xe2\x02#Icebath\\Plugins\\Cron\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Cron::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_cron_v1_cron_proto_rawDescOnce sync.Once

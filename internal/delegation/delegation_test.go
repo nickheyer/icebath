@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 )
 
 // Methods of the tests: one that runs, and one whose plugin says it can't

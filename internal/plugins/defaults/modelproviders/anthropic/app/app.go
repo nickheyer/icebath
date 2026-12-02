@@ -3,9 +3,9 @@ package app
 import (
 	"connectrpc.com/connect/v2"
 
-	anthropicconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/anthropic/config"
-	anthropiccredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/anthropic/credentials"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
+	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
+	anthropiccredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/credentials"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 )
 
 type connectors struct{}

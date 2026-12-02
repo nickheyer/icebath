@@ -3,14 +3,14 @@
 package camofox
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/auxiliary"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
 )
 
 func Register(registries *plugins.Registries) {

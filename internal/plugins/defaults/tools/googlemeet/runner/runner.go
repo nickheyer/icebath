@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/googlemeet/meet"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The calls are driven by a service of each icebath, which takes up the calls the profiles want and follows the calls asked of peers; it

@@ -12,12 +12,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/approvals"
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	approvalsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
 )
 
 // The approvals service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only

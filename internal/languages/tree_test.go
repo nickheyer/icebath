@@ -23,12 +23,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Import paths the messages are made through, and the folder of the bundled catalogs below the root of the module
 const (
-	module     = "github.com/nickheyer/icebath"
+	module     = "github.com/nickheyer/icebath/v2"
 	langPath   = module + "/pkg/lang"
 	uiLang     = module + "/pkg/ui/lang"
 	localesDir = "internal/languages/locales"

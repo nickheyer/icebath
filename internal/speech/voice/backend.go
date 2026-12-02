@@ -13,9 +13,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/speech"
-	speechv1 "github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1/speechv1connect"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 )
 
 // Server side of voice input for one profile: its settings, its recognizer and its voice

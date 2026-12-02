@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Way a provider refused a request for its size, which a compression may cure

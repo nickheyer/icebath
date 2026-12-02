@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	daytonaterminal "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/daytona/terminal"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	daytonaterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/terminal"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
 // Longest the sandboxes of one account take to be listed

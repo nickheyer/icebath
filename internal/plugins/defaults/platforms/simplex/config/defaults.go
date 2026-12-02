@@ -3,9 +3,9 @@ package config
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway/access"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // What of access SimpleX has: groups whose members hold roles and can name the profile, and people known by the number the program

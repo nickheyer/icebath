@@ -3,11 +3,11 @@ package models
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/models"
-	actualconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/config"
-	actualprovider "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/provider"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
+	actualprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type catalog struct{}

@@ -3,10 +3,10 @@ package msgraph
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pipeline"
-	graph "github.com/nickheyer/icebath/pkg/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
 type subscriptions struct {

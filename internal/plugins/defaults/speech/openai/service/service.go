@@ -16,14 +16,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	configapi "github.com/nickheyer/icebath/internal/config"
-	openaiapiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openaiapi/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/openai/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/strs"
+	configapi "github.com/nickheyer/icebath/v2/internal/config"
+	openaiapiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Where an OpenAI key is made

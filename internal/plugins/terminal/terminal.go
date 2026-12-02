@@ -1,6 +1,6 @@
 package terminal
 
-import "github.com/nickheyer/icebath/internal/terminal"
+import "github.com/nickheyer/icebath/v2/internal/terminal"
 
 func Register(host *terminal.Terminal) *terminal.Registry {
 	registry := new(terminal.Registry)

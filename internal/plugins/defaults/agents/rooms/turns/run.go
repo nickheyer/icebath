@@ -10,15 +10,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/files"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/internal/runner"
-	runnerconfig "github.com/nickheyer/icebath/internal/runner/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/files"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Words the room keeps for why a reply waits or failed, beyond those a provider gives

@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Text a decoded JSON value holds, empty for anything but a string

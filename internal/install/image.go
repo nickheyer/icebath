@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // What the container image of icebath says of itself in its provenance marker, written when the image is built

@@ -5,7 +5,7 @@ package doctor
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Heading of the checks of what this operating system asks of icebath

@@ -12,11 +12,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	bdconfig "github.com/nickheyer/icebath/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // What a feature hears of a profile's screen: that it came up or went down, or changed hands, with its status as of then

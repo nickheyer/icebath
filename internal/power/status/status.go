@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/power"
-	powerconfig "github.com/nickheyer/icebath/internal/power/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/proc"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	powerconfig "github.com/nickheyer/icebath/v2/internal/power/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct{}

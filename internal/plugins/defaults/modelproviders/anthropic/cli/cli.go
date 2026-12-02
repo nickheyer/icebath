@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	anthropiccredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/anthropic/credentials"
-	providercli "github.com/nickheyer/icebath/internal/provider/cli"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	anthropiccredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/credentials"
+	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 )
 
 type signins struct{}

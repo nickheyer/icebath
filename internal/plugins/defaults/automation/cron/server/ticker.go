@@ -6,8 +6,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/clocks"
-	cronconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 )
 
 // Ticks at once and then on a fixed rate of the Interval setting until the context ends, as alpha's built-in ticker: the time a tick takes

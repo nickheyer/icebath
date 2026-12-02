@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/internal/contexts"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Caps of a file's block: errors listed, characters of the whole note, and of each field a server controls

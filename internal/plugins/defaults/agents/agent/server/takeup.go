@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	runs "github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	runs "github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What becomes of a background task an icebath left cut off: as icebath stops, it ends as stopped, which the chat that started it is

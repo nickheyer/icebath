@@ -5,9 +5,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	apluginexampleconfig "github.com/nickheyer/icebath/internal/plugins/defaults/examples/apluginexample/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/lang"
+	apluginexampleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/examples/apluginexample/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 type report struct{}

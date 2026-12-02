@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // What is worked out of a listing once each time the settings are read or a change is kept, so that drawing a row, counting a section or

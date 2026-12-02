@@ -1,7 +1,7 @@
 // Package helper hands languages to packages that do not import the language library themselves
 package helper
 
-import "github.com/nickheyer/icebath/pkg/lang"
+import "github.com/nickheyer/icebath/v2/pkg/lang"
 
 // Holds a language for another package
 type Holder struct {

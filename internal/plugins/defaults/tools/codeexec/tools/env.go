@@ -10,12 +10,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	codeconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/codeexec/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	codeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/codeexec/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 const windows = runtime.GOOS == "windows"

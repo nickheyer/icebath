@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Messages of a request a generation's input keeps after its system prompt, the newest, as alpha kept them

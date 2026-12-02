@@ -13,11 +13,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/board"
-	kanbanconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Summaries of the tasks of the board the filters take, ready tasks moved on first: each with the tasks it waits on and the tasks that
@@ -151,7 +151,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 		}
 	}
 	// Seconds past what a length of time holds would wrap around into a limit nobody asked for
-	if most := int(time.Duration(math.MaxInt64) / time.Second); runtime > most {
+	if most := int64(time.Duration(math.MaxInt64) / time.Second); int64(runtime) > most {
 		return "", refused(fmt.Sprintf("max_runtime_seconds must be at most %d", most))
 	}
 	spec.MaxRuntime = time.Duration(runtime) * time.Second

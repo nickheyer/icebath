@@ -4,8 +4,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most characters of what was said before a fresh thread is told, the newest kept, and the most of each tool result it is told

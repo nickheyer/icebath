@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	langfuseconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // Most turns kept open at once, the one changed least lately ended past it, as alpha kept them

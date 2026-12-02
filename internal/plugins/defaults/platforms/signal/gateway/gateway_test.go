@@ -11,10 +11,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	signalconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/signal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	signalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/signal/config"
 )
 
 // A signal-cli of the test's own: it streams the events given once and keeps the calls made of it

@@ -1,9 +1,9 @@
 package speech
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // Speech as profiles are made: a new profile takes the recognizer, voice and voice input settings of the profile it was made from that it

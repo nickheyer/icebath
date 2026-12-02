@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Answer of /reload: the profile's .env as it reads now, which icebath reads again whenever the file changes, with the variables it sets by

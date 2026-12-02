@@ -1,8 +1,8 @@
 package provider
 
 import (
-	stepfunconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/stepfun/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	stepfunconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

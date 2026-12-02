@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // How a chat run of the command line, icebath chat and icebath -z, prints in the terminal: the markup of each reply, and the layout of the
 // transcript a run that is not quiet prints. Kept once for every profile, so the section sits at the top beside the agent's

@@ -15,19 +15,19 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/clocks"
-	cronconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/crontab"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/incidents"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Source of the runs of scheduled jobs, which the approval settings of scheduled jobs apply to

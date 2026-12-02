@@ -3,7 +3,7 @@ package service
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
 )
 
 // How a stream of a voice of an extension ended, as monitoring counts it: every piece played, cut by the person or by icebath, stalled

@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	teamsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/teams/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	teamsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/teams/config"
 )
 
 // A Microsoft of the test's own: it signs the bot in, publishes the key it signs posts with, and keeps what the bot sends

@@ -3,10 +3,10 @@ package models
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/models"
-	customconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/custom/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type catalog struct{}

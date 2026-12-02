@@ -1,8 +1,8 @@
 package auxiliary
 
 import (
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	mcpconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 )
 
 type tasks struct{}

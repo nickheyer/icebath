@@ -1,9 +1,9 @@
 package access
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 // Settings every chat app's section lists for who may talk to it, keyed under the section, shaped by what the app has. Each is set by an

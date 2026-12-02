@@ -17,11 +17,11 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/internal/config"
-	ddgsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/ddgs/config"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	ddgsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/ddgs/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One search as every engine is asked it

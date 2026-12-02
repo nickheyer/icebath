@@ -13,10 +13,10 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	peersconfig "github.com/nickheyer/icebath/internal/peers/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	peersconfig "github.com/nickheyer/icebath/v2/internal/peers/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most characters of the name of a peer, of its note, and of a key it takes

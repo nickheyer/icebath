@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Effort a value of the settings names: none for thinking turned off (none, false, disabled, or an entry {enabled: false}), a level of the

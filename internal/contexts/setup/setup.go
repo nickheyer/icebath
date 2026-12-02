@@ -1,9 +1,9 @@
 package setup
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	contextsconfig "github.com/nickheyer/icebath/internal/contexts/config"
-	"github.com/nickheyer/icebath/internal/setup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/setup"
 )
 
 type blank struct{}

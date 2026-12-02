@@ -11,8 +11,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/update"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/update"
 )
 
 // Folder of the archive in the checkout, which raw.githubusercontent.com serves from main as updates.archive names it

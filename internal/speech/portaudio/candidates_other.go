@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // PortAudio names and paths in the order tried: sonames on ELF systems with the Termux prefix after them; the dyld paths, Homebrew,

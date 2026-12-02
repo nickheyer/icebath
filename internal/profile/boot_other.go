@@ -2,7 +2,7 @@
 
 package profile
 
-import "github.com/nickheyer/icebath/internal/server"
+import "github.com/nickheyer/icebath/v2/internal/server"
 
 // What this process finds as it starts from the container image of icebath, which is Linux alone: the zero Boot here
 func Booted(bool) (Boot, error) {

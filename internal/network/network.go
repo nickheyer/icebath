@@ -6,9 +6,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	networkconfig "github.com/nickheyer/icebath/internal/network/config"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	networkconfig "github.com/nickheyer/icebath/v2/internal/network/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // How often the settings are read again, so an edit of config.yaml or of the variable's file takes hold without a restart

@@ -3,9 +3,9 @@ package config
 import (
 	"strconv"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/brand"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
 )
 
 // Kind of thing a picture of the backdrop is, which the app registers its picker under: icebath's, none, or a file

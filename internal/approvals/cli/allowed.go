@@ -8,11 +8,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/config"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	approvalsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/approvals/v1/approvalsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Headings of the kinds of entry, in the order the allowlist is listed in

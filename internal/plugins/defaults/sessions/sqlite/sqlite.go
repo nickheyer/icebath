@@ -1,11 +1,11 @@
 package sqlite
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/sessions"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
 )
 
 func Register(registries *plugins.Registries) {

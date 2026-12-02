@@ -14,7 +14,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/nickheyer/icebath/pkg/ui/tty"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
 // Way a terminal takes an image

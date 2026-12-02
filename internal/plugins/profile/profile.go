@@ -1,6 +1,6 @@
 package profile
 
-import "github.com/nickheyer/icebath/internal/profile"
+import "github.com/nickheyer/icebath/v2/internal/profile"
 
 func Register(host *profile.Profiles) *profile.Registry {
 	registry := new(profile.Registry)

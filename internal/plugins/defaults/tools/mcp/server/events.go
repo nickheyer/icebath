@@ -9,11 +9,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/events"
-	mcptools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/internal/server"
-	mcpv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/mcp/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
+	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
 )
 
 func (s *service) Events(ctx context.Context, request *mcpv1.EventsRequest) (*mcpv1.EventsResponse, error) {

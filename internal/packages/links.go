@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	packagesconfig "github.com/nickheyer/icebath/internal/packages/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A command of a program icebath installed, linked into a folder of commands on PATH so every program finds it

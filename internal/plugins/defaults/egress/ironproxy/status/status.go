@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	ironconfig "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/terminal"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/terminal"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

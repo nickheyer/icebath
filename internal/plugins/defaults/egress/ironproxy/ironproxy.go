@@ -1,19 +1,19 @@
 package ironproxy
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/programs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/terminal"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/programs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/terminal"
 )
 
 func Register(registries *plugins.Registries) {

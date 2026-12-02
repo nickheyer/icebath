@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/diagnostics"
-	diagnosticsconfig "github.com/nickheyer/icebath/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/diagnostics"
+	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

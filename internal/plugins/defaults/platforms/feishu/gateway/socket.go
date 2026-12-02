@@ -21,8 +21,8 @@ import (
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Kinds of frame the socket carries: those that keep it open, and those that carry something

@@ -11,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/hooks"
-	cronconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/server"
-	sqliteconfig "github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/config"
-	sqlitesessions "github.com/nickheyer/icebath/internal/plugins/defaults/sessions/sqlite/sessions"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/sessions"
-	"github.com/nickheyer/icebath/internal/skills"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
+	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // An agent of the test's own, which answers every run and keeps what it was asked

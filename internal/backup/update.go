@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	backupconfig "github.com/nickheyer/icebath/internal/backup/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What was kept before an update: the id of the snapshot of every profile, the archive when a full backup was taken, and what went wrong,

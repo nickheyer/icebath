@@ -10,11 +10,11 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	"github.com/nickheyer/icebath/internal/server"
-	profilev1 "github.com/nickheyer/icebath/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/profile/v1/profilev1connect"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type authorized struct {

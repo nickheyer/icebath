@@ -17,10 +17,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	backupconfig "github.com/nickheyer/icebath/internal/backup/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/sqlitex"
-	"github.com/nickheyer/icebath/pkg/strs"
+	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Why a quick snapshot was taken when a person asked for it

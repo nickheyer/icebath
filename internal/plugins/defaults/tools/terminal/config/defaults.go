@@ -3,11 +3,11 @@ package config
 import (
 	"time"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/internal/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 func Register(cfg *config.Config) {

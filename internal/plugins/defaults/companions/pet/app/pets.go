@@ -13,18 +13,18 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/internal/app"
-	petconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	petv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/pkg/pet"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/gfx"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/app"
+	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Most bytes of a file of a pet the window hands the server

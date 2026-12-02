@@ -12,7 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Windows has no process groups. The tree of a process started as a root of its own (NewSession) is held in a job object instead, which

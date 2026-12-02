@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 // The model a session runs on is told as the settings write it, ${NAME} and all, to the API, in /status and to editors, while the session

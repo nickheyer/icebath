@@ -1,6 +1,6 @@
 package transport
 
-import "github.com/nickheyer/icebath/pkg/strs"
+import "github.com/nickheyer/icebath/v2/pkg/strs"
 
 // Words of the refusals the classifier tells apart, as providers word them in lower case
 var (

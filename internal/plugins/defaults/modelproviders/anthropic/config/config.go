@@ -1,6 +1,6 @@
 package config
 
-import providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+import providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 
 const (
 	Name         = "anthropic"

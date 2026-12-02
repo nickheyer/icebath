@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Id of a new task: t_ and eight lower case hex digits

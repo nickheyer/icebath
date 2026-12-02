@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Has the Go runtime write what it says as the process dies, a fatal error or a panic nothing recovered with the stacks of its goroutines,

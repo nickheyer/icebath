@@ -3,10 +3,10 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
-	"github.com/nickheyer/icebath/internal/web"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
 func Register(cfg *config.Config) {

@@ -1,6 +1,6 @@
 package tools
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registrant that guards paths of this machine, which the tools of other plugins that write or read a file of the model's choosing ask too,
 // such as text_to_speech writing its audio: the file tools' credential stores, system files and write safe root

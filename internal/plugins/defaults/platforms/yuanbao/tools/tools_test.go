@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	yuanbaoconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/yuanbao/config"
-	yuanbao "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/yuanbao/gateway"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	yuanbaoconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/config"
+	yuanbao "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // A bot of the test's own: the group it knows, and what it was asked to send

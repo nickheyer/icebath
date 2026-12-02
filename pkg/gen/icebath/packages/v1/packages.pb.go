@@ -1925,8 +1925,8 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x05Clean\x12!.icebath.packages.v1.CleanRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12H\n" +
 	"\x03Env\x12\x1f.icebath.packages.v1.EnvRequest\x1a .icebath.packages.v1.EnvResponse\x12T\n" +
 	"\aHistory\x12#.icebath.packages.v1.HistoryRequest\x1a$.icebath.packages.v1.HistoryResponse\x12H\n" +
-	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponseB\xdb\x01\n" +
-	"\x17com.icebath.packages.v1B\rPackagesProtoP\x01ZCgithub.com/nickheyer/icebath/pkg/gen/icebath/packages/v1;packagesv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Packages.V1\xca\x02\x13Icebath\\Packages\\V1\xe2\x02\x1fIcebath\\Packages\\V1\\GPBMetadata\xea\x02\x15Icebath::Packages::V1b\x06proto3"
+	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponseB\xde\x01\n" +
+	"\x17com.icebath.packages.v1B\rPackagesProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1;packagesv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Packages.V1\xca\x02\x13Icebath\\Packages\\V1\xe2\x02\x1fIcebath\\Packages\\V1\\GPBMetadata\xea\x02\x15Icebath::Packages::V1b\x06proto3"
 
 var (
 	file_icebath_packages_v1_packages_proto_rawDescOnce sync.Once

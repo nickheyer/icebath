@@ -2475,8 +2475,8 @@ const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\aReceipt\x12!.icebath.update.v1.ReceiptRequest\x1a\".icebath.update.v1.ReceiptResponse\x12L\n" +
 	"\x05Watch\x12\x1f.icebath.update.v1.WatchRequest\x1a .icebath.update.v1.WatchResponse0\x01\x12M\n" +
 	"\x06Settle\x12 .icebath.update.v1.SettleRequest\x1a!.icebath.update.v1.SettleResponse\x12P\n" +
-	"\aCommand\x12!.icebath.update.v1.CommandRequest\x1a\".icebath.update.v1.CommandResponseB\xcb\x01\n" +
-	"\x15com.icebath.update.v1B\vUpdateProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/update/v1;updatev1\xa2\x02\x03IUX\xaa\x02\x11Icebath.Update.V1\xca\x02\x11Icebath\\Update\\V1\xe2\x02\x1dIcebath\\Update\\V1\\GPBMetadata\xea\x02\x13Icebath::Update::V1b\x06proto3"
+	"\aCommand\x12!.icebath.update.v1.CommandRequest\x1a\".icebath.update.v1.CommandResponseB\xce\x01\n" +
+	"\x15com.icebath.update.v1B\vUpdateProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1;updatev1\xa2\x02\x03IUX\xaa\x02\x11Icebath.Update.V1\xca\x02\x11Icebath\\Update\\V1\xe2\x02\x1dIcebath\\Update\\V1\\GPBMetadata\xea\x02\x13Icebath::Update::V1b\x06proto3"
 
 var (
 	file_icebath_update_v1_update_proto_rawDescOnce sync.Once

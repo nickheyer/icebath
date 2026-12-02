@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/crontab"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
 )
 
 // A cron expression as a job's schedule holds it: five fields, minute hour day month weekday, six with the seconds after them, or seven

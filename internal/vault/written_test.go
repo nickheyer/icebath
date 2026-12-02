@@ -3,8 +3,8 @@ package vault
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
 // A value written as a reference to a variable is kept as it is written once it was acted on, and any other value is left to what wrote it

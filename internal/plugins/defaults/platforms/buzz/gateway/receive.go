@@ -23,10 +23,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	buzzconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/buzz/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	buzzconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most files of one message that are taken, the most they may weigh together, the most bytes the name of one keeps, and how long the

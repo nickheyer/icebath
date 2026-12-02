@@ -10,10 +10,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	checkpointsconfig "github.com/nickheyer/icebath/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Snapshots the project, unless it is the root or the home folder, too big, or unchanged since its last snapshot: the snapshot its files

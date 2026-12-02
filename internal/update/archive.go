@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Most bytes of a file of the channel archive

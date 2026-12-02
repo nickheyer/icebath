@@ -3,10 +3,10 @@ package terminal
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	raftconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/raft/config"
-	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	raftconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // Raft as the terminal host reads it: no backends of its own, the profile the agent's commands run the raft program as

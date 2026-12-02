@@ -1,8 +1,8 @@
 package profile
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/spotify/account"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/account"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Spotify as profiles come and go: the sign-in lives in the profile's folder and goes or moves with it, and a sign-in running in a browser

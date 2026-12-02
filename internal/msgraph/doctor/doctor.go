@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	apiconfig "github.com/nickheyer/icebath/internal/api/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	"github.com/nickheyer/icebath/pkg/strs"
+	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest the reach of Microsoft and of the receiver's address takes

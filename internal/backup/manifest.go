@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	backupconfig "github.com/nickheyer/icebath/internal/backup/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Layout of manifests this icebath writes and reads

@@ -6,11 +6,11 @@ import (
 	"os/exec"
 	"strings"
 
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/tty"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
 // Whether the terminal icebath runs in shows the notifications Notifications asks for: one known to show none is said, and inside tmux

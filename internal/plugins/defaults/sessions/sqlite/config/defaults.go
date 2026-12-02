@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
 func Register(cfg *config.Config) {

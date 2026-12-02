@@ -21,16 +21,16 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/models"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/power"
-	tokenizersconfig "github.com/nickheyer/icebath/internal/tokenizers/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	tokenize "github.com/nickheyer/icebath/pkg/tokenizers"
-	"github.com/nickheyer/icebath/pkg/tokenizers/chat"
-	"github.com/nickheyer/icebath/pkg/tokenizers/tiktoken"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/power"
+	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // A repository of the hub as org/name, a revision after an @

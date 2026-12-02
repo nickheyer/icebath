@@ -110,8 +110,8 @@ const file_icebath_plugins_apluginexample_v1_apluginexample_proto_rawDesc = "" +
 	"\rGreetResponse\x12\x1a\n" +
 	"\bgreeting\x18\x01 \x01(\tR\bgreeting2|\n" +
 	"\x0eExampleService\x12j\n" +
-	"\x05Greet\x12/.icebath.plugins.apluginexample.v1.GreetRequest\x1a0.icebath.plugins.apluginexample.v1.GreetResponseB\xbc\x02\n" +
-	"%com.icebath.plugins.apluginexample.v1B\x13ApluginexampleProtoP\x01ZWgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/apluginexample/v1;apluginexamplev1\xa2\x02\x03IPA\xaa\x02!Icebath.Plugins.Apluginexample.V1\xca\x02!Icebath\\Plugins\\Apluginexample\\V1\xe2\x02-Icebath\\Plugins\\Apluginexample\\V1\\GPBMetadata\xea\x02$Icebath::Plugins::Apluginexample::V1b\x06proto3"
+	"\x05Greet\x12/.icebath.plugins.apluginexample.v1.GreetRequest\x1a0.icebath.plugins.apluginexample.v1.GreetResponseB\xbf\x02\n" +
+	"%com.icebath.plugins.apluginexample.v1B\x13ApluginexampleProtoP\x01ZZgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/apluginexample/v1;apluginexamplev1\xa2\x02\x03IPA\xaa\x02!Icebath.Plugins.Apluginexample.V1\xca\x02!Icebath\\Plugins\\Apluginexample\\V1\xe2\x02-Icebath\\Plugins\\Apluginexample\\V1\\GPBMetadata\xea\x02$Icebath::Plugins::Apluginexample::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_apluginexample_v1_apluginexample_proto_rawDescOnce sync.Once

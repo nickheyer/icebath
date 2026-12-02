@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/projects"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/projects"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // What the agent does as sessions move into projects and projects change: shows again the project each session it runs works in

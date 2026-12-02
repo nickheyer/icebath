@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/elevenlabs/config"
-	"github.com/nickheyer/icebath/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/elevenlabs/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Live transcription through Scribe realtime, committed by its voice detection; none without a key

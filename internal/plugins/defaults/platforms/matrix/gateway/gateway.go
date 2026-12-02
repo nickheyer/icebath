@@ -25,11 +25,11 @@ import (
 	"maunium.net/go/mautrix/id"
 	_ "modernc.org/sqlite"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	matrixconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/matrix/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most bytes the text of a message holds, as it goes twice into an event, plain and as HTML, and an event of Matrix holds 65536 bytes

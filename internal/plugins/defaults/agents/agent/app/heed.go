@@ -3,9 +3,9 @@ package app
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // What happened in the chat as the one rule of the kit weighs it: the reply that ended, stopped by the person or not, or failed, or the wait

@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Registers the settings of skills, skills the skills of the profile whose settings are read to tick from and apps the apps a skill can be

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	ddgsconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/ddgs/config"
-	"github.com/nickheyer/icebath/internal/web"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	ddgsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/ddgs/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
 // Longest a whole search may take

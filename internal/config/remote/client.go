@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Variables that point icebath at the config plane and name this agent to it

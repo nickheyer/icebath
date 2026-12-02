@@ -1,8 +1,8 @@
 package models
 
 import (
-	"github.com/nickheyer/icebath/internal/models"
-	opencodezenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/opencodezen/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	opencodezenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
 )
 
 func Register(registry *models.Registry) {

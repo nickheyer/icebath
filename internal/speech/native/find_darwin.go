@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // First dylib of the name in the dyld library paths, Homebrew and MacPorts, else its framework, on disk or in the dyld shared cache

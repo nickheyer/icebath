@@ -14,14 +14,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	localconfig "github.com/nickheyer/icebath/internal/plugins/defaults/speech/fasterwhisper/config"
-	whisperpackages "github.com/nickheyer/icebath/internal/plugins/defaults/speech/whispercpp/packages"
-	"github.com/nickheyer/icebath/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	localconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/fasterwhisper/config"
+	whisperpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/packages"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Name the service takes

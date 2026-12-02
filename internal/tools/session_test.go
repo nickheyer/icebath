@@ -3,7 +3,7 @@ package tools
 import (
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // A command of a session of a chat app is told the chat as the gateway recorded it and the person where the session is theirs alone,

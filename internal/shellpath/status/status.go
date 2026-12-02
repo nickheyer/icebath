@@ -3,8 +3,8 @@ package status
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/shellpath"
-	"github.com/nickheyer/icebath/internal/status"
+	"github.com/nickheyer/icebath/v2/internal/shellpath"
+	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
 type report struct {

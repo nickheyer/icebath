@@ -1,8 +1,8 @@
 package models
 
 import (
-	"github.com/nickheyer/icebath/internal/models"
-	alibabacodingplanconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/alibabacodingplan/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
+	alibabacodingplanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibabacodingplan/config"
 )
 
 func Register(registry *models.Registry) {

@@ -10,12 +10,12 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	a2aconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/a2a/config"
-	a2a "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/a2a/gateway"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
+	a2a "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Toolset the tools belong to, and the heading the app lists them under

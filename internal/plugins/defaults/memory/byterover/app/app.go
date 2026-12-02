@@ -5,11 +5,11 @@ package app
 import (
 	"strings"
 
-	byterovermemory "github.com/nickheyer/icebath/internal/plugins/defaults/memory/byterover/memory"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	byterovermemory "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/memory"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 const (

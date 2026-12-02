@@ -738,8 +738,8 @@ const file_icebath_uninstall_v1_uninstall_proto_rawDesc = "" +
 	"\x04kind2\xa9\x01\n" +
 	"\x10UninstallService\x12M\n" +
 	"\x04Plan\x12!.icebath.uninstall.v1.PlanRequest\x1a\".icebath.uninstall.v1.PlanResponse\x12F\n" +
-	"\x03Run\x12 .icebath.uninstall.v1.RunRequest\x1a\x1b.icebath.uninstall.v1.Event0\x01B\xe3\x01\n" +
-	"\x18com.icebath.uninstall.v1B\x0eUninstallProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/uninstall/v1;uninstallv1\xa2\x02\x03IUX\xaa\x02\x14Icebath.Uninstall.V1\xca\x02\x14Icebath\\Uninstall\\V1\xe2\x02 Icebath\\Uninstall\\V1\\GPBMetadata\xea\x02\x16Icebath::Uninstall::V1b\x06proto3"
+	"\x03Run\x12 .icebath.uninstall.v1.RunRequest\x1a\x1b.icebath.uninstall.v1.Event0\x01B\xe6\x01\n" +
+	"\x18com.icebath.uninstall.v1B\x0eUninstallProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1;uninstallv1\xa2\x02\x03IUX\xaa\x02\x14Icebath.Uninstall.V1\xca\x02\x14Icebath\\Uninstall\\V1\xe2\x02 Icebath\\Uninstall\\V1\\GPBMetadata\xea\x02\x16Icebath::Uninstall::V1b\x06proto3"
 
 var (
 	file_icebath_uninstall_v1_uninstall_proto_rawDescOnce sync.Once

@@ -10,17 +10,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/provider"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	speechpackages "github.com/nickheyer/icebath/internal/speech/packages"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/transport"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechpackages "github.com/nickheyer/icebath/v2/internal/speech/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
 // What a speech plugin adds for the profile of the settings: voices, recognizers and wake engines, such as those of programs its settings

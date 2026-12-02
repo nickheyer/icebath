@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	pipelineconfig "github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 type checks struct{}

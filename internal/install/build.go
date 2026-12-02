@@ -19,8 +19,8 @@ import (
 
 // Package of the program of icebath and the module it is built from, which the build info of a program file names
 const (
-	mainPackage = "github.com/nickheyer/icebath/cmd/icebath"
-	mainModule  = "github.com/nickheyer/icebath"
+	mainPackage = "github.com/nickheyer/icebath/v2/cmd/icebath"
+	mainModule  = "github.com/nickheyer/icebath/v2"
 )
 
 // What a program of icebath was built from, read from the build info of the program file without running it
@@ -37,8 +37,10 @@ type Build struct {
 	OS, Arch string
 	// Go toolchain it was built with
 	Go string
-	// Build tags, linker flags and CGO_ENABLED as given to go build, which a rebuild of a checkout gives again
+	// Build tags, linker flags and CGO_ENABLED as given to go build, which a rebuild of a checkout gives again. A build with -trimpath
+	// records no linker flags, so Flags is empty for one and Trimmed says so
 	Tags, Flags, CGO string
+	Trimmed          bool
 	// State its stores write, 0 for a program that carries no mark of it
 	Epoch int
 }
@@ -56,17 +58,26 @@ var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]
 // Pseudo version go stamps a build of a commit no tag names with: vX.Y.Z-0.yyyymmddhhmmss-abcdef123456 and its other two forms
 var pseudo = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?(?:0\.)?[0-9]{14}-[0-9a-f]{12}$`)
 
-// Version, commit and commit time a build with no stamp of version control is given with -X of its -ldflags, such as a build in the image's
-// build stage, by Nix or from a source archive: -X github.com/nickheyer/icebath/internal/install.tagged=v1.4.2, .revision=<40 hex>,
-// .dated=<RFC 3339>. The build info records the flags, so a program file names them too
-var tagged, revision, dated string
+// Version, commit and commit time a build with no stamp of version control is given, in one value set with -X of its -ldflags, such as a
+// build in the image's build stage, by Nix or from a source archive:
+//
+//	-X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v1.4.2,<40 hex>,<RFC 3339>,
+//
+// the three in that order, any of them empty, each followed by its comma. The build info of a build with -trimpath records no linker
+// flags, so the value names itself: Read finds it in a program file by the word it starts with
+var built string
 
-// Names of those variables as -X gives them
-const (
-	flagVersion   = mainModule + "/internal/install.tagged"
-	flagCommit    = mainModule + "/internal/install.revision"
-	flagCommitted = mainModule + "/internal/install.dated"
-)
+// Start of that value as Read looks for it, put together while the program runs, so the program holds it whole only inside the value
+var builtStart = sync.OnceValue(func() []byte { return []byte(strings.Join([]string{"icebath", "build,"}, "-")) })
+
+// The most bytes one of its three takes, the comma left out: the longest is a version with a long prerelease
+const builtValue = 128
+
+// What a build with no stamp of version control was given
+type given struct {
+	version, commit string
+	at              time.Time
+}
 
 // Build of this process
 var running = sync.OnceValue(func() Build {
@@ -74,8 +85,12 @@ var running = sync.OnceValue(func() Build {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		b = fromInfo(info)
 	}
-	given(&b, map[string]string{flagVersion: tagged, flagCommit: revision, flagCommitted: dated})
-	b.Epoch = epochOf([]byte(epochMark))
+	if rest, ok := bytes.CutPrefix([]byte(built), builtStart()); ok {
+		if g, ok := givenOf(rest); ok {
+			b.give(g)
+		}
+	}
+	b.Epoch = markOf([]byte(epochMark)).epoch
 	return b
 })
 
@@ -99,9 +114,14 @@ func Read(program string) (Build, error) {
 		return Build{}, err
 	}
 	defer f.Close()
-	if b.Epoch, err = scanEpoch(f); err != nil {
+	found, err := scanMarks(f)
+	if err != nil {
 		return Build{}, fmt.Errorf("The file %s could not be read: %w", program, err)
 	}
+	if found.built != nil {
+		b.give(*found.built)
+	}
+	b.Epoch = found.epoch
 	return b, nil
 }
 
@@ -127,6 +147,8 @@ func fromInfo(info *debug.BuildInfo) Build {
 			b.Tags = setting.Value
 		case "-ldflags":
 			b.Flags = setting.Value
+		case "-trimpath":
+			b.Trimmed = setting.Value == "true"
 		case "CGO_ENABLED":
 			b.CGO = setting.Value
 		}
@@ -134,91 +156,120 @@ func fromInfo(info *debug.BuildInfo) Build {
 	if strings.HasSuffix(info.Main.Version, "+dirty") {
 		b.Modified = true
 	}
-	given(&b, stamped(b.Flags))
 	return b
 }
 
-// Values -X gives variables in the linker flags as the build info records them, by the variable's name: -X name=value and -X=name=value
-func stamped(flags string) map[string]string {
-	out := map[string]string{}
-	words := strings.Fields(flags)
-	for i := 0; i < len(words); i++ {
-		word := words[i]
-		switch {
-		case word == "-X" || word == "--X":
-			if i+1 < len(words) {
-				i++
-				word = words[i]
-			}
-		case strings.HasPrefix(word, "-X="), strings.HasPrefix(word, "--X="):
-			_, word, _ = strings.Cut(word, "=")
-		default:
-			continue
+// What the bytes after the start of the value a build was given hold: the version, the commit and the commit time, each ended by its
+// comma; not ok for bytes that are no such value, such as the start met in other text
+func givenOf(rest []byte) (given, bool) {
+	var values [3]string
+	for i := range values {
+		end := bytes.IndexByte(rest, ',')
+		if end < 0 || end > builtValue {
+			return given{}, false
 		}
-		if name, value, ok := strings.Cut(word, "="); ok {
-			out[name] = value
+		values[i], rest = string(rest[:end]), rest[end+1:]
+	}
+	g := given{version: values[0], commit: values[1]}
+	if g.version != "" {
+		if !semver(g.version).ok || strings.TrimSpace(g.version) != g.version {
+			return given{}, false
+		}
+		if !strings.HasPrefix(g.version, "v") {
+			g.version = "v" + g.version
 		}
 	}
-	return out
+	if g.commit != "" && !commitID.MatchString(g.commit) {
+		return given{}, false
+	}
+	if values[2] != "" {
+		at, err := time.Parse(time.RFC3339, values[2])
+		if err != nil {
+			return given{}, false
+		}
+		g.at = at
+	}
+	return g, true
 }
 
-// Fills in the version, commit and commit time a build with no stamp of version control was given with -X, where its build info names none
-func given(b *Build, values map[string]string) {
+// Commit as a build is given one: hex digits in lower case, the 40 of SHA-1, the 64 of SHA-256, or the first seven or more of either
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// Fills in the version, commit and commit time a build with no stamp of version control was given, where its build info names none
+func (b *Build) give(g given) {
 	if b.Version == "" {
-		if v := strings.TrimSpace(values[flagVersion]); v != "" {
-			if !strings.HasPrefix(v, "v") {
-				v = "v" + v
-			}
-			b.Version = v
-		}
+		b.Version = g.version
 	}
 	if b.Commit == "" {
-		b.Commit = strings.TrimSpace(values[flagCommit])
+		b.Commit = g.commit
 	}
 	if b.Time.IsZero() {
-		b.Time, _ = time.Parse(time.RFC3339, strings.TrimSpace(values[flagCommitted]))
+		b.Time = g.at
 	}
 }
 
-// State a mark names, 0 for bytes that hold none
-func epochOf(data []byte) int {
-	n, _ := scanEpoch(bytes.NewReader(data))
-	return n
+// What the bytes of a program hold beside its build info: the state its stores write, 0 when they hold no mark of it, and what a build
+// with no stamp of version control was given, nil when they hold no such value
+type marks struct {
+	epoch int
+	built *given
 }
 
-// State the mark found in the bytes names, 0 when they hold none; read a piece at a time with the end of the last piece kept, so a mark
-// split between two pieces is found
-func scanEpoch(r io.Reader) (int, error) {
-	start := epochStart()
+// Marks the bytes hold
+func markOf(data []byte) marks {
+	m, _ := scanMarks(bytes.NewReader(data))
+	return m
+}
+
+// Marks found in the bytes, the first of each kind that reads as one; read a piece at a time with the end of the last piece kept, so a
+// mark split between two pieces is found
+func scanMarks(r io.Reader) (marks, error) {
+	epoch, builtAt := epochStart(), builtStart()
+	// The most bytes a mark takes from its start on: the three a build was given and their commas, which is more than an epoch's digits
+	longest := max(len(epoch)+8, len(builtAt)+3*(builtValue+1))
 	reader := bufio.NewReaderSize(r, 1<<20)
 	piece := make([]byte, 1<<20)
 	var kept []byte
+	var found marks
 	for {
 		n, err := io.ReadFull(reader, piece)
 		data := append(kept, piece[:n]...)
-		for at := 0; ; {
-			i := bytes.Index(data[at:], start)
-			if i < 0 {
+		last := err == io.EOF || err == io.ErrUnexpectedEOF
+		if err != nil && !last {
+			return marks{}, err
+		}
+		// A mark that starts where the piece may have cut it is read with the next piece, which begins with those bytes
+		whole := len(data)
+		if !last {
+			whole = max(0, len(data)-longest)
+		}
+		for at := 0; found.epoch == 0; {
+			i := bytes.Index(data[at:], epoch)
+			if i < 0 || at+i >= whole {
 				break
 			}
-			rest := data[at+i+len(start):]
-			end := bytes.IndexByte(rest, 0)
-			if end > 0 && end <= 6 {
-				if epoch, convErr := strconv.Atoi(string(rest[:end])); convErr == nil && epoch > 0 {
-					return epoch, nil
+			rest := data[at+i+len(epoch):]
+			if end := bytes.IndexByte(rest, 0); end > 0 && end <= 6 {
+				if number, convErr := strconv.Atoi(string(rest[:end])); convErr == nil && number > 0 {
+					found.epoch = number
 				}
 			}
 			at += i + 1
 		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return 0, nil
+		for at := 0; found.built == nil; {
+			i := bytes.Index(data[at:], builtAt)
+			if i < 0 || at+i >= whole {
+				break
+			}
+			if g, ok := givenOf(data[at+i+len(builtAt):]); ok {
+				found.built = &g
+			}
+			at += i + 1
 		}
-		if err != nil {
-			return 0, err
+		if last {
+			return found, nil
 		}
-		// What may hold the start of a mark cut by the end of the piece
-		keep := min(len(data), len(start)+8)
-		kept = append([]byte(nil), data[len(data)-keep:]...)
+		kept = append([]byte(nil), data[whole:]...)
 	}
 }
 

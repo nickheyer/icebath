@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tools/schema"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/jsonx"
-	"github.com/nickheyer/icebath/pkg/toolsearch"
+	"github.com/nickheyer/icebath/v2/internal/tools/schema"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
 // The three tools of tool search as the tools host registers them, with a description of tool_search that names no session's tools: a

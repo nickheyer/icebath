@@ -4,8 +4,8 @@ package packages
 import (
 	_ "embed"
 
-	"github.com/nickheyer/icebath/internal/packages"
-	nemorelayconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 )
 
 //go:embed extras.json

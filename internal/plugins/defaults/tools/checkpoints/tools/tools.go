@@ -6,12 +6,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/checkpoints"
-	checkpointsconfig "github.com/nickheyer/icebath/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/checkpoints"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Snapshots the projects the agent's calls are about to change, at most once per project for each reply of the model, and notes what

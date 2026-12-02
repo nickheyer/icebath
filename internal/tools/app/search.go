@@ -5,14 +5,14 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	configapp "github.com/nickheyer/icebath/internal/config/app"
-	"github.com/nickheyer/icebath/internal/profile"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	toolsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/tools/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // Title of the row of tool search and of the list of what it finds

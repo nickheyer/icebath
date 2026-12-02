@@ -1,8 +1,8 @@
 package status
 
 import (
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/internal/status"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
 // Rows of the image icebath runs from, as its provenance marker names it: the image, the version and commit it was built with, the part of

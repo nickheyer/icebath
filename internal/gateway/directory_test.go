@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // A connection of the test's own that lists chats and marks messages

@@ -1,6 +1,6 @@
 package doctor
 
-import "github.com/nickheyer/icebath/internal/doctor"
+import "github.com/nickheyer/icebath/v2/internal/doctor"
 
 func Register(host *doctor.Doctor) *doctor.Registry {
 	registry := new(doctor.Registry)

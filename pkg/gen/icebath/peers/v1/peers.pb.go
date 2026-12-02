@@ -1234,9 +1234,9 @@ const file_icebath_peers_v1_peers_proto_rawDesc = "" +
 	"\x03Run\x12\x1c.icebath.peers.v1.RunRequest\x1a\x1d.icebath.peers.v1.RunResponse\x12K\n" +
 	"\x06Status\x12\x1f.icebath.peers.v1.StatusRequest\x1a .icebath.peers.v1.StatusResponse\x12E\n" +
 	"\x04Stop\x12\x1d.icebath.peers.v1.StopRequest\x1a\x1e.icebath.peers.v1.StopResponse\x12N\n" +
-	"\aCommand\x12 .icebath.peers.v1.CommandRequest\x1a!.icebath.peers.v1.CommandResponseB\xc3\x01\n" +
+	"\aCommand\x12 .icebath.peers.v1.CommandRequest\x1a!.icebath.peers.v1.CommandResponseB\xc6\x01\n" +
 	"\x14com.icebath.peers.v1B\n" +
-	"PeersProtoP\x01Z=github.com/nickheyer/icebath/pkg/gen/icebath/peers/v1;peersv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Peers.V1\xca\x02\x10Icebath\\Peers\\V1\xe2\x02\x1cIcebath\\Peers\\V1\\GPBMetadata\xea\x02\x12Icebath::Peers::V1b\x06proto3"
+	"PeersProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1;peersv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Peers.V1\xca\x02\x10Icebath\\Peers\\V1\xe2\x02\x1cIcebath\\Peers\\V1\\GPBMetadata\xea\x02\x12Icebath::Peers::V1b\x06proto3"
 
 var (
 	file_icebath_peers_v1_peers_proto_rawDescOnce sync.Once

@@ -5,12 +5,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/languages"
-	"github.com/nickheyer/icebath/internal/server"
-	languagesv1 "github.com/nickheyer/icebath/pkg/gen/icebath/languages/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/languages/v1/languagesv1connect"
-	"github.com/nickheyer/icebath/pkg/lang"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/languages"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	languagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 type service struct {

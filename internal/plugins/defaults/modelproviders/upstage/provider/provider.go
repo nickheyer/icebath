@@ -1,8 +1,8 @@
 package provider
 
 import (
-	upstageconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/upstage/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	upstageconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/upstage/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

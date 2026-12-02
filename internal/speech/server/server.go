@@ -19,16 +19,16 @@ import (
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	"github.com/nickheyer/icebath/internal/speech/voice"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	speechv1 "github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1/speechv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/nickheyer/icebath/v2/internal/speech/voice"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Largest recording a client uploads for one transcription

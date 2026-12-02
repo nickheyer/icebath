@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/internal/git"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/git"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Moves the projects that lay in the old folder of a renamed profile, now in its new one, to the keys of where they are now: their snapshots,

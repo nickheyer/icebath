@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/pkg/jsonx"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // Calls of one tool, and how many of those judged succeeded and failed

@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	sessionsconfig "github.com/nickheyer/icebath/internal/sessions/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Settings service that holds one value as it is written, and answers it raw as the value it comes to for use

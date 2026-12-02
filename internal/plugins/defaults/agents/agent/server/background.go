@@ -7,8 +7,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	runs "github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/pkg/strs"
+	runs "github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Source of the sessions /bg starts

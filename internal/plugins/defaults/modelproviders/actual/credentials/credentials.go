@@ -1,10 +1,10 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	actualconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/config"
-	actualprovider "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/provider"
-	providerconfig "github.com/nickheyer/icebath/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
+	actualprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 const placeholder = "dummy-actual-local-api-key"

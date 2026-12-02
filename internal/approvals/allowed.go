@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	approvalsconfig "github.com/nickheyer/icebath/internal/approvals/config"
-	"github.com/nickheyer/icebath/internal/config"
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // What an entry of the allowlist names: a kind of risky action, a pattern of commands or one command exactly. Every page and command lists

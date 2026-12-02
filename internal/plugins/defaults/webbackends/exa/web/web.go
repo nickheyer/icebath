@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	exaconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/exa/config"
-	"github.com/nickheyer/icebath/internal/web"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	exaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/exa/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/mcp"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const allPaid = "All keyless web providers are pinned to paid tiers."

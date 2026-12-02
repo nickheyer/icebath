@@ -4,7 +4,7 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/nickheyer/icebath/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
 // Shows the person the reply being written as a draft of the chat, with a button that stops the reply: Telegram shows a draft for half a

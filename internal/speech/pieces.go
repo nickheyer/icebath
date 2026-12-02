@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Bytes of PCM the pieces hold before a voice waits, and the waits of a reader when a voice gives none: for the first piece, and for each

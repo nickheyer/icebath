@@ -5,9 +5,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/delegation"
-	delegationconfig "github.com/nickheyer/icebath/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/delegation"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 )
 
 // The default strategy: every task runs where the delegation settings say, else where the agent that delegated runs

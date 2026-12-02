@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // A package of an ecosystem OSV tracks that is installed on this machine for a feature: a program of the store, a Python distribution of a

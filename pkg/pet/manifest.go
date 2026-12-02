@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nickheyer/icebath/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // Fields of pet.json this package reads and writes; a pet.json may hold others, which are kept as they are

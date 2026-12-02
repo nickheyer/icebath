@@ -1,8 +1,8 @@
 package provider
 
 import (
-	routerconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/router/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	routerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

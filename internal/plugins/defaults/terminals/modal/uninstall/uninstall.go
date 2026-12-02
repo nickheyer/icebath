@@ -5,10 +5,10 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
-	modalterminal "github.com/nickheyer/icebath/internal/plugins/defaults/terminals/modal/terminal"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	modalterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/modal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
 )
 
 type left struct{}

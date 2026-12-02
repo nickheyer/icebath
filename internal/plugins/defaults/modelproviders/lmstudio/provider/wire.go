@@ -3,7 +3,7 @@ package provider
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Efforts LM Studio takes, the words it also takes for them, and the levels above its most it maps down

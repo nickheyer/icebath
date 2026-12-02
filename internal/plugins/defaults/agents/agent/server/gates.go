@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Runs one gate where the session's commands run: whether it passed, its exit code, minus one for one that timed out or could not run, and

@@ -938,8 +938,8 @@ const file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDesc = "" +
 	"\x05Track\x12,.icebath.plugins.diskcleanup.v1.TrackRequest\x1a-.icebath.plugins.diskcleanup.v1.TrackResponse\x12g\n" +
 	"\x06Forget\x12-.icebath.plugins.diskcleanup.v1.ForgetRequest\x1a..icebath.plugins.diskcleanup.v1.ForgetResponse\x12d\n" +
 	"\x06Delete\x12-.icebath.plugins.diskcleanup.v1.DeleteRequest\x1a+.icebath.plugins.diskcleanup.v1.RunResponse\x12j\n" +
-	"\aCommand\x12..icebath.plugins.diskcleanup.v1.CommandRequest\x1a/.icebath.plugins.diskcleanup.v1.CommandResponseB\xa4\x02\n" +
-	"\"com.icebath.plugins.diskcleanup.v1B\x10DiskcleanupProtoP\x01ZQgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/diskcleanup/v1;diskcleanupv1\xa2\x02\x03IPD\xaa\x02\x1eIcebath.Plugins.Diskcleanup.V1\xca\x02\x1eIcebath\\Plugins\\Diskcleanup\\V1\xe2\x02*Icebath\\Plugins\\Diskcleanup\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Diskcleanup::V1b\x06proto3"
+	"\aCommand\x12..icebath.plugins.diskcleanup.v1.CommandRequest\x1a/.icebath.plugins.diskcleanup.v1.CommandResponseB\xa7\x02\n" +
+	"\"com.icebath.plugins.diskcleanup.v1B\x10DiskcleanupProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/diskcleanup/v1;diskcleanupv1\xa2\x02\x03IPD\xaa\x02\x1eIcebath.Plugins.Diskcleanup.V1\xca\x02\x1eIcebath\\Plugins\\Diskcleanup\\V1\xe2\x02*Icebath\\Plugins\\Diskcleanup\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Diskcleanup::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDescOnce sync.Once

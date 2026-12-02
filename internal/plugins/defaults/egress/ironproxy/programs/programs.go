@@ -4,10 +4,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	packagesapp "github.com/nickheyer/icebath/internal/packages/app"
-	ironapp "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/app"
-	ironpackages "github.com/nickheyer/icebath/internal/plugins/defaults/egress/ironproxy/packages"
-	"github.com/nickheyer/icebath/internal/profile"
+	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
+	ironapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/app"
+	ironpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/packages"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 type programs struct{}

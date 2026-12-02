@@ -8,11 +8,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	lsptools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/lsp/tools"
-	"github.com/nickheyer/icebath/internal/server"
-	lspv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	lsptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/tools"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	lspv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
 )
 
 type service struct {

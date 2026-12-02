@@ -23,16 +23,16 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/internal/gateway/markup"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	discordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/voice"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/pkg/httpx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Most a message holds, most a name of a thread, a label of a button and a label of a choice of a menu, how many rows of how many buttons

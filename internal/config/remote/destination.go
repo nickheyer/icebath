@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Credential that would go somewhere the transport policy forbids, never worth a retry

@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Hears of every call that returned, to note the files a session's writes landed in during the turn running, which verify on stop asks

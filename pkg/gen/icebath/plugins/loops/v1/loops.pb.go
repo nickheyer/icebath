@@ -571,9 +571,9 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\fSetHeartbeat\x12-.icebath.plugins.loops.v1.SetHeartbeatRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12X\n" +
 	"\x05Pause\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12Y\n" +
 	"\x06Resume\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12W\n" +
-	"\x04Stop\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponseB\xf4\x01\n" +
+	"\x04Stop\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.loops.v1B\n" +
-	"LoopsProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/loops/v1;loopsv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Loops.V1\xca\x02\x18Icebath\\Plugins\\Loops\\V1\xe2\x02$Icebath\\Plugins\\Loops\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Loops::V1b\x06proto3"
+	"LoopsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/loops/v1;loopsv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Loops.V1\xca\x02\x18Icebath\\Plugins\\Loops\\V1\xe2\x02$Icebath\\Plugins\\Loops\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Loops::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_loops_v1_loops_proto_rawDescOnce sync.Once

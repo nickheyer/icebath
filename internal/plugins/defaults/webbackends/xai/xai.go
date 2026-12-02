@@ -1,9 +1,9 @@
 package xai
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/xai/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/xai/web"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/web"
 )
 
 func Register(registries *plugins.Registries) {

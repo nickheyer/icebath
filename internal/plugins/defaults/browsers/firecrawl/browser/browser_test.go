@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	firecrawlconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/firecrawl/config"
-	webconfig "github.com/nickheyer/icebath/internal/web/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
+	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
 // A Firecrawl address the settings name by a reference is asked at the address the variable names, and an error says it as written

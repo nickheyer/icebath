@@ -3,8 +3,8 @@ package provider
 import (
 	"strings"
 
-	actualconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/actual/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Base URL of an Actual account: the default when none is set, /v1 added to its own host or a server of this machine named bare

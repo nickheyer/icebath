@@ -19,9 +19,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	yuanbaoconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/yuanbao/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	yuanbaoconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/config"
 )
 
 // A Yuanbao of the test's own: it signs the bot in, binds its socket, answers what the bot asks over it, keeps what the bot sends,

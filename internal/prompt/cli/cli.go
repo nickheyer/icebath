@@ -11,12 +11,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	"github.com/nickheyer/icebath/internal/prompt"
-	promptv1 "github.com/nickheyer/icebath/pkg/gen/icebath/prompt/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/prompt/v1/promptv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	promptv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1/promptv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type commands struct{}

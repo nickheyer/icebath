@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	pauseconfig "github.com/nickheyer/icebath/internal/pause/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
 )
 
 // A feature that starts work on its own, as the runner and the agent are: what it was told to stop as stops came into force and what it

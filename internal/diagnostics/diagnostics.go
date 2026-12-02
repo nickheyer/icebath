@@ -14,10 +14,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	diagnosticsconfig "github.com/nickheyer/icebath/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Status a process that ended itself for lack of memory exits with, the one a kill by the system leaves, so a service manager restarts it

@@ -17,7 +17,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/term"
 
-	"github.com/nickheyer/icebath/pkg/ui/wheel"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
 // Bubble Tea's default frame rate, the pace frames are written at

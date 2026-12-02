@@ -7,9 +7,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/mediacache"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mediacache"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Folders of a sandbox, and of this computer, no file is sent to a person from: where a system keeps what is its own, and the folders and

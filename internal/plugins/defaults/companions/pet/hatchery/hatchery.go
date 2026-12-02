@@ -22,16 +22,16 @@ import (
 
 	"github.com/HugoSmits86/nativewebp"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/generation"
-	"github.com/nickheyer/icebath/internal/monitoring"
-	petconfig "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	petmonitoring "github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/pet"
-	"github.com/nickheyer/icebath/pkg/pet/hatch"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	petmonitoring "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pet/hatch"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How a hatch stands

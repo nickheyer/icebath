@@ -5,11 +5,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	terminalv1 "github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
 func (s *service) Backends(ctx context.Context, request *terminalv1.BackendsRequest) (*terminalv1.BackendsResponse, error) {

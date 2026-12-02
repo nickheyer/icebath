@@ -9,8 +9,8 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/internal/speech/native"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/speech/native"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // How Discord wants sound: 48 kHz stereo in frames of 20 milliseconds, each sample two bytes

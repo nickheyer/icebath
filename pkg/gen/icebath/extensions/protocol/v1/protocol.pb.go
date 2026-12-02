@@ -4810,8 +4810,8 @@ const file_icebath_extensions_protocol_v1_protocol_proto_rawDesc = "" +
 	"LEVEL_INFO\x10\x02\x12\x0e\n" +
 	"\n" +
 	"LEVEL_WARN\x10\x03\x12\x0f\n" +
-	"\vLEVEL_ERROR\x10\x04B\x9e\x02\n" +
-	"\"com.icebath.extensions.protocol.v1B\rProtocolProtoP\x01ZNgithub.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1;protocolv1\xa2\x02\x03IEP\xaa\x02\x1eIcebath.Extensions.Protocol.V1\xca\x02\x1eIcebath\\Extensions\\Protocol\\V1\xe2\x02*Icebath\\Extensions\\Protocol\\V1\\GPBMetadata\xea\x02!Icebath::Extensions::Protocol::V1b\x06proto3"
+	"\vLEVEL_ERROR\x10\x04B\xa1\x02\n" +
+	"\"com.icebath.extensions.protocol.v1B\rProtocolProtoP\x01ZQgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1;protocolv1\xa2\x02\x03IEP\xaa\x02\x1eIcebath.Extensions.Protocol.V1\xca\x02\x1eIcebath\\Extensions\\Protocol\\V1\xe2\x02*Icebath\\Extensions\\Protocol\\V1\\GPBMetadata\xea\x02!Icebath::Extensions::Protocol::V1b\x06proto3"
 
 var (
 	file_icebath_extensions_protocol_v1_protocol_proto_rawDescOnce sync.Once

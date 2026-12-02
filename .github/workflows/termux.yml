@@ -87,6 +87,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: icebath/go.mod
+          cache: false
       - name: Render the recipe into termux-packages
         run: sh icebath/packaging/termux/render.sh "$TAG" termux-packages/packages/icebath
       - name: Build the package for ${{ matrix.arch }} with Termux's builder
@@ -102,13 +103,17 @@ jobs:
           dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
           program=$RUNNER_TEMP/deb/data/data/com.termux/files/usr/bin/icebath
           file -b "$program" | grep -Eq "ELF .*($MACHINE)" || { echo "::error::$program is $(file -b "$program")"; exit 1; }
-          go version -m "$program" | grep -q "internal/install.tagged=$TAG" \
-            || { echo "::error::$program does not name $TAG"; go version -m "$program"; exit 1; }
+          # The recipe gives the program its version and commit as install.built takes them, which a program built with -trimpath
+          # carries in its bytes and not in its build info
+          commit=$(git -C icebath rev-parse HEAD)
+          grep -aqF "icebath-build,$TAG,$commit," "$program" \
+            || { echo "::error::$program does not name $TAG at $commit"; go version -m "$program"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: termux-${{ env.TAG }}-${{ matrix.arch }}
           path: termux-packages/output/icebath_*.deb
           if-no-files-found: error
+          overwrite: true
 
   submit:
     needs: [release, build]

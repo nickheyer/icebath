@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	transportconfig "github.com/nickheyer/icebath/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 func Register(cfg *config.Config) {

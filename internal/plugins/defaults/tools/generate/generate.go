@@ -1,10 +1,10 @@
 package generate
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/generate/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/generate/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/generate/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/tools"
 )
 
 func Register(registries *plugins.Registries) {

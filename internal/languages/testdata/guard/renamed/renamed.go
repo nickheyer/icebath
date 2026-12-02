@@ -2,8 +2,8 @@
 package renamed
 
 import (
-	speech "github.com/nickheyer/icebath/pkg/lang"
-	kit "github.com/nickheyer/icebath/pkg/ui/lang"
+	speech "github.com/nickheyer/icebath/v2/pkg/lang"
+	kit "github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
 // A language kept by the package

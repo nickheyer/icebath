@@ -3,8 +3,8 @@
 package usage
 
 import (
-	speechconfig "github.com/nickheyer/icebath/internal/speech/config"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // What now holds past before: each counter and cost less before's, the status, source and pricing of the cost those of now; all of now when

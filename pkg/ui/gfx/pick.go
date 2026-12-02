@@ -3,7 +3,7 @@ package gfx
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/ui/tty"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
 // Values of a setting that says how pictures are drawn, as the settings of the app name them

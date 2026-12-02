@@ -15,12 +15,12 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	discordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/voice"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/voice/voicetest"
-	"github.com/nickheyer/icebath/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Calls that are on no end to end encryption, as the stand-in voice server has them

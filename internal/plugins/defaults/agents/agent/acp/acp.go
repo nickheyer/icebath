@@ -1,8 +1,8 @@
 package acp
 
 import (
-	"github.com/nickheyer/icebath/internal/acp"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/acp"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
 // The agent answers the people who write in code editors: what they send goes into the session their editor follows, as a window's

@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/install"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 )
 
 // Channels every install has: the latest stable release, and the newest build of the main branch

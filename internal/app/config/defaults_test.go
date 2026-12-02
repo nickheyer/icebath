@@ -4,15 +4,15 @@ import (
 	"slices"
 	"testing"
 
-	acpconfig "github.com/nickheyer/icebath/internal/acp/config"
-	apiconfig "github.com/nickheyer/icebath/internal/api/config"
-	appconfig "github.com/nickheyer/icebath/internal/app/config"
-	"github.com/nickheyer/icebath/internal/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	packagesconfig "github.com/nickheyer/icebath/internal/packages/config"
-	profileconfig "github.com/nickheyer/icebath/internal/profile/config"
-	serverconfig "github.com/nickheyer/icebath/internal/server/config"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	acpconfig "github.com/nickheyer/icebath/v2/internal/acp/config"
+	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
+	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // The style is the setting of Theme, an area of the settings menu of its own, kept once for every profile and listed among the areas of

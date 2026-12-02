@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Folder of the settings of each editor of the VS Code family whose terminal the setup gives its keys, by its id: alpha's three, and

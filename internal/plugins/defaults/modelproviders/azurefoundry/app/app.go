@@ -3,9 +3,9 @@ package app
 import (
 	"connectrpc.com/connect/v2"
 
-	azurefoundryconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/azurefoundry/config"
-	azurefoundrycredentials "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/azurefoundry/credentials"
-	providerapp "github.com/nickheyer/icebath/internal/provider/app"
+	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
+	azurefoundrycredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/credentials"
+	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 )
 
 type connectors struct{}

@@ -1,8 +1,8 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
 // Name of the event of a reply footed with the edits of its turn that failed

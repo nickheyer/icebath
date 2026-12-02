@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
 // Stops the reply running in the session for the cause given, which agent_loop_stopped tells the hooks: the first cause a reply is stopped

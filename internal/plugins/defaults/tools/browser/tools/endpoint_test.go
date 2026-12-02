@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	browserconfig "github.com/nickheyer/icebath/internal/browser/config"
-	"github.com/nickheyer/icebath/internal/config"
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // The address of your own browser written as ${NAME} is the address the variable names to the browser tools, and is shown as it is written

@@ -5,8 +5,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	roomsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 )
 
 // Time as the proto carries it, unset for none

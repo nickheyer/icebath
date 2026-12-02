@@ -6490,9 +6490,9 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\aUnshare\x12(.icebath.plugins.rooms.v1.UnshareRequest\x1a).icebath.plugins.rooms.v1.UnshareResponse\x12m\n" +
 	"\fReplicaState\x12-.icebath.plugins.rooms.v1.ReplicaStateRequest\x1a..icebath.plugins.rooms.v1.ReplicaStateResponse\x12^\n" +
 	"\aPromote\x12(.icebath.plugins.rooms.v1.PromoteRequest\x1a).icebath.plugins.rooms.v1.PromoteResponse\x12U\n" +
-	"\x04Work\x12%.icebath.plugins.rooms.v1.WorkRequest\x1a&.icebath.plugins.rooms.v1.WorkResponseB\xf4\x01\n" +
+	"\x04Work\x12%.icebath.plugins.rooms.v1.WorkRequest\x1a&.icebath.plugins.rooms.v1.WorkResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.rooms.v1B\n" +
-	"RoomsProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/rooms/v1;roomsv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Rooms.V1\xca\x02\x18Icebath\\Plugins\\Rooms\\V1\xe2\x02$Icebath\\Plugins\\Rooms\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Rooms::V1b\x06proto3"
+	"RoomsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1;roomsv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Rooms.V1\xca\x02\x18Icebath\\Plugins\\Rooms\\V1\xe2\x02$Icebath\\Plugins\\Rooms\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Rooms::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_rooms_v1_rooms_proto_rawDescOnce sync.Once

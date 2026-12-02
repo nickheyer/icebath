@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 func Register(cfg *config.Config, profiles func() []config.Option) {
 	cfg.Register(config.Sections{{

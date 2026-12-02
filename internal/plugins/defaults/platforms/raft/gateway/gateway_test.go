@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	"github.com/nickheyer/icebath/internal/hooks"
-	raftconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/raft/config"
-	raftterminal "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/raft/terminal"
-	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	raftconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/config"
+	raftterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/terminal"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // Everything Raft registers with, on settings of the test's own

@@ -7,13 +7,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/secrets"
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	"github.com/nickheyer/icebath/internal/server"
-	secretsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/secrets/v1/secretsv1connect"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {

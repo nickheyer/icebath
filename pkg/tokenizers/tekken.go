@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/tokenizers/tiktoken"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // The special tokens of tekken files of version 7 and before, which name none of their own, as mistral-common's Tekkenizer lists them

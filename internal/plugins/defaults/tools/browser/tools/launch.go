@@ -5,8 +5,8 @@ import (
 	"errors"
 	"maps"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // The launcher of the browser tools as the browser host offers it to other features, such as a meeting bot that needs a Chromium of its

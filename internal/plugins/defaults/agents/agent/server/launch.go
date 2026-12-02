@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	checkpointsconfig "github.com/nickheyer/icebath/internal/checkpoints/config"
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	agentv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Key of the model settings of a session holding the skills a launch loaded into its prompt

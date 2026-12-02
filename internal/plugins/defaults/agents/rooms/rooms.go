@@ -1,22 +1,22 @@
 package rooms
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/api"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/peers"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/profile"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/seats"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/api"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/peers"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/profile"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/seats"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
 )
 
 // Rooms, where several profiles, of this computer and of its peers, answer one person together, each as a member in its turn: the

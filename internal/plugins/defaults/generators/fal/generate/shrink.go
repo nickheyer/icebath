@@ -18,7 +18,7 @@ import (
 	"golang.org/x/image/tiff"
 	"golang.org/x/image/webp"
 
-	"github.com/nickheyer/icebath/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation"
 )
 
 const (

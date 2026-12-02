@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // The D-Bus wire protocol as far as the Secret Service needs it: messages marshalled little endian, a session bus connection

@@ -7,13 +7,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/internal/browser"
-	"github.com/nickheyer/icebath/internal/config"
-	browsertools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/browser/tools"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/tools/redact"
-	browserv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
+	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	browsertools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 )
 
 type service struct {

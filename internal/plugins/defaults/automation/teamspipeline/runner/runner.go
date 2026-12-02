@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/teamspipeline/pipeline"
-	"github.com/nickheyer/icebath/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
 // The meetings are run by a service of the icebath, which looks after the subscriptions too; it is the source the deliveries of the

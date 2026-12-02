@@ -11,11 +11,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/extensions"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/feeds"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/widgets/service"
-	protocolv1 "github.com/nickheyer/icebath/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/service"
+	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // How often the app asks a widget shown to refresh, each fetching anew only once the refresh of its settings passed

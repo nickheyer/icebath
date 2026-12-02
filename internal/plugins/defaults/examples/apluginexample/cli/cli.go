@@ -6,9 +6,9 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	apluginexamplev1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/apluginexample/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/apluginexample/v1/apluginexamplev1connect"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	apluginexamplev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/apluginexample/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/apluginexample/v1/apluginexamplev1connect"
 )
 
 type commands struct{}

@@ -213,11 +213,17 @@ func TestLinesThatAreNoMessages(t *testing.T) {
 	if got := next(); got["id"] != "q1" || got["error"].(map[string]any)["code"] != float64(CodeInvalidRequest) {
 		t.Errorf("a line too long was answered %v", got)
 	}
-	if got := next(); got["id"] != "q2" || got["result"].(map[string]any)["ok"] != true || got["jsonrpc"] != "2.0" {
-		t.Errorf("a request with a string for its id was answered %v", got)
+	// The two requests are answered each on its own, so their answers come in either order
+	answered := map[any]map[string]any{}
+	for range 2 {
+		got := next()
+		answered[got["id"]] = got
 	}
-	if got := next(); got["id"] != float64(7) || got["result"].(map[string]any)["last"] != float64(1) {
-		t.Errorf("a last line without its end was answered %v", got)
+	if got := answered["q2"]; got == nil || got["result"].(map[string]any)["ok"] != true || got["jsonrpc"] != "2.0" {
+		t.Errorf("a request with a string for its id was answered %v", answered)
+	}
+	if got := answered[float64(7)]; got == nil || got["result"].(map[string]any)["last"] != float64(1) {
+		t.Errorf("a last line without its end was answered %v", answered)
 	}
 	select {
 	case <-conn.Done():

@@ -3,8 +3,8 @@ package tools
 import (
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Refusal of a write to a path of this machine by another plugin's tool, such as text_to_speech's output file: the protected paths, and the

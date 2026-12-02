@@ -7,11 +7,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	camofoxconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/camofox/config"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	camofoxv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/camofox/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/camofox/v1/camofoxv1connect"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	camofoxv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1/camofoxv1connect"
 )
 
 // Lines saying where to get a Camofox server and how to start one

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	commandconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/command/config"
-	"github.com/nickheyer/icebath/internal/secrets"
+	commandconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
 )
 
 const (

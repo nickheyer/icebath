@@ -3,7 +3,7 @@ package provider_test
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // The cases of alpha's reasoning_config_test.go, on the rule of the per-model efforts, and the loose match beyond them

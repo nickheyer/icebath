@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	lspconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/lsp/config"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // Language servers of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only

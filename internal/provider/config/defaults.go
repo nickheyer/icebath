@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the section of the providers, and the sections of each provider of the profile under it
 func Register(cfg *config.Config, providers config.Registrant) {

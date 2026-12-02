@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // What starts a Chromium of this machine for a feature's own work, such as a meeting bot's, beside the browsers of the browser tools

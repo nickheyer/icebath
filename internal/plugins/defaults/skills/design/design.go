@@ -1,20 +1,20 @@
 package design
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/skills"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/skills"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/uninstall"
 )
 
 // The design skill packs alpha compiled in: Google's Elephant-Goldfish Model, whose specs are drafted here and reviewed by reviewers in

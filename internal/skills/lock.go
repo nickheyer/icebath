@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // What the hub installed into a skills folder, kept in its .hub/lock.json

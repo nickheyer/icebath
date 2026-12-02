@@ -420,9 +420,9 @@ const file_icebath_plugins_lines_v1_lines_proto_rawDesc = "" +
 	"\x05lines\x18\x01 \x03(\v2\x1e.icebath.plugins.lines.v1.LineR\x05lines2\xb7\x01\n" +
 	"\vLineService\x12Q\n" +
 	"\x03Run\x12$.icebath.plugins.lines.v1.RunRequest\x1a\".icebath.plugins.lines.v1.RunEvent0\x01\x12U\n" +
-	"\x04List\x12%.icebath.plugins.lines.v1.ListRequest\x1a&.icebath.plugins.lines.v1.ListResponseB\xf4\x01\n" +
+	"\x04List\x12%.icebath.plugins.lines.v1.ListRequest\x1a&.icebath.plugins.lines.v1.ListResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.lines.v1B\n" +
-	"LinesProtoP\x01ZEgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/lines/v1;linesv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Lines.V1\xca\x02\x18Icebath\\Plugins\\Lines\\V1\xe2\x02$Icebath\\Plugins\\Lines\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Lines::V1b\x06proto3"
+	"LinesProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lines/v1;linesv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Lines.V1\xca\x02\x18Icebath\\Plugins\\Lines\\V1\xe2\x02$Icebath\\Plugins\\Lines\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Lines::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_lines_v1_lines_proto_rawDescOnce sync.Once

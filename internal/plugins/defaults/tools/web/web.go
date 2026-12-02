@@ -1,13 +1,13 @@
 package web
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/tools"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/web/web"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/web"
 )
 
 func Register(registries *plugins.Registries) {

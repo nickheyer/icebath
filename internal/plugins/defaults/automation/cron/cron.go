@@ -1,21 +1,21 @@
 package cron
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/api"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/migrate"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/pause"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/api"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/migrate"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pause"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/tools"
 )
 
 // Scheduled jobs: prompts the agent runs on a schedule through the runner host, the cronjob tool the agent schedules them with, the screen

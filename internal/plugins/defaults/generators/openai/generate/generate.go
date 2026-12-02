@@ -6,14 +6,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/generation"
-	openaiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/generators/openai/config"
-	openaiprovider "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openaiapi/config"
-	codexprovider "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openaicodex/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/generation"
+	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
+	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaiapi/config"
+	codexprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openaicodex/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One picture model of OpenAI as image_gen.openai.model names it, the API model it calls and the quality it asks for

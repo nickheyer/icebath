@@ -3,8 +3,8 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
-	codexapptransport "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
 )
 
 // Names of the events of the Codex app

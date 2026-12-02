@@ -17,10 +17,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	speechpackages "github.com/nickheyer/icebath/internal/speech/packages"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/strs"
+	speechpackages "github.com/nickheyer/icebath/v2/internal/speech/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Folders a Homebrew or hand built ffmpeg sits in that a program started from a desktop may not have on its PATH

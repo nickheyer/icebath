@@ -1,12 +1,12 @@
 package files
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/files/acp"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/files/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/files/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/files/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/files/tools"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/acp"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/tools"
 )
 
 func Register(registries *plugins.Registries) {

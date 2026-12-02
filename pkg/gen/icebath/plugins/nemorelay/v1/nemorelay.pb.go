@@ -1282,8 +1282,8 @@ const file_icebath_plugins_nemorelay_v1_nemorelay_proto_rawDesc = "" +
 	"\x04Keep\x12).icebath.plugins.nemorelay.v1.KeepRequest\x1a,.icebath.plugins.nemorelay.v1.StatusResponse\x12e\n" +
 	"\aRestart\x12,.icebath.plugins.nemorelay.v1.ProfileRequest\x1a,.icebath.plugins.nemorelay.v1.StatusResponse\x12f\n" +
 	"\tReinstall\x12,.icebath.plugins.nemorelay.v1.ProfileRequest\x1a).icebath.plugins.nemorelay.v1.SwitchEvent0\x01\x12Z\n" +
-	"\x03Log\x12(.icebath.plugins.nemorelay.v1.LogRequest\x1a).icebath.plugins.nemorelay.v1.LogResponseB\x94\x02\n" +
-	" com.icebath.plugins.nemorelay.v1B\x0eNemorelayProtoP\x01ZMgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/nemorelay/v1;nemorelayv1\xa2\x02\x03IPN\xaa\x02\x1cIcebath.Plugins.Nemorelay.V1\xca\x02\x1cIcebath\\Plugins\\Nemorelay\\V1\xe2\x02(Icebath\\Plugins\\Nemorelay\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Nemorelay::V1b\x06proto3"
+	"\x03Log\x12(.icebath.plugins.nemorelay.v1.LogRequest\x1a).icebath.plugins.nemorelay.v1.LogResponseB\x97\x02\n" +
+	" com.icebath.plugins.nemorelay.v1B\x0eNemorelayProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1;nemorelayv1\xa2\x02\x03IPN\xaa\x02\x1cIcebath.Plugins.Nemorelay.V1\xca\x02\x1cIcebath\\Plugins\\Nemorelay\\V1\xe2\x02(Icebath\\Plugins\\Nemorelay\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Nemorelay::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_nemorelay_v1_nemorelay_proto_rawDescOnce sync.Once

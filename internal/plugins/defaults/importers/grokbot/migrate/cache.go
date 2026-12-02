@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/internal/migrate"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Folders the app keeps its data in under the home folder, Windows, macOS and Linux, and its cache of what the account holds below them

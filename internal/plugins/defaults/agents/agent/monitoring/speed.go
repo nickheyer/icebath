@@ -1,9 +1,9 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/internal/monitoring"
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
 // Name of the event of a model request that asked for a faster tier

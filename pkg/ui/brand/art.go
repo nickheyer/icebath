@@ -7,8 +7,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/nickheyer/icebath/pkg/ui/mosaic"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // One tag of banner art written in text: [/] ends the colors in force, any other names them

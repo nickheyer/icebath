@@ -3,11 +3,11 @@ package app
 import (
 	tea "charm.land/bubbletea/v2"
 
-	vaultv1 "github.com/nickheyer/icebath/pkg/gen/icebath/vault/v1"
-	"github.com/nickheyer/icebath/pkg/tui"
-	"github.com/nickheyer/icebath/pkg/ui/cards"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/wm"
+	vaultv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 // Places the vault key can move to, as the move asks for them

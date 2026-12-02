@@ -21,11 +21,11 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/nickheyer/icebath/internal/config"
-	parallelconfig "github.com/nickheyer/icebath/internal/plugins/defaults/webbackends/parallel/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/web"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	parallelconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const (

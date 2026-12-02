@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	curatorconfig "github.com/nickheyer/icebath/internal/plugins/defaults/skills/curator/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/curator/server"
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/pkg/strs"
+	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

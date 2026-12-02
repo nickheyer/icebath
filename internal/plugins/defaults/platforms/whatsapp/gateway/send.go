@@ -23,10 +23,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	whatsappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/whatsapp/config"
-	"github.com/nickheyer/icebath/internal/speech"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	whatsappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
+	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // A phone number written after an at sign, which calls whoever has it, where what goes before the sign is no part of a word, as it is in

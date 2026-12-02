@@ -1,8 +1,8 @@
 package config
 
 import (
-	secretsconfig "github.com/nickheyer/icebath/internal/secrets/config"
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
+	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
 // Name of the store, of its section and of its subcommand

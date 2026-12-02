@@ -7,12 +7,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/botdesktop"
-	terminalconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/terminal/config"
-	"github.com/nickheyer/icebath/internal/prompt"
-	"github.com/nickheyer/icebath/internal/terminal"
-	hostconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/botdesktop"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	hostconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Heading and end marker of the runtime environment block

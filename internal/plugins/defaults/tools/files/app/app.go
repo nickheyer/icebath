@@ -10,13 +10,13 @@ import (
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/config"
-	filestools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/files/tools"
-	toolsapp "github.com/nickheyer/icebath/internal/tools/app"
-	toolsconfig "github.com/nickheyer/icebath/internal/tools/config"
-	"github.com/nickheyer/icebath/pkg/strs"
-	"github.com/nickheyer/icebath/pkg/ui/render"
-	"github.com/nickheyer/icebath/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	filestools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/tools"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 type views struct{}

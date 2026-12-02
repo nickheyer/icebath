@@ -15,11 +15,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/packages"
-	cuconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/config"
-	cupackages "github.com/nickheyer/icebath/internal/plugins/defaults/tools/computeruse/packages"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	cupackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One interactable element of a capture, its bounds x, y, width and height in the screen's own pixels

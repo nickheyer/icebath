@@ -3,8 +3,8 @@ package gateway
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
 // How the connection of each app stands is told as the connection has it, with what it waits on the person for

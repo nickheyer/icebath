@@ -15,11 +15,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/acp"
-	acpconfig "github.com/nickheyer/icebath/internal/acp/config"
-	"github.com/nickheyer/icebath/internal/server"
-	protocol "github.com/nickheyer/icebath/pkg/acp"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/internal/acp"
+	acpconfig "github.com/nickheyer/icebath/v2/internal/acp/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	protocol "github.com/nickheyer/icebath/v2/pkg/acp"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Longest one message to an editor may take to write, past which the editor is taken for gone

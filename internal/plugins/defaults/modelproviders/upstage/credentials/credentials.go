@@ -1,8 +1,8 @@
 package credentials
 
 import (
-	"github.com/nickheyer/icebath/internal/credentials"
-	upstageconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/upstage/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	upstageconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/upstage/config"
 )
 
 func Register(registry *credentials.Registry) {

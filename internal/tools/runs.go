@@ -3,8 +3,8 @@ package tools
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/coderun"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/coderun"
 )
 
 // What of the model's own writing a tool runs

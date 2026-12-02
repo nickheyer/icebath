@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Comment line a line icebath adds to a shell startup file carries directly above it, such as the one that puts its command on the PATH,

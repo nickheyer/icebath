@@ -13,8 +13,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/pkg/calls"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/calls"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Longest a ping of the connection to a server elsewhere waits for its answer before the connection counts as lost

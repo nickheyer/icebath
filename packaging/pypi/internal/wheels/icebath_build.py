@@ -17,7 +17,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "icebath_cli"
-MODULE = "github.com/nickheyer/icebath/internal/install"
+BUILT = "github.com/nickheyer/icebath/v2/internal/install.built"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 MISSING_GO = (
     "Building icebath-cli from its source needs Go 1.27 or newer on PATH: https://go.dev/dl, or pkg install golang in Termux. "
@@ -79,10 +79,8 @@ def _build_program(facts, path):
     go = shutil.which("go")
     if go is None:
         raise RuntimeError(MISSING_GO)
-    flags = (
-        f"-s -w -X {MODULE}.tagged=v{facts['version']} -X {MODULE}.revision={facts['commit']} "
-        f"-X {MODULE}.dated={facts['committed']}"
-    )
+    # The version, the commit and the commit's time as install.built takes them, each followed by its comma
+    flags = f"-s -w -X {BUILT}=icebath-build,v{facts['version']},{facts['commit']},{facts['committed']},"
     try:
         subprocess.run(
             [go, "build", "-trimpath", "-tags", "goolm", "-ldflags", flags, "-o", path, "./cmd/icebath"],

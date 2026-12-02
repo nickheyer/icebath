@@ -12,15 +12,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/memory"
-	"github.com/nickheyer/icebath/internal/packages"
-	byteroverconfig "github.com/nickheyer/icebath/internal/plugins/defaults/memory/byterover/config"
-	byteroverpackages "github.com/nickheyer/icebath/internal/plugins/defaults/memory/byterover/packages"
-	"github.com/nickheyer/icebath/internal/runner"
-	"github.com/nickheyer/icebath/internal/terminal"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	byteroverconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/config"
+	byteroverpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/packages"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (

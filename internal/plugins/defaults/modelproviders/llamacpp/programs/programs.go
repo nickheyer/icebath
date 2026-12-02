@@ -4,10 +4,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	packagesapp "github.com/nickheyer/icebath/internal/packages/app"
-	llamacppapp "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/app"
-	llamacpppackages "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/packages"
-	"github.com/nickheyer/icebath/internal/profile"
+	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
+	llamacppapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/app"
+	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 type programs struct{}

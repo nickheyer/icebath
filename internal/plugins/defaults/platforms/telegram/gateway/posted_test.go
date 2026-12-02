@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	telegramconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/telegram/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 )
 
 // What the bot answers a post handed to it from another address of this icebath, such as that of the HTTP API

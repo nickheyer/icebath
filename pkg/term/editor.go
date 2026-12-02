@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Editor a person set in EDITOR or VISUAL, else the first of the usual ones found on this machine, empty when there is none. It looks

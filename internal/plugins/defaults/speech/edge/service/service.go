@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/edge/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/edge/edgetts"
-	"github.com/nickheyer/icebath/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/edge/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/edge/edgetts"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
 // Longest an Edge synthesis may take

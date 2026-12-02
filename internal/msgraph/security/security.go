@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/msgraph"
-	msgraphconfig "github.com/nickheyer/icebath/internal/msgraph/config"
-	"github.com/nickheyer/icebath/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
 // Shortest Notification secret set by hand that is no guess: the secrets icebath makes are 43 characters

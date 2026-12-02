@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/nickheyer/icebath/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 )
 
 // Most edits the undo trail of a field keeps

@@ -3,7 +3,7 @@ package prompt
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/prompt"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // The agent hearing the findings of the scanner, which brings no section of its own

@@ -1,11 +1,11 @@
 package deepinfra
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/deepinfra/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/deepinfra/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/deepinfra/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/deepinfra/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

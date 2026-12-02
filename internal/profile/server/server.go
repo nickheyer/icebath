@@ -13,14 +13,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/internal/auxiliary"
-	"github.com/nickheyer/icebath/internal/credentials"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/server"
-	"github.com/nickheyer/icebath/internal/transport"
-	profilev1 "github.com/nickheyer/icebath/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/transport"
+	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 )
 
 // Helper task that writes what a profile is good at, which the kanban board's orchestrator routes work by

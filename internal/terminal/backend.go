@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // A place commands can run, what a backend plugin registers

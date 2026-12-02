@@ -9,10 +9,10 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/backup"
-	"github.com/nickheyer/icebath/internal/config"
-	migrateconfig "github.com/nickheyer/icebath/internal/migrate/config"
-	"github.com/nickheyer/icebath/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	migrateconfig "github.com/nickheyer/icebath/v2/internal/migrate/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
 // Where a program keeps its setup on this computer

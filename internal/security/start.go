@@ -9,10 +9,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/profile"
-	securityconfig "github.com/nickheyer/icebath/internal/security/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How long a finding the person was told of goes untold again

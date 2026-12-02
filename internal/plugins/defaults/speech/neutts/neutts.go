@@ -1,10 +1,10 @@
 package neutts
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/neutts/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/neutts/packages"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/neutts/service"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/neutts/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/neutts/packages"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/neutts/service"
 )
 
 func Register(registries *plugins.Registries) {

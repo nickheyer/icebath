@@ -14,10 +14,12 @@ import (
 	"strings"
 	"time"
 
-	diagnosticsconfig "github.com/nickheyer/icebath/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/internal/install"
-	"github.com/nickheyer/icebath/pkg/fsx"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/spf13/cast"
+
+	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // What wrote a dump
@@ -173,7 +175,7 @@ func parseDump(base string) *Dump {
 // Deletes the oldest files of the dumps of the folder until what is left fits Dump space, the newest dump always kept and every file
 // icebath did not write left alone. A file that does not go is passed over
 func (d *Diagnostics) prune(folder string) {
-	space := int64(d.config.GetInt(diagnosticsconfig.DumpSpace))
+	space := cast.ToInt64(d.config.Get(diagnosticsconfig.DumpSpace))
 	if space <= 0 {
 		space = spaceDefault
 	}

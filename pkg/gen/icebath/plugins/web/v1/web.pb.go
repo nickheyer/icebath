@@ -771,8 +771,8 @@ const file_icebath_plugins_web_v1_web_proto_rawDesc = "" +
 	"\n" +
 	"WebService\x12Q\n" +
 	"\x04List\x12#.icebath.plugins.web.v1.ListRequest\x1a$.icebath.plugins.web.v1.ListResponse\x12W\n" +
-	"\x06Choose\x12%.icebath.plugins.web.v1.ChooseRequest\x1a&.icebath.plugins.web.v1.ChooseResponseB\xe4\x01\n" +
-	"\x1acom.icebath.plugins.web.v1B\bWebProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/web/v1;webv1\xa2\x02\x03IPW\xaa\x02\x16Icebath.Plugins.Web.V1\xca\x02\x16Icebath\\Plugins\\Web\\V1\xe2\x02\"Icebath\\Plugins\\Web\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Web::V1b\x06proto3"
+	"\x06Choose\x12%.icebath.plugins.web.v1.ChooseRequest\x1a&.icebath.plugins.web.v1.ChooseResponseB\xe7\x01\n" +
+	"\x1acom.icebath.plugins.web.v1B\bWebProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1;webv1\xa2\x02\x03IPW\xaa\x02\x16Icebath.Plugins.Web.V1\xca\x02\x16Icebath\\Plugins\\Web\\V1\xe2\x02\"Icebath\\Plugins\\Web\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Web::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_web_v1_web_proto_rawDescOnce sync.Once

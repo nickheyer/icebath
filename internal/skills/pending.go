@@ -16,12 +16,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
-	"github.com/nickheyer/icebath/internal/skills/pending"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/internal/tools/fuzzy"
-	"github.com/nickheyer/icebath/pkg/strs"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/skills/pending"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What the person is told once a write of a skill waits for them, the same each time so it is told once while it waits to be shown

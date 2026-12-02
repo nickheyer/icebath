@@ -5,11 +5,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/skills/design/server"
-	"github.com/nickheyer/icebath/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
 type commands struct {

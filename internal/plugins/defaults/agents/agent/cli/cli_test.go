@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	launchconfig "github.com/nickheyer/icebath/internal/launch/config"
-	terminalconfig "github.com/nickheyer/icebath/internal/terminal/config"
-	configv1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/config/v1/configv1connect"
+	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Settings service that holds values as they are written, ${NAME} and all, and answers them raw as what they come to for use

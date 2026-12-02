@@ -4,9 +4,9 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
-	"github.com/nickheyer/icebath/internal/profile"
-	"github.com/nickheyer/icebath/internal/trajectories"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
 )
 
 // Names of the events of a session saved as a trajectory and of a compression that ended

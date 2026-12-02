@@ -1,21 +1,21 @@
 package diskcleanup
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/cleanup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/hooks"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/pause"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/runner"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/slash"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/diskcleanup/uninstall"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/pause"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/runner"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/slash"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/uninstall"
 )
 
 // Disk cleanup: the throwaway files the agent makes, test and scratch scripts, temporary output and caches, tracked as the tools that write

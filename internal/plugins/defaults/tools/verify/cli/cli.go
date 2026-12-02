@@ -15,13 +15,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/nickheyer/icebath/internal/cli"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/recipes"
-	verifytools "github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/tools"
-	picked "github.com/nickheyer/icebath/internal/profile"
-	verifyv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/verify/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
+	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
+	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type commands struct{}

@@ -6,8 +6,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	cronv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/cron/v1"
-	"github.com/nickheyer/icebath/pkg/strs"
+	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What a preview of a schedule says along the bottom: what it means, its next three runs, and what to know of them

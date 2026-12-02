@@ -10,8 +10,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/nemorelay/bridge"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // The plugins file the runtime of the profile reads in place of the person's: the person's own while nothing is kept off and it is there,

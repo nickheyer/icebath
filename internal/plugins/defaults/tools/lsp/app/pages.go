@@ -3,10 +3,10 @@ package app
 import (
 	"strings"
 
-	lspconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/lsp/config"
-	lspv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	lspv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Pages inside Language servers that a search of Settings finds: the page of each server. Reading how the servers stand looks for each

@@ -3,8 +3,8 @@ package provider
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Total output a Gemini 4 request gets for an effort above high, over a decode that takes several hops

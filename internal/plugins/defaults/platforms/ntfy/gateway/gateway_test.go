@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	ntfyconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/ntfy/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	ntfyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/ntfy/config"
 )
 
 // An ntfy server of the test's own: what is published to a topic is streamed to whoever reads it

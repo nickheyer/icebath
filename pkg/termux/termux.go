@@ -6,7 +6,7 @@ package termux
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Folder Termux installs its programs, libraries and settings into, which PREFIX names in its shells

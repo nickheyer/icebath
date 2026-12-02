@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/git"
-	"github.com/nickheyer/icebath/internal/install"
-	updatesconfig "github.com/nickheyer/icebath/internal/update/config"
-	"github.com/nickheyer/icebath/pkg/proc"
+	"github.com/nickheyer/icebath/v2/internal/git"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Longest a run of git in a checkout may take, and a build of icebath
@@ -351,8 +351,14 @@ func (r *run) build(ctx context.Context, root string) (string, error) {
 	if b.Tags != "" {
 		args = append(args, "-tags", b.Tags)
 	}
-	if b.Flags != "" {
-		args = append(args, "-ldflags", b.Flags)
+	// A build with -trimpath records no linker flags, and the builds of a checkout that have it are the Makefile's, which strip the
+	// debug tables
+	flags := b.Flags
+	if flags == "" && b.Trimmed {
+		flags = "-s -w"
+	}
+	if flags != "" {
+		args = append(args, "-ldflags", flags)
 	}
 	args = append(args, "./cmd/icebath")
 	r.say("Building icebath in " + root + "…")

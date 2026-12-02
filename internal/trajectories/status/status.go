@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nickheyer/icebath/internal/status"
-	"github.com/nickheyer/icebath/internal/trajectories"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/internal/trajectories"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {

@@ -1,11 +1,11 @@
 package huggingface
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/huggingface/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/huggingface/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/huggingface/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/huggingface/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/huggingface/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

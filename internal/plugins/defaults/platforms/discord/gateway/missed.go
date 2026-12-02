@@ -14,11 +14,11 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	accessconfig "github.com/nickheyer/icebath/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/internal/gateway/wire"
-	discordconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Where the time of Discord's ids counts from, in milliseconds of the Unix clock

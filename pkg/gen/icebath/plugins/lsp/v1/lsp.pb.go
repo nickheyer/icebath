@@ -1592,8 +1592,8 @@ const file_icebath_plugins_lsp_v1_lsp_proto_rawDesc = "" +
 	"\x03Add\x12\".icebath.plugins.lsp.v1.AddRequest\x1a#.icebath.plugins.lsp.v1.AddResponse\x12Q\n" +
 	"\x04Turn\x12#.icebath.plugins.lsp.v1.TurnRequest\x1a$.icebath.plugins.lsp.v1.TurnResponse\x12W\n" +
 	"\x06Remove\x12%.icebath.plugins.lsp.v1.RemoveRequest\x1a&.icebath.plugins.lsp.v1.RemoveResponse\x12T\n" +
-	"\x05Trust\x12$.icebath.plugins.lsp.v1.TrustRequest\x1a%.icebath.plugins.lsp.v1.TrustResponseB\xe4\x01\n" +
-	"\x1acom.icebath.plugins.lsp.v1B\bLspProtoP\x01ZAgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/lsp/v1;lspv1\xa2\x02\x03IPL\xaa\x02\x16Icebath.Plugins.Lsp.V1\xca\x02\x16Icebath\\Plugins\\Lsp\\V1\xe2\x02\"Icebath\\Plugins\\Lsp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Lsp::V1b\x06proto3"
+	"\x05Trust\x12$.icebath.plugins.lsp.v1.TrustRequest\x1a%.icebath.plugins.lsp.v1.TrustResponseB\xe7\x01\n" +
+	"\x1acom.icebath.plugins.lsp.v1B\bLspProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1;lspv1\xa2\x02\x03IPL\xaa\x02\x16Icebath.Plugins.Lsp.V1\xca\x02\x16Icebath\\Plugins\\Lsp\\V1\xe2\x02\"Icebath\\Plugins\\Lsp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Lsp::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_lsp_v1_lsp_proto_rawDescOnce sync.Once

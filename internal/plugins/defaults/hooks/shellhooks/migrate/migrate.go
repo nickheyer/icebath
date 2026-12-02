@@ -5,11 +5,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	corehooks "github.com/nickheyer/icebath/internal/hooks"
-	"github.com/nickheyer/icebath/internal/migrate"
-	shellconfig "github.com/nickheyer/icebath/internal/plugins/defaults/hooks/shellhooks/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/hooks/shellhooks/hooks"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	corehooks "github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/migrate"
+	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
 )
 
 type landers struct {

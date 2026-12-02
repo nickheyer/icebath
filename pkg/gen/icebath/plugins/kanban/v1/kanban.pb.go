@@ -2919,8 +2919,8 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x06Assign\x12(.icebath.plugins.kanban.v1.AssignRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12]\n" +
 	"\x06Remove\x12(.icebath.plugins.kanban.v1.RemoveRequest\x1a).icebath.plugins.kanban.v1.RemoveResponse\x12]\n" +
 	"\x06Events\x12(.icebath.plugins.kanban.v1.EventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse\x12`\n" +
-	"\aCommand\x12).icebath.plugins.kanban.v1.CommandRequest\x1a*.icebath.plugins.kanban.v1.CommandResponseB\xfc\x01\n" +
-	"\x1dcom.icebath.plugins.kanban.v1B\vKanbanProtoP\x01ZGgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/kanban/v1;kanbanv1\xa2\x02\x03IPK\xaa\x02\x19Icebath.Plugins.Kanban.V1\xca\x02\x19Icebath\\Plugins\\Kanban\\V1\xe2\x02%Icebath\\Plugins\\Kanban\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Kanban::V1b\x06proto3"
+	"\aCommand\x12).icebath.plugins.kanban.v1.CommandRequest\x1a*.icebath.plugins.kanban.v1.CommandResponseB\xff\x01\n" +
+	"\x1dcom.icebath.plugins.kanban.v1B\vKanbanProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1;kanbanv1\xa2\x02\x03IPK\xaa\x02\x19Icebath.Plugins.Kanban.V1\xca\x02\x19Icebath\\Plugins\\Kanban\\V1\xe2\x02%Icebath\\Plugins\\Kanban\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Kanban::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_kanban_v1_kanban_proto_rawDescOnce sync.Once

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/llamacpp/catalog"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/catalog"
 )
 
 // Memory bandwidth in GB a second of discrete graphics, of shared memory, and of the computer's memory a spilled model reads from

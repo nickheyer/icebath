@@ -1,9 +1,9 @@
 package metaai
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/metaai/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/generators/metaai/generate"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/metaai/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/metaai/generate"
 )
 
 func Register(registries *plugins.Registries) {

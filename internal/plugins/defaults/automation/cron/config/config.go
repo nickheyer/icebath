@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/plugins/defaults/automation/cron/clocks"
+import "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
 
 const (
 	Key = "cron"

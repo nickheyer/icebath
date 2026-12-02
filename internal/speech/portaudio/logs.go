@@ -9,7 +9,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/speech/native"
+	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
 var (

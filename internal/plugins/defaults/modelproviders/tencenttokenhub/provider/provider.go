@@ -1,8 +1,8 @@
 package provider
 
 import (
-	tencenttokenhubconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/tencenttokenhub/config"
-	"github.com/nickheyer/icebath/internal/provider"
+	tencenttokenhubconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/tencenttokenhub/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 type specs struct{}

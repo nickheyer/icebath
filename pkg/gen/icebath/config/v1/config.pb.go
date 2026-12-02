@@ -2793,8 +2793,8 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04Show\x12\x1e.icebath.config.v1.ShowRequest\x1a\x1f.icebath.config.v1.ShowResponse\x12G\n" +
 	"\x04Read\x12\x1e.icebath.config.v1.ReadRequest\x1a\x1f.icebath.config.v1.ReadResponse\x12J\n" +
 	"\x05Write\x12\x1f.icebath.config.v1.WriteRequest\x1a .icebath.config.v1.WriteResponse\x12G\n" +
-	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponseB\xcb\x01\n" +
-	"\x15com.icebath.config.v1B\vConfigProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/config/v1;configv1\xa2\x02\x03ICX\xaa\x02\x11Icebath.Config.V1\xca\x02\x11Icebath\\Config\\V1\xe2\x02\x1dIcebath\\Config\\V1\\GPBMetadata\xea\x02\x13Icebath::Config::V1b\x06proto3"
+	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponseB\xce\x01\n" +
+	"\x15com.icebath.config.v1B\vConfigProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1;configv1\xa2\x02\x03ICX\xaa\x02\x11Icebath.Config.V1\xca\x02\x11Icebath\\Config\\V1\xe2\x02\x1dIcebath\\Config\\V1\\GPBMetadata\xea\x02\x13Icebath::Config::V1b\x06proto3"
 
 var (
 	file_icebath_config_v1_config_proto_rawDescOnce sync.Once

@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // MiniMax M3 on the global OpenAI compatible address splits its reasoning out, an ask only choosing adaptive or no thinking

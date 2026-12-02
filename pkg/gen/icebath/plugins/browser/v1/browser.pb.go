@@ -1112,8 +1112,8 @@ const file_icebath_plugins_browser_v1_browser_proto_rawDesc = "" +
 	"Disconnect\x12-.icebath.plugins.browser.v1.DisconnectRequest\x1a..icebath.plugins.browser.v1.DisconnectResponse\x12q\n" +
 	"\fCloseProfile\x12/.icebath.plugins.browser.v1.CloseProfileRequest\x1a0.icebath.plugins.browser.v1.CloseProfileResponse\x12e\n" +
 	"\bServices\x12+.icebath.plugins.browser.v1.ServicesRequest\x1a,.icebath.plugins.browser.v1.ServicesResponse\x12h\n" +
-	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponseB\x84\x02\n" +
-	"\x1ecom.icebath.plugins.browser.v1B\fBrowserProtoP\x01ZIgithub.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1;browserv1\xa2\x02\x03IPB\xaa\x02\x1aIcebath.Plugins.Browser.V1\xca\x02\x1aIcebath\\Plugins\\Browser\\V1\xe2\x02&Icebath\\Plugins\\Browser\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Browser::V1b\x06proto3"
+	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponseB\x87\x02\n" +
+	"\x1ecom.icebath.plugins.browser.v1B\fBrowserProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1;browserv1\xa2\x02\x03IPB\xaa\x02\x1aIcebath.Plugins.Browser.V1\xca\x02\x1aIcebath\\Plugins\\Browser\\V1\xe2\x02&Icebath\\Plugins\\Browser\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Browser::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_browser_v1_browser_proto_rawDescOnce sync.Once

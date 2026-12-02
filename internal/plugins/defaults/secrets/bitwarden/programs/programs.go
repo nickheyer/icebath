@@ -4,11 +4,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
 
-	packagesapp "github.com/nickheyer/icebath/internal/packages/app"
-	bitwardenconfig "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/config"
-	bitwardenpackages "github.com/nickheyer/icebath/internal/plugins/defaults/secrets/bitwarden/packages"
-	"github.com/nickheyer/icebath/internal/profile"
-	secretsapp "github.com/nickheyer/icebath/internal/secrets/app"
+	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
+	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	bitwardenpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	secretsapp "github.com/nickheyer/icebath/v2/internal/secrets/app"
 )
 
 type programs struct{}

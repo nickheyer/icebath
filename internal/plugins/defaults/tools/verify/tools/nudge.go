@@ -9,13 +9,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/contexts"
-	verifyconfig "github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/nudges"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/tools/verify/recipes"
-	"github.com/nickheyer/icebath/internal/tools"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
+	verifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/nudges"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 const (

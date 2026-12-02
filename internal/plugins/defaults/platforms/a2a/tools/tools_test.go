@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	a2aconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/a2a/config"
-	a2a "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/a2a/gateway"
-	"github.com/nickheyer/icebath/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
+	a2a "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // Other agents of the test's own, each under a path of one address: what each was sent, and how each answers

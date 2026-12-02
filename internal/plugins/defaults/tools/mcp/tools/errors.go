@@ -12,9 +12,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/nickheyer/icebath/internal/mcp"
-	"github.com/nickheyer/icebath/internal/packages"
-	"github.com/nickheyer/icebath/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // permanent for failures no retry mends: sign in, an address that is no MCP endpoint, a bad address, a missing command, a native addon of

@@ -1,11 +1,11 @@
 package kilocode
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/kilocode/credentials"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/kilocode/models"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/kilocode/provider"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/kilocode/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/credentials"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/models"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/provider"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/tokenizers"
 )
 
 func Register(registries *plugins.Registries) {

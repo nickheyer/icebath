@@ -3,11 +3,11 @@ package tokenizers
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/internal/config"
-	metaaiconfig "github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/metaai/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/modelproviders/openmodels"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/internal/tokenizers"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	metaaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openmodels"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 )
 
 type published struct{}

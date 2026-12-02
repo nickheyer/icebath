@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/internal/tools/diff"
-	"github.com/nickheyer/icebath/internal/tools/document"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/tools/document"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // UTF-16 files past this size are left as binary

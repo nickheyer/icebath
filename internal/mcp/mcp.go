@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Server icebath knows how to set up: one of the bundled catalog, of a folder of manifests, or one an extension ships

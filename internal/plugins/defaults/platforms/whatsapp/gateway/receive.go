@@ -20,9 +20,9 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	whatsappconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/whatsapp/config"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	whatsappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Mark before what the owner of an account kept for the agent typed on its phone, so the agent tells it from what the person wrote

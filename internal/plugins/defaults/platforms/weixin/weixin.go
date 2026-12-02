@@ -1,9 +1,9 @@
 package weixin
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/weixin/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/platforms/weixin/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/gateway"
 )
 
 // Weixin: a person's own WeChat account, linked through Tencent's iLink service by a code scanned with the phone

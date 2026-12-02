@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/internal/config"
+import "github.com/nickheyer/icebath/v2/internal/config"
 
 // Registers the settings every profile has for its stores. A change to any setting of the stores fetches them again at once, so none waits
 // for icebath to start again

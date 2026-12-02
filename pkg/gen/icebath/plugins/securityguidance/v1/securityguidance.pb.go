@@ -645,8 +645,8 @@ const file_icebath_plugins_securityguidance_v1_securityguidance_proto_rawDesc = 
 	"\x06Status\x122.icebath.plugins.securityguidance.v1.StatusRequest\x1a3.icebath.plugins.securityguidance.v1.StatusResponse\x12k\n" +
 	"\x04Rule\x120.icebath.plugins.securityguidance.v1.RuleRequest\x1a1.icebath.plugins.securityguidance.v1.RuleResponse\x12k\n" +
 	"\x04Scan\x120.icebath.plugins.securityguidance.v1.ScanRequest\x1a1.icebath.plugins.securityguidance.v1.ScanResponse\x12t\n" +
-	"\aCommand\x123.icebath.plugins.securityguidance.v1.CommandRequest\x1a4.icebath.plugins.securityguidance.v1.CommandResponseB\xcc\x02\n" +
-	"'com.icebath.plugins.securityguidance.v1B\x15SecurityguidanceProtoP\x01Z[github.com/nickheyer/icebath/pkg/gen/icebath/plugins/securityguidance/v1;securityguidancev1\xa2\x02\x03IPS\xaa\x02#Icebath.Plugins.Securityguidance.V1\xca\x02#Icebath\\Plugins\\Securityguidance\\V1\xe2\x02/Icebath\\Plugins\\Securityguidance\\V1\\GPBMetadata\xea\x02&Icebath::Plugins::Securityguidance::V1b\x06proto3"
+	"\aCommand\x123.icebath.plugins.securityguidance.v1.CommandRequest\x1a4.icebath.plugins.securityguidance.v1.CommandResponseB\xcf\x02\n" +
+	"'com.icebath.plugins.securityguidance.v1B\x15SecurityguidanceProtoP\x01Z^github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1;securityguidancev1\xa2\x02\x03IPS\xaa\x02#Icebath.Plugins.Securityguidance.V1\xca\x02#Icebath\\Plugins\\Securityguidance\\V1\xe2\x02/Icebath\\Plugins\\Securityguidance\\V1\\GPBMetadata\xea\x02&Icebath::Plugins::Securityguidance::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_securityguidance_v1_securityguidance_proto_rawDescOnce sync.Once

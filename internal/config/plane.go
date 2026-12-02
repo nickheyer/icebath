@@ -7,7 +7,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/internal/config/remote"
+	"github.com/nickheyer/icebath/v2/internal/config/remote"
 )
 
 // Settings of a profile Remote Config holds, every name as the plane spells it

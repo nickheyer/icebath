@@ -18,9 +18,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/internal/gateway"
-	"github.com/nickheyer/icebath/internal/gateway/gatewaytest"
-	qqconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/qqbot/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	qqconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/qqbot/config"
 )
 
 // A QQ of the test's own: it makes a bot once the code was asked about twice, signs the bot in, hands out a socket and keeps the calls

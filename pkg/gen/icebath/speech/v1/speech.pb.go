@@ -7,7 +7,7 @@
 package speechv1
 
 import (
-	v1 "github.com/nickheyer/icebath/pkg/gen/icebath/config/v1"
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -3121,8 +3121,8 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\rChangeProgram\x12'.icebath.speech.v1.ChangeProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
 	"\rRemoveProgram\x12'.icebath.speech.v1.RemoveProgramRequest\x1a\x1f.icebath.speech.v1.ProgramReply\x12Y\n" +
 	"\vMicrophones\x12%.icebath.speech.v1.MicrophonesRequest\x1a#.icebath.speech.v1.MicrophonesReply\x12J\n" +
-	"\x06Values\x12 .icebath.speech.v1.ValuesRequest\x1a\x1e.icebath.speech.v1.ValuesReplyB\xcb\x01\n" +
-	"\x15com.icebath.speech.v1B\vSpeechProtoP\x01Z?github.com/nickheyer/icebath/pkg/gen/icebath/speech/v1;speechv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Speech.V1\xca\x02\x11Icebath\\Speech\\V1\xe2\x02\x1dIcebath\\Speech\\V1\\GPBMetadata\xea\x02\x13Icebath::Speech::V1b\x06proto3"
+	"\x06Values\x12 .icebath.speech.v1.ValuesRequest\x1a\x1e.icebath.speech.v1.ValuesReplyB\xce\x01\n" +
+	"\x15com.icebath.speech.v1B\vSpeechProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1;speechv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Speech.V1\xca\x02\x11Icebath\\Speech\\V1\xe2\x02\x1dIcebath\\Speech\\V1\\GPBMetadata\xea\x02\x13Icebath::Speech::V1b\x06proto3"
 
 var (
 	file_icebath_speech_v1_speech_proto_rawDescOnce sync.Once

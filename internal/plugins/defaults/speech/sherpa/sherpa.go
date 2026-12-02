@@ -1,9 +1,9 @@
 package sherpa
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/sherpa/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/speech/sherpa/service"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/service"
 )
 
 func Register(registries *plugins.Registries) {

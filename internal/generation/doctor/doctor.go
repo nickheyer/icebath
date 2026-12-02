@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/doctor"
-	"github.com/nickheyer/icebath/internal/generation"
-	generationconfig "github.com/nickheyer/icebath/internal/generation/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/generation"
+	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
 type checks struct {

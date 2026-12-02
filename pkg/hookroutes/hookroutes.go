@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/pkg/hooksig"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
 
 // The secret alpha spells a route that takes events with no signature with, which a listener of this computer alone takes

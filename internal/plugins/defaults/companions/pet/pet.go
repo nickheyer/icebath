@@ -1,17 +1,17 @@
 package pet
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/app"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/backup"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/doctor"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/hatchery"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/monitoring"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/security"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/server"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/status"
-	"github.com/nickheyer/icebath/internal/plugins/defaults/companions/pet/store"
+	"github.com/nickheyer/icebath/v2/internal/plugins"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/app"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/backup"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/doctor"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/security"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/server"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
 )
 
 func Register(registries *plugins.Registries) {

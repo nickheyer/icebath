@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/nickheyer/icebath/internal/config"
-	codexapptransport "github.com/nickheyer/icebath/internal/plugins/defaults/transports/codexappserver/transport"
-	"github.com/nickheyer/icebath/internal/uninstall"
-	"github.com/nickheyer/icebath/pkg/strs"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type left struct {

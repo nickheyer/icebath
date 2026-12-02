@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/internal/monitoring"
+	"github.com/nickheyer/icebath/v2/internal/monitoring"
 )
 
 // Happening of a command whose extension stopped answering while it ran in its place

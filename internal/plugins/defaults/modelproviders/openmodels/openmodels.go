@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tokenizers"
-	"github.com/nickheyer/icebath/pkg/tokenizers/tiktoken"
+	"github.com/nickheyer/icebath/v2/internal/tokenizers"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // A maker of models: the accounts providers write its models under, its account on the hub, and the repositories of its models by

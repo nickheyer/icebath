@@ -1,10 +1,10 @@
 package app
 
 import (
-	vaultconfig "github.com/nickheyer/icebath/internal/vault/config"
-	vaultv1 "github.com/nickheyer/icebath/pkg/gen/icebath/vault/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/vault/v1/vaultv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	vaultv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Pages inside Autofill vault that a search of Settings finds: the vault key, each item of this vault by its name and site, never what it

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	emailconfig "github.com/nickheyer/icebath/internal/plugins/defaults/platforms/email/config"
-	"github.com/nickheyer/icebath/internal/provider"
-	"github.com/nickheyer/icebath/pkg/httpx"
+	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Port IMAP is encrypted on from the start

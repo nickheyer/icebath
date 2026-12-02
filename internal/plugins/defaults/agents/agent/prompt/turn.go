@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	agentconfig "github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/internal/prompt"
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
 // Names the profile the session runs on, the folder it reads and writes, and where the other profiles live

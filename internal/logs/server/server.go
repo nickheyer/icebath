@@ -8,11 +8,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/logs"
-	"github.com/nickheyer/icebath/internal/server"
-	logsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/logs/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/logs/v1/logsv1connect"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/logs"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	logsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1/logsv1connect"
 )
 
 type service struct {

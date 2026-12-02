@@ -1,9 +1,9 @@
 package app
 
 import (
-	browserv1 "github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1"
-	"github.com/nickheyer/icebath/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
-	"github.com/nickheyer/icebath/pkg/tui"
+	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Pages inside Browser that a search of Settings finds: the page of each service that opens pages. Listing the services asks each browser

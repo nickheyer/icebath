@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/pkg/hooksig"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
 
 // The kind a webhook is of when it names none: the signed events services post to its address

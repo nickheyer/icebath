@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 // Rows as a report shows them: each secret in the form and out of the row, and every other secret what they say quotes masked

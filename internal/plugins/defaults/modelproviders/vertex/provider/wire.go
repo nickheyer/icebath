@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/internal/provider"
+import "github.com/nickheyer/icebath/v2/internal/provider"
 
 // Thinking config of the request in the snake case google block Vertex's OpenAI compatible surface takes
 func extraBody(call *provider.Call) map[string]any {

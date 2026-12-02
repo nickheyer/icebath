@@ -2,9 +2,9 @@
 package turns
 
 import (
-	"github.com/nickheyer/icebath/internal/plugins/defaults/agents/agent/summary"
-	"github.com/nickheyer/icebath/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // The line closing the turn whose messages these are, the person's message first: each tool call that ended counted by its result, a call

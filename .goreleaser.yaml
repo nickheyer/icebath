@@ -6,10 +6,14 @@ before:
     - go mod download
 
 # FULL BUILDS ONLY
+# A release compiles each target in a job of its own (release.yml's build jobs run goreleaser build for one target each), and the job
+# that publishes takes those programs through scripts/release/go.sh, the tool of the builds: go itself, but for a build where
+# RELEASE_PREBUILT names the folder the programs were downloaded into
 builds:
   - id: full
     main: ./cmd/icebath
     binary: icebath
+    tool: ./scripts/release/go.sh
     env: [CGO_ENABLED=0]
     flags: [-trimpath]
     tags: [goolm]
@@ -22,6 +26,7 @@ builds:
   - id: full-android
     main: ./cmd/icebath
     binary: icebath
+    tool: ./scripts/release/go.sh
     env:
       - CGO_ENABLED=1
       - >-
@@ -216,6 +221,12 @@ dockers_v2:
       - internal/plugins/defaults/tools/browser/packages/lock.json
       - internal/speech/packages/lock.json
       - internal/plugins/defaults/tools/files/packages/lock.json
+    # The layers that hold no part of the release (the Dockerfile's system stage), which release.yml's layers jobs built for each
+    # platform on a runner of that platform, so nothing but the program's own step runs under emulation; where a job left none, the
+    # stage is built here
+    flags:
+      - '{{ with envOrDefault "IMAGE_LAYERS_AMD64" "" }}--cache-from=type=local,src={{ . }}{{ end }}'
+      - '{{ with envOrDefault "IMAGE_LAYERS_ARM64" "" }}--cache-from=type=local,src={{ . }}{{ end }}'
     # The base image the release was built on, as goreleaser reads it from the Dockerfile
     annotations:
       org.opencontainers.image.base.name: "{{ .BaseImage }}"
@@ -307,7 +318,8 @@ aurs:
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
 
 # The AUR's source package, built by makepkg from the tree at the tag with the Makefile's tags; the tree has no repository, so the version
-# is given with -X as install.Running reads a build with no stamp of version control. Stable releases alone
+# is given with -X as install.built takes it, the value a build with no stamp of version control is given: the version, the commit and
+# the commit's time, each followed by its comma. Stable releases alone
 aur_sources:
   - name: icebath
     homepage: https://icebath.app
@@ -332,7 +344,7 @@ aur_sources:
       export CGO_CXXFLAGS="${CXXFLAGS}"
       export CGO_LDFLAGS="${LDFLAGS}"
       export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
-      go build -tags goolm -o icebath -ldflags="-linkmode=external -X github.com/nickheyer/icebath/internal/install.tagged=v${pkgver}" ./cmd/icebath
+      go build -tags goolm -o icebath -ldflags="-linkmode=external -X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v${pkgver},{{ .FullCommit }},{{ .CommitDate }}," ./cmd/icebath
     package: |-
       install -Dm755 ./icebath "${pkgdir}/usr/lib/icebath/icebath"
       printf 'method=pacman\npackage=icebath\nrepository=https://github.com/nickheyer/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"

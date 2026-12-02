@@ -1,9 +1,9 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/internal/config"
-	"github.com/nickheyer/icebath/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 )
 
 // Sections of what the profile's skills declare: the values they read, and the variables they need

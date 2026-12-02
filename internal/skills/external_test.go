@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/internal/config"
-	skillsconfig "github.com/nickheyer/icebath/internal/skills/config"
-	"github.com/nickheyer/icebath/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/config"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // An extra skill folder the settings name by a reference is read from the folder the variable names, and told as the settings write it
