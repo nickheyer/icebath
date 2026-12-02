@@ -31,7 +31,7 @@ let
         type = types.package;
         default = defaultPackage;
         defaultText = defaultPackageText;
-        description = "The icebath program the server runs: icebath, icebath-noextras or icebath-core of this flake.";
+        description = "The icebath program the server runs: icebath of this flake.";
       };
 
       workingDirectory = mkOption {

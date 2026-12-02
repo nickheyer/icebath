@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Readies nickheyer/icebath to publish what .github/workflows/release.yml publishes. It makes what can be made here: the release key and the
 # keys the packages are signed with (each only when .env has none), the deploy keys of the Homebrew tap and the Scoop bucket and the AUR key,
-# the tap and the bucket, the forks of winget-pkgs and termux-packages, and the environment pypi. Every private value is kept in .env at
+# the tap and the bucket, and the forks of winget-pkgs and termux-packages. Every private value is kept in .env at
 # the root of the checkout, every public half is written where the tree publishes and trusts it, and every secret release.yml names is set
 # on the repository. What only the owner can do on another site is said at the end, and the script fails until nothing is left. make setup
 # runs it; make setup DRY_RUN=1, or the script with --dry-run, says everything it would make, write and set, and changes nothing
@@ -324,8 +324,10 @@ can_push() {
 if fork microsoft/winget-pkgs && [ -n "${WINGET_TOKEN:-}" ] && ! can_push "$WINGET_TOKEN" winget-pkgs microsoft/winget-pkgs; then
   left+=("give WINGET_TOKEN push access to $owner/winget-pkgs, a fork of microsoft/winget-pkgs (a classic token with public_repo)")
 fi
-if fork termux/termux-packages && [ -n "${TERMUX_TOKEN:-}" ] && ! can_push "$TERMUX_TOKEN" termux-packages termux/termux-packages; then
-  left+=("give TERMUX_TOKEN push access to $owner/termux-packages, a fork of termux/termux-packages (a classic token with public_repo)")
+# The pull request to termux/termux-packages is made with TERMUX_TOKEN, else with WINGET_TOKEN, a GitHub token of the same kind
+termux_token=${TERMUX_TOKEN:-${WINGET_TOKEN:-}}
+if fork termux/termux-packages && [ -n "$termux_token" ] && ! can_push "$termux_token" termux-packages termux/termux-packages; then
+  left+=("give WINGET_TOKEN push access to $owner/termux-packages, a fork of termux/termux-packages (a classic token with public_repo)")
 fi
 
 # Cloudflare's own check of the token the site is deployed with: a token of the owner's user, else one of the account site/wrangler.jsonc
@@ -343,19 +345,11 @@ if [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
   [ "$status" = active ] || left+=("CLOUDFLARE_API_TOKEN is not an active Cloudflare API token: make one that may edit Workers")
 fi
 
-# The environment the PyPI publisher names
-if gh api "repos/$repo/environments/pypi" > /dev/null 2>&1; then
-  :
-elif $dry; then
-  would "make the environment pypi on $repo"
-else
-  gh api -X PUT "repos/$repo/environments/pypi" > /dev/null 2>&1 || left+=("make the environment pypi in the settings of $repo, Environments")
-fi
-
-# Every secret release.yml and the workflows it calls name; those it needs for every release, then those of a stable one
+# Every secret release.yml and the workflows it calls name; those it needs for every release, then those of a stable one. TERMUX_TOKEN is
+# one a release does without: the pull request to termux/termux-packages is made with WINGET_TOKEN when it is not set
 required=(COSIGN_PRIVATE_KEY COSIGN_PASSWORD REPO_GPG_KEY APK_RSA_KEY HOMEBREW_TAP_KEY SCOOP_BUCKET_KEY AUR_KEY WINGET_TOKEN CHOCOLATEY_API_KEY
-  TERMUX_TOKEN CLOUDFLARE_API_TOKEN)
-optional=(REPO_GPG_PASSPHRASE PYPI_API_TOKEN SKILLS_INDEX_TOKEN)
+  PYPI_API_TOKEN CLOUDFLARE_API_TOKEN)
+optional=(REPO_GPG_PASSPHRASE TERMUX_TOKEN SKILLS_INDEX_TOKEN)
 for name in "${required[@]}" "${optional[@]}"; do
   if [ -n "${!name:-}" ]; then
     if $dry; then
@@ -368,7 +362,7 @@ for name in "${required[@]}" "${optional[@]}"; do
   elif [[ " ${required[*]} " == *" $name "* ]]; then
     case "$name" in
       WINGET_TOKEN) left+=("put WINGET_TOKEN in .env: a classic GitHub token of $owner with public_repo, for the pull requests to microsoft/winget-pkgs") ;;
-      TERMUX_TOKEN) left+=("put TERMUX_TOKEN in .env: a classic GitHub token of $owner with public_repo, for the pull requests to termux/termux-packages") ;;
+      PYPI_API_TOKEN) left+=("put PYPI_API_TOKEN in .env: an API token of your account on https://pypi.org/manage/account/token/, for icebath-cli") ;;
       CHOCOLATEY_API_KEY) left+=("put CHOCOLATEY_API_KEY in .env: the API key of your account on https://community.chocolatey.org/account") ;;
       CLOUDFLARE_API_TOKEN) left+=("put CLOUDFLARE_API_TOKEN in .env: a Cloudflare API token that may edit Workers, for icebath.app") ;;
       *) left+=("put $name in .env") ;;
@@ -376,12 +370,8 @@ for name in "${required[@]}" "${optional[@]}"; do
   fi
 done
 
-# What only the owner can do on PyPI and on GitHub's package pages. Reading a package's visibility takes the scope read:packages, which gh
-# does not ask for when it signs in, so its refusal is told apart from a package that is not published yet
-pypi=$(curl -fsS --max-time 30 -o /dev/null -w '%{http_code}' https://pypi.org/pypi/icebath-cli/json 2> /dev/null || true)
-if [ "$pypi" != 200 ]; then
-  left+=("add a pending publisher on https://pypi.org/manage/account/publishing/ for the project icebath-cli: owner $owner, repository icebath, workflow release.yml, environment pypi; and a second with the workflow pypi.yml")
-fi
+# What only the owner can do on GitHub's package pages. Reading a package's visibility takes the scope read:packages, which gh does not ask
+# for when it signs in, so its refusal is told apart from a package that is not published yet
 for image in icebath icebath-sandbox; do
   if visibility=$(gh api "users/$owner/packages/container/$image" -q .visibility 2> "$work/gh.err"); then
     if [ "$visibility" = private ]; then

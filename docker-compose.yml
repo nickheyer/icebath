@@ -11,11 +11,9 @@ name: icebath
 services:
   icebath:
     image: ghcr.io/nickheyer/icebath:latest
-    # docker compose build makes the image from this checkout instead (TIER: full, noextras or core)
+    # docker compose build makes the image from this checkout instead
     build:
       context: .
-      args:
-        TIER: full
     container_name: icebath
     restart: unless-stopped
     # The server listens at its own address, 127.0.0.1:7433 unless /server says another, and the host's network makes that the host's

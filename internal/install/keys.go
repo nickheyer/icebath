@@ -18,7 +18,13 @@ type Key struct {
 // half is added here; rotating it adds the new key and sets Retired of the old one. The install scripts check a release with the same
 // list, written again in each: TRUSTED_KEYS of scripts/install.sh and $TrustedKeys of scripts/install.ps1, which only checks an Ed25519
 // key where openssl is on PATH, so the key is best ECDSA P-256, the kind cosign makes
-var trusted = []Key{}
+var trusted = []Key{
+	{Added: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), PEM: `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB0FbRI6v8AkU97VfEzjV9ZL0GzHO
+Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
+-----END PUBLIC KEY-----
+`},
+}
 
 // Keys this build trusts, the oldest first, which icebath.app publishes for a person to check a download with; an error names a key that
 // does not read as one a release can be checked with

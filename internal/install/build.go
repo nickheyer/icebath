@@ -23,21 +23,6 @@ const (
 	mainModule  = "github.com/nickheyer/icebath"
 )
 
-// Which part of icebath a program carries, as its build tags choose
-type Tier string
-
-const (
-	// Every part: what releases ship
-	Full Tier = "full"
-	// The core and the plugins, no extras
-	NoExtras Tier = "noextras"
-	// The core alone
-	Core Tier = "core"
-)
-
-// Build tag of each tier but the full one
-var tierTags = map[Tier]string{NoExtras: "icebath_noextras", Core: "icebath_core"}
-
 // What a program of icebath was built from, read from the build info of the program file without running it
 type Build struct {
 	// As the build names it: v1.4.2, a prerelease such as v1.5.0-main.4, a pseudo version such as v1.4.3-0.20261201120000-abcdef123456,
@@ -49,7 +34,6 @@ type Build struct {
 	Time time.Time
 	// Built from a tree with changes not committed
 	Modified bool
-	Tier     Tier
 	OS, Arch string
 	// Go toolchain it was built with
 	Go string
@@ -86,7 +70,7 @@ const (
 
 // Build of this process
 var running = sync.OnceValue(func() Build {
-	b := Build{OS: runtime.GOOS, Arch: runtime.GOARCH, Go: runtime.Version(), Tier: Full}
+	b := Build{OS: runtime.GOOS, Arch: runtime.GOARCH, Go: runtime.Version()}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		b = fromInfo(info)
 	}
@@ -123,7 +107,7 @@ func Read(program string) (Build, error) {
 
 // Build as the build info says it
 func fromInfo(info *debug.BuildInfo) Build {
-	b := Build{Version: strings.TrimSuffix(info.Main.Version, "+dirty"), Go: info.GoVersion, Tier: Full}
+	b := Build{Version: strings.TrimSuffix(info.Main.Version, "+dirty"), Go: info.GoVersion}
 	if b.Version == "(devel)" {
 		b.Version = ""
 	}
@@ -151,13 +135,6 @@ func fromInfo(info *debug.BuildInfo) Build {
 		b.Modified = true
 	}
 	given(&b, stamped(b.Flags))
-	for _, tag := range strings.FieldsFunc(b.Tags, func(r rune) bool { return r == ',' || r == ' ' }) {
-		for tier, named := range tierTags {
-			if tag == named && (b.Tier == Full || tier == Core) {
-				b.Tier = tier
-			}
-		}
-	}
 	return b
 }
 
@@ -280,14 +257,11 @@ func (b Build) Shown() string {
 	return shown
 }
 
-// One line naming the build whole: version, commit, tier, OS and architecture, toolchain
+// One line naming the build whole: version, commit, OS and architecture, toolchain
 func (b Build) Line() string {
 	parts := []string{"icebath " + b.Shown()}
 	if b.Commit != "" && b.Published() {
 		parts = append(parts, b.Short())
-	}
-	if b.Tier != Full && b.Tier != "" {
-		parts = append(parts, string(b.Tier)+" build")
 	}
 	return strings.Join(append(parts, b.OS+"/"+b.Arch, b.Go), " · ")
 }

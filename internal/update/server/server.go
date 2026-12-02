@@ -176,7 +176,7 @@ func options(ctx context.Context, o *updatev1.Options, by string) update.Options
 }
 
 func build(b install.Build) *updatev1.Build {
-	out := &updatev1.Build{Shown: b.Shown(), Version: b.Version, Commit: b.Commit, Modified: b.Modified, Tier: string(b.Tier), Os: b.OS,
+	out := &updatev1.Build{Shown: b.Shown(), Version: b.Version, Commit: b.Commit, Modified: b.Modified, Os: b.OS,
 		Arch: b.Arch, Go: b.Go, Epoch: int32(b.Epoch), Line: b.Line()}
 	if !b.Time.IsZero() {
 		out.Time = timestamppb.New(b.Time)

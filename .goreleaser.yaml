@@ -1,7 +1,3 @@
-# Releases of icebath: what the self-update (internal/install/release.go), the install scripts, the packages of every platform and the site
-# read. .github/workflows/release.yml runs it for a stable tag vX.Y.Z, a build of main vX.Y.Z-main.N and a channel's build vX.Y.Z-<channel>.N,
-# with the variables it names there: RELEASE_BRANCH, RELEASE_CHANNEL, COSIGN_KEY_FILE, COSIGN_PASSWORD, REPO_GPG_KEY_FILE, APK_RSA_KEY_FILE,
-# AUR_KEY, HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY, and the runner's ANDROID_NDK_LATEST_HOME.
 version: 2
 project_name: icebath
 
@@ -9,8 +5,7 @@ before:
   hooks:
     - go mod download
 
-# The three tiers the Makefile builds, with its flags and tags, cgo off so the program needs no C library beyond the system's own. Go stamps
-# the version, the commit and the tags into the build info of each program from the tagged checkout, which is how an update knows what runs
+# FULL BUILDS ONLY
 builds:
   - id: full
     main: ./cmd/icebath
@@ -22,32 +17,12 @@ builds:
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
-  - id: noextras
-    main: ./cmd/icebath
-    binary: icebath
-    env: [CGO_ENABLED=0]
-    flags: [-trimpath]
-    tags: [goolm, icebath_noextras]
-    ldflags: ["-s -w"]
-    goos: [linux, darwin, windows]
-    goarch: [amd64, arm64]
-    mod_timestamp: "{{ .CommitTimestamp }}"
-  - id: core
-    main: ./cmd/icebath
-    binary: icebath
-    env: [CGO_ENABLED=0]
-    flags: [-trimpath]
-    tags: [goolm, icebath_core]
-    ldflags: ["-s -w"]
-    goos: [linux, darwin, windows]
-    goarch: [amd64, arm64]
-    mod_timestamp: "{{ .CommitTimestamp }}"
-  # Termux's builds, each tier for the four architectures Android runs on: cgo with the NDK's clang for Android 7 (API 24, Termux's
-  # floor), as Go resolves names through bionic and purego loads libraries only through cgo there
+  # Termux's build, for the four architectures Android runs on: cgo with the NDK's clang for Android 7 (API 24, Termux's floor), as Go
+  # resolves names through bionic and purego loads libraries only through cgo there
   - id: full-android
     main: ./cmd/icebath
     binary: icebath
-    env: &android
+    env:
       - CGO_ENABLED=1
       - >-
         CC={{ .Env.ANDROID_NDK_LATEST_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/{{ if eq .Arch "arm64" }}aarch64-linux-android24{{ else if eq .Arch "arm" }}armv7a-linux-androideabi24{{ else if eq .Arch "amd64" }}x86_64-linux-android24{{ else }}i686-linux-android24{{ end }}-clang
@@ -58,31 +33,9 @@ builds:
     goarch: [arm64, arm, amd64, "386"]
     goarm: ["7"]
     mod_timestamp: "{{ .CommitTimestamp }}"
-  - id: noextras-android
-    main: ./cmd/icebath
-    binary: icebath
-    env: *android
-    flags: [-trimpath]
-    tags: [goolm, icebath_noextras]
-    ldflags: ["-s -w"]
-    goos: [android]
-    goarch: [arm64, arm, amd64, "386"]
-    goarm: ["7"]
-    mod_timestamp: "{{ .CommitTimestamp }}"
-  - id: core-android
-    main: ./cmd/icebath
-    binary: icebath
-    env: *android
-    flags: [-trimpath]
-    tags: [goolm, icebath_core]
-    ldflags: ["-s -w"]
-    goos: [android]
-    goarch: [arm64, arm, amd64, "386"]
-    goarm: ["7"]
-    mod_timestamp: "{{ .CommitTimestamp }}"
 
-# Named as install.Archive names them: icebath_<version>_<os>_<arch> for every part, icebath-noextras_… and icebath-core_… for the others,
-# a zip on Windows, the program at the root; every file dated by the commit, so a build of the tag makes the same bytes
+# Named as install.Archive names the full build: icebath_<version>_<os>_<arch>, a zip on Windows, the program at the root; every file dated
+# by the commit, so a build of the tag makes the same bytes
 archives:
   - id: full
     ids: [full, full-android]
@@ -91,38 +44,6 @@ archives:
       - goos: windows
         formats: [zip]
     name_template: "icebath_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    builds_info:
-      mtime: "{{ .CommitDate }}"
-    files:
-      - src: LICENSE
-        info:
-          mtime: "{{ .CommitDate }}"
-      - src: README.md
-        info:
-          mtime: "{{ .CommitDate }}"
-  - id: noextras
-    ids: [noextras, noextras-android]
-    formats: [tar.gz]
-    format_overrides:
-      - goos: windows
-        formats: [zip]
-    name_template: "icebath-noextras_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    builds_info:
-      mtime: "{{ .CommitDate }}"
-    files:
-      - src: LICENSE
-        info:
-          mtime: "{{ .CommitDate }}"
-      - src: README.md
-        info:
-          mtime: "{{ .CommitDate }}"
-  - id: core
-    ids: [core, core-android]
-    formats: [tar.gz]
-    format_overrides:
-      - goos: windows
-        formats: [zip]
-    name_template: "icebath-core_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     builds_info:
       mtime: "{{ .CommitDate }}"
     files:
@@ -205,14 +126,11 @@ release:
 
     The images are signed with the same key: `cosign verify --key release.pub ghcr.io/nickheyer/icebath:{{ .Version }}`.
 
-# The Linux packages: the program in /usr/lib/icebath with /usr/bin/icebath leading to it, and the stamp beside it that tells icebath which
-# package manager holds it and the package's name, for the words of its update and removal
+# LINUX PACKAGES
 nfpms:
   - id: linux
     ids: [full]
     package_name: icebath
-    # The conventional names of each package manager for a release; a prerelease is named by its version as the tag writes it, as the
-    # conventional names write its prerelease with a ~ that GitHub turns into a dot, which checksums.txt would then not name
     file_name_template: >-
       {{ if .Prerelease }}{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ .ConventionalExtension }}{{ else }}{{ .ConventionalFileName }}{{ end }}
     vendor: Nicholas W. Heyer
@@ -307,7 +225,6 @@ dockers_v2:
       VERSION: "{{ .Version }}"
       REVISION: "{{ .FullCommit }}"
       CREATED: "{{ .CommitDate }}"
-      TIER: full
       SOURCE_DATE_EPOCH: "{{ .CommitTimestamp }}"
 
 # The images signed with the release key

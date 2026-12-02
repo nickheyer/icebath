@@ -10,8 +10,6 @@ param(
     [string]$Channel = $env:ICEBATH_INSTALL_CHANNEL,
     # Install this release, such as 1.4.2
     [string]$Version = $env:ICEBATH_VERSION,
-    # full (the default), noextras or core
-    [string]$Tier = $env:ICEBATH_INSTALL_TIER,
     # Folder of the program, %LOCALAPPDATA%\Programs\icebath when none is given
     [string]$Dir = $env:ICEBATH_INSTALL_DIR,
     # GitHub repository of the releases
@@ -49,7 +47,14 @@ $ProgramLimit = 1GB
 
 # Keys the releases of icebath are signed with, the same list as internal/install/keys.go: the day each was added, the day after which a
 # release signed by it alone is refused (empty while it is in use), and its PKIX PEM as cosign public-key prints it
-$TrustedKeys = @()
+$TrustedKeys = @(
+    @{ Added = '2026-12-02'; Retired = ''; Pem = @'
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB0FbRI6v8AkU97VfEzjV9ZL0GzHO
+Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
+-----END PUBLIC KEY-----
+'@ }
+)
 
 # Only a script run from its file owns its process and may exit; text run by iex runs in the caller's session, whose window stays open
 $script:RunAsFile = [bool]$PSCommandPath
@@ -75,7 +80,6 @@ function Invoke-UnixInstall {
     $arguments = @()
     if ($Channel) { $arguments += @('--channel', $Channel) }
     if ($Version) { $arguments += @('--version', $Version) }
-    if ($Tier) { $arguments += @('--tier', $Tier) }
     if ($Dir) { $arguments += @('--dir', $Dir) }
     if ($Repository) { $arguments += @('--repository', $Repository) }
     if ($From) { $arguments += @('--from', $From) }
@@ -320,11 +324,9 @@ function Get-Architecture {
     Stop-Install "icebath has no build for the $native processor of this computer. Its builds are for 64 bit Windows on x64 and ARM64."
 }
 
-# Name of the release archive of a version for the tier, as Archive of internal/install names it
+# Name of the release archive of a version, as Archive of internal/install names the full build, the one a release ships
 function Get-ArchiveName([string]$Tag, [string]$Arch) {
-    $name = 'icebath'
-    if ($Tier -ne 'full') { $name = "icebath-$Tier" }
-    return "{0}_{1}_windows_{2}.zip" -f $name, ($Tag -replace '^v', ''), $Arch
+    return "icebath_{0}_windows_{1}.zip" -f ($Tag -replace '^v', ''), $Arch
 }
 
 # Reads and checks a file of the channel archive: pinned by the digest its channel gives, its signature beside it checked when the script
@@ -704,8 +706,6 @@ function Install-Program([string]$Staged, [string]$Program) {
 }
 
 function Install-Icebath {
-    if (-not $Tier) { $Tier = 'full' }
-    if ($Tier -cnotin @('full', 'noextras', 'core')) { Stop-Install "$Tier is no tier of icebath: give full, noextras or core." }
     if ($Channel -and (-not (Test-Shape $Channel '^[a-z0-9]+(-[a-z0-9]+)*$') -or $Channel.Length -gt 32)) {
         Stop-Install "$Channel is no channel name: a channel is named with lower case letters and digits joined by dashes, such as stable, main or canary."
     }
@@ -794,9 +794,8 @@ function Install-Icebath {
                 $archive = Get-ArchiveName $tag $arch
             } else {
                 $prefix = 'icebath'
-                if ($Tier -ne 'full') { $prefix = "icebath-$Tier" }
                 $found = @(Get-ChildItem -LiteralPath $From -File | Where-Object { $_.Name -clike "$($prefix)_*_windows_$arch.zip" })
-                if ($found.Count -eq 0) { Stop-Install "$From holds no archive of the $Tier tier for windows/$arch, such as $(Get-ArchiveName 'v1.0.0' $arch)." }
+                if ($found.Count -eq 0) { Stop-Install "$From holds no archive for windows/$arch, such as $(Get-ArchiveName 'v1.0.0' $arch)." }
                 if ($found.Count -gt 1) { Stop-Install "$From holds the archives of more than one release. Pass -Version to say which one to install." }
                 $archive = $found[0].Name
                 $tag = 'v' + ($archive.Substring($prefix.Length + 1) -split '_')[0]
@@ -808,7 +807,7 @@ function Install-Icebath {
             if (Test-Path -LiteralPath (Join-Path $From 'checksums.txt.sig')) {
                 Copy-Item -LiteralPath (Join-Path $From 'checksums.txt.sig') -Destination (Join-Path $script:Work 'checksums.txt.sig')
             }
-            Write-Step "Installing icebath $($tag -replace '^v', '') for windows/$arch ($Tier) from $From"
+            Write-Step "Installing icebath $($tag -replace '^v', '') for windows/$arch from $From"
         } else {
             $name = $script:ChannelName
             if (-not $name) { $name = 'stable' }
@@ -821,7 +820,7 @@ function Install-Icebath {
             $archive = Get-ArchiveName $tag $arch
             $assets = @{}
             foreach ($asset in $release.assets) { $assets[[string]$asset.name] = $asset }
-            if (-not $assets.ContainsKey($archive)) { Stop-Install "The release $tag has no build for windows/$arch of the $Tier tier ($archive). Its files are listed at $($script:RepoWeb)/releases/tag/$tag." }
+            if (-not $assets.ContainsKey($archive)) { Stop-Install "The release $tag has no build for windows/$arch ($archive). Its files are listed at $($script:RepoWeb)/releases/tag/$tag." }
             if (-not $assets.ContainsKey('checksums.txt')) { Stop-Install "The release $tag lists no checksums.txt, so its files can't be checked, and nothing was installed." }
             foreach ($asset in @($assets[$archive], $assets['checksums.txt'], $assets['checksums.txt.sig'])) {
                 if (-not $asset) { continue }
@@ -835,7 +834,7 @@ function Install-Icebath {
                 $named = Invoke-GitHub "$($script:Repo.Api)/commits/$tag" -Soft
                 if ($named -and (Test-Shape ([string]$named.sha) '^[0-9a-f]{40}$')) { $script:Commit = [string]$named.sha }
             }
-            Write-Step "Downloading icebath $($tag -replace '^v', '') for windows/$arch ($Tier)"
+            Write-Step "Downloading icebath $($tag -replace '^v', '') for windows/$arch"
             Receive-ReleaseFile $assets['checksums.txt'].browser_download_url (Join-Path $script:Work 'checksums.txt') 'checksums.txt'
             if ($assets.ContainsKey('checksums.txt.sig')) {
                 Receive-ReleaseFile $assets['checksums.txt.sig'].browser_download_url (Join-Path $script:Work 'checksums.txt.sig') 'checksums.txt.sig'

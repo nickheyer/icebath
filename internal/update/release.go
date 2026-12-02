@@ -17,17 +17,16 @@ import (
 // Most bytes of the checksums of a release and of their signature
 const checksumsLimit = 1 << 20
 
-// Fetches the program of the plan's release for this OS, architecture and tier into the staged file beside the program: its checksums
+// Fetches the program of the plan's release for this OS and architecture into the staged file beside the program: its checksums
 // checked by their signature when this build carries a key, its archive by the checksum and by the digest GitHub publishes, which must
-// agree, and the program unpacked from it by its own build info, which must name the release, this OS, architecture and tier
+// agree, and the program unpacked from it by its own build info, which must name the release, this OS and architecture
 func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	p, b := r.plan, r.plan.Build
 	rel := p.Target.release
-	name := install.Archive(rel.Tag, b.Tier, b.OS, b.Arch)
+	name := install.Archive(rel.Tag, b.OS, b.Arch)
 	archive, ok := rel.asset(name)
 	if !ok {
-		return "", fmt.Errorf("The release %s has no build for %s/%s of the %s tier (%s), so this icebath can't take it.", rel.Tag, b.OS, b.Arch,
-			b.Tier, name)
+		return "", fmt.Errorf("The release %s has no build for %s/%s (%s), so this icebath can't take it.", rel.Tag, b.OS, b.Arch, name)
 	}
 	sums, ok := rel.asset(install.Checksums)
 	if !ok {
@@ -119,9 +118,6 @@ func matches(built, running install.Build, rel *release) error {
 	case built.OS != running.OS || built.Arch != running.Arch:
 		return fmt.Errorf("The program of %s is built for %s/%s, not for %s/%s, so it was not taken.", rel.Tag, built.OS, built.Arch,
 			running.OS, running.Arch)
-	case built.Tier != running.Tier:
-		return fmt.Errorf("The program of %s is the %s tier, not the %s one this icebath is, so it was not taken.", rel.Tag, built.Tier,
-			running.Tier)
 	}
 	return nil
 }

@@ -28,14 +28,9 @@ const programLimit = 1 << 30
 // Line of a checksums file: the digest, then the name, a star before it for a file read as bytes
 var checksumLine = regexp.MustCompile(`^([0-9a-fA-F]{64})\s+\*?(\S.*)$`)
 
-// Name of the release archive of a version for a tier, OS and architecture: icebath_1.4.2_linux_amd64.tar.gz for the full tier,
-// icebath-core_1.4.2_linux_amd64.tar.gz for the core one, a zip on Windows
-func Archive(version string, tier Tier, goos, goarch string) string {
-	name := "icebath"
-	if tier != Full && tier != "" {
-		name += "-" + string(tier)
-	}
-	name += "_" + strings.TrimPrefix(version, "v") + "_" + goos + "_" + goarch
+// Name of the release archive of a version for an OS and architecture: icebath_1.4.2_linux_amd64.tar.gz, a zip on Windows
+func Archive(version, goos, goarch string) string {
+	name := "icebath_" + strings.TrimPrefix(version, "v") + "_" + goos + "_" + goarch
 	if goos == "windows" {
 		return name + ".zip"
 	}
@@ -50,8 +45,8 @@ func ProgramName(goos string) string {
 	return "icebath"
 }
 
-// Name of a release archive of any tier, OS and architecture, and the version it holds
-var archiveName = regexp.MustCompile(`^icebath(?:-[a-z]+)?_([0-9][^_]*)_[a-z0-9]+_[a-z0-9]+\.(?:tar\.gz|zip)$`)
+// Name of a release archive of any OS and architecture, and the version it holds
+var archiveName = regexp.MustCompile(`^icebath_([0-9][^_]*)_[a-z0-9]+_[a-z0-9]+\.(?:tar\.gz|zip)$`)
 
 // Versions the release archives a checksums file lists hold, each once in the order first listed: one for the checksums of one release
 func Versions(body []byte) []string {

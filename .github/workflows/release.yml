@@ -1,6 +1,6 @@
 # Publishes icebath: a stable release for a tag vX.Y.Z, a build of a channel for a tag vX.Y.Z-<channel>.N, and a build of main for every
 # push to main, tagged here vX.Y.Z-main.N (X.Y.Z the release after the latest stable one, N the commits since it). Each is tested, built by
-# goreleaser in its three tiers for every OS and architecture, signed, published with its images and Linux packages, and checked as an
+# goreleaser for every OS and architecture, signed, published with its images and Linux packages, and checked as an
 # install reads it. A channel's build is written into the channel archive on main; a stable release goes on to WinGet, Chocolatey, Termux's
 # packages, PyPI and the site.
 #
@@ -11,10 +11,11 @@
 #   HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY   deploy keys of nickheyer/homebrew-tap and nickheyer/scoop-bucket (stable releases)
 #   AUR_KEY                              the SSH key of the AUR packages icebath-bin and icebath (stable releases)
 #   WINGET_TOKEN, CHOCOLATEY_API_KEY     WinGet's pull requests and Chocolatey's push (stable releases)
-#   TERMUX_TOKEN                         the pull request of icebath's package to termux-packages (stable releases)
-#   PYPI_API_TOKEN                       not needed: PyPI takes icebath-cli through Trusted Publishing, release.yml and pypi.yml of this
-#                                        repository named as its publishers with the environment pypi; a token is used only when set
+#   PYPI_API_TOKEN                       PyPI's token for icebath-cli (stable releases)
 #   CLOUDFLARE_API_TOKEN                 the site (stable releases); SKILLS_INDEX_TOKEN optional
+# No secret is Termux's: the pull request of icebath's package to termux/termux-packages (stable releases) is made on GitHub with
+# WINGET_TOKEN, the GitHub token that makes WinGet's, from a fork the submission makes when there is none; TERMUX_TOKEN, when set, is
+# used in its place
 name: release
 
 on:
@@ -146,12 +147,11 @@ jobs:
           AUR_KEY: ${{ secrets.AUR_KEY }}
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
           CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
-          TERMUX_TOKEN: ${{ secrets.TERMUX_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           names="COSIGN_PRIVATE_KEY COSIGN_PASSWORD REPO_GPG_KEY APK_RSA_KEY"
           if [ "$KIND" = stable ]; then
-            names="$names HOMEBREW_TAP_KEY SCOOP_BUCKET_KEY AUR_KEY WINGET_TOKEN CHOCOLATEY_API_KEY TERMUX_TOKEN CLOUDFLARE_API_TOKEN"
+            names="$names HOMEBREW_TAP_KEY SCOOP_BUCKET_KEY AUR_KEY WINGET_TOKEN CHOCOLATEY_API_KEY CLOUDFLARE_API_TOKEN"
           fi
           missing=0
           for name in $names; do
@@ -336,8 +336,8 @@ jobs:
           echo "::error::The channel archive could not be pushed to main."
           exit 1
 
-  # What an install reads of the release, read as it reads it: the signature of the checksums and every digest, the build info of every
-  # tier's program, the image's provenance marker and labels, and the stamp each Linux package installs
+  # What an install reads of the release, read as it reads it: the signature of the checksums and every digest, the build info of the
+  # program, the image's provenance marker and labels, and the stamp each Linux package installs
   verify:
     needs: [plan, goreleaser]
     if: needs.plan.outputs.kind != 'none'
@@ -377,23 +377,17 @@ jobs:
           RELEASE_DIR: dist/release
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
         run: go run -tags goolm ./packaging/internal/checksums
-      - name: Read the build info of each tier's program
+      - name: Read the build info of the program
         run: |
           set -euo pipefail
-          for tier in "" -noextras -core; do
-            dir="dist/unpacked$tier"
-            mkdir -p "$dir"
-            tar -xzf "dist/release/icebath${tier}_${VERSION}_linux_amd64.tar.gz" -C "$dir"
-            info=$(go version -m "$dir/icebath")
-            printf '%s\n' "$info"
-            grep -qE "^[[:space:]]*mod[[:space:]]+github.com/nickheyer/icebath[[:space:]]+$TAG([[:space:]]|$)" <<< "$info" \
-              || { echo "::error::icebath$tier does not name $TAG as its version."; exit 1; }
-            grep -q "vcs.revision=$COMMIT" <<< "$info" || { echo "::error::icebath$tier was not built from $COMMIT."; exit 1; }
-            case "$tier" in
-              -noextras) grep -q "icebath_noextras" <<< "$info" || { echo "::error::icebath-noextras lacks its tag."; exit 1; } ;;
-              -core) grep -q "icebath_core" <<< "$info" || { echo "::error::icebath-core lacks its tag."; exit 1; } ;;
-            esac
-          done
+          dir=dist/unpacked
+          mkdir -p "$dir"
+          tar -xzf "dist/release/icebath_${VERSION}_linux_amd64.tar.gz" -C "$dir"
+          info=$(go version -m "$dir/icebath")
+          printf '%s\n' "$info"
+          grep -qE "^[[:space:]]*mod[[:space:]]+github.com/nickheyer/icebath[[:space:]]+$TAG([[:space:]]|$)" <<< "$info" \
+            || { echo "::error::icebath does not name $TAG as its version."; exit 1; }
+          grep -q "vcs.revision=$COMMIT" <<< "$info" || { echo "::error::icebath was not built from $COMMIT."; exit 1; }
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -477,19 +471,13 @@ jobs:
       contents: read
       actions: read
 
-  # Published from this workflow itself, as PyPI's Trusted Publishing takes no reusable workflow as the publisher ("Trusted publishing
-  # cannot be used from within a reusable workflow at this time", pypa/gh-action-pypi-publish): the publisher of icebath-cli on PyPI names
-  # release.yml with the environment pypi
+  # Published with the token PYPI_API_TOKEN, as every release before was
   pypi-publish:
     needs: [plan, pypi]
     if: needs.plan.outputs.kind == 'stable'
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/icebath-cli/
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:

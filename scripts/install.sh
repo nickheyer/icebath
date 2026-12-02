@@ -19,7 +19,11 @@ PROGRAM_LIMIT=1073741824
 
 # Keys the releases of icebath are signed with, the same list as internal/install/keys.go: each key is a line "key ADDED RETIRED", the
 # days as YYYY-MM-DD and RETIRED - while it is in use, then its PKIX PEM as cosign public-key prints it
-TRUSTED_KEYS=''
+TRUSTED_KEYS='key 2026-12-02 -
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB0FbRI6v8AkU97VfEzjV9ZL0GzHO
+Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
+-----END PUBLIC KEY-----'
 
 # Reads a JSON document and prints each of its values as its path, a tab and the value: names and indexes joined by dots, a string as it
 # is written between its quotes. It splits the text at quotes, so a string is never looked into and nothing of it is run
@@ -158,7 +162,6 @@ Options go after sh -s --, such as:  curl -fsSL $SITE | sh -s -- --channel main
   --channel NAME        Install the newest build of a channel and follow it: stable (the
                         default), main, or a channel of the archive such as canary
   --version VERSION     Install this release, such as 1.4.2
-  --tier TIER           full (the default), noextras or core
   --dir DIR             Folder of the program: ~/.local/share/icebath, or
                         /usr/local/lib/icebath when run as root (for everyone)
   --bin DIR             Folder of the icebath command: ~/.local/bin, or /usr/local/bin
@@ -178,7 +181,7 @@ Options go after sh -s --, such as:  curl -fsSL $SITE | sh -s -- --channel main
   -q, --quiet           Say only what went wrong and how it ended
   -h, --help            Show this help
 
-Variables: ICEBATH_INSTALL_CHANNEL, ICEBATH_VERSION, ICEBATH_INSTALL_TIER, ICEBATH_INSTALL_DIR,
+Variables: ICEBATH_INSTALL_CHANNEL, ICEBATH_VERSION, ICEBATH_INSTALL_DIR,
 ICEBATH_INSTALL_BIN, ICEBATH_REPO_URL, ICEBATH_INSTALL_FROM, ICEBATH_NO_MODIFY_PATH=1 and
 ICEBATH_INSTALL_UNSIGNED=1 stand for the options. GITHUB_TOKEN or ICEBATH_GITHUB_TOKEN lifts
 GitHub's limit of requests; https_proxy and no_proxy name a proxy. ICEBATH_HOME, set where
@@ -268,7 +271,6 @@ parse() {
 		channel_given=1
 	fi
 	version=${ICEBATH_VERSION:-}
-	tier=${ICEBATH_INSTALL_TIER:-full}
 	tree=${ICEBATH_INSTALL_DIR:-}
 	bin=${ICEBATH_INSTALL_BIN:-}
 	repository=${ICEBATH_REPO_URL:-}
@@ -297,7 +299,7 @@ parse() {
 			;;
 		esac
 		case $option in
-		--channel | --version | --tier | --dir | --bin | --repository | --from | --checkout | --without)
+		--channel | --version | --dir | --bin | --repository | --from | --checkout | --without)
 			if [ "$given" = 0 ]; then
 				if [ $# -eq 0 ]; then
 					fail "$option needs a value after it. Run the script with --help to see its options."
@@ -321,7 +323,6 @@ parse() {
 			channel_given=1
 			;;
 		--version) version=$value ;;
-		--tier) tier=$value ;;
 		--dir) tree=$value ;;
 		--bin) bin=$value ;;
 		--repository) repository=$value ;;
@@ -376,10 +377,6 @@ check_options() {
 			fail "$version is no version of icebath, such as 1.4.2 or 1.5.0-main.4."
 		fi
 	fi
-	case $tier in
-	full | noextras | core) ;;
-	*) fail "$tier is no tier of icebath: give full, noextras or core." ;;
-	esac
 	if [ -n "$checkout" ] && [ -n "$from" ]; then
 		fail "--checkout publishes a program built in a checkout and --from installs a release, so give one of them."
 	fi
@@ -998,13 +995,9 @@ older() {
 	[ "$(awk -v a="$1" -v b="$2" "$SEMVER_AWK")" = -1 ]
 }
 
-# Name of the release archive of a version for the tier, as Archive of internal/install names it
+# Name of the release archive of a version, as Archive of internal/install names the full build, the one a release ships
 archive_name() {
-	name=icebath
-	if [ "$tier" != full ]; then
-		name=icebath-$tier
-	fi
-	printf '%s_%s_%s_%s.tar.gz' "$name" "${1#v}" "$os" "$arch"
+	printf 'icebath_%s_%s_%s.tar.gz' "${1#v}" "$os" "$arch"
 }
 
 # Reads the release of the tag, a draft refused
@@ -1234,7 +1227,7 @@ fetch_release() {
 	sums_url=$(asset "$work/release.json" checksums.txt browser_download_url)
 	signature_url=$(asset "$work/release.json" checksums.txt.sig browser_download_url)
 	if [ -z "$archive_url" ]; then
-		fail "The release $tag has no build for $os/$arch of the $tier tier ($archive). Its files are listed at $repo_web/releases/tag/$tag."
+		fail "The release $tag has no build for $os/$arch ($archive). Its files are listed at $repo_web/releases/tag/$tag."
 	fi
 	if [ -z "$sums_url" ]; then
 		fail "The release $tag lists no checksums.txt, so its files can't be checked, and nothing was installed."
@@ -1256,7 +1249,7 @@ fetch_release() {
 			commit=''
 		fi
 	fi
-	step "Downloading icebath ${tag#v} for $os/$arch ($tier)"
+	step "Downloading icebath ${tag#v} for $os/$arch"
 	release_file "$sums_url" "$work/checksums.txt" checksums.txt
 	if [ -n "$signature_url" ]; then
 		release_file "$signature_url" "$work/checksums.txt.sig" checksums.txt.sig
@@ -1278,9 +1271,6 @@ folder_release() {
 		tag=v$version
 	else
 		prefix=icebath
-		if [ "$tier" != full ]; then
-			prefix=icebath-$tier
-		fi
 		archive=''
 		for candidate in "$from/${prefix}"_*_"${os}_${arch}".tar.gz; do
 			if [ -f "$candidate" ]; then
@@ -1291,7 +1281,7 @@ folder_release() {
 			fi
 		done
 		if [ -z "$archive" ]; then
-			fail "$from holds no archive of the $tier tier for $os/$arch, such as $(archive_name v1.0.0)."
+			fail "$from holds no archive for $os/$arch, such as $(archive_name v1.0.0)."
 		fi
 		tag=${archive#"$prefix"_}
 		tag=v${tag%%_*}
@@ -1307,7 +1297,7 @@ folder_release() {
 	fi
 	published=''
 	commit=''
-	step "Installing icebath ${tag#v} for $os/$arch ($tier) from $from"
+	step "Installing icebath ${tag#v} for $os/$arch from $from"
 }
 
 # sha256 of a file in lower case hex

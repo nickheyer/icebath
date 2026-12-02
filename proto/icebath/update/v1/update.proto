@@ -39,15 +39,13 @@ message Build {
   google.protobuf.Timestamp time = 4;
   // Built from a tree with changes not committed
   bool modified = 5;
-  // full, noextras or core
-  string tier = 6;
-  string os = 7;
-  string arch = 8;
-  string go = 9;
+  string os = 6;
+  string arch = 7;
+  string go = 8;
   // State its stores write
-  int32 epoch = 10;
+  int32 epoch = 9;
   // The build on one line
-  string line = 11;
+  string line = 10;
 }
 
 // How this icebath came onto the computer

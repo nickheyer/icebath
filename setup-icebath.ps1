@@ -6,9 +6,6 @@
 param(
     # Build, publish nothing
     [switch]$BuildOnly,
-    # full (the default), noextras or core
-    [ValidateSet('full', 'noextras', 'core')]
-    [string]$Tier = 'full',
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest = @()
 )
@@ -16,19 +13,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
-$tags = @{ full = 'goolm'; noextras = 'goolm icebath_noextras'; core = 'goolm icebath_core' }[$Tier]
 if (-not (Get-Command go -CommandType Application -ErrorAction SilentlyContinue)) {
     Write-Host 'x  Building icebath needs Go, the version go.mod names or newer: https://go.dev/dl' -ForegroundColor Red
     exit 1
 }
 
-Write-Host "-> Building icebath ($Tier) in $root" -ForegroundColor Cyan
+Write-Host "-> Building icebath in $root" -ForegroundColor Cyan
 $staged = Join-Path $root '.icebath.build.exe'
 $program = Join-Path $root 'icebath.exe'
 Push-Location $root
 $env:CGO_ENABLED = '0'
 try {
-    & go build -tags $tags -trimpath -ldflags '-s -w' -o $staged ./cmd/icebath
+    & go build -tags goolm -trimpath -ldflags '-s -w' -o $staged ./cmd/icebath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if (Test-Path -LiteralPath $program) {
         try {

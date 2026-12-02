@@ -101,19 +101,8 @@ func (o own) program(b build) []Row {
 // Row of the features the program was built with, by the tags of its build
 func (b build) features() Row {
 	row := Row{Label: "Built with", Value: "Every feature"}
-	var other []string
-	for _, tag := range b.tags {
-		switch tag {
-		case "icebath_core":
-			row.Value = "The core features alone"
-		case "icebath_noextras":
-			row.Value = "Every feature but the extras"
-		default:
-			other = append(other, tag)
-		}
-	}
-	if len(other) > 0 {
-		row.Value += ", tags " + strings.Join(other, ", ")
+	if len(b.tags) > 0 {
+		row.Value += ", tags " + strings.Join(b.tags, ", ")
 	}
 	return row
 }

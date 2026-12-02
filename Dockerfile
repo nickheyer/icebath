@@ -2,7 +2,7 @@
 # The image of icebath: one program, whose server is the container's first process. It starts as root, does what an image start needs
 # (the account remapped, the volume handed to it, the Docker socket's group, the image's tools), then becomes the account icebath by itself.
 #
-#   docker build .                          builds the program from this checkout (TIER=full|noextras|core)
+#   docker build .                          builds the program from this checkout
 #   docker run -p 127.0.0.1:7433:7433 -v icebath:/opt/data -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) <image>
 #
 # BINARY_SOURCE=release takes the program goreleaser built, at <context>/<os>/<arch>/icebath, as the release does.
@@ -14,7 +14,6 @@ ARG BINARY_SOURCE=source
 FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build-source
 ARG TARGETOS
 ARG TARGETARCH
-ARG TIER=full
 ARG VERSION=
 ARG REVISION=
 ARG COMMITTED=
@@ -27,12 +26,6 @@ RUN --mount=type=bind,target=/src,rw \
     --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build <<'EOF'
 set -eu
-case "$TIER" in
-    full) tags=goolm ;;
-    noextras) tags="goolm icebath_noextras" ;;
-    core) tags="goolm icebath_core" ;;
-    *) echo "TIER is full, noextras or core, not $TIER." >&2; exit 1 ;;
-esac
 ldflags="-s -w"
 if command -v git >/dev/null 2>&1 && git config --global --add safe.directory /src && \
     git -C /src rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
@@ -46,7 +39,7 @@ else
 fi
 mkdir -p /out
 CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    go build -buildvcs="$vcs" -trimpath -ldflags "$ldflags" -tags "$tags" -o /out/icebath ./cmd/icebath
+    go build -buildvcs="$vcs" -trimpath -ldflags "$ldflags" -tags goolm -o /out/icebath ./cmd/icebath
 # What the program was stamped with, for the image's provenance marker
 go version -m /out/icebath > /out/buildinfo
 version=$(awk '$1 == "mod" { print $3 }' /out/buildinfo)
@@ -55,7 +48,6 @@ revision=$(sed -n 's/^[[:space:]]*build[[:space:]]*vcs\.revision=//p' /out/build
 version=${version%+dirty}
 printf '%s\n' "${version:-$VERSION}" > /out/version
 printf '%s\n' "${revision:-$REVISION}" > /out/revision
-printf '%s\n' "$TIER" > /out/tier
 EOF
 
 # The program goreleaser built for the platform of the image
@@ -186,7 +178,6 @@ COPY --from=downloads /etc/icebath/chromium-executable-path /etc/icebath/chromiu
 ARG IMAGE=ghcr.io/nickheyer/icebath
 ARG VERSION=
 ARG REVISION=
-ARG TIER=full
 RUN --mount=type=bind,from=binary,source=/out,target=/tmp/build <<'EOF'
 set -eu
 install -m 0755 /tmp/build/icebath /usr/local/bin/icebath
@@ -195,15 +186,14 @@ version=${VERSION#v}
 version=${version#v}
 revision=$REVISION
 [ -n "$revision" ] || revision=$(cat /tmp/build/revision 2>/dev/null || true)
-tier=$(cat /tmp/build/tier 2>/dev/null || printf '%s' "$TIER")
-for value in "$IMAGE" "$version" "$revision" "$tier"; do
+for value in "$IMAGE" "$version" "$revision"; do
     case "$value" in
         *[!0-9A-Za-z./:+_-]*) echo "The image's provenance can't hold $value." >&2; exit 1 ;;
     esac
 done
 mkdir -p /etc/icebath
-printf '{"schema": 1, "image": "%s", "version": "%s", "revision": "%s", "manager": "docker", "program": "/usr/local/bin/icebath", "tier": "%s"}\n' \
-    "$IMAGE" "$version" "$revision" "$tier" > /etc/icebath/image-provenance.json
+printf '{"schema": 1, "image": "%s", "version": "%s", "revision": "%s", "manager": "docker", "program": "/usr/local/bin/icebath"}\n' \
+    "$IMAGE" "$version" "$revision" > /etc/icebath/image-provenance.json
 chmod 0444 /etc/icebath/image-provenance.json
 EOF
 

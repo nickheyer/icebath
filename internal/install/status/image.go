@@ -23,8 +23,5 @@ func image() []status.Row {
 	if marker.Revision != "" {
 		rows = append(rows, status.Row{Label: "Image commit", Value: marker.Revision})
 	}
-	if marker.Tier != "" {
-		rows = append(rows, status.Row{Label: "Image tier", Value: string(marker.Tier)})
-	}
 	return append(rows, status.Row{Label: "Newer image", Value: marker.Image + ":" + marker.Tag()})
 }

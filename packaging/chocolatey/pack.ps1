@@ -1,5 +1,5 @@
 # Packs the Chocolatey package of a stable release into a folder: the nuspec and the install script filled from the tag, its commit, the
-# copyright of its LICENSE and every Windows archive of the full tier its checksums list
+# copyright of its LICENSE and every Windows archive its checksums list
 param(
   [Parameter(Mandatory)][string]$Tag,
   [Parameter(Mandatory)][string]$Checksums,
@@ -19,7 +19,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $copyright = Get-Content (Join-Path $root 'LICENSE') | Where-Object { $_ -like 'Copyright*' } | Select-Object -First 1
 if (-not $copyright) { throw "pack: $root\LICENSE has no Copyright line." }
 
-# Every Windows archive of the full tier the checksums list, as the lines of the table of the install script
+# Every Windows archive the checksums list, as the lines of the table of the install script
 $prefix = "icebath_${version}_windows_"
 $lines = @()
 $seen = @{}
