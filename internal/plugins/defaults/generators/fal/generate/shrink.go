@@ -11,7 +11,6 @@ import (
 	"image/png"
 
 	"github.com/gen2brain/avif"
-	"github.com/gen2brain/heic"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
@@ -19,6 +18,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/heic"
 )
 
 const (

@@ -14,12 +14,12 @@ import (
 	"time"
 
 	_ "github.com/gen2brain/avif"
-	_ "github.com/gen2brain/heic"
 	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 
+	_ "github.com/nickheyer/icebath/v2/internal/heic"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"

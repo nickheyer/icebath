@@ -20,11 +20,11 @@ import (
 	"time"
 
 	"github.com/gen2brain/avif"
-	"github.com/gen2brain/heic"
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 
+	"github.com/nickheyer/icebath/v2/internal/heic"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
