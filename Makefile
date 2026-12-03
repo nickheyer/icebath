@@ -1,4 +1,4 @@
-.PHONY: test build dev release setup gen
+.PHONY: test build dev release setup gen screens
 
 GOTAGS ?= goolm
 # Flags of the binaries make builds: no debug tables and no build paths, as the release builds have
@@ -36,3 +36,6 @@ release:
 
 setup:
 	bash scripts/release/setup.sh
+
+screens:
+	bash scripts/ib-tour/ib-tour.sh
