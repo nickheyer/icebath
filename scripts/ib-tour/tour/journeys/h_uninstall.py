@@ -1,15 +1,12 @@
-"""Removing icebath from the machine with its own uninstall, every way it offers, and what each leaves behind."""
-
 import time
 
-from . import journey
+from . import LEADER, journey
 from .a_install import FROM
 from ..explore import row_name
 from ..world import LIVED
 
 
 def opened(trip):
-    """Opens the uninstall and waits until it looked at what icebath left on the machine."""
     trip.app.clear()
     trip.slash("/uninstall")
     trip.wait(r"REMOVES|STAYS|Nothing of icebath", 60)
@@ -17,7 +14,6 @@ def opened(trip):
 
 
 def ways(trip):
-    """Names of the ways to uninstall the screen offers, in order, the list of them left open."""
     trip.press("enter")
     names = []
     for _ in range(12):
@@ -35,7 +31,6 @@ LEFT_FOR_EVERYONE = "hash -r; command -v icebath; ls -A /usr/local/bin /usr/loca
 
 
 def removed(trip, index, name, left=LEFT):
-    """Uninstalls the way at the index of the ways the uninstall offers, from the app as it stands, through to the shell after it."""
     opened(trip)
     trip.session.press("enter")
     trip.app.look()
@@ -48,7 +43,7 @@ def removed(trip, index, name, left=LEFT):
     trip.shot(f"{name}", f"{name}: what goes and what stays")
     trip.press("end")
     trip.shot(f"{name} rest", f"{name}: the rest of the list")
-    trip.press("ctrl+d")
+    trip.press(LEADER, "D")
     trip.type(trip.world.machine.host)
     trip.shot(f"{name} named", f"{name}: the name typed")
     trip.press("enter")
@@ -66,7 +61,6 @@ def removed(trip, index, name, left=LEFT):
     trip.clear()
     trip.run(left)
     trip.shot(f"{name} left", f"{name}: what is left on the machine")
-    # An uninstall that left the program leaves an icebath that starts as it did the first time
     if trip.world.machine.run(["/bin/sh", "-c", "test -x ~/.local/bin/icebath || test -x /usr/local/bin/icebath"]).returncode == 0:
         trip.clear()
         trip.start()
@@ -83,7 +77,7 @@ def every_way(trip):
     names = ways(trip)
     trip.shot("ways", "The ways to uninstall")
     trip.press("esc")
-    trip.press("ctrl+d")
+    trip.press(LEADER, "D")
     trip.shot("asks", "Nothing goes until the name of the computer is typed")
     trip.type("another")
     trip.press("enter")

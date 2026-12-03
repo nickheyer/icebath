@@ -62,8 +62,7 @@ func soonest(due map[string]time.Time) (time.Time, bool) {
 	return next, !next.IsZero()
 }
 
-// Audits every profile that is due and whose settings audit it on their own, then sets when each is due again: never for one that audits
-// only at start or not at all, or that is gone
+// round audits each due profile with an interval set, and schedules its next audit.
 func (s *Security) round(ctx context.Context, due map[string]time.Time) {
 	logged := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(due)) {
@@ -75,7 +74,11 @@ func (s *Security) round(ctx context.Context, due map[string]time.Time) {
 		}
 		delete(due, name)
 		cfg, err := s.config.Of(name)
-		if err != nil || !cfg.GetBool(securityconfig.Startup) {
+		if err != nil {
+			continue
+		}
+		every := cfg.GetDuration(securityconfig.Interval)
+		if every <= 0 {
 			continue
 		}
 		report, err := s.Audit(ctx, cfg, Audit{})
@@ -83,9 +86,7 @@ func (s *Security) round(ctx context.Context, due map[string]time.Time) {
 			log.Warn().Str("profile", name).Err(err).Msg("The security audit could not keep its report")
 		}
 		s.said(cfg, report, logged)
-		if every := cfg.GetDuration(securityconfig.Interval); every > 0 {
-			due[name] = time.Now().Add(every)
-		}
+		due[name] = time.Now().Add(every)
 	}
 }
 

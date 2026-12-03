@@ -86,7 +86,7 @@ func Register(registry *gateway.Registry) {
 				return gateway.SignIn{}, false
 			}
 			return gateway.SignIn{Provider: "microsoft", Tenant: strings.TrimSpace(cfg.GetString(teamsconfig.TenantID)), Client: client,
-				Secret: secret, Login: strs.Filled(strings.TrimSpace(cfg.GetString(teamsconfig.LoginURL)), teamsconfig.DefaultLoginURL)}, true
+				Secret: secret, Login: strings.TrimSpace(cfg.GetString(teamsconfig.LoginURL))}, true
 		},
 	})
 }
@@ -136,12 +136,12 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b := &bot{link: link, app: strings.TrimSpace(cfg.GetString(teamsconfig.ClientID)),
 		secret:    strings.TrimSpace(cfg.GetString(teamsconfig.ClientSecret)),
 		tenant:    strings.TrimSpace(cfg.GetString(teamsconfig.TenantID)),
-		login:     strings.TrimRight(strs.Filled(cfg.GetString(teamsconfig.LoginURL), teamsconfig.DefaultLoginURL), "/"),
-		service:   strs.Filled(cfg.GetString(teamsconfig.ServiceURL), teamsconfig.DefaultServiceURL),
-		graphBase: strings.TrimRight(strs.Filled(cfg.GetString(teamsconfig.GraphURL), teamsconfig.DefaultGraphURL), "/"),
+		login:     strings.TrimRight(cfg.GetString(teamsconfig.LoginURL), "/"),
+		service:   cfg.GetString(teamsconfig.ServiceURL),
+		graphBase: strings.TrimRight(cfg.GetString(teamsconfig.GraphURL), "/"),
 		client:    link.Client(0), tenants: map[string]*wire.Keys{}, chats: map[string]conversation{}, sent: map[string]bool{},
 		offers: map[string]offer{}}
-	b.keys = &wire.Keys{URL: strs.Filled(cfg.GetString(teamsconfig.KeysURL), teamsconfig.DefaultKeysURL), Client: b.client}
+	b.keys = &wire.Keys{URL: cfg.GetString(teamsconfig.KeysURL), Client: b.client}
 	b.token = &wire.Token{Fetch: func(ctx context.Context) (string, time.Duration, error) {
 		return b.signIn(ctx, strs.Filled(b.tenant, "botframework.com"), "https://api.botframework.com/.default")
 	}}
@@ -163,7 +163,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	}
 	b.sweep()
 	mux := http.NewServeMux()
-	mux.HandleFunc(strs.Filled(cfg.GetString(teamsconfig.WebhookPath), "/api/messages"), b.Posted)
+	mux.HandleFunc(cfg.GetString(teamsconfig.WebhookPath), b.Posted)
 	var err error
 	if b.address, err = link.Serve(cfg.GetString(teamsconfig.WebhookListen), link.Written(teamsconfig.WebhookListen), mux); err != nil {
 		return nil, err

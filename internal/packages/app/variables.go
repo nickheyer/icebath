@@ -53,7 +53,7 @@ func (p *page) variables(title string, names []string) tea.Cmd {
 			},
 		},
 	})
-	p.hub.Busy("Reading the variables…")
+	p.hub.Busy("Reading the variables...")
 	read := tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Env(p.kit.Env.Ctx, &packagesv1.EnvRequest{Names: names})
 		return func() tea.Cmd {

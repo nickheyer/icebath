@@ -12,7 +12,7 @@ const (
 	// Each write of the agent asks the user first, or waits for them when nobody can be asked, and how long such a write waits
 	WriteApproval = Key + ".write_approval"
 	PendingExpiry = Key + ".pending_expiry"
-	// Turns between reviews of the conversation for what to save, 0 for none
+	// Turns between reviews of the session for what to save, 0 for none
 	NudgeInterval = Key + ".nudge_interval"
 	// What the user is told when a review saved something: on, verbose or off
 	Notices = Key + ".notices"
@@ -32,7 +32,7 @@ const (
 	NoticesOff     = "off"
 )
 
-// Helper model task of the reviews of a conversation for what to keep
+// Helper model task of the reviews of a session for what to keep
 const ReviewTask = "background_review"
 
 // Helper model task that turns a message into the question memory is searched with, and its setting that turns it on or off, below

@@ -1245,6 +1245,8 @@ type ConfigVar struct {
 	Description string `json:"description"`
 	Default     any    `json:"default,omitempty"`
 	Prompt      string `json:"prompt"`
+	// How a value of a list written as one text splits into its items, by a word of config.SplitNames: words when it names none
+	Split string `json:"split,omitempty"`
 	// Skill that declared it
 	Skill string `json:"skill,omitempty"`
 }
@@ -1258,7 +1260,7 @@ func configVars(fm Frontmatter) []ConfigVar {
 		if key == "" || description == "" || slices.ContainsFunc(out, func(v ConfigVar) bool { return v.Key == key }) {
 			continue
 		}
-		v := ConfigVar{Key: key, Description: description, Default: m["default"], Prompt: description}
+		v := ConfigVar{Key: key, Description: description, Default: m["default"], Prompt: description, Split: clean(m["split"])}
 		if prompt := clean(m["prompt"]); prompt != "" {
 			v.Prompt = prompt
 		}
@@ -1342,11 +1344,33 @@ func (s *Scope) ConfigSettings() []config.Setting {
 		if v.Default != nil {
 			fallback = v.Default
 		}
+		// A default that lists text, numbers and toggles alone is a list of text, as a value written for it is read
+		if items, isList := fallback.([]any); isList {
+			if texts, ok := textItems(items); ok {
+				fallback = texts
+			}
+		}
 		help := ""
 		if v.Description != v.Prompt {
 			help = v.Description
 		}
-		out = append(out, config.Setting{Key: configKey(v.Key), Title: v.Key, About: strs.Sentence(v.Prompt), Help: help, Skill: v.Skill, Default: fallback})
+		split, _ := config.SplitNamed(v.Split)
+		out = append(out, config.Setting{Key: configKey(v.Key), Title: v.Key, About: strs.Sentence(v.Prompt), Help: help, Skill: v.Skill,
+			Default: fallback, Split: split})
 	}
 	return out
+}
+
+// The items of a list as text, false for one that holds anything but text, numbers and toggles
+func textItems(items []any) ([]string, bool) {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		switch item.(type) {
+		case string, int, int64, float64, bool:
+			out = append(out, fmt.Sprint(item))
+		default:
+			return nil, false
+		}
+	}
+	return out, true
 }

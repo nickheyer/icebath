@@ -1,6 +1,6 @@
 // Package shellpath is what a person types in the shells of this computer: the command icebath and the shell commands of the profiles on
 // the PATH of every shell they use, with the completions of icebath, looked at and put right from inside the program; and what an install
-// script leaves the program to finish the first time it starts, the completions and the programs its features use
+// script leaves the program to finish the first time it starts
 package shellpath
 
 import (
@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/power"
 	shellpathconfig "github.com/nickheyer/icebath/v2/internal/shellpath/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -24,7 +23,7 @@ import (
 const (
 	// The completions of the person's shells
 	partCommands = "commands"
-	// The programs the features use, those the person left out at the install removed
+	// partPrograms drops the programs left out at the install from the profile.
 	partPrograms = "programs"
 )
 
@@ -60,10 +59,7 @@ func (s *ShellPath) Telling(tell func(profile, text string)) {
 	s.tell = tell
 }
 
-// Starts what the first start after an install owes in the background, once the settings are read: the completions of the person's
-// shells, then the programs the features use, as alpha's installer got them ready, once On battery lets downloads run. A container image
-// carries its own and is owed neither; a source checkout and a build given out by a developer get their programs as features first need
-// them
+// Start writes completions if Completions is on and drops the programs the install left out.
 func (s *ShellPath) Start() {
 	in := install.Current()
 	if in.Method == install.Image {
@@ -125,31 +121,12 @@ func (s *ShellPath) settle(ctx context.Context, in install.Install, commands, pr
 			}
 		}
 	}
-	// The programs are fetched with nobody asking, so they wait for the computer to be plugged in as On battery says of downloads, the
-	// person told meanwhile what the first start did already
-	if programs && ctx.Err() == nil && power.Holds(cfg, power.Downloads) != "" {
-		s.doing("Waiting for the computer to be plugged in to install the programs the features of icebath use")
-		s.told(said)
-		said = nil
-	}
-	if programs && ctx.Err() == nil && power.Wait(ctx, cfg, power.Downloads, "The programs the features of icebath use") == nil {
-		s.doing("Installing the programs the features of icebath use")
-		ok, err := s.provide(ctx, in)
-		switch {
-		case ctx.Err() != nil:
-		case err != nil:
-			log.Warn().Err(err).Msg("The programs could not be installed at the first start after the install")
-			said = append(said, "The programs the features of icebath use could not be installed: "+strs.Lower(strings.TrimSuffix(err.Error(), "."))+
-				". They install when a feature first needs them, or now from /programs.")
-		case !ok:
-			said = append(said, "Some programs the features of icebath use could not be installed. /programs shows which, and installs them again.")
-		default:
-			said = append(said, "icebath installed the programs its features use. /programs lists them.")
-		}
-		if ctx.Err() == nil {
-			if err := in.Settle(ctx, cfg.Dir(), partPrograms); err != nil {
-				log.Warn().Err(err).Msg("The record of what the first start settled could not be written")
-			}
+	// The first start downloads nothing. A feature installs its program on first use.
+	if programs && ctx.Err() == nil {
+		if err := s.leaveOut(ctx, in); err != nil {
+			log.Warn().Err(err).Msg("The programs left out at the install could not be removed from the profile")
+		} else if err := in.Settle(ctx, cfg.Dir(), partPrograms); err != nil {
+			log.Warn().Err(err).Msg("The record of what the first start settled could not be written")
 		}
 	}
 	if ctx.Err() == nil {
@@ -157,7 +134,7 @@ func (s *ShellPath) settle(ctx context.Context, in install.Install, commands, pr
 	}
 }
 
-// Tells the person on the profile in use what the first start did, when it did something worth saying
+// Shows on every profile what the first start set up on this computer, when it set up anything
 func (s *ShellPath) told(said []string) {
 	if len(said) == 0 {
 		return
@@ -166,29 +143,17 @@ func (s *ShellPath) told(said []string) {
 	tell := s.tell
 	s.mu.Unlock()
 	if tell != nil {
-		tell(s.config.Profile(), strings.Join(said, " "))
+		tell("", strings.Join(said, " "))
 	}
 }
 
-// The programs the install asked for: those the person left out at the install removed from the profile in use, so its installs skip
-// them, then the programs icebath needs and those it installs by default, as alpha's install did before the first start; whether all of
-// them installed
-func (s *ShellPath) provide(ctx context.Context, in install.Install) (bool, error) {
-	cfg := s.config
-	r := logged{}
-	ok := true
-	if len(in.Stamp.Without) > 0 {
-		removed, err := s.packages.Remove(ctx, cfg, in.Stamp.Without, r)
-		if err != nil {
-			return false, err
-		}
-		ok = removed
+// leaveOut drops the install's left-out programs from the profile.
+func (s *ShellPath) leaveOut(ctx context.Context, in install.Install) error {
+	if len(in.Stamp.Without) == 0 {
+		return nil
 	}
-	installed, err := s.packages.Install(ctx, cfg, packages.InstallArgs{}, r)
-	if err != nil {
-		return false, err
-	}
-	return ok && installed, nil
+	_, err := s.packages.Remove(ctx, s.config, in.Stamp.Without, logged{})
+	return err
 }
 
 // Reporter of the package manager that writes its lines to the log of the process, for the first start that nobody watches

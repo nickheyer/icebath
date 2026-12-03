@@ -51,8 +51,8 @@ func backdrop() config.Sections {
 			Title:  title,
 			About:  "Art and logo of " + sizeNames[size] + " windows",
 			Settings: []config.Setting{
-				{Key: BackdropKey(art), Title: title + " art", About: when, Default: brand.Default(art), Picks: PickPicture},
-				{Key: BackdropKey(logo), Title: title + " logo", About: when, Default: brand.Default(logo), Picks: PickPicture},
+				{Key: BackdropKey(art), Title: title + " art", About: when, Default: brand.Default(art), Empty: true, Picks: PickPicture},
+				{Key: BackdropKey(logo), Title: title + " logo", About: when, Default: brand.Default(logo), Empty: true, Picks: PickPicture},
 			},
 		})
 	}

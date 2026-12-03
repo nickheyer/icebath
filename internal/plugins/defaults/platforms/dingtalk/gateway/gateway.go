@@ -129,12 +129,12 @@ type cardRobot struct{ *robot }
 // Signs the robot in, which says whether DingTalk takes the app's secret, and opens the socket it hears on
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	r := &robot{link: link, api: strings.TrimRight(strs.Filled(cfg.GetString(dingconfig.APIURL), dingconfig.DefaultAPIURL), "/"),
-		oapi: strings.TrimRight(strs.Filled(cfg.GetString(dingconfig.OAPIURL), dingconfig.DefaultOAPIURL), "/"),
+	r := &robot{link: link, api: strings.TrimRight(cfg.GetString(dingconfig.APIURL), "/"),
+		oapi: strings.TrimRight(cfg.GetString(dingconfig.OAPIURL), "/"),
 		id:   strings.TrimSpace(cfg.GetString(dingconfig.ClientID)), secret: strings.TrimSpace(cfg.GetString(dingconfig.ClientSecret)),
 		template: strings.TrimSpace(cfg.GetString(dingconfig.CardTemplate)), client: link.Client(0),
 		chats: map[string]conversation{}, waiting: map[string]choices{}, cards: map[string]*card{}, done: make(chan struct{})}
-	r.code = strs.Filled(strings.TrimSpace(cfg.GetString(dingconfig.RobotCode)), r.id)
+	r.code = strings.TrimSpace(cfg.GetString(dingconfig.RobotCode))
 	r.token = &wire.Token{Fetch: r.signIn}
 	if _, err := r.token.Get(ctx); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 {

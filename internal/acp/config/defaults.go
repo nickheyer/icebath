@@ -20,8 +20,8 @@ func Register(cfg *config.Config) {
 				Help: "Each session an editor makes starts this way, and the editor can change it for the session.", Default: toolsconfig.EditsAsk,
 				Options: config.Options(toolsconfig.Edits()...)},
 			{Key: ToolOutputLimit, Title: "Tool result length", About: "The most characters an editor is shown of each tool result.",
-				Help: "A longer result is cut, with a note of how much was left out.", Default: 20000, Zero: "All of it", Counts: "characters",
-				Least: config.Num(0), Advanced: true},
+				Help: "A longer result is cut, with a note of how much was left out.", Default: 20000, Empty: true, Counts: "characters",
+				Least: config.Num(1), Advanced: true},
 		},
 	}})
 }

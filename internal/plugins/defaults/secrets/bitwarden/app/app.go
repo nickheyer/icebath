@@ -73,7 +73,7 @@ func addressCheck(typed string) string {
 func (b *bitwarden) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	// The steps open over the view that asked for them, unless the person left that view while Bitwarden was read
 	asking := p.Hub.Top()
-	p.Hub.Busy("Reading Bitwarden…")
+	p.Hub.Busy("Reading Bitwarden...")
 	return tui.Call(p.Hub, func() (*bitwardenv1.StateResponse, error) {
 		return b.service.State(p.Kit.Env.Ctx, &bitwardenv1.StateRequest{Profile: p.Profile})
 	}, func(state *bitwardenv1.StateResponse) tea.Cmd {
@@ -92,9 +92,6 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 	f := p.Kit.Flow(p.Hub, "Set up Bitwarden")
 	field := cards.Field{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: !source.GetTokenSet(),
 		Help: tokenHelp + " It is kept in your keys file as " + source.GetTokenEnv() + "."}
-	if source.GetTokenSet() {
-		field.Help += " Leave it empty to keep the one kept now."
-	}
 	return f.Ask("", []cards.Field{field}, "", func(values map[string]string) tea.Cmd {
 		token := strings.TrimSpace(values["token"])
 		current := region(state.GetServerUrl())
@@ -112,7 +109,7 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 			}
 			// The address in use is offered as it is written
 			address := cards.Field{ID: "server", Label: "Address", Required: true,
-				Help:  "The address of your Bitwarden server, such as https://vault.example.com, or ${NAME} for a variable that holds it.",
+				Help:  "The address of your Bitwarden server, or ${NAME} for a variable that holds it.",
 				Check: addressCheck}
 			if current == own {
 				address.Value = state.GetServerUrl()
@@ -128,7 +125,7 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1.StateResponse, token, server string) tea.Cmd {
 	// The projects come as the next step of the job, unless the person left the job while Bitwarden was asked
 	asking := p.Hub.Top()
-	p.Hub.Busy("Asking Bitwarden which projects the token sees…")
+	p.Hub.Busy("Asking Bitwarden which projects the token sees...")
 	return tui.Call(p.Hub, func() (*bitwardenv1.ProjectsResponse, error) {
 		return b.service.Projects(p.Kit.Env.Ctx, &bitwardenv1.ProjectsRequest{Profile: p.Profile, Token: token, ServerUrl: server})
 	}, func(listed *bitwardenv1.ProjectsResponse) tea.Cmd {
@@ -151,7 +148,7 @@ func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1
 			choices[i] = tui.Choice{ID: project.GetId(), Title: project.GetName()}
 		}
 		return f.PickVerb("Which project Bitwarden loads its secrets from.", choices, state.GetProjectId(), "Set up", func(choice tui.Choice) tea.Cmd {
-			p.Hub.Busy("Fetching the secrets of " + choice.Title + "…")
+			p.Hub.Busy("Fetching the secrets of " + choice.Title + "...")
 			return tui.Call(p.Hub, func() (*bitwardenv1.Preview, error) {
 				return b.service.Setup(p.Kit.Env.Ctx, &bitwardenv1.SetupRequest{Profile: p.Profile, Token: token, ServerUrl: server, ProjectId: choice.ID})
 			}, func(preview *bitwardenv1.Preview) tea.Cmd {
@@ -172,7 +169,7 @@ func (b *bitwarden) token(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd 
 	field := cards.Field{Label: "Token", Kind: cards.FieldSecret,
 		Help: tokenHelp + " It takes the place of the one in " + source.GetTokenEnv() + " once Bitwarden takes it."}
 	return p.Kit.Ask(p.Hub, "Replace the token", field, "Replace", func(token string) tea.Cmd {
-		p.Hub.Busy("Checking the token with Bitwarden…")
+		p.Hub.Busy("Checking the token with Bitwarden...")
 		return tui.Call(p.Hub, func() (*bitwardenv1.TokenResponse, error) {
 			return b.service.Token(p.Kit.Env.Ctx, &bitwardenv1.TokenRequest{Profile: p.Profile, Token: token, Verify: true})
 		}, func(rotated *bitwardenv1.TokenResponse) tea.Cmd {

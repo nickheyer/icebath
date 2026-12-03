@@ -81,7 +81,7 @@ const (
 	planTask = "\nTask to plan:\n"
 )
 
-// Turn message of /plan: the plan mode rules with the task, or with the ask to infer it from the conversation when none is given
+// Turn message of /plan: the plan mode rules with the task, or with the ask to infer it from the session when none is given
 func planPrompt(task, target, where string) string {
 	block := "\nNo explicit task was given with /plan. Infer the task from the current conversation context (the thing we have been discussing " +
 		"or working toward). If the conversation does not imply a task, ask a brief clarifying question.\n"
@@ -102,7 +102,7 @@ func planTyped(text string) (string, bool) {
 	return strings.TrimSpace("/plan " + strings.TrimSpace(task)), true
 }
 
-// Runs a planning turn: the agent writes a markdown plan of the task, or of what the conversation is working toward, and does nothing else.
+// Runs a planning turn: the agent writes a markdown plan of the task, or of what the session is working toward, and does nothing else.
 // The transcript, the queue and the title show the command as typed, the model alone reads the rules of the turn
 func (a *Agent) Plan(ctx context.Context, id, task string) (string, error) {
 	r, err := a.run(id)
@@ -110,7 +110,7 @@ func (a *Agent) Plan(ctx context.Context, id, task string) (string, error) {
 		return "", err
 	}
 	task = strings.TrimSpace(task)
-	note := "Planning from this conversation's context…"
+	note := "Planning from this session's context..."
 	if task != "" {
 		note = "Planning: " + steerPreview(task)
 	}

@@ -108,7 +108,7 @@ var (
 		"auto": "auto", "cold": "cold", "slow": "flex", "flex": "flex"}
 	// Tiers a request asks for by itself, which need no window of their own
 	staticTiers = map[string]bool{"priority": true, "ultrafast": true, "flex": true}
-	// Tiers that ask for the fast one for a while: after each message a person sends, and on a chat's first reply alone
+	// Tiers that ask for the fast one for a while: after each message a person sends, and on a session's first reply alone
 	boundedTiers = map[string]bool{"auto": true, "cold": true}
 )
 

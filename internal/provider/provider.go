@@ -42,31 +42,6 @@ const (
 	AuthGCPOAuth AuthKind = "gcp_oauth"
 )
 
-const (
-	AuthTypeAPIKey          = "api_key"
-	AuthTypeOAuthDeviceCode = "oauth_device_code"
-	AuthTypeOAuthExternal   = "oauth_external"
-	AuthTypeOAuthMiniMax    = "oauth_minimax"
-	AuthTypeExternalProcess = "external_process"
-	AuthTypeAWSSDK          = "aws_sdk"
-	AuthTypeVertex          = "vertex"
-	AuthTypeVirtual         = "virtual"
-)
-
-func AuthKindOf(authType string) AuthKind {
-	switch authType {
-	case AuthTypeOAuthDeviceCode, AuthTypeOAuthExternal, AuthTypeOAuthMiniMax, AuthTypeExternalProcess:
-		return AuthOAuth
-	case AuthTypeAWSSDK:
-		return AuthAWSSigV4
-	case AuthTypeVertex:
-		return AuthGCPOAuth
-	case AuthTypeVirtual:
-		return AuthNone
-	}
-	return AuthAPIKey
-}
-
 // Kind of provider a plugin registers: its API, how it signs in and its defaults. A profile has providers of these kinds, each with
 // settings and accounts of its own
 type Spec struct {
@@ -83,7 +58,6 @@ type Spec struct {
 	ModelsURL  string
 	Mode       APIMode
 	Auth       AuthKind
-	AuthType   string
 	KeyEnv     []string
 	Aliases    []string
 	// Model a provider of the kind starts with
@@ -93,8 +67,6 @@ type Spec struct {
 	Local                      bool
 	Aggregator                 bool
 	Hidden                     bool
-	ModelListing               bool
-	HealthCheck                bool
 	Vision                     bool
 	VisionToolMessages         bool
 	OmitTemperature            bool
@@ -127,36 +99,25 @@ type Spec struct {
 	// connected
 	SignIn bool
 
-	SupportsStreaming          *bool
 	SupportsPromptCacheKey     bool
 	NativeReasoningDetailsType string
 	ProcessCommand             string
 	ProcessArgs                []string
 	ProcessCommandEnvVars      []string
 	ProcessArgsEnvVar          string
-	ModelAliases               map[string]string
-	Hostname                   string
-	FixedTemperature           *float64
-	DefaultAuxModel            string
-	ModelCapabilities          map[string]map[string]any
-	AccountCard                map[string]string
-	MetadataHostnames          []string
-	MessageCarrierOpaque       string
-	MessageCarrierText         string
-	ReplaysToolCallSignatures  bool
-	StaticModels               []string
-	CatalogCredentialFiles     []string
-	PickerAfter                string
-	PickerGroup                []string
-	CatalogAliases             bool
-	Overlay                    *IcebathOverlay
-	OverlayAliases             []string
-	RegistryAuthType           string
-	RegistryAfter              string
-	PortalBaseURL              string
-	ClientID                   string
-	Scope                      string
-	Extra                      map[string]any
+	// Short names of models the kind takes for the model each names, such as an extension's provider declares
+	ModelAliases              map[string]string
+	Hostname                  string
+	FixedTemperature          *float64
+	DefaultAuxModel           string
+	ModelCapabilities         map[string]map[string]any
+	AccountCard               map[string]string
+	MetadataHostnames         []string
+	MessageCarrierOpaque      string
+	MessageCarrierText        string
+	ReplaysToolCallSignatures bool
+	StaticModels              []string
+	Extra                     map[string]any
 
 	ResponsesDropReplayItemIDs       bool
 	ResponsesOmitPromptCacheKey      bool
@@ -306,15 +267,6 @@ type Billing struct {
 	Plan string
 }
 
-type IcebathOverlay struct {
-	Transport       string
-	IsAggregator    bool
-	AuthType        string
-	ExtraEnvVars    []string
-	BaseURLOverride string
-	BaseURLEnvVar   string
-}
-
 func ModelsURL(base string) string {
 	if base == "" {
 		return ""
@@ -372,9 +324,14 @@ var effortTitles = map[string]string{"none": "No reasoning", "minimal": "Minimal
 
 // Choices of a setting of the reasoning effort: the one given for no effort, then every effort
 func EffortOptions(unset config.Option) []config.Option {
-	options := []config.Option{unset}
+	return append([]config.Option{unset}, EffortChoices()...)
+}
+
+// EffortChoices returns every reasoning effort as an option.
+func EffortChoices() []config.Option {
+	options := make([]config.Option, 0, len(Efforts))
 	for _, effort := range Efforts {
-		options = append(options, config.Option{Value: effort, Title: cmp.Or(effortTitles[effort], effort)})
+		options = append(options, config.Option{Value: effort, Title: EffortTitle(effort)})
 	}
 	return options
 }
@@ -416,6 +373,9 @@ type Route struct {
 	Endpoint func(service, region string) (string, error)
 	// Keeps the route's credential as requests go out with it; nil when nothing keeps it
 	Keeper *Keeper
+	// Kind as the route's provider of the profile has it, its settings resolved, which whatever reads the kind of a route reads; nil for a
+	// route of no provider of the profile
+	Resolved *Spec
 	// Program a route that runs one starts and the arguments it starts it with, for a route that names them itself, such as one a
 	// subagent is given; one that names none runs what its provider says
 	Command string
@@ -449,9 +409,8 @@ func (w Written) Put(text string) string {
 	return text
 }
 
-// What keeps the credential of a route: told of each request sent with it, and asked for the route to send a refused one again with
+// What keeps the credential of a route, asked for the route to send a refused request again with
 type Keeper struct {
-	Sent func()
 	// Forgets the limit the route's account ran into, once the provider says it lifted, such as after a banked reset was spent
 	Lifted func()
 	// Route to send the refused request again with, its credential renewed or another account's; false when none would do better, which
@@ -761,8 +720,8 @@ type Live interface {
 	Live() []Spec
 }
 
-// Registrant that owns the settings new chats take their provider and model from, the agent: the keys of the two, which a feature that sets
-// the model of new chats writes, such as one that makes a model it downloaded to this computer the one in use
+// Registrant that owns the settings new sessions take their provider and model from, the agent: the keys of the two, which a feature that sets
+// the model of new sessions writes, such as one that makes a model it downloaded to this computer the one in use
 type Primary interface {
 	Primary() (provider, model string)
 }
@@ -771,6 +730,8 @@ type Registry struct {
 	registrants []Registrant
 	// What keeps names of providers and accounts beyond the settings, told of each change of one
 	followers []Follower
+	// Registry this one was registered into, which holds what it registers; nil for the host's own
+	host *Registry
 	// Plugin that gives each kind, made by one pass over the plugins and made again once more of them are registered
 	mu    sync.Mutex
 	index *kinds
@@ -783,44 +744,46 @@ type kinds struct {
 	names, aliases map[string]Registrant
 }
 
+// Adds a plugin to the host's one list. A registry registered into another hands over its plugins and followers once, and from then on
+// registers into the host and answers as the host does, so no list is nested in another
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	root := r.root()
+	if nested, ok := registrant.(*Registry); ok {
+		if nested.root() == root {
+			return
+		}
+		held, followers := nested.registrants, nested.followers
+		nested.registrants, nested.followers, nested.host = nil, nil, root
+		root.registrants = append(root.registrants, held...)
+		root.followers = append(root.followers, followers...)
+		return
+	}
+	root.registrants = append(root.registrants, registrant)
+}
+
+// The registry that holds every plugin: the host's own, which every registry registered into it answers through
+func (r *Registry) root() *Registry {
+	for r.host != nil {
+		r = r.host
+	}
+	return r
 }
 
 // Count of the plugins that give kinds, which moves only as one is registered, so what is made of every kind is made again then
 func (r *Registry) Plugins() int {
-	return r.plugins()
+	return len(r.root().registrants)
 }
 
-// Count of the plugins that give kinds, those of the registries nested in the registry counted in their place
-func (r *Registry) plugins() int {
-	n := 0
-	for _, registrant := range r.registrants {
-		if nested, ok := registrant.(*Registry); ok {
-			n += nested.plugins()
-		} else {
-			n++
-		}
-	}
-	return n
-}
-
-// Plugins that give kinds, those of the registries nested in the registry in their place, in the order their kinds are listed
-func (r *Registry) leaves(into []Registrant) []Registrant {
-	for _, registrant := range r.registrants {
-		if nested, ok := registrant.(*Registry); ok {
-			into = nested.leaves(into)
-		} else {
-			into = append(into, registrant)
-		}
-	}
-	return into
+// Plugins that give kinds, in the order their kinds are listed
+func (r *Registry) leaves() []Registrant {
+	return r.root().registrants
 }
 
 // Plugin that gives each kind, made again when a plugin was registered since it was last made. A plugin's kinds are what it registers, the
 // same names and aliases each time it is asked, so a lookup of one kind asks the plugin that gives it alone
 func (r *Registry) kinds() *kinds {
-	count := r.plugins()
+	r = r.root()
+	count := len(r.registrants)
 	r.mu.Lock()
 	made := r.index
 	r.mu.Unlock()
@@ -828,7 +791,7 @@ func (r *Registry) kinds() *kinds {
 		return made
 	}
 	made = &kinds{plugins: count, names: map[string]Registrant{}, aliases: map[string]Registrant{}}
-	for _, plugin := range r.leaves(nil) {
+	for _, plugin := range r.leaves() {
 		for _, spec := range plugin.Specs() {
 			if _, taken := made.names[spec.Name]; !taken {
 				made.names[spec.Name] = plugin
@@ -866,7 +829,7 @@ func (r *Registry) named(name string) (Spec, bool) {
 // Every kind: the fixed ones in the order their plugins were registered, then those the live registrants offer now
 func (r *Registry) Specs() []Spec {
 	var specs []Spec
-	for _, registrant := range r.leaves(nil) {
+	for _, registrant := range r.leaves() {
 		specs = append(specs, registrant.Specs()...)
 	}
 	return append(specs, r.Live()...)
@@ -878,7 +841,7 @@ func (r *Registry) Live() []Spec {
 	made := r.kinds()
 	seen := map[string]bool{}
 	var specs []Spec
-	for _, registrant := range r.leaves(nil) {
+	for _, registrant := range r.leaves() {
 		live, ok := registrant.(Live)
 		if !ok {
 			continue
@@ -896,10 +859,10 @@ func (r *Registry) Live() []Spec {
 	return specs
 }
 
-// Keys of the settings new chats take their provider and model from, as the registrant owning them declares them, those of registries nested
-// in this one included; false when none does
+// Keys of the settings new sessions take their provider and model from, as the registrant owning them declares them, those of registries
+// nested in this one included; false when none does
 func (r *Registry) Primary() (provider, model string, ok bool) {
-	for _, registrant := range r.leaves(nil) {
+	for _, registrant := range r.leaves() {
 		if owner, owns := registrant.(Primary); owns {
 			provider, model = owner.Primary()
 			return provider, model, true
@@ -908,11 +871,26 @@ func (r *Registry) Primary() (provider, model string, ok bool) {
 	return "", "", false
 }
 
+// Registrant that owns the table of model shortcuts, short names that each stand for a model of a provider: the key of the table
+type Shortcutted interface {
+	ShortcutsKey() string
+}
+
+// Key of the table of model shortcuts, as the registrant owning it declares it; empty when none does
+func (r *Registry) ShortcutsKey() string {
+	for _, registrant := range r.leaves() {
+		if owner, owns := registrant.(Shortcutted); owns {
+			return owner.ShortcutsKey()
+		}
+	}
+	return ""
+}
+
 // Variables that name the program a kind that runs one starts and its arguments, which no generic writer may set, as they decide what runs
 func (r *Registry) LaunchEnv() []string {
 	var names []string
 	for _, spec := range r.Specs() {
-		if spec.AuthType != AuthTypeExternalProcess {
+		if spec.Mode != ModeACP {
 			continue
 		}
 		for _, name := range append(slices.Clone(spec.ProcessCommandEnvVars), spec.ProcessArgsEnvVar) {
@@ -940,6 +918,15 @@ func (r *Registry) CredentialEnv() []string {
 		}
 	}
 	return names
+}
+
+// Kind of the route as its provider of the profile has it, its settings resolved: the one spec of a provider every reader of a route
+// reads; the kind as its plugin gives it for a route of no provider of the profile
+func (r *Registry) RouteSpec(route Route) (Spec, bool) {
+	if route.Resolved != nil {
+		return *route.Resolved, true
+	}
+	return r.Spec(route.Spec)
 }
 
 // Spec of the kind with the name, or with it as an alias, as the plugin that gives it gives it now

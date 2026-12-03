@@ -64,7 +64,7 @@ var dockerPaths = []string{"/usr/local/bin/docker", "/opt/homebrew/bin/docker", 
 // the PATH of env, the environment the profile's docker client runs with, else docker in the usual install places; empty when there is
 // none
 func Docker(cfg *config.Config, env map[string]string) string {
-	if program := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(terminalconfig.ContainerProgram))); program != "" {
+	if program := cfg.GetPath(terminalconfig.ContainerProgram); program != "" {
 		if fsx.Executable(program) {
 			log.Debug().Str("path", Told(cfg, program)).Msg("Using the container program setting")
 			return program
@@ -96,7 +96,7 @@ func Docker(cfg *config.Config, env map[string]string) string {
 // program is the one it names, else the program as it was found
 func Told(cfg *config.Config, program string) string {
 	written := strings.TrimSpace(cast.ToString(cfg.Written(terminalconfig.ContainerProgram)))
-	if written != "" && program != "" && program == fsx.ExpandHome(strings.TrimSpace(cfg.GetString(terminalconfig.ContainerProgram))) {
+	if written != "" && program != "" && program == cfg.GetPath(terminalconfig.ContainerProgram) {
 		return written
 	}
 	return program

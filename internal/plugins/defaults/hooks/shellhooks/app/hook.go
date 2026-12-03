@@ -160,10 +160,6 @@ func (p *page) hookLines(event string, at *string) []line {
 		run: func(l *cards.List) tea.Cmd { return p.removeHook(l, p.hook(event, *at)) }}})
 }
 
-// Names of the fields of a hook as its page shows them
-var fieldTitles = map[string]string{shellconfig.Command: "Command", shellconfig.Matcher: "Tools", shellconfig.Timeout: "Timeout",
-	shellconfig.Block: "Block"}
-
 // Cells of a row of a hook's page: an act by its name; a field by its name, the mark of a value changed from its default and its value
 func (p *page) lineCells(event, command string, l line) []string {
 	t := p.kit.Env.Theme
@@ -181,7 +177,7 @@ func (p *page) lineCells(event, command string, l line) []string {
 			mark = render.Cool("*", t)
 		}
 	}
-	return []string{fieldTitles[l.field], mark, p.fieldValue(hook, l.field)}
+	return []string{shellconfig.HookTitle(l.field), mark, p.fieldValue(hook, l.field)}
 }
 
 // Whether a field of the hook holds a value other than its default
@@ -204,7 +200,7 @@ func (p *page) fieldValue(hook *hooksv1.Hook, field string) string {
 		return hook.GetCommand()
 	case shellconfig.Matcher:
 		if hook.GetMatcher() == "" {
-			return "Every tool"
+			return ""
 		}
 		return p.tools.words(hook.GetMatcher())
 	case shellconfig.Timeout:
@@ -222,10 +218,9 @@ func (p *page) lineAbout(l line) string {
 	case shellconfig.Command:
 		return "The command or script that runs. It reads what happened as JSON on its input."
 	case shellconfig.Matcher:
-		return "The tools it runs for. It runs for every tool while none is picked."
+		return "The tools it runs for."
 	case shellconfig.Timeout:
-		return "How long it may run, from 1 second to " + strs.Span(shellconfig.MaxHookTimeout*time.Second) + ". Default: " +
-			strs.Span(shellconfig.HookTimeout*time.Second) + "."
+		return "How long it may run."
 	}
 	return "Block the tool call when the command fails or runs out of time."
 }
@@ -261,18 +256,10 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 		send := func(ctx context.Context) (*hooksv1.ChangeResponse, error) { return p.service.Edit(ctx, request) }
 		return p.change(send, func(*hooksv1.ChangeResponse) tea.Cmd {
 			var cmds []tea.Cmd
-			switch field {
-			case shellconfig.Command:
+			if field == shellconfig.Command {
 				// The hook was read again under the command it had, which no hook runs now, so its page is made again under the new one
 				*at = strings.TrimSpace(request.GetTo())
 				cmds = append(cmds, p.moved(view, event, *at))
-			case shellconfig.Matcher:
-				// The tools by the names a person reads, as the row says them
-				said := *at + " now runs for every tool."
-				if pattern := strings.TrimSpace(request.GetMatcher()); pattern != "" {
-					said = *at + " now runs for " + p.tools.words(pattern) + "."
-				}
-				cmds = append(cmds, p.hub.Done(said))
 			}
 			if from != nil {
 				cmds = append(cmds, p.hub.Finish(from))
@@ -283,7 +270,7 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 	switch field {
 	case shellconfig.Command:
 		input := cards.Field{Label: "Command", Value: hook.GetCommand(), Select: true, Path: cards.PathFile,
-			Help: "The command or script that runs, such as ~/hooks/check.sh. It reads what happened as JSON on its input."}
+			Help: "It reads what happened as JSON on its input."}
 		return p.kit.Ask(p.hub, "Command", input, "Save", func(text string) tea.Cmd {
 			if text == hook.GetCommand() {
 				return nil
@@ -299,13 +286,8 @@ func (p *page) changeField(view *cards.List, event string, at *string, field str
 				return edit(&hooksv1.EditRequest{Matcher: pattern}, nil)
 			}})
 	case shellconfig.Timeout:
-		value := ""
-		if hook.GetTimeout() != shellconfig.HookTimeout {
-			value = strconv.Itoa(int(hook.GetTimeout()))
-		}
-		input := cards.Field{ID: "seconds", Label: "Timeout", Kind: cards.FieldNumber, Value: value, Select: true, Check: seconds,
-			Help: "How long it may run, in seconds from 1 to " + strconv.Itoa(shellconfig.MaxHookTimeout) + ".\nLeave empty for " +
-				strs.Span(shellconfig.HookTimeout*time.Second) + "."}
+		input := cards.Field{ID: "seconds", Label: "Timeout", Kind: cards.FieldNumber, Value: strconv.Itoa(int(hook.GetTimeout())),
+			Unit: "seconds", Select: true, Check: seconds, Help: "Longest it may run."}
 		var form *cards.Form
 		form = cards.NewForm(p.kit.Env, cards.FormSpec{Title: "Timeout", Fields: []cards.Field{input}, Submit: "Save",
 			Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
@@ -324,7 +306,7 @@ func seconds(typed string) string {
 		return ""
 	}
 	if n, err := strconv.Atoi(typed); err != nil || n < 1 || n > shellconfig.MaxHookTimeout {
-		return "Must be whole seconds from 1 to " + strconv.Itoa(shellconfig.MaxHookTimeout) + "."
+		return "1 to " + strconv.Itoa(shellconfig.MaxHookTimeout)
 	}
 	return ""
 }
@@ -335,11 +317,7 @@ func (p *page) resetField(l *cards.List, event, command, field string) tea.Cmd {
 	if hook == nil || !changedField(hook, field) {
 		return nil
 	}
-	defaults := map[string]string{shellconfig.Matcher: "Every tool", shellconfig.Timeout: strs.Span(shellconfig.HookTimeout * time.Second),
-		shellconfig.Block: "Off"}
-	then := map[string]string{shellconfig.Matcher: "It then runs for every tool.", shellconfig.Timeout: "It may then run for " +
-		strs.Span(shellconfig.HookTimeout*time.Second) + ".", shellconfig.Block: "A failure of it then no longer blocks the tool call."}
-	l.Confirm(cards.Question{Text: "Reset " + fieldTitles[field] + " to " + defaults[field] + "? " + then[field], Verb: "Reset"}, func() tea.Cmd {
+	l.Confirm(cards.Question{Text: "Reset " + shellconfig.HookTitle(field) + "?", Verb: "Reset"}, func() tea.Cmd {
 		return p.change(func(ctx context.Context) (*hooksv1.ChangeResponse, error) {
 			return p.service.Edit(ctx, &hooksv1.EditRequest{Profile: p.profile, Event: event, Command: command, Fields: []string{field}})
 		}, nil)

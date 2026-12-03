@@ -15,7 +15,6 @@ import (
 	packagescli "github.com/nickheyer/icebath/v2/internal/packages/cli"
 	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
 	bitwardenpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
@@ -97,19 +96,19 @@ func (b bitwarden) setup() *cobra.Command {
 				"Secrets Manager › Machine accounts › your account › Access tokens,", "then choose Create access token.", "",
 				"Copy the token now. It starts with “"+c.Paint("0.", cli.Cyan)+"”, and Bitwarden shows it only once.")
 			c.Step(1, "Install bws")
-			state, err := b.service.State(ctx, &bitwardenv1.StateRequest{Profile: picked.Picked(ctx)})
+			state, err := b.service.State(ctx, &bitwardenv1.StateRequest{})
 			if err != nil {
 				return err
 			}
 			binary, version := state.GetBinary(), state.GetVersion()
 			if binary == "" {
 				c.Info("bws is not installed, so icebath downloads it now…")
-				if err := packagescli.Install(c, b.packages, picked.Picked(ctx), bitwardenpackages.Bws); err != nil {
+				if err := packagescli.Install(c, b.packages, "", bitwardenpackages.Bws); err != nil {
 					c.Failure(strs.Sentence(tui.Reason(err)))
 					c.Info("To install bws yourself, download it from https://github.com/bitwarden/sdk-sm/releases.")
 					return cli.Exit(1)
 				}
-				if state, err = b.service.State(ctx, &bitwardenv1.StateRequest{Profile: picked.Picked(ctx)}); err != nil {
+				if state, err = b.service.State(ctx, &bitwardenv1.StateRequest{}); err != nil {
 					return err
 				}
 				binary, version = state.GetBinary(), state.GetVersion()
@@ -145,7 +144,7 @@ func (b bitwarden) setup() *cobra.Command {
 			if !strings.HasPrefix(token, "0.") {
 				c.Warning(oddToken + " Setup goes on with it.")
 			}
-			saved, err := b.service.SaveToken(ctx, &bitwardenv1.SaveTokenRequest{Profile: picked.Picked(ctx), Token: token})
+			saved, err := b.service.SaveToken(ctx, &bitwardenv1.SaveTokenRequest{Token: token})
 			if err != nil {
 				return err
 			}
@@ -170,7 +169,7 @@ func (b bitwarden) setup() *cobra.Command {
 				}
 			}
 			c.Step(test, "Load the secrets once")
-			preview, err := b.service.Setup(ctx, &bitwardenv1.SetupRequest{Profile: picked.Picked(ctx), Token: token, ServerUrl: url, ProjectId: project})
+			preview, err := b.service.Setup(ctx, &bitwardenv1.SetupRequest{Token: token, ServerUrl: url, ProjectId: project})
 			if err != nil {
 				return c.Fail("  ✗ The secrets could not be loaded. " + strs.Sentence(tui.Reason(err)))
 			}
@@ -265,7 +264,7 @@ func refused(c *cli.Console, failure *bitwardenv1.Failure) {
 
 // Project picked from those the token sees, empty after saying why there is none to pick
 func (b bitwarden) project(c *cli.Console, cmd *cobra.Command, token, server string) (string, error) {
-	listed, err := b.service.Projects(cmd.Context(), &bitwardenv1.ProjectsRequest{Profile: picked.Picked(cmd.Context()), Token: token, ServerUrl: server})
+	listed, err := b.service.Projects(cmd.Context(), &bitwardenv1.ProjectsRequest{Token: token, ServerUrl: server})
 	if err != nil {
 		c.Failure(strs.Sentence(tui.Reason(err)))
 		return "", nil
@@ -298,11 +297,11 @@ func (b bitwarden) status() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			state, err := b.service.State(cmd.Context(), &bitwardenv1.StateRequest{Profile: picked.Picked(cmd.Context())})
+			state, err := b.service.State(cmd.Context(), &bitwardenv1.StateRequest{})
 			if err != nil {
 				return err
 			}
-			check, err := b.service.Validate(cmd.Context(), &bitwardenv1.ValidateRequest{Profile: picked.Picked(cmd.Context())})
+			check, err := b.service.Validate(cmd.Context(), &bitwardenv1.ValidateRequest{})
 			if err != nil {
 				return err
 			}
@@ -313,24 +312,14 @@ func (b bitwarden) status() *cobra.Command {
 					validation = c.Paint("Refused", cli.Red)
 				}
 			}
-			project := state.GetProjectId()
-			if project == "" {
-				project = c.Paint("Not set", cli.Dim)
-			}
-			server := state.GetServerUrl()
-			if server == "" {
-				server = c.Paint("The US cloud, "+usCloud, cli.Dim)
-			}
+			project, server := state.GetProjectId(), state.GetServerUrl()
 			binary := c.Paint("Not installed", cli.Yellow)
 			if state.GetBinary() != "" {
 				binary = state.GetBinary() + ", " + state.GetVersion()
 			}
-			reuse := "Not reused"
-			if ttl := state.GetCacheTtl(); ttl > 0 {
-				reuse = strs.Span(time.Duration(ttl) * time.Second)
-			}
+			reuse := strs.Span(time.Duration(state.GetCacheTtl()) * time.Second)
 			// A setting written as a reference is shown as it is written, the state saying what it reads as
-			written := secretscli.References(cmd.Context(), b.settings, picked.Picked(cmd.Context()), bitwardenconfig.Enabled,
+			written := secretscli.References(cmd.Context(), b.settings, "", bitwardenconfig.Enabled,
 				bitwardenconfig.Override, bitwardenconfig.CacheTTL, bitwardenconfig.AutoInstall)
 			c.Pairs("Bitwarden Secrets Manager", [][2]string{
 				{"Load", cmp.Or(written[bitwardenconfig.Enabled], c.OnOff(state.GetEnabled()))},
@@ -377,7 +366,7 @@ func (b bitwarden) token() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			ctx := cmd.Context()
-			state, err := b.service.State(ctx, &bitwardenv1.StateRequest{Profile: picked.Picked(ctx)})
+			state, err := b.service.State(ctx, &bitwardenv1.StateRequest{})
 			if err != nil {
 				return err
 			}
@@ -403,7 +392,7 @@ func (b bitwarden) token() *cobra.Command {
 			if !noVerify {
 				c.Say("Checking the token with Bitwarden…")
 			}
-			rotated, err := b.service.Token(ctx, &bitwardenv1.TokenRequest{Profile: picked.Picked(ctx), Token: token, Verify: !noVerify})
+			rotated, err := b.service.Token(ctx, &bitwardenv1.TokenRequest{Token: token, Verify: !noVerify})
 			if err != nil {
 				return err
 			}
@@ -440,7 +429,7 @@ func (b bitwarden) sync() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			preview, err := b.stores.Preview(cmd.Context(), &secretsv1.PreviewRequest{Profile: picked.Picked(cmd.Context()), Name: bitwardenconfig.Name, Apply: apply})
+			preview, err := b.stores.Preview(cmd.Context(), &secretsv1.PreviewRequest{Name: bitwardenconfig.Name, Apply: apply})
 			if err != nil {
 				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 			}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	shellpathv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1/shellpathv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -82,27 +84,24 @@ func (p *page) open(setup bool) tea.Cmd {
 		},
 		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
-			if p.report == nil || p.busy {
+			if p.report == nil || p.busy || len(p.files()) == 0 {
 				return nil
 			}
 			return []wm.Hint{{Action: "hub.use", Label: "set up"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(*cards.List, int) tea.Cmd { return p.setup() },
+			"hub.use": func(*cards.List, int) tea.Cmd { return p.confirm() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Looking at your shells…")
-				return p.load()
+				p.hub.Busy("Looking at your shells...")
+				return p.load(false)
 			},
 		},
 	})
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	if setup {
-		return tea.Batch(cmd, p.setup())
-	}
-	p.hub.Busy("Looking at your shells…")
-	return tea.Batch(cmd, p.load())
+	p.hub.Busy("Looking at your shells...")
+	return tea.Batch(cmd, p.load(setup))
 }
 
 func (p *page) items() []*shellpathv1.Item {
@@ -124,7 +123,7 @@ func (p *page) intro() []string {
 		out = append(out, "The shells of the computer of the server this window reaches, not of the computer this window runs on.")
 	}
 	if settling := p.report.GetSettling(); settling != "" {
-		out = append(out, render.Warm(settling+"…", t))
+		out = append(out, render.Warm(settling+"...", t))
 	}
 	if running := p.report.GetRunning(); running != "" {
 		out = append(out, render.Dim("This shell: "+running, t))
@@ -169,8 +168,9 @@ func (p *page) detail(i int) []string {
 	return lines
 }
 
-// Reads the report again; one refused keeps the rows read before and says why along the bottom
-func (p *page) load() tea.Cmd {
+// load reads the report again, and opens the file sheet when ask is true. A refused read keeps the earlier rows and shows why along the
+// bottom.
+func (p *page) load(ask bool) tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		report, err := p.service.Report(p.kit.Env.Ctx, &shellpathv1.ReportRequest{})
 		return func() tea.Cmd {
@@ -183,21 +183,56 @@ func (p *page) load() tea.Cmd {
 			}
 			p.err, p.report = nil, report
 			p.list.Refresh()
+			if ask {
+				return p.confirm()
+			}
 			return nil
 		}
 	})
 }
 
-// Sets the shells up on a job page that tells each change, then what to do for the shell this window was started from, and reads the
-// report again
-func (p *page) setup() tea.Cmd {
+// files returns every file the setup writes for the report's rows, each once.
+func (p *page) files() []string {
+	var out []string
+	for _, it := range p.items() {
+		if !it.GetRepairs() {
+			continue
+		}
+		for _, file := range it.GetFiles() {
+			if !slices.Contains(out, file) {
+				out = append(out, file)
+			}
+		}
+	}
+	return out
+}
+
+// confirm lists every file the setup writes, and sets the shells up after a Write choice.
+func (p *page) confirm() tea.Cmd {
+	files := p.files()
+	if p.busy || len(files) == 0 {
+		return nil
+	}
+	intro := []string{"Set up writes these files:"}
+	for _, file := range files {
+		intro = append(intro, "  "+fsx.Tilde(file))
+	}
+	choices := []tui.Choice{{ID: "write", Title: "Write them"}}
+	return p.kit.PickFrom(p.hub, "Set up the shells", intro, "choose", choices, "", func(tui.Choice) tea.Cmd {
+		return p.setup(files)
+	})
+}
+
+// setup sets the shells up on a job page that shows each change and writes only the given files. It then says what this window's shell
+// needs, and reads the report again.
+func (p *page) setup(files []string) tea.Cmd {
 	if p.busy {
 		return nil
 	}
 	p.busy = true
 	return p.kit.Job(p.hub, "Shell commands", func(out tui.Output) tui.Outcome {
 		out.Status("Setting up your shells")
-		response, err := p.service.SetUp(p.kit.Env.Ctx, &shellpathv1.SetUpRequest{})
+		response, err := p.service.SetUp(p.kit.Env.Ctx, &shellpathv1.SetUpRequest{Files: files})
 		if err != nil {
 			return tui.Outcome{Err: err}
 		}
@@ -222,7 +257,7 @@ func (p *page) setup() tea.Cmd {
 		return outcome
 	}, func() tea.Cmd {
 		p.busy = false
-		p.hub.Busy("Looking at your shells…")
-		return p.load()
+		p.hub.Busy("Looking at your shells...")
+		return p.load(false)
 	})
 }

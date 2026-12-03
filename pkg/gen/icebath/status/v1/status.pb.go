@@ -282,7 +282,7 @@ type ReportRequest struct {
 	Depth   Depth  `protobuf:"varint,2,opt,name=depth,proto3,enum=icebath.status.v1.Depth" json:"depth,omitempty"`
 	// Name of the one section to report, every section when empty
 	Section string `protobuf:"bytes,3,opt,name=section,proto3" json:"section,omitempty"`
-	// Each secret shown only as set, as a report read in a chat or pasted shows it, rather than by its ends
+	// Each secret shown only as set, as a report read in a chat app or pasted shows it, rather than by its ends
 	Hidden        bool `protobuf:"varint,4,opt,name=hidden,proto3" json:"hidden,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

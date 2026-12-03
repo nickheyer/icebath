@@ -29,7 +29,7 @@ func Register(registry *status.Registry, agent *server.Agent, providers *provide
 	registry.Register(attaching{})
 }
 
-// The model new chats answer with and how it is asked, and the sessions the agent holds open now: what they do and the goals they work
+// The model new sessions answer with and how it is asked, and the sessions the agent holds open now: what they do and the goals they work
 // toward
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
@@ -83,12 +83,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		settings = append(settings, row)
 	}
-	if speed, slowed := cfg.GetString(agentconfig.ServiceTier), r.agent.Slowed(cfg.Profile()); speed != "" && speed != agentconfig.SpeedNormal ||
+	if speed, slowed := cfg.GetString(agentconfig.ServiceTier), r.agent.Slowed(cfg.Profile()); speed != "" && speed != provider.SpeedNormal ||
 		len(slowed) > 0 {
 		settings = append(settings, speedRow(cfg, speed, slowed))
-	}
-	if window := cfg.GetInt(agentconfig.ContextLength); window > 0 {
-		settings = append(settings, status.Row{Label: "Context window", Value: strs.Count(window, "token") + ", set by hand"})
 	}
 	if name, model := r.agent.Answers().Main(cfg); name != "" {
 		settings = append(settings, status.Row{Label: "Tokens", Value: strings.TrimSuffix(r.agent.Counting(ctx, cfg, name, model), ".")})
@@ -97,7 +94,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		settings = append(settings, status.Row{Label: "Max steps", Value: strs.Count(turns, "model call") + " for one reply"})
 	}
 	settings = append(settings, r.intent(cfg), reachRow(cfg, r.agent.Onces(cfg.Profile())), silentRow(cfg))
-	fallbacks := status.Row{Label: "Fallback models", Value: "None", Mark: status.Off}
+	fallbacks := status.Row{Label: "Fallback models", Mark: status.Off}
 	if chain := cfg.GetStringSlice(agentconfig.Fallbacks); len(chain) > 0 {
 		fallbacks = status.Row{Label: "Fallback models", Value: strs.Count(len(chain), "model")}
 		for i, entry := range chain {
@@ -144,7 +141,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Models, Rows: settings}, {Name: status.Sessions, Rows: sessions}}
 }
 
-// Row of whether a reply of the model new chats answer with is sent back to work when it only says what it will do, as Continue after intent
+// Row of whether a reply of the model new sessions answer with is sent back to work when it only says what it will do, as Continue after intent
 // says for that model, with whether one that ends on a step it announced is too, as Stop when stuck says
 func (r report) intent(cfg *config.Config) status.Row {
 	setting := cfg.Get(agentconfig.IntentAck)
@@ -191,7 +188,7 @@ func recovery(cfg *config.Config) status.Row {
 	return row
 }
 
-// Row of the model new chats answer with and the provider it is on, as the agent finds it: the first provider ready while the profile names
+// Row of the model new sessions answer with and the provider it is on, as the agent finds it: the first provider ready while the profile names
 // none
 func (r report) model(cfg *config.Config) status.Row {
 	name, model := r.agent.Answers().Main(cfg)

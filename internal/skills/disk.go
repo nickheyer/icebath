@@ -46,15 +46,10 @@ type disk struct {
 	usage map[string]usageFile
 }
 
-// The records of a usage file as one read of it found, with the look at the file taken before it was read
+// The records of a usage file as one read of it found, with the version of the file taken before it was read
 type usageFile struct {
-	info    fs.FileInfo
+	version string
 	records map[string]Record
-}
-
-// Whether two looks at a file found the same file as it was: its identity, size, time and mode
-func sameFile(a, b fs.FileInfo) bool {
-	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && a.Mode() == b.Mode() && os.SameFile(a, b)
 }
 
 // A copy of each record kept, for a caller to change as it likes
@@ -103,19 +98,9 @@ func drop[K comparable, V any](d *disk, m *map[K]V, key K) {
 	delete(*m, key)
 }
 
-// Size and time of a file as a look at it found them
-type stamp struct {
-	size int64
-	mod  int64
-}
-
-func stampOf(info fs.FileInfo) stamp {
-	return stamp{size: info.Size(), mod: info.ModTime().UnixNano()}
-}
-
 // What a skill file holds, as one read of it found
 type skillFile struct {
-	stamp
+	version string
 	// Whether its bytes are UTF-8 through and through, a byte order mark aside
 	strict bool
 	// Its frontmatter and the first line of its body that is no heading, read with bytes that are not UTF-8 replaced
@@ -125,15 +110,12 @@ type skillFile struct {
 	name string
 }
 
-// What the skill file at the path holds, read again only once its size or time moved; false when it can't be read
+// What the skill file at the path holds, read again only once its version moved, and on each read while it changed a moment ago; false
+// when it can't be read
 func readSkill(file string) (skillFile, bool) {
-	info, err := os.Stat(file)
-	if err != nil {
-		return skillFile{}, false
-	}
-	current := stampOf(info)
+	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.files, file)
-	if ok && known.stamp == current {
+	if ok && settled && current != "" && known.version == current {
 		return known, true
 	}
 	data, err := os.ReadFile(file)
@@ -143,24 +125,28 @@ func readSkill(file string) (skillFile, bool) {
 	content := decodeText(data)
 	fm, body := Parse(content)
 	_, invalid := strictText(data, file)
-	out := skillFile{stamp: current, strict: invalid == nil, fm: fm, first: firstLine(body), name: nameIn(content, "")}
-	keep(kept, &kept.files, generation, file, out)
+	out := skillFile{version: current, strict: invalid == nil, fm: fm, first: firstLine(body), name: nameIn(content, "")}
+	if settled && current != "" {
+		keep(kept, &kept.files, generation, file, out)
+	}
 	return out, true
 }
 
-// One walk of a folder for its skills: each folder it read with its time, each link it looked through, and the SKILL.md files it found
+// One walk of a folder for its skills: each folder it read with its version, each link it looked through, the SKILL.md files it found, and
+// whether every folder was settled as it was read
 type folderWalk struct {
 	at      time.Time
 	folders []folderTime
 	links   []linkKind
 	files   []string
+	settled bool
 }
 
-// A folder a walk read: its time, taken before it was read, and whether it was a folder at all
+// A folder a walk read: its version, taken before it was read, and whether it was a folder at all
 type folderTime struct {
-	path  string
-	mod   int64
-	there bool
+	path    string
+	version string
+	there   bool
 }
 
 // A link a walk met, and whether it led to a folder
@@ -169,17 +155,19 @@ type linkKind struct {
 	dir  bool
 }
 
-// Whether every folder of the walk holds the same entries as when it was read, which moves the folder's time, and every link leads where
-// it led, so walking again finds the same files. A walk as old as a catalog is ever trusted is walked again, which covers a change a coarse
-// clock gave the time of the one before
+// Whether every folder of the walk holds the same entries as when it was read, which moves the folder's version, and every link leads
+// where it led, so walking again finds the same files. A walk made while a folder changed a moment ago, or as old as a catalog is ever
+// trusted, is walked again
 func (w folderWalk) holds(now time.Time) bool {
-	if now.Sub(w.at) >= catalogTTL {
+	if !w.settled || now.Sub(w.at) >= catalogTTL {
 		return false
 	}
 	for _, f := range w.folders {
-		info, err := os.Stat(f.path)
-		there := err == nil && info.IsDir()
-		if there != f.there || there && info.ModTime().UnixNano() != f.mod {
+		there := fsx.IsDir(f.path)
+		if there != f.there {
+			return false
+		}
+		if version, settled := fsx.Settled(f.path); there && (!settled || version != f.version) {
 			return false
 		}
 	}
@@ -197,34 +185,33 @@ type folderDigest struct {
 	plain, runtime string
 }
 
-// Every path of a tree with its kind, size and time, in one walk as a digest of it walks it, a link looked through as a digest reads it:
-// what the digest is read again for once it moves
-func fingerprint(tree fs.FS) string {
+// Every path of a folder on disk with its kind and version, in one walk as a digest of it walks it, a link looked through as a digest reads
+// it: what the digest is read again for once it moves; and whether every path is settled
+func fingerprint(dir string) (string, bool) {
 	var b strings.Builder
-	fs.WalkDir(tree, ".", func(p string, d fs.DirEntry, err error) error {
+	all := true
+	fs.WalkDir(os.DirFS(dir), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			b.WriteString(p + "\x00!\x01")
 			return nil
 		}
-		info, err := d.Info()
-		if err == nil && d.Type()&fs.ModeSymlink != 0 {
-			info, err = fs.Stat(tree, p)
-		}
-		if err != nil {
+		version, settled := fsx.Settled(filepath.Join(dir, filepath.FromSlash(p)))
+		all = all && settled
+		if version == "" {
 			b.WriteString(p + "\x00?\x01")
 			return nil
 		}
-		fmt.Fprintf(&b, "%s\x00%d\x00%d\x00%d\x01", p, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		fmt.Fprintf(&b, "%s\x00%d\x00%s\x01", p, d.Type(), version)
 		return nil
 	})
-	return b.String()
+	return b.String(), all
 }
 
 // Digest of a folder on disk as treeHash reads it, under the fingerprint taken of it just before: kept, and read again only once the
-// fingerprint moved; one a file could not be read for is never kept
-func digestUnder(dir, mark string, runtime bool) string {
+// fingerprint moved; one a file could not be read for, or read while a file of the folder changed a moment ago, is never kept
+func digestUnder(dir, mark string, settled, runtime bool) string {
 	known, ok, generation := recall(kept, &kept.digests, dir)
-	if !ok || known.fingerprint != mark {
+	if !ok || !settled || known.fingerprint != mark {
 		known = folderDigest{fingerprint: mark}
 	}
 	if runtime && known.runtime != "" {
@@ -234,7 +221,7 @@ func digestUnder(dir, mark string, runtime bool) string {
 		return known.plain
 	}
 	digest, whole := treeDigest(os.DirFS(dir), ".", runtime)
-	if !whole {
+	if !whole || !settled {
 		return digest
 	}
 	if runtime {
@@ -248,20 +235,16 @@ func digestUnder(dir, mark string, runtime bool) string {
 
 // What a category's DESCRIPTION.md says it holds, as one read of it found
 type about struct {
-	stamp
-	text string
+	version string
+	text    string
 }
 
 // What the DESCRIPTION.md at the path says its category holds, in one line; empty when it says nothing or can't be read. Read again only
-// once its size or time moved
+// once its version moved, and on each read while it changed a moment ago
 func describedIn(file string) string {
-	info, err := os.Stat(file)
-	if err != nil {
-		return ""
-	}
-	current := stampOf(info)
+	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.abouts, file)
-	if ok && known.stamp == current {
+	if ok && settled && current != "" && known.version == current {
 		return known.text
 	}
 	data, err := os.ReadFile(file)
@@ -270,16 +253,18 @@ func describedIn(file string) string {
 	}
 	fm, _ := Parse(string(data))
 	text := strs.Line(str(fm["description"]))
-	keep(kept, &kept.abouts, generation, file, about{stamp: current, text: text})
+	if settled && current != "" {
+		keep(kept, &kept.abouts, generation, file, about{version: current, text: text})
+	}
 	return text
 }
 
 // A bundle file as one read of it found: the bundle, whether it is a usable one, and why it can't be read
 type bundleFile struct {
-	stamp
-	bundle Bundle
-	ok     bool
-	err    error
+	version string
+	bundle  Bundle
+	ok      bool
+	err     error
 }
 
 // A skill of a source's tree: its declared name and its folder, in the tree's path order
@@ -311,8 +296,8 @@ type sourceTree struct {
 	skills []treeSkill
 }
 
-// Skills of a source's tree in path order: read once for a tree in the binary, which never changes, and for a folder again only once its
-// fingerprint moved
+// Skills of a source's tree in path order: read once for a tree in the binary, which never changes, and for a folder again only once the
+// fingerprint of the folder on disk moved, which holds every file of the tree, and on each read while a file of it changed a moment ago
 func treeSkillsOf(source Source) []treeSkill {
 	if files, ok := source.Files.(*archive); ok {
 		return files.skills()
@@ -320,28 +305,31 @@ func treeSkillsOf(source Source) []treeSkill {
 	if source.Dir == "" {
 		return readTreeSkills(source.Files)
 	}
-	mark := fingerprint(source.Files)
+	mark, settled := fingerprint(source.Dir)
 	known, ok, generation := recall(kept, &kept.trees, source.Dir)
-	if ok && known.mark == mark {
+	if ok && settled && known.mark == mark {
 		return known.skills
 	}
 	skills := readTreeSkills(source.Files)
-	keep(kept, &kept.trees, generation, source.Dir, sourceTree{mark: mark, skills: skills})
+	if settled {
+		keep(kept, &kept.trees, generation, source.Dir, sourceTree{mark: mark, skills: skills})
+	}
 	return skills
 }
 
-// One look at the folders under some roots: each folder, its time and its child folders, and when it was taken
+// One look at the folders under some roots: each folder, its version and its child folders, and when it was taken
 type look struct {
 	at    time.Time
 	parts []string
 }
 
-// Each folder under the roots with its time and its child folders, as a catalog's change signature reads them: one look shared by every
-// catalog checked against the same folders within a moment of it
+// Each folder under the roots with its version, its child folders and the versions of the files of its skills, as a catalog's change
+// signature reads them: one look shared by every catalog checked against the same folders within a moment of it. Every file of a
+// project's skill counts, as the scan that holds a dangerous one back reads them all
 func lookAt(roots []root) []string {
 	var dirs []string
 	for _, r := range roots {
-		dirs = append(dirs, r.dir)
+		dirs = append(dirs, fmt.Sprintf("%s\x01%d", r.dir, r.tier))
 	}
 	key := strings.Join(dirs, "\x00")
 	now := time.Now()
@@ -351,7 +339,7 @@ func lookAt(roots []root) []string {
 	}
 	var parts []string
 	for _, r := range roots {
-		signature(r.dir, &parts, signatureDepth)
+		signature(r.dir, &parts, signatureDepth, r.tier == TierProject)
 	}
 	keep(kept, &kept.looks, generation, key, look{at: now, parts: parts})
 	return parts
@@ -365,22 +353,24 @@ func skillFiles(dir string) []string {
 	if ok && known.holds(now) {
 		return slices.Clone(known.files)
 	}
-	record := folderWalk{at: now}
+	record := folderWalk{at: now, settled: true}
 	walk(dir, map[string]bool{}, &record, func(folder string, files []string) {
 		if slices.Contains(files, "SKILL.md") {
 			record.files = append(record.files, filepath.Join(folder, "SKILL.md"))
 		}
 	})
 	slices.Sort(record.files)
-	keep(kept, &kept.walks, generation, dir, record)
+	if record.settled {
+		keep(kept, &kept.walks, generation, dir, record)
+	}
 	return slices.Clone(record.files)
 }
 
-// A bundle file read, kept while its size and time stay; one that can't be read at all is told each time and never kept
+// A bundle file read, kept while its version stays and it is settled; one that can't be read at all is told each time and never kept
 func readBundle(file string) (Bundle, bool, error) {
-	info, statErr := os.Stat(file)
+	current, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.bundles, file)
-	if statErr == nil && ok && known.stamp == stampOf(info) {
+	if settled && current != "" && ok && known.version == current {
 		known.bundle.Skills = slices.Clone(known.bundle.Skills)
 		return known.bundle, known.ok, known.err
 	}
@@ -390,8 +380,8 @@ func readBundle(file string) (Bundle, bool, error) {
 		return Bundle{}, false, nil
 	}
 	bundle, usable, err := parseBundle(data, file)
-	if statErr == nil {
-		keep(kept, &kept.bundles, generation, file, bundleFile{stamp: stampOf(info), bundle: bundle, ok: usable, err: err})
+	if settled && current != "" {
+		keep(kept, &kept.bundles, generation, file, bundleFile{version: current, bundle: bundle, ok: usable, err: err})
 	}
 	bundle.Skills = slices.Clone(bundle.Skills)
 	return bundle, usable, err

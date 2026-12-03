@@ -7,32 +7,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Where the effort of the chat comes from, after the effort on its row: Reasoning by model, or the profile's Reasoning effort; nothing for
-// the chat's own, which the row marks, and for the model's own default
-func effortFrom(h *agentv1.ChatResponse) string {
+// Lines of the pane of the session's effort that say what sets it when neither the session's pick nor its start does: Reasoning by model,
+// a subagent's task or a run; and that the model decides when no effort is sent
+func effortNotes(h *agentv1.ChatResponse) []string {
 	switch h.GetEffortFrom() {
 	case "model":
-		return ", for this model"
-	case "profile":
-		return ", as new chats"
+		return []string{"Reasoning by model sets this for " + h.GetModel() + "."}
 	case "subagent":
-		return ", the subagent's own"
+		return []string{"The subagent's task sets this."}
+	case "run":
+		return []string{"The run sets this for the reply running."}
+	case "":
+		return []string{"No effort is sent, so the model decides how much it thinks."}
 	}
-	return ""
+	return nil
 }
 
-// How hard the chat's model thinks in every chat of the profile, picked from the efforts that model has, the profile's Reasoning effort
-// first
+// How hard the session's model thinks in every session of the profile, picked from the efforts that model has, the effort the profile's
+// Reasoning effort gives first
 func (p *agentPage) chooseModelEffort() tea.Cmd {
 	h := p.held
-	first := []tui.Choice{{Title: "As Reasoning effort says"}}
-	return p.d.chooseEffort(p.kit, p.hub, p.profile, h.GetProvider(), h.GetModel(), h.GetModel(), first, h.GetModelEffort(),
+	first := []tui.Choice{{Title: p.profileEffort()}}
+	return p.d.chooseEffort(p.kit, p.hub, tui.Ask{Profile: p.profile, First: first}, h.GetProvider(), h.GetModel(), h.GetModel(), h.GetModelEffort(),
 		func(effort string) tea.Cmd {
 			return p.keep(func() (string, error) { return p.setModelEffort(effort, effort == "") })
 		})
 }
 
-// Sets how hard the chat's model thinks in every chat of the profile, as Reasoning by model keeps it, or with clear lets it think as
+// Sets how hard the session's model thinks in every session of the profile, kept in Reasoning by model, or with clear lets it think as
 // Reasoning effort says
 func (p *agentPage) setModelEffort(effort string, clear bool) (string, error) {
 	response, err := p.d.agents.SetEffort(p.kit.Env.Ctx, &agentv1.SetEffortRequest{SessionId: p.chat, Effort: effort, Clear: clear,

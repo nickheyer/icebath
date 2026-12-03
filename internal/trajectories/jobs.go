@@ -280,8 +280,7 @@ func outputOf(input string, folder bool, o Options, suffix string) string {
 
 // Helper models of the profile, through which the summaries are asked for
 func (t *Trajectories) helpers(cfg *config.Config) *auxiliary.Client {
-	return &auxiliary.Client{Tasks: t.tasks, Config: cfg, Providers: t.providers, Transports: t.transports, Credentials: t.credentials,
-		State: t.learned}
+	return &auxiliary.Client{Tasks: t.tasks, Config: cfg, Providers: t.providers, Transports: t.transports, Credentials: t.credentials}
 }
 
 // Starts a compression of a file or a folder of trajectories; what it is kept as

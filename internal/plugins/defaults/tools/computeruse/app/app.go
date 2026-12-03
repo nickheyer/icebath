@@ -240,7 +240,7 @@ func named(names []string) string {
 func (p *page) choose(c *checks) tea.Cmd {
 	f := p.kit.Flow(p.hub, c.title)
 	field := cards.Field{ID: "names", Label: c.title, Value: strings.Join(*c.names, ", "), Select: true,
-		Help: c.about + ". Names of checks as Health lists them, such as tcc_accessibility, apart by commas."}
+		Help: c.about + ". Names of checks as Health lists them."}
 	return f.Ask("", []cards.Field{field}, "Keep", func(values map[string]string) tea.Cmd {
 		var names []string
 		for _, name := range strings.FieldsFunc(values["names"], func(r rune) bool { return r == ',' || r == ' ' }) {

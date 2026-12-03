@@ -119,19 +119,21 @@ func treeDigest(tree fs.FS, dir string, runtime bool) (string, bool) {
 	return hex.EncodeToString(h.Sum(nil)), whole
 }
 
-// Digest of a skill folder on disk, read again only once the folder's fingerprint moved
+// Digest of a skill folder on disk, read again only once the folder's fingerprint moved, and on each look while a file of it changed a
+// moment ago
 func dirHash(dir string) string {
-	return digestUnder(dir, fingerprint(os.DirFS(dir)), false)
+	mark, settled := fingerprint(dir)
+	return digestUnder(dir, mark, settled, false)
 }
 
 // Whether a folder is still as it was copied: the same digest, or the same with the runtime state an older copy counted. Each digest is
-// read again only once the folder's fingerprint moved
+// read again only once the folder's fingerprint moved, and on each look while a file of it changed a moment ago
 func pristine(dir, origin string) bool {
 	if origin == "" {
 		return false
 	}
-	mark := fingerprint(os.DirFS(dir))
-	return digestUnder(dir, mark, false) == origin || digestUnder(dir, mark, true) == origin
+	mark, settled := fingerprint(dir)
+	return digestUnder(dir, mark, settled, false) == origin || digestUnder(dir, mark, settled, true) == origin
 }
 
 // Files of a tree's folder by path within it, runtime state left out

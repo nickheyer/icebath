@@ -75,7 +75,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	case len(words) > 0 && words[0] == "import" && named != "":
 		return importKeys(kit, settings, named)
 	case len(words) > 0 && words[0] == "import":
-		return kit.WM.Toast("/keys import takes the keymap file to read, such as one /keys export wrote.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("/keys import needs the keymap file to read. Name the file after it.", wm.Warn, wm.DefaultToastTTL)
 	case len(words) == 1 && words[0] == "reset":
 		bound.ResetAll()
 		return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("Every key is back to its default.", wm.Success, wm.DefaultToastTTL))
@@ -144,7 +144,6 @@ func (b *bindings) push(target string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     true,
-		Search:  "Search keys",
 		Intro: func() []string {
 			return []string{"Every shortcut, under where it works. Enter records a new key for the one in hand."}
 		},
@@ -260,15 +259,15 @@ func (b *bindings) lines(action keys.Action, doc, searching bool) []string {
 		lines = append(lines, render.Dim("Works in: "+strings.ToLower(where(action.Context)), t))
 	}
 	if !bound.AtDefault(action.ID) {
-		defaults := "no key"
+		// A default with no keys draws no line, the same as an unset value
+		lines = append(lines, render.Dim("changed", t))
 		if len(action.Default) > 0 {
 			shown := make([]string, len(action.Default))
 			for i, chord := range action.Default {
 				shown[i] = spelled(bound, action, chord)
 			}
-			defaults = strings.Join(shown, ", ")
+			lines = append(lines, render.Dim("Default: "+strings.Join(shown, ", "), t))
 		}
-		lines = append(lines, render.Cool("You changed this. "+bound.Display("hub.remove")+" puts back the default, "+defaults+".", t))
 	}
 	return lines
 }

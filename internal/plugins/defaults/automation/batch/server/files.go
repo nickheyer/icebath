@@ -42,12 +42,9 @@ const microStamp = "2006-01-02T15:04:05.000000Z07:00"
 // What a batch's name may be: a name of a folder on every system
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// Folder the batches of the profile keep their files in
+// Folder returns the absolute folder the profile's batches keep their files in.
 func Folder(cfg *config.Config) string {
-	if dir := strings.TrimSpace(cfg.GetString(batchconfig.Folder)); dir != "" {
-		return filepath.Clean(fsx.ExpandHome(dir))
-	}
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "batches")
+	return cfg.GetPath(batchconfig.Folder)
 }
 
 // What a batch runs and how, as it was asked and the settings filled in
@@ -74,6 +71,8 @@ type Options struct {
 	Compress  bool `json:"compress,omitempty"`
 	// How fast the provider serves the rows: normal, slow, fast or ultrafast, filled in from Speed of the batch settings when asked for none
 	Speed string `json:"speed,omitempty"`
+	// Writable lists the folders its rows change without asking, besides each row's folder.
+	Writable []string `json:"writable,omitempty"`
 }
 
 // Longest one row may take, none when zero

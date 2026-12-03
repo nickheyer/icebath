@@ -63,12 +63,12 @@ const (
 // The options of a program of bots, the product named in their words
 func BotOptions(product string) []Option {
 	return []Option{
-		{ID: BotIdentity, Title: "Who each bot is", About: "Its role and rules, as SOUL.md for one bot, as notes for several"},
-		{ID: BotMemory, Title: "What each bot remembers", About: "Its memories, as the agent's notes"},
-		{ID: BotFacts, Title: "What each bot knows of you", About: "Facts about you, as what the agent knows of you"},
+		{ID: BotIdentity, Title: "Identity", About: "Its role and rules, as SOUL.md for one bot, as notes for several"},
+		{ID: BotMemory, Title: "Memories", About: "Its memories, as the agent's notes"},
+		{ID: BotFacts, Title: "Facts about you", About: "Facts about you, as what the agent knows of you"},
 		{ID: BotSkills, Title: "Skills", About: "Its skills, scanned before they come"},
 		{ID: BotRoutines, Title: "Routines", About: "Scheduled routines as scheduled jobs, the others kept as notes"},
-		{ID: BotRun, Title: "Routines run here at once", About: "Without it they wait, paused, until you turn them off in " + product,
+		{ID: BotRun, Title: "Run routines now", About: "Without it they wait, paused, until you turn them off in " + product,
 			Off: true},
 		{ID: BotApps, Title: "Connected apps", About: "Apps with a remote MCP address, as MCP servers"},
 	}
@@ -217,8 +217,14 @@ func eventNotes(product, bot string, routines []Routine) string {
 		"These start on something happening rather than on a schedule, so they did not become scheduled jobs. Set each up again in icebath, " +
 			"or ask the agent to set it up from this file.", ""}
 	for _, r := range routines {
-		lines = append(lines, "## "+strs.Filled(r.Name, "routine"), "", "- Trigger: "+strs.Filled(r.Trigger, "unknown"),
-			"- Details: "+strs.Filled(r.Details, "none given"), "", strings.TrimSpace(r.Instruction), "")
+		lines = append(lines, "## "+r.Name, "")
+		if r.Trigger != "" {
+			lines = append(lines, "- Trigger: "+r.Trigger)
+		}
+		if r.Details != "" {
+			lines = append(lines, "- Details: "+r.Details)
+		}
+		lines = append(lines, "", strings.TrimSpace(r.Instruction), "")
 	}
 	return strings.Join(lines, "\n")
 }

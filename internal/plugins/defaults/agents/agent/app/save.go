@@ -10,33 +10,10 @@ import (
 
 	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
-
-// What /save says when run bare or with a format it doesn't know: what it does, how it is typed, the formats, where the file goes, the
-// exports folder of the profile when no file is named, and examples
-func saveUsage(folder string) string {
-	return "/save writes this session to a file, as Export in /storage does.\n" +
-		"Usage: /save " + saveUsageLine + "\n\n" +
-		"Formats\n" +
-		"  md          the messages as readable Markdown that checks itself\n" +
-		"  jsonl       every message with all its details, a backup icebath can bring back\n" +
-		"  html        one page to open in a browser, with nothing else needed\n" +
-		"  qmd         Markdown for Quarto\n" +
-		"  trace       the Claude Code format of the Hugging Face trace viewer, its secrets always hidden\n" +
-		"  trajectory  the ShareGPT turns training tools read, its secrets always hidden\n\n" +
-		"Options\n" +
-		"  file     where to write it. A name alone goes in the folder of the session, else the folder the app works in.\n" +
-		"           With no file, icebath names it and puts it in " + folder + ".\n" +
-		"  redact   hide API keys and other secrets in the file\n\n" +
-		"Examples\n" +
-		"  /save md\n" +
-		"  /save html\n" +
-		"  /save md notes.md\n" +
-		"  /save html session.html redact"
-}
 
 // Format of an export a name given for one stands for, empty for none
 func saveFormat(name string) string {
@@ -57,6 +34,16 @@ func saveFormat(name string) string {
 	return ""
 }
 
+// Kinds of file a session is saved as
+var saveFormats = []tui.Choice{
+	{ID: export.FormatMD, Title: "Markdown", Detail: "The messages as text you can read"},
+	{ID: export.FormatJSONL, Title: "JSONL", Detail: "Every message with all its details, a backup icebath can bring back"},
+	{ID: export.FormatHTML, Title: "HTML", Detail: "One page to open in a browser"},
+	{ID: export.FormatQMD, Title: "Quarto", Detail: "Markdown for Quarto"},
+	{ID: export.FormatTrace, Title: "Trace", Detail: "The Claude Code format of the Hugging Face trace viewer"},
+	{ID: export.FormatTrajectory, Title: "Trajectory", Detail: "The ShareGPT turns that training tools read"},
+}
+
 // A line a save told, in its tone
 type saveLine struct {
 	text string
@@ -73,22 +60,13 @@ func joined(lines []saveLine) (string, bool) {
 	return strings.Join(said, " "), bad
 }
 
-// Exports folder of the profile as the server names it, written for a person; a phrase for it when it can't be read
-func (d *desk) exports(ctx context.Context, profile string) string {
-	stats, err := d.sessions.Stats(ctx, &sessionsv1.StatsRequest{Profile: profile})
-	if err != nil || stats.GetExports() == "" {
-		return "the exports folder of the profile"
-	}
-	return fsx.Tilde(stats.GetExports())
-}
-
-// Saves the session of the profile to a file through the server, as Export in /storage does: in the format, to the file named, under the
-// home folder for ~ and a relative one under the session's folder or, for a session with none, the folder the app works in, else into the
-// exports folder of the profile, a file there already replaced. Secrets hidden when asked, and in a trace and a trajectory always. What the
-// save told, each line in its tone
+// Saves the session of the profile to a file through the server: in the format, to the file named, under the home folder for ~ and a
+// relative one under the session's folder or, for a session with none, the folder the app works in, else into the exports folder of the
+// profile, a file there already replaced. Secrets hidden when asked, and in a trace and a trajectory always. What the save told, each
+// line in its tone
 func (d *desk) save(ctx context.Context, profile, id, format, file, workDir string, redact bool) ([]saveLine, error) {
 	if file = strings.TrimSpace(file); file == "-" {
-		return nil, errors.New("A save from here goes to a file. Name one, or leave it out for the exports folder.")
+		return nil, errors.New("Name a file, or leave it out for the exports folder.")
 	}
 	masked := format == export.FormatTrace || format == export.FormatTrajectory
 	stream, err := d.sessions.Save(ctx, &sessionsv1.SaveRequest{Format: format, Session: id, Profile: profile, Output: file,
@@ -112,7 +90,38 @@ func (d *desk) save(ctx context.Context, profile, id, format, file, workDir stri
 	return lines, nil
 }
 
-// The lines a save told as a note of the chat says them, each after the mark of its tone
+// Saves a session to a file in steps: the kind of file, whether its secrets are hidden, then where it goes. The one way a person saves
+// one session, from the sessions list and from /save alike; what came of it is said along the bottom of the flow's dialog
+func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
+	kit, hub := d.kit, flow.Hub()
+	secrets := []tui.Choice{
+		{ID: "hide", Title: "Hide them", Detail: "API keys and other secrets are replaced with a mark"},
+		{ID: "keep", Title: "Keep them", Detail: "The file holds them as they are"},
+	}
+	file := cards.Field{ID: "file", Label: "File"}
+	return flow.Pick("Which kind of file?", saveFormats, "", func(format tui.Choice) tea.Cmd {
+		return flow.Pick("What happens to the API keys and other secrets in it?", secrets, "", func(secret tui.Choice) tea.Cmd {
+			return flow.Ask("Where should the file go?", []cards.Field{file}, "Save", func(values map[string]string) tea.Cmd {
+				var workDir string
+				if kit.Env.WorkDir != nil {
+					workDir = kit.Env.WorkDir()
+				}
+				hub.Busy("Saving " + name + "...")
+				return tui.Call(hub, func() ([]saveLine, error) {
+					return d.save(kit.Env.Ctx, profile, id, format.ID, values["file"], workDir, secret.ID == "hide")
+				}, func(lines []saveLine) tea.Cmd {
+					said, bad := joined(lines)
+					if bad {
+						return tea.Batch(flow.End(), hub.Fail(said))
+					}
+					return tea.Batch(flow.End(), hub.Done(cmp.Or(said, "Saved "+name+".")))
+				})
+			})
+		})
+	})
+}
+
+// The lines a save told as a note of the window says them, each after the mark of its tone
 func (c *chat) saved(lines []saveLine) string {
 	g := c.kit.Env.Theme.Glyphs
 	marks := map[sessionsv1.Tone]string{sessionsv1.Tone_TONE_GOOD: g.Success + " ", sessionsv1.Tone_TONE_WARN: g.Warn + " ",
@@ -124,7 +133,7 @@ func (c *chat) saved(lines []saveLine) string {
 	return strings.Join(out, "\n\n")
 }
 
-// /save <md|jsonl|html|qmd|trace|trajectory> [file] [redact]
+// /save [<md|jsonl|html|qmd|trace|trajectory> [file] [redact]]: bare, the steps of saving the session; with a format, the save at once
 func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/save " + argument)
 	words := strings.Fields(argument)
@@ -135,33 +144,20 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 			redact, words = true, words[:n-1]
 		}
 	}
-	// How /save is typed, after what was wrong with it, once the server named the exports folder of the chat's profile
-	usage := func(wrong string) tea.Cmd {
-		on := c.on()
-		reading := c.await("Reading where saves go…")
-		return tui.Async(func() func() tea.Cmd {
-			folder := c.desk.exports(c.kit.Env.Ctx, on)
-			return func() tea.Cmd {
-				reading()
-				c.say(echo, wrong+"```\n"+saveUsage(folder)+"\n```")
-				return nil
-			}
-		})
-	}
-	if len(words) == 0 {
-		return usage(""), true
+	id := c.id
+	switch {
+	case id == "":
+		c.say(echo, "This window has no session yet, so there is nothing to save.")
+		return nil, true
+	case !c.log.conversed():
+		c.say(echo, "This session has no messages yet, so there is nothing to save.")
+		return nil, true
+	case len(words) == 0:
+		return c.desk.saveFlow(c.kit.FlowAlone("Save to a file"), c.on(), id, c.Title()), true
 	}
 	format := saveFormat(words[0])
 	if format == "" {
-		return usage("There is no format “" + words[0] + "”. Use md, jsonl, html, qmd, trace or trajectory.\n\n"), true
-	}
-	id := c.id
-	if id == "" {
-		c.say(echo, "This chat has no session yet, so there is nothing to save.")
-		return nil, true
-	}
-	if !c.log.conversed() {
-		c.say(echo, "This session has no messages yet, so there is nothing to save.")
+		c.say(echo, "There is no format "+words[0]+". Use md, jsonl, html, qmd, trace or trajectory.")
 		return nil, true
 	}
 	file := strings.Join(words[1:], " ")
@@ -170,7 +166,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 		workDir = c.kit.Env.WorkDir()
 	}
 	on := c.on()
-	saving := c.await("Saving the session…")
+	saving := c.await("Saving the session...")
 	return tui.Async(func() func() tea.Cmd {
 		lines, err := c.desk.save(c.kit.Env.Ctx, on, id, format, file, workDir, redact)
 		return func() tea.Cmd {
@@ -185,40 +181,16 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// /branch [--here] [title]: copies the session into a new one that goes its own way, which this window then shows
+// /branch or /fork [title]: clones the session into a new one, which takes this window's place; the session cloned goes on where it runs
 func (c *chat) branch(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/branch " + argument)
-	words := strings.Fields(argument)
-	kept := words[:0]
-	for _, word := range words {
-		if word != "--here" {
-			kept = append(kept, word)
-		}
-	}
-	title := strings.Join(kept, " ")
-	id := c.id
-	if id == "" {
-		c.say(echo, "This chat has no session yet, so there is nothing to branch.")
+	switch {
+	case c.id == "":
+		c.say(echo, "This window has no session yet, so there is nothing to clone.")
+		return nil, true
+	case !c.log.conversed():
+		c.say(echo, "This session has no messages yet. Send one first, then clone it.")
 		return nil, true
 	}
-	if !c.log.conversed() {
-		c.say(echo, "This session has no messages yet. Send one first, then branch it.")
-		return nil, true
-	}
-	on := c.on()
-	branching := c.await("Branching the session…")
-	return tui.Async(func() func() tea.Cmd {
-		response, err := c.desk.sessions.Branch(c.kit.Env.Ctx, &sessionsv1.BranchRequest{Id: id, Title: title, Profile: on})
-		return func() tea.Cmd {
-			branching()
-			if err != nil {
-				c.say(echo, "The branch was not made. "+tui.Reason(err))
-				return nil
-			}
-			child := response.GetSession()
-			cmd := c.switchTo(child)
-			c.say(echo, "This chat now shows the branch "+label(child.GetId(), cmp.Or(child.GetTitle(), title))+". The session it came from stays in /sessions.")
-			return cmd
-		}
-	}), true
+	return c.clone(strings.TrimSpace(argument), 0, ""), true
 }

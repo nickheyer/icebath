@@ -85,7 +85,7 @@ func picked(chosen []pick) string {
 // Makes a room in steps over the hub, reading first the profiles a room may seat, how many it seats and the peers whose profiles it may
 // seat too; the room opens in a window of its own once made, the dialog closing
 func (d *desk) create(hub *cards.Hub) tea.Cmd {
-	hub.Busy("Reading the profiles a room may seat…")
+	hub.Busy("Reading the profiles a room may seat...")
 	type ready struct {
 		caps  *roomsv1.CapabilitiesResponse
 		peers []*roomsv1.Peer
@@ -113,8 +113,7 @@ func (d *desk) create(hub *cards.Hub) tea.Cmd {
 
 // Asks the name of the room
 func (n *founding) name() tea.Cmd {
-	field := cards.Field{ID: "name", Label: "Name", Required: true, Help: "What the room is called, such as Release planning",
-		Check: n.d.named}
+	field := cards.Field{ID: "name", Label: "Name", Required: true, Check: n.d.named}
 	return n.flow.Ask("Name the room", []cards.Field{field}, "", func(values map[string]string) tea.Cmd {
 		n.called = strings.TrimSpace(values["name"])
 		return n.seat(nil)
@@ -130,7 +129,7 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 		choices = append(choices,
 			tui.Choice{ID: createNow, Title: "Create " + n.called, Group: "Done", Verb: "Create",
 				Detail: "Seats " + picked(chosen) + ", each addressed by the name of its profile"},
-			tui.Choice{ID: nameMembers, Title: "Name the members first", Group: "Done", Verb: "Next",
+			tui.Choice{ID: nameMembers, Title: "Name members", Group: "Done", Verb: "Next",
 				Detail: "Choose the handle each is addressed by and the name you read for it"})
 	}
 	if len(chosen) < most {
@@ -187,8 +186,7 @@ func (n *founding) there(chosen []pick, peer string) tea.Cmd {
 	if at >= 0 {
 		own = n.peers[at].GetProfile()
 	}
-	field := cards.Field{ID: "profile", Label: "Profile there", Value: own, Placeholder: "The server's own",
-		Help: "The profile of " + peer + " that answers in the room, the one its server runs on when empty"}
+	field := cards.Field{ID: "profile", Label: "Profile there", Value: own, Help: "The profile of " + peer + " that answers in the room"}
 	return n.flow.Ask("Which profile of "+peer+" the room seats", []cards.Field{field}, "Seat", func(values map[string]string) tea.Cmd {
 		chose := pick{peer: peer, there: strings.TrimSpace(values["profile"])}
 		if slices.Contains(chosen, chose) {
@@ -206,8 +204,7 @@ func (n *founding) handles(chosen []pick) tea.Cmd {
 		fields = append(fields,
 			cards.Field{ID: "handle" + at, Label: "Handle of " + each.String(), Value: each.handle(), Required: true, Check: handled,
 				Help: "What it is addressed by after an @: letters and digits, and . _ : - after the first"},
-			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Placeholder: each.handle(),
-				Help: "What you read for it, its handle when empty"})
+			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: each.handle(), Help: "What you read for it"})
 	}
 	return n.flow.Ask("How each member is addressed and what you read for it", fields, "Create", func(values map[string]string) tea.Cmd {
 		members := make([]*roomsv1.Member, len(chosen))
@@ -243,9 +240,9 @@ func handled(value string) string {
 // saying it was made
 func (n *founding) found(members []*roomsv1.Member) tea.Cmd {
 	request := &roomsv1.CreateRequest{Id: n.id, Name: n.called, Members: members}
-	busy := "Making the room…"
+	busy := "Making the room..."
 	if slices.ContainsFunc(members, func(m *roomsv1.Member) bool { return m.GetPeer() != "" }) {
-		busy = "Seating the members of peers and making the room…"
+		busy = "Seating the members of peers and making the room..."
 	}
 	n.hub.Busy(busy)
 	return tui.Call(n.hub, func() (*roomsv1.CreateResponse, error) {

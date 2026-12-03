@@ -86,9 +86,9 @@ func (s *screen) heldPage() tea.Cmd {
 	}
 	// Answers the write and reads them all again, as approving one may apply or refuse others with it
 	answer := func(w *skillsv1.Waiting, approve bool) tea.Cmd {
-		busy := "Refusing…"
+		busy := "Refusing..."
 		if approve {
-			busy = "Applying…"
+			busy = "Applying..."
 		}
 		s.hub.Busy(busy)
 		request := &skillsv1.AnswerRequest{Scope: s.scope(), Id: w.GetId(), Approve: approve}
@@ -107,7 +107,7 @@ func (s *screen) heldPage() tea.Cmd {
 			case strings.TrimSpace(edited) == strings.TrimSpace(w.GetOperations()):
 				return s.hub.Done("Nothing changed.")
 			}
-			s.hub.Busy("Saving…")
+			s.hub.Busy("Saving...")
 			request := &skillsv1.ReviseRequest{Scope: s.scope(), Id: w.GetId(), Operations: edited}
 			return tui.Call(s.hub, func() (*skillsv1.ReviseResponse, error) {
 				return s.service.Revise(s.kit.Env.Ctx, request)

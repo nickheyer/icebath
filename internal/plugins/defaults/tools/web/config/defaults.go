@@ -24,7 +24,7 @@ func Register(cfg *config.Config) {
 				Help: "A longer page keeps its start and end, and the whole text is saved to a file.", Default: CharLimit, Counts: "characters",
 				Least: config.Num(MinCharLimit), Most: config.Num(MaxCharLimit), Advanced: true},
 			{Key: ExtractTimeout, Title: "Timeout", About: "How long one page read may take before it is given up.", Default: 2 * time.Minute,
-				Zero: "No limit", Advanced: true},
+				Empty: true, Advanced: true},
 			{Key: CacheTTLMinutes, Title: "Expiry", About: "How long a cached result is reused.", Default: 20 * time.Minute, Unit: time.Minute,
 				Min: config.Bound(time.Minute), Max: config.Bound(24 * time.Hour), Advanced: true},
 			{Key: Debug, Title: "Debug", About: "Record every web search and page read in a JSON file in the logs folder.", Default: false,

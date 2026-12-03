@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sync"
 	"sync/atomic"
 
 	"connectrpc.com/connect/v2"
@@ -29,13 +30,14 @@ func (a authorized) RoundTrip(request *http.Request) (*http.Response, error) {
 	return a.next.RoundTrip(request)
 }
 
-// Profile a window works on and the id it names itself with, which every request of its connection carries, so a server several windows
-// reach answers each on its own profile, a window that switches never moves another, and the server tells the windows on a profile apart
+// A terminal's connection identity: its profile and id go with every request, so one server answers each terminal on its own profile
 type Window struct {
 	profile atomic.Pointer[string]
 	id      string
 	// Language the window speaks, which its requests are answered in; none named until it knows it
 	language atomic.Pointer[string]
+	// Sessions it starts run without asking
+	yolo atomic.Bool
 	// How long its calls wait and who is asked about one its server did not answer in time; nil until the window says (bound.go)
 	waiting atomic.Pointer[waiting]
 	// What asks after the server of a stream gone quiet; nil for none, which watches no stream (bound.go)
@@ -58,19 +60,45 @@ func (w *Window) Language() string {
 	return ""
 }
 
-// Window that works on the profile, the server's own in use for none
+// New window on the profile; an empty name means the server's start profile
 func NewWindow(profile string) *Window {
 	w := &Window{id: strs.Random(16)}
 	w.Use(profile)
 	return w
 }
 
-// Has the window work on the profile from its next request on
+// Id sent with every request
+func (w *Window) ID() string {
+	if w == nil {
+		return ""
+	}
+	return w.id
+}
+
+// Sets whether sessions started from the next request on run without asking
+func (w *Window) Yolo(on bool) {
+	w.yolo.Store(on)
+}
+
+type windowKey struct{}
+
+// Context of a command run through the window, so the command can read the window's profile locally
+func WithWindow(ctx context.Context, w *Window) context.Context {
+	return context.WithValue(ctx, windowKey{}, w)
+}
+
+// Window the command runs through, nil for none (whose Profile is empty)
+func WindowOf(ctx context.Context) *Window {
+	w, _ := ctx.Value(windowKey{}).(*Window)
+	return w
+}
+
+// Has the window be on the profile from its next request on
 func (w *Window) Use(profile string) {
 	w.profile.Store(&profile)
 }
 
-// Profile the window works on, empty for the one the server has in use
+// Profile the window is on, empty for the one its server started on
 func (w *Window) Profile() string {
 	if w == nil {
 		return ""
@@ -81,7 +109,7 @@ func (w *Window) Profile() string {
 	return ""
 }
 
-// Has a window of a server on another computer work on the profile of its name there, else on the profile that server has in use, so the
+// Has a window of a server on another computer be on the profile of its name there, else on the profile that server started on, so the
 // window never names a profile its server does not keep
 func (w *Window) Settle(ctx context.Context, conn *connect.Client) error {
 	wanted := w.Profile()
@@ -112,6 +140,9 @@ func (w *Window) intercept(next connect.ClientFunc) connect.ClientFunc {
 			if language := w.Language(); language != "" {
 				info.RequestHeader().Set(server.LanguageHeader, language)
 			}
+			if w.yolo.Load() {
+				info.RequestHeader().Set(server.YoloHeader, "1")
+			}
 		}
 		return next(ctx, spec)
 	}
@@ -131,7 +162,20 @@ func Remote(address string, window *Window, env httpx.Env) *connect.Client {
 	return connected(connecthttp.NewTransport(&http.Client{Transport: authorized{user: user, next: transport}}, parsed.String()), window)
 }
 
-// Connection of a window to the services of this process, its calls waiting as the window says
-func InProcess(services *connect.Server, window *Window) *connect.Client {
-	return connected(connectinprocess.New(services), window)
+// Connection of a window to this process's own services; the services are fetched on the first call, so it can be made before every
+// feature has registered
+func InProcess(services func() *connect.Server, window *Window) *connect.Client {
+	return connected(&inProcess{services: services}, window)
+}
+
+// Transport to the services of this process, made at its first call
+type inProcess struct {
+	services  func() *connect.Server
+	once      sync.Once
+	transport connect.Transport
+}
+
+func (t *inProcess) NewClientStream(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+	t.once.Do(func() { t.transport = connectinprocess.New(t.services()) })
+	return t.transport.NewClientStream(ctx, spec)
 }

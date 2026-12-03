@@ -13,7 +13,7 @@ import (
 
 // How a delivery stands
 const (
-	// Admitted, waiting for its place in the Bot Chat it goes into
+	// Admitted, waiting for its place in the Bot Session it goes into
 	Queued = "queued"
 	// The reply to it began
 	Running = "running"
@@ -40,11 +40,11 @@ func Ended(status string) bool {
 
 // Who sent a delivery
 const (
-	// A bot of this icebath, with the message tool of its Bot Chat
+	// A bot of this icebath, with the message tool of its Bot Session
 	FromBot = "bot"
 	// A person, from the Bots screen, /bots or the HTTP API
 	FromPerson = "person"
-	// A run whose result goes to a Bot Chat, such as a scheduled job's
+	// A run whose result goes to a Bot Session, such as a scheduled job's
 	FromJob = "job"
 	// A bot of another icebath
 	FromPeer = "peer"
@@ -66,9 +66,9 @@ const (
 
 // Words of why a delivery was refused, failed or was cut, beside the kinds of failure of a provider that a failed reply names
 const (
-	// Another reply held the Bot Chat past the queue wait
+	// Another reply held the Bot Session past the queue wait
 	Busy = "target_busy"
-	// The loop guard of the Bot Chat refused the messages of bots for a while
+	// The loop guard of the Bot Session refused the messages of bots for a while
 	Looping = "loop_guard"
 	// The id was settled as never sent before a message came under it
 	NotSent = "not_sent"
@@ -107,7 +107,7 @@ func NewID() string {
 	return strs.Random(32)
 }
 
-// The id of a delivery made of what names it, the same for the same parts, such as the result of one run to one Bot Chat
+// The id of a delivery made of what names it, the same for the same parts, such as the result of one run to one Bot Session
 func Derived(parts ...string) string {
 	encoded, _ := json.Marshal(parts)
 	return mint(encoded)
@@ -165,7 +165,7 @@ type Mail struct {
 	Target string
 	// Peer of the author's profile the bot lives on, and the handle of the bot there; both empty for a bot of this icebath
 	Peer, Bot string
-	// Session it goes into: empty for the Bot Chat of the target, found as it is claimed
+	// Session it goes into: empty for the Bot Session of the target, found as it is claimed
 	Session  string
 	Author   Author
 	Category string
@@ -175,7 +175,7 @@ type Mail struct {
 	Wait time.Duration
 }
 
-// Line of the deliveries that go one after another: those into one Bot Chat of this icebath; empty for those to a bot of a peer, which
+// Line of the deliveries that go one after another: those into one Bot Session of this icebath; empty for those to a bot of a peer, which
 // that icebath puts in line itself
 func (m Mail) lane() string {
 	if m.Peer != "" {
@@ -233,7 +233,7 @@ type End struct {
 	Answer *Mail
 }
 
-// How the loop guard of the Bot Chat a delivery goes into is set, as the settings of its profile say
+// How the loop guard of the Bot Session a delivery goes into is set, as the settings of its profile say
 type Guard struct {
 	On bool
 	// Most messages of bots within the window, and how long their messages are refused once there were more
@@ -255,7 +255,7 @@ type Filter struct {
 	Before time.Time
 }
 
-// How the deliveries into the Bot Chat of a profile stand
+// How the deliveries into the Bot Session of a profile stand
 type Standing struct {
 	// Deliveries waiting and being answered
 	Queued, Running int

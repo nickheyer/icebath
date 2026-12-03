@@ -38,7 +38,7 @@ type Target struct {
 	Check func(cfg *config.Config, rest string) error
 	// The rest may be filled in from the event that started a run, such as the pull request a webhook's event is about; the kind never is
 	FromEvent bool
-	// The place takes the id of a delivery and refuses a result of an id it took already, such as a Bot Chat by the id of its message: a
+	// The place takes the id of a delivery and refuses a result of an id it took already, such as a Bot Session by the id of its message: a
 	// result icebath ended in the middle of sending goes again, which the place takes once. One of a place that does not is never sent
 	// again, so it never arrives twice
 	Keyed bool

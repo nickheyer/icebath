@@ -161,6 +161,8 @@ type bot struct {
 	pending map[string]bool
 	book    *ledger
 	changed bool
+	// booked wakes the ledger writer as the ledger changes.
+	booked chan struct{}
 	// Messages that grow until they take their last form, by id (missed.go)
 	growing map[string]growth
 	// What lets one write of what the catch up keeps run at a time
@@ -200,7 +202,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	session.ShouldReconnectOnError, session.ShouldRetryOnRateLimit = false, true
 	session.LogLevel = discordgo.LogWarning
 	b := &bot{link: link, session: session, roles: map[string]held{}, presses: map[string]*discordgo.Interaction{}, speech: sounds,
-		wake: make(chan struct{}, 1)}
+		wake: make(chan struct{}, 1), booked: make(chan struct{}, 1)}
 	session.AddHandler(func(_ *discordgo.Session, _ *discordgo.Disconnect) {
 		select {
 		case b.wake <- struct{}{}:
@@ -274,9 +276,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	}
 	go b.keep(link.Context())
 	go b.watch(link.Context())
-	if link.Config.GetBool(discordconfig.Missed) {
-		go b.keepBook(link.Context())
-	}
+	go b.keepBook(link.Context())
 	if guilds := len(session.State.Guilds); guilds == 0 && session.State.User != nil {
 		link.Tell("The Discord bot is in no server yet. Invite it with " + invite(session.State.User.ID) + " and pick a server.")
 	}
@@ -356,7 +356,7 @@ func (b *bot) watch(ctx context.Context) {
 		}
 		failed++
 		b.link.Log().Warn().Str("why", why).Int("failed", failed).Msg("A check of the gateway of Discord failed")
-		if failed < max(cfg.GetInt(discordconfig.CheckFailures), 1) || b.closed.Load() {
+		if failed < cfg.GetInt(discordconfig.CheckFailures) || b.closed.Load() {
 			continue
 		}
 		failed = 0
@@ -983,7 +983,7 @@ func (b *bot) menus(choices []gateway.Button) []discordgo.MessageComponent {
 				Value: value})
 		}
 		out = append(out, discordgo.ActionsRow{Components: []discordgo.MessageComponent{discordgo.SelectMenu{
-			MenuType: discordgo.StringSelectMenu, CustomID: "~list-" + strconv.Itoa(at), Placeholder: "Pick one", Options: options}}})
+			MenuType: discordgo.StringSelectMenu, CustomID: "~list-" + strconv.Itoa(at), Options: options}}})
 	}
 	return out
 }

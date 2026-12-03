@@ -162,7 +162,7 @@ func (p *page) open() tea.Cmd {
 				if p.ran {
 					return nil
 				}
-				p.hub.Busy("Looking at what icebath left on this computer…")
+				p.hub.Busy("Looking at what icebath left on this computer...")
 				return p.load()
 			},
 		},
@@ -170,7 +170,7 @@ func (p *page) open() tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Looking at what icebath left on this computer…")
+	p.hub.Busy("Looking at what icebath left on this computer...")
 	return tea.Batch(cmd, p.load())
 }
 
@@ -303,7 +303,7 @@ func (p *page) choose() tea.Cmd {
 	return p.kit.Pick(p.hub, "Way to uninstall", "Choose", choices, p.scope.GetMode(), func(choice tui.Choice) tea.Cmd {
 		mode, _ := uninstall.ModeOf(choice.ID)
 		p.scope = &uninstallv1.Scope{Mode: string(mode), EveryProfile: mode != uninstall.Keep}
-		p.hub.Busy("Looking at what this uninstall would remove…")
+		p.hub.Busy("Looking at what this uninstall would remove...")
 		return p.load()
 	})
 }
@@ -326,7 +326,7 @@ func (p *page) mark(name string) tea.Cmd {
 		return p.hub.Fail("Mark at least one profile whose data goes, or choose Keep my data.")
 	}
 	p.scope = scope
-	p.hub.Busy("Looking at what this uninstall would remove…")
+	p.hub.Busy("Looking at what this uninstall would remove...")
 	return p.load()
 }
 
@@ -351,7 +351,7 @@ func (p *page) confirm() tea.Cmd {
 		return p.hub.Fail("Nothing of icebath is on this computer for this uninstall to remove.")
 	}
 	word := p.plan.GetConfirm()
-	field := cards.Field{Label: "Computer", Placeholder: word, Help: "Type " + word + " to " + p.what() + ". Nothing can bring back what goes."}
+	field := cards.Field{Label: "Computer", Help: "Type " + word + " to " + p.what() + ". Nothing can bring back what goes."}
 	return p.kit.Ask(p.hub, "Uninstall", field, "Uninstall", func(typed string) tea.Cmd {
 		if !strings.EqualFold(strings.TrimSpace(typed), word) {
 			return p.hub.Fail("That is not " + word + ", so nothing changed.")

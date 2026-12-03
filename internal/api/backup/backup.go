@@ -15,8 +15,8 @@ func Register(host *backup.Backup) {
 // from; the answers kept a day for a request sent again are of the moment
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
-		{Path: "api/state.json", Kind: backup.State, Title: "Conversations of the API"},
-		{Path: "api/responses", Title: "Conversations of the API"},
+		{Path: "api/state.json", Kind: backup.State, Title: "Sessions of the API"},
+		{Path: "api/responses", Title: "Sessions of the API"},
 		{Path: "api/replays", Kind: backup.Never},
 	}
 }

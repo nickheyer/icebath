@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 		Order:  100,
 		Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "The model that runs the searches.", Help: "Searches run on the xAI account you connected.", Default: DefaultModel,
-				Zero: DefaultModel, Picks: providerconfig.ModelOf("xai", web.XAIOAuth)},
+				Picks: providerconfig.ModelOf("xai", web.XAIOAuth)},
 			{Key: AllowedDomains, Title: "Allowed", About: "The only sites that searches may use.",
 				Help: "At most five. Cannot be set together with Excluded.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},
 			{Key: ExcludedDomains, Title: "Excluded", About: "Sites that searches through Grok leave out.",

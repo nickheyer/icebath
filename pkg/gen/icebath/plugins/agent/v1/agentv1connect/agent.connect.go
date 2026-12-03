@@ -62,10 +62,10 @@ const (
 	AgentServiceTreesProcedure = "/icebath.plugins.agent.v1.AgentService/Trees"
 	// AgentServiceLoadTreeProcedure is the procedure name of the AgentService's LoadTree RPC.
 	AgentServiceLoadTreeProcedure = "/icebath.plugins.agent.v1.AgentService/LoadTree"
-	// AgentServiceSetLoginProcedure is the procedure name of the AgentService's SetLogin RPC.
-	AgentServiceSetLoginProcedure = "/icebath.plugins.agent.v1.AgentService/SetLogin"
-	// AgentServiceWaitLoginProcedure is the procedure name of the AgentService's WaitLogin RPC.
-	AgentServiceWaitLoginProcedure = "/icebath.plugins.agent.v1.AgentService/WaitLogin"
+	// AgentServiceSetAccountProcedure is the procedure name of the AgentService's SetAccount RPC.
+	AgentServiceSetAccountProcedure = "/icebath.plugins.agent.v1.AgentService/SetAccount"
+	// AgentServiceWaitAccountProcedure is the procedure name of the AgentService's WaitAccount RPC.
+	AgentServiceWaitAccountProcedure = "/icebath.plugins.agent.v1.AgentService/WaitAccount"
 	// AgentServiceFinalizeProcedure is the procedure name of the AgentService's Finalize RPC.
 	AgentServiceFinalizeProcedure = "/icebath.plugins.agent.v1.AgentService/Finalize"
 	// AgentServiceObserveProcedure is the procedure name of the AgentService's Observe RPC.
@@ -120,6 +120,8 @@ const (
 	AgentServiceReleaseQueueProcedure = "/icebath.plugins.agent.v1.AgentService/ReleaseQueue"
 	// AgentServiceClearQueueProcedure is the procedure name of the AgentService's ClearQueue RPC.
 	AgentServiceClearQueueProcedure = "/icebath.plugins.agent.v1.AgentService/ClearQueue"
+	// AgentServiceOngoingProcedure is the procedure name of the AgentService's Ongoing RPC.
+	AgentServiceOngoingProcedure = "/icebath.plugins.agent.v1.AgentService/Ongoing"
 )
 
 var (
@@ -256,18 +258,18 @@ var (
 			Procedure:  AgentServiceLoadTreeProcedure,
 		}
 	})
-	agentServiceSetLoginSpec = sync.OnceValue(func() connect.Spec {
+	agentServiceSetAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetLogin"),
-			Procedure:  AgentServiceSetLoginProcedure,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAccount"),
+			Procedure:  AgentServiceSetAccountProcedure,
 		}
 	})
-	agentServiceWaitLoginSpec = sync.OnceValue(func() connect.Spec {
+	agentServiceWaitAccountSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("WaitLogin"),
-			Procedure:  AgentServiceWaitLoginProcedure,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("WaitAccount"),
+			Procedure:  AgentServiceWaitAccountProcedure,
 		}
 	})
 	agentServiceFinalizeSpec = sync.OnceValue(func() connect.Spec {
@@ -459,6 +461,13 @@ var (
 			Procedure:  AgentServiceClearQueueProcedure,
 		}
 	})
+	agentServiceOngoingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Ongoing"),
+			Procedure:  AgentServiceOngoingProcedure,
+		}
+	})
 )
 
 // AgentServiceClient is a client for the icebath.plugins.agent.v1.AgentService service.
@@ -466,9 +475,9 @@ type AgentServiceClient interface {
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	Watch(context.Context, *v1.WatchRequest) (AgentServiceWatchClientStream, error)
-	// Sessions the server holds open, and what each is doing
+	// Sessions the server runs on the profile, and what each is doing
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Closes a session the server holds open, stopping its turn; it stays stored
+	// Stops running a session here, stopping its turn; it stays stored
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Takes back a message the user sent and everything after it, then sends the text in its place
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
@@ -476,7 +485,7 @@ type AgentServiceClient interface {
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
 	// Answers an approval prompt of the session no, with what the user said
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Asks the user in the session's chat before a command that deletes or resets something, unless confirmations are off
+	// Asks the user in the session before a command that deletes or resets something, unless confirmations are off
 	Confirm(context.Context, *v1.ConfirmRequest) (*v1.ConfirmResponse, error)
 	// Locks the answer of one question the agent asked, the last one settling the set
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
@@ -499,25 +508,25 @@ type AgentServiceClient interface {
 	Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error)
 	// One kept spawn tree, by its path
 	LoadTree(context.Context, *v1.LoadTreeRequest) (*v1.LoadTreeResponse, error)
-	// Holds the session to one login of a provider, or to the provider's rotation, and says what it does once that login runs out
-	SetLogin(context.Context, *v1.SetLoginRequest) (*v1.SetLoginResponse, error)
-	// Sends the session's last turn again when its login's limit resets, or at once, or drops a retry armed
-	WaitLogin(context.Context, *v1.WaitLoginRequest) (*v1.WaitLoginResponse, error)
+	// Puts the session on one account of a provider, or on the provider's rotation, and sets what it does once that account runs out
+	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
+	// Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
+	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
 	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the person
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
 	// Tells the session's pre_command hooks of a slash command the app runs itself
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
-	// What the session keeps for itself over the settings of new chats, with what is in effect for it
+	// What the session keeps for itself over the settings of new sessions, with what is in effect for it
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Holds the session to a model of a provider of its profile, or lets it take the model of new chats again
+	// Holds the session to a model of a provider of its profile, or lets it take the model of new sessions again
 	SetModel(context.Context, *v1.SetModelRequest) (*v1.SetModelResponse, error)
-	// Sets how hard the session's model thinks, or lets it take the effort of new chats again
+	// Sets how hard the session's model thinks, or lets it take the effort of new sessions again
 	SetEffort(context.Context, *v1.SetEffortRequest) (*v1.SetEffortResponse, error)
-	// Sets what a message sent while the session's agent works does, or lets it take the choice of new chats again
+	// Sets what a message sent while the session's agent works does, or lets it take the choice of new sessions again
 	SetBusy(context.Context, *v1.SetBusyRequest) (*v1.SetBusyResponse, error)
-	// Sets how fast the session's model is asked to answer, or lets it take the speed of new chats again
+	// Sets how fast the session's model is asked to answer, or lets it take the speed of new sessions again
 	SetSpeed(context.Context, *v1.SetSpeedRequest) (*v1.SetSpeedResponse, error)
-	// Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new chats again
+	// Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new sessions again
 	SetMixture(context.Context, *v1.SetMixtureRequest) (*v1.SetMixtureResponse, error)
 	// Standing goals of the profile's sessions: the active and paused ones, and those reached
 	Goals(context.Context, *v1.GoalsRequest) (*v1.GoalsResponse, error)
@@ -553,6 +562,8 @@ type AgentServiceClient interface {
 	ReleaseQueue(context.Context, *v1.ReleaseQueueRequest) (*v1.ReleaseQueueResponse, error)
 	// Takes every message that waits out of the queue
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
+	// Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
+	Ongoing(context.Context, *v1.OngoingRequest) (AgentServiceOngoingClientStream, error)
 }
 
 // NewAgentServiceClient constructs a client for the icebath.plugins.agent.v1.AgentService service.
@@ -581,14 +592,34 @@ func (s AgentServiceWatchClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// AgentServiceOngoingClientStream is the client stream for the AgentService's Ongoing RPC.
+type AgentServiceOngoingClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s AgentServiceOngoingClientStream) Receive() (*v1.OngoingResponse, error) {
+	var res v1.OngoingResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s AgentServiceOngoingClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // AgentServiceHandler is an implementation of the icebath.plugins.agent.v1.AgentService service.
 type AgentServiceHandler interface {
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
 	Watch(context.Context, *v1.WatchRequest, AgentServiceWatchServerStream) error
-	// Sessions the server holds open, and what each is doing
+	// Sessions the server runs on the profile, and what each is doing
 	Live(context.Context, *v1.LiveRequest) (*v1.LiveResponse, error)
-	// Closes a session the server holds open, stopping its turn; it stays stored
+	// Stops running a session here, stopping its turn; it stays stored
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Takes back a message the user sent and everything after it, then sends the text in its place
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
@@ -596,7 +627,7 @@ type AgentServiceHandler interface {
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
 	// Answers an approval prompt of the session no, with what the user said
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Asks the user in the session's chat before a command that deletes or resets something, unless confirmations are off
+	// Asks the user in the session before a command that deletes or resets something, unless confirmations are off
 	Confirm(context.Context, *v1.ConfirmRequest) (*v1.ConfirmResponse, error)
 	// Locks the answer of one question the agent asked, the last one settling the set
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
@@ -619,25 +650,25 @@ type AgentServiceHandler interface {
 	Trees(context.Context, *v1.TreesRequest) (*v1.TreesResponse, error)
 	// One kept spawn tree, by its path
 	LoadTree(context.Context, *v1.LoadTreeRequest) (*v1.LoadTreeResponse, error)
-	// Holds the session to one login of a provider, or to the provider's rotation, and says what it does once that login runs out
-	SetLogin(context.Context, *v1.SetLoginRequest) (*v1.SetLoginResponse, error)
-	// Sends the session's last turn again when its login's limit resets, or at once, or drops a retry armed
-	WaitLogin(context.Context, *v1.WaitLoginRequest) (*v1.WaitLoginResponse, error)
+	// Puts the session on one account of a provider, or on the provider's rotation, and sets what it does once that account runs out
+	SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error)
+	// Sends the session's last turn again when its account's limit resets, or now, or drops a retry that waits
+	WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error)
 	// Ends the sessions as their hooks know it, such as those of an app that exits, and gives what the hooks have to tell the person
 	Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error)
 	// Tells the session's pre_command hooks of a slash command the app runs itself
 	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveResponse, error)
-	// What the session keeps for itself over the settings of new chats, with what is in effect for it
+	// What the session keeps for itself over the settings of new sessions, with what is in effect for it
 	Chat(context.Context, *v1.ChatRequest) (*v1.ChatResponse, error)
-	// Holds the session to a model of a provider of its profile, or lets it take the model of new chats again
+	// Holds the session to a model of a provider of its profile, or lets it take the model of new sessions again
 	SetModel(context.Context, *v1.SetModelRequest) (*v1.SetModelResponse, error)
-	// Sets how hard the session's model thinks, or lets it take the effort of new chats again
+	// Sets how hard the session's model thinks, or lets it take the effort of new sessions again
 	SetEffort(context.Context, *v1.SetEffortRequest) (*v1.SetEffortResponse, error)
-	// Sets what a message sent while the session's agent works does, or lets it take the choice of new chats again
+	// Sets what a message sent while the session's agent works does, or lets it take the choice of new sessions again
 	SetBusy(context.Context, *v1.SetBusyRequest) (*v1.SetBusyResponse, error)
-	// Sets how fast the session's model is asked to answer, or lets it take the speed of new chats again
+	// Sets how fast the session's model is asked to answer, or lets it take the speed of new sessions again
 	SetSpeed(context.Context, *v1.SetSpeedRequest) (*v1.SetSpeedResponse, error)
-	// Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new chats again
+	// Sends the session's replies through a mixture of agents or through none, or lets it take the mixture of new sessions again
 	SetMixture(context.Context, *v1.SetMixtureRequest) (*v1.SetMixtureResponse, error)
 	// Standing goals of the profile's sessions: the active and paused ones, and those reached
 	Goals(context.Context, *v1.GoalsRequest) (*v1.GoalsResponse, error)
@@ -673,6 +704,8 @@ type AgentServiceHandler interface {
 	ReleaseQueue(context.Context, *v1.ReleaseQueueRequest) (*v1.ReleaseQueueResponse, error)
 	// Takes every message that waits out of the queue
 	ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error)
+	// Every session the server runs, sent when the stream opens and again each time the list or a field of it changes
+	Ongoing(context.Context, *v1.OngoingRequest, AgentServiceOngoingServerStream) error
 }
 
 // RegisterAgentServiceHandler registers svc as the icebath.plugins.agent.v1.AgentService
@@ -699,8 +732,8 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSaveTreeSpec(), Handler: adapter.saveTree},
 		connect.Method{Spec: agentServiceTreesSpec(), Handler: adapter.trees},
 		connect.Method{Spec: agentServiceLoadTreeSpec(), Handler: adapter.loadTree},
-		connect.Method{Spec: agentServiceSetLoginSpec(), Handler: adapter.setLogin},
-		connect.Method{Spec: agentServiceWaitLoginSpec(), Handler: adapter.waitLogin},
+		connect.Method{Spec: agentServiceSetAccountSpec(), Handler: adapter.setAccount},
+		connect.Method{Spec: agentServiceWaitAccountSpec(), Handler: adapter.waitAccount},
 		connect.Method{Spec: agentServiceFinalizeSpec(), Handler: adapter.finalize},
 		connect.Method{Spec: agentServiceObserveSpec(), Handler: adapter.observe},
 		connect.Method{Spec: agentServiceChatSpec(), Handler: adapter.chat},
@@ -728,6 +761,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSteerQueuedSpec(), Handler: adapter.steerQueued},
 		connect.Method{Spec: agentServiceReleaseQueueSpec(), Handler: adapter.releaseQueue},
 		connect.Method{Spec: agentServiceClearQueueSpec(), Handler: adapter.clearQueue},
+		connect.Method{Spec: agentServiceOngoingSpec(), Handler: adapter.ongoing},
 	)
 }
 
@@ -743,6 +777,21 @@ func (s AgentServiceWatchServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s AgentServiceWatchServerStream) Send(res *v1.WatchResponse) error {
+	return s.stream.Send(res)
+}
+
+// AgentServiceOngoingServerStream is the server stream for the AgentService's Ongoing RPC.
+type AgentServiceOngoingServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s AgentServiceOngoingServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s AgentServiceOngoingServerStream) Send(res *v1.OngoingResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -825,12 +874,12 @@ func (UnimplementedAgentServiceHandler) LoadTree(context.Context, *v1.LoadTreeRe
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.LoadTree is not implemented")
 }
 
-func (UnimplementedAgentServiceHandler) SetLogin(context.Context, *v1.SetLoginRequest) (*v1.SetLoginResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SetLogin is not implemented")
+func (UnimplementedAgentServiceHandler) SetAccount(context.Context, *v1.SetAccountRequest) (*v1.SetAccountResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SetAccount is not implemented")
 }
 
-func (UnimplementedAgentServiceHandler) WaitLogin(context.Context, *v1.WaitLoginRequest) (*v1.WaitLoginResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.WaitLogin is not implemented")
+func (UnimplementedAgentServiceHandler) WaitAccount(context.Context, *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.WaitAccount is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) Finalize(context.Context, *v1.FinalizeRequest) (*v1.FinalizeResponse, error) {
@@ -939,6 +988,10 @@ func (UnimplementedAgentServiceHandler) ReleaseQueue(context.Context, *v1.Releas
 
 func (UnimplementedAgentServiceHandler) ClearQueue(context.Context, *v1.ClearQueueRequest) (*v1.ClearQueueResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.ClearQueue is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Ongoing(context.Context, *v1.OngoingRequest, AgentServiceOngoingServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Ongoing is not implemented")
 }
 
 type agentServiceClient struct {
@@ -1097,17 +1150,17 @@ func (c *agentServiceClient) LoadTree(ctx context.Context, req *v1.LoadTreeReque
 	return &res, nil
 }
 
-func (c *agentServiceClient) SetLogin(ctx context.Context, req *v1.SetLoginRequest) (*v1.SetLoginResponse, error) {
-	var res v1.SetLoginResponse
-	if err := c.client.CallUnary(ctx, agentServiceSetLoginSpec(), req, &res); err != nil {
+func (c *agentServiceClient) SetAccount(ctx context.Context, req *v1.SetAccountRequest) (*v1.SetAccountResponse, error) {
+	var res v1.SetAccountResponse
+	if err := c.client.CallUnary(ctx, agentServiceSetAccountSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *agentServiceClient) WaitLogin(ctx context.Context, req *v1.WaitLoginRequest) (*v1.WaitLoginResponse, error) {
-	var res v1.WaitLoginResponse
-	if err := c.client.CallUnary(ctx, agentServiceWaitLoginSpec(), req, &res); err != nil {
+func (c *agentServiceClient) WaitAccount(ctx context.Context, req *v1.WaitAccountRequest) (*v1.WaitAccountResponse, error) {
+	var res v1.WaitAccountResponse
+	if err := c.client.CallUnary(ctx, agentServiceWaitAccountSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1327,6 +1380,14 @@ func (c *agentServiceClient) ClearQueue(ctx context.Context, req *v1.ClearQueueR
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *agentServiceClient) Ongoing(ctx context.Context, req *v1.OngoingRequest) (AgentServiceOngoingClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, agentServiceOngoingSpec(), req)
+	if err != nil {
+		return AgentServiceOngoingClientStream{}, err
+	}
+	return AgentServiceOngoingClientStream{stream: stream}, nil
 }
 
 type agentServiceHandler struct{ svc AgentServiceHandler }
@@ -1555,24 +1616,24 @@ func (h agentServiceHandler) loadTree(ctx context.Context, _ connect.Spec, strea
 	return stream.Send(res)
 }
 
-func (h agentServiceHandler) setLogin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SetLoginRequest
+func (h agentServiceHandler) setAccount(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetAccountRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.SetLogin(ctx, &req)
+	res, err := h.svc.SetAccount(ctx, &req)
 	if err != nil {
 		return err
 	}
 	return stream.Send(res)
 }
 
-func (h agentServiceHandler) waitLogin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.WaitLoginRequest
+func (h agentServiceHandler) waitAccount(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WaitAccountRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.WaitLogin(ctx, &req)
+	res, err := h.svc.WaitAccount(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1901,4 +1962,12 @@ func (h agentServiceHandler) clearQueue(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h agentServiceHandler) ongoing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OngoingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Ongoing(ctx, &req, AgentServiceOngoingServerStream{stream: stream})
 }

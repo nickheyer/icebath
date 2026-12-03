@@ -67,7 +67,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	list := pageList(kit, pageSpec{
 		title: "Helper models",
 		key:   helperScreen,
-		intro: func() []string { return []string{"Models for side jobs such as naming sessions."} },
+		intro: func() []string { return []string{"Models for the side jobs of sessions."} },
 		rows: func() []pageRow {
 			if !loaded {
 				return nil
@@ -85,7 +85,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 		},
 		empty: func() string { return tui.Waiting(loaded, failed, "") },
 		refresh: func() tea.Cmd {
-			hub.Busy("Reading the helper models again…")
+			hub.Busy("Reading the helper models again...")
 			noted = true
 			return read("")
 		},
@@ -152,8 +152,8 @@ func jobRow(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows, job *configv1
 		hints: []wm.Hint{{Action: "hub.use", Label: "open"}}, use: func(*cards.List) tea.Cmd { return hub.Push(jobPage(kit, options, job, made)) }}
 }
 
-// Page of one job: the model it uses, its own options, and those few people change, such as its own server and its fallback models. Its
-// rows are made again once the count moves
+// Page of one job: the model it uses, its own options, and those few people change, such as its time limits and fallback models. Its rows
+// are made again once the count moves
 func jobPage(kit *tui.Kit, options *configapp.Rows, job *configv1.Section, made func() uint64) *cards.List {
 	key := job.GetKey()
 	list := pageList(kit, pageSpec{
@@ -167,7 +167,7 @@ func jobPage(kit *tui.Kit, options *configapp.Rows, job *configv1.Section, made 
 			everyday, _ := options.Own(key, key+"."+auxiliaryconfig.Model)
 			rows = append(rows, optionRows(options, "", everyday...)...)
 			cells, open, ok := options.OwnAdvanced(key, key+"."+auxiliaryconfig.Model)
-			return append(rows, advancedRow(cells, open, ok, "An address and key of its own, time limits, extra request fields and fallback models.")...)
+			return append(rows, advancedRow(cells, open, ok, "Time limits, extra request fields and fallback models.")...)
 		},
 	})
 	options.Watch(list)
@@ -191,7 +191,9 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 	list := pageList(kit, pageSpec{
 		title: "Subagents",
 		key:   subagentScreen,
-		intro: func() []string { return []string{"Helper agents that split up a big task."} },
+		intro: func() []string {
+			return []string{"Subagents take parts of a big job off the session that starts them."}
+		},
 		rows: func() []pageRow {
 			if !loaded {
 				return nil
@@ -199,11 +201,11 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 			everyday, _ := options.Own(delegationconfig.Key)
 			rows := optionRows(options, "", everyday...)
 			cells, open, ok := options.OwnAdvanced(delegationconfig.Key)
-			return append(rows, advancedRow(cells, open, ok, "Settings of subagents that few people change, such as the method they run with.")...)
+			return append(rows, advancedRow(cells, open, ok, "Settings of subagents that few people change.")...)
 		},
 		empty: func() string { return tui.Waiting(loaded, failed, "") },
 		refresh: func() tea.Cmd {
-			hub.Busy("Reading the settings of subagents again…")
+			hub.Busy("Reading the subagent settings again...")
 			noted = true
 			return read("")
 		},

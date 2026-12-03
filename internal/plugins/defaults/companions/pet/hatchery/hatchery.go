@@ -723,24 +723,43 @@ func (h *Hatchery) Resume(cfg *config.Config, id string) (Hatch, error) {
 	return Hatch{}, errors.New("Only a hatch that stopped or failed can go on.")
 }
 
-// Sends the hatch as it stands, then again every time it changes, until it ended or the context ends
+// hatchLook is the watch's read interval for a hatch another process draws.
+// The watch also uses it when the folder sends no change events.
+const hatchLook = 5 * time.Second
+
+// Watch sends the hatch now, then again on each change, until it ends or ctx ends.
+// This process's saves wake it, and file events wake it for another process's writes.
 func (h *Hatchery) Watch(ctx context.Context, id string, send func(it Hatch) error) error {
+	files := fsx.NewWatch(filepath.Join(h.folder(id), record))
+	defer files.Close()
+	var last Hatch
+	first := true
 	for {
 		h.mu.Lock()
 		changed := h.changed
+		_, ours := h.runs[id]
 		h.mu.Unlock()
 		it, err := h.Get(id)
 		if err != nil {
 			return err
 		}
-		if err := send(it); err != nil || it.Ended() {
-			return err
+		if first || !it.Updated.Equal(last.Updated) || it.State != last.State {
+			if err := send(it); err != nil || it.Ended() {
+				return err
+			}
+		}
+		last, first = it, false
+		// Another process may stop drawing without a word, and a silent folder needs reading.
+		var look <-chan time.Time
+		if !files.Works() || !ours && (it.State == Drawing || it.State == Hatching) {
+			look = time.After(hatchLook)
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-changed:
-		case <-time.After(5 * time.Second):
+		case <-files.Changed():
+		case <-look:
 		}
 	}
 }

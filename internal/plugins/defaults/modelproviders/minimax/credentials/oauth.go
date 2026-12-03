@@ -84,13 +84,8 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 	if err != nil {
 		return true, err
 	}
-	for field, value := range map[string]any{minimaxconfig.AccessToken: credentials.Text(payload["access_token"]),
-		minimaxconfig.RefreshToken: strs.Filled(credentials.Text(payload["refresh_token"]), refresh), minimaxconfig.Expiry: expires.UnixMilli()} {
-		if err := account.Fields.Set(field, value); err != nil {
-			return true, err
-		}
-	}
-	return true, nil
+	return true, account.Rewrite(map[string]any{minimaxconfig.AccessToken: credentials.Text(payload["access_token"]),
+		minimaxconfig.RefreshToken: strs.Filled(credentials.Text(payload["refresh_token"]), refresh), minimaxconfig.Expiry: expires.UnixMilli()})
 }
 
 func failed(message, code string, relogin bool) *credentials.AuthError {

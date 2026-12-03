@@ -16,7 +16,7 @@ const openRows = 12
 
 type views struct{}
 
-// How the chat shows each Spotify tool: what a call does in words beside its title, and for those that read, what they found
+// How a window shows each Spotify tool: what a call does in words beside its title, and for those that read, what they found
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: spotifytools.Playback, Line: line, Result: playback},

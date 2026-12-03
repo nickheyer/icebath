@@ -118,26 +118,22 @@ type mineGroup struct {
 	store, database, profile string
 }
 
-// Name of the database the store reads, so what was mined of one database is never answered for another; empty for a store that names none
+// Name of the database the store reads, so what was mined of one database is never answered for another
 func databaseOf(store sessions.Store) string {
-	if namer, ok := store.(sessions.DatabaseNamer); ok {
-		return namer.Database()
-	}
-	return ""
+	return store.Database()
 }
 
-// Id of the last message each listed session stores, asked of the store in one call; nil when the store can't tell them or failed to, and
-// a session missing from it stores no message
+// Id of the last message each listed session stores, asked of the store in one call; nil when it failed to tell them, and a session
+// missing from it stores no message
 func headsOf(ctx context.Context, store sessions.Store, list []*sessionsv1.Session) map[string]int64 {
-	reader, ok := store.(sessions.HeadReader)
-	if !ok || len(list) == 0 {
+	if len(list) == 0 {
 		return nil
 	}
 	ids := make([]string, len(list))
 	for i, session := range list {
 		ids[i] = session.GetId()
 	}
-	heads, err := reader.Heads(ctx, ids)
+	heads, err := store.Heads(ctx, ids)
 	if err != nil {
 		return nil
 	}
@@ -200,7 +196,7 @@ func readers(n int) int {
 // proposed: those whose result says the user did not consent, hardline ones and those of classes too risky to allow left out. A session
 // whose record and last message did not move since a call read it is not read again, and those not read yet are read a few at once
 func (a *Approvals) history(ctx context.Context, cfg *config.Config, store sessions.Store, name string, days int) ([]approvedCommand, error) {
-	filter := &sessionsv1.Filter{Profile: cfg.Profile(), IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeOpen: true,
+	filter := &sessionsv1.Filter{Profile: cfg.Profile(), IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeOwned: true,
 		IncludePinned: true}
 	var since time.Time
 	if days > 0 {
@@ -460,7 +456,7 @@ func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessi
 	byPattern := map[key]*Proposal{}
 	var order []key
 	for _, c := range approved {
-		if slices.ContainsFunc(held, func(each item) bool { return each.is(c.pattern) }) {
+		if slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(c.pattern) }) {
 			continue
 		}
 		k := key{c.pattern, c.kind}

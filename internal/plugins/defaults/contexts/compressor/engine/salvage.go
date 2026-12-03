@@ -58,7 +58,7 @@ func (c *compressor) Salvage(original, candidate []*sessionsv1.Message, budget i
 	return out
 }
 
-// Whether a message reads as a summary of a compaction rather than one of the conversation
+// Whether a message reads as a summary of a compaction rather than one of the session
 func summaryLike(m *sessionsv1.Message, text string) bool {
 	if !strings.HasSuffix(strings.TrimRightFunc(text, unicode.IsSpace), contexts.EndMarker) || strings.HasPrefix(text, contexts.PriorHeader) || isTool(m) ||
 		(isUser(m) || isAssistant(m)) && !m.GetSummary() {

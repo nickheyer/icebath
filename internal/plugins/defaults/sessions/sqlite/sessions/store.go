@@ -49,6 +49,9 @@ const (
 	mergeEvery      = 1000
 	// Byte cap of the write-ahead log once checkpointed
 	walSizeLimit = 64 << 20
+	// How long the changes of the database are kept for the watchers of other processes, and how often they look
+	changesKept  = 10 * time.Minute
+	changesEvery = 2 * time.Second
 )
 
 const replacedText = "The session database was replaced while icebath had it open, so icebath saves nothing more to it. " +
@@ -73,7 +76,7 @@ const (
 	deleteKeptText = "Journal mode in /settings under Session storage › SQLite is Delete, but the session database already uses a write-ahead log, so " +
 		"icebath keeps the write-ahead log. To switch, quit every other icebath, then pick Delete in Journal mode in /storage."
 	crossVMText = "The session database is in a folder shared with a virtual machine, where a write-ahead log can damage the database when " +
-		"two icebath windows write at once. Quit every other icebath, then pick Delete in Journal mode in /storage, or move the " +
+		"two icebath terminals write at once. Quit every other icebath, then pick Delete in Journal mode in /storage, or move the " +
 		"database onto a disk of this computer."
 )
 
@@ -92,9 +95,11 @@ const (
 
 type store struct {
 	config *config.Config
-	// Registry the store is registered in, whose hooks hear of the sessions it takes out
+	// Registry the store is registered in, whose hooks hear of the sessions it takes out and which knows this process's key
 	registry *sessions.Registry
 
+	// Held shared by every read and write of the database, and alone by the tasks that close or rewrite its file
+	gate sync.RWMutex
 	mu   sync.Mutex
 	db   *sql.DB
 	path string
@@ -112,16 +117,21 @@ type store struct {
 	bigram  atomic.Bool
 	// Set while this process rebuilds the search indexes in the background
 	mending atomic.Bool
+	// Set when a write this process made as a session's owner was refused, as another process took the session over; the registry is told
+	// once the transaction is over
+	lost atomic.Bool
 	// Life of the running server, which background work of the store ends with; nil until it starts
 	background context.Context
 	writes     atomic.Int64
 	feedMu     sync.Mutex
 	watchers   map[chan []string]struct{}
 	polling    bool
+	// feedGone wakes the poll when the last watcher leaves, so it ends.
+	feedGone chan struct{}
 }
 
 func Register(registry *sessions.Registry, cfg *config.Config) {
-	registry.Register(&store{config: cfg, registry: registry, watchers: map[chan []string]struct{}{}})
+	registry.Register(&store{config: cfg, registry: registry, watchers: map[chan []string]struct{}{}, feedGone: make(chan struct{}, 1)})
 }
 
 // Tells the session hooks of the sessions taken out of the store, by the profile each was of
@@ -150,6 +160,24 @@ func (s *store) Title() string { return "SQLite" }
 func (s *store) About() string { return "A database file on this computer" }
 
 func (s *store) Close() error {
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	return s.shut()
+}
+
+// Runs the function with the database closed and no read or write of this process in flight, none starting before it returns, as a task
+// that rewrites or replaces the file needs
+func (s *store) exclusively(fn func() error) error {
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if err := s.shut(); err != nil {
+		return err
+	}
+	return fn()
+}
+
+// Closes the database, the gate held alone
+func (s *store) shut() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
@@ -189,9 +217,9 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	if err := preflight(path); err != nil {
 		return nil, err
 	}
-	// The views and triggers of the bigram index call the store's own function, which every connection must have
-	if err := registerBigrams(); err != nil {
-		return nil, fmt.Errorf("The search of East Asian words could not be set up: %w", err)
+	// The views and triggers of the store call its own functions, which every connection must have
+	if err := registerFunctions(); err != nil {
+		return nil, fmt.Errorf("The session database could not be set up: %w", err)
 	}
 	var db *sql.DB
 	// The first open of a file, and the moving aside of a damaged one or one of another layout, happen one process at a time
@@ -534,7 +562,7 @@ func (s *store) journal(ctx context.Context, db *sql.DB, path string) (string, e
 	if configured == sqliteconfig.Delete {
 		if !known {
 			return "", errors.New("icebath could not check the journal mode of the session database, which another process may have open, so it " +
-				"keeps the mode as it is instead of switching it to delete. Close the other icebath windows and try again.")
+				"keeps the mode as it is instead of switching it to delete. Close the other icebath terminals and try again.")
 		}
 		mode, err := setMode(ctx, conn, "DELETE")
 		if err != nil {
@@ -776,6 +804,20 @@ func (s *store) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 }
 
 func (s *store) writeWithin(ctx context.Context, patience time.Duration, fn func(tx *sql.Tx) error) error {
+	// A session this process ran and another took over, as check found: the process finds the profiles of its sessions again, told
+	// with the transaction over and no lock of the store held
+	defer func() {
+		if s.lost.Swap(false) {
+			s.registry.Owning()
+		}
+	}()
+	s.follow()
+	s.gate.RLock()
+	defer s.gate.RUnlock()
+	// The changes the transaction writes are noted with this process's key
+	setWriter(s.self())
+	// A process that writes sessions keeps its lock file where the others test it
+	s.registry.Self().Mend()
 	db, err := s.open(ctx)
 	if err != nil {
 		return err
@@ -864,12 +906,17 @@ func pause(ctx context.Context, elapsed time.Duration) error {
 	}
 }
 
-// After a commit: a passive checkpoint every so often, and a bounded merge of the search index
+// After a commit: a passive checkpoint every so often, the changes no watcher still reads dropped, and a bounded merge of the search index
 func (s *store) committed(ctx context.Context, db *sql.DB) {
 	n := s.writes.Add(1)
 	if n%checkpointEvery == 0 && s.mode == sqliteconfig.WAL {
 		if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
 			log.Warn().Err(err).Msg("WAL checkpoint (PASSIVE) failed")
+		}
+	}
+	if n%checkpointEvery == 0 {
+		if _, err := db.ExecContext(ctx, `DELETE FROM changes WHERE at < ?`, now()-changesKept.Seconds()); err != nil {
+			log.Debug().Err(err).Msg("Old changes of the session database could not be dropped")
 		}
 	}
 	if n%mergeEvery == 0 && !s.stale.Load() {
@@ -941,9 +988,17 @@ func busy(err error) bool {
 	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")
 }
 
-// Database for reading, which under WAL never waits for the writer, and still reads a file whose writes are stopped
-func (s *store) read(ctx context.Context) (*sql.DB, error) {
-	return s.open(ctx)
+// Database for reading, which under WAL never waits for the writer, and still reads a file whose writes are stopped. It stays open until
+// done is called: a task that closes or rewrites the file waits for it
+func (s *store) read(ctx context.Context) (*sql.DB, func(), error) {
+	s.follow()
+	s.gate.RLock()
+	db, err := s.open(ctx)
+	if err != nil {
+		s.gate.RUnlock()
+		return nil, nil, err
+	}
+	return db, s.gate.RUnlock, nil
 }
 
 // Value of a state_meta key, false when absent
@@ -982,13 +1037,26 @@ func timestampOf(t time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(t)
 }
 
-// Tells every watcher which sessions changed, none for all of them
+// Tells every watcher which sessions changed, none for all of them. A watcher that fell behind is told that anything may have changed in
+// place of what it has yet to read, so no change is lost to it
 func (s *store) changed(ids ...string) {
 	s.feedMu.Lock()
 	defer s.feedMu.Unlock()
 	for watcher := range s.watchers {
 		select {
 		case watcher <- ids:
+			continue
+		default:
+		}
+		for drained := false; !drained; {
+			select {
+			case <-watcher:
+			default:
+				drained = true
+			}
+		}
+		select {
+		case watcher <- nil:
 		default:
 		}
 	}
@@ -1008,20 +1076,26 @@ func (s *store) Subscribe() (<-chan []string, func()) {
 		s.feedMu.Lock()
 		defer s.feedMu.Unlock()
 		delete(s.watchers, changes)
+		// The last watcher gone wakes the poll, which then ends
+		if len(s.watchers) == 0 {
+			select {
+			case s.feedGone <- struct{}{}:
+			default:
+			}
+		}
 	}
 }
 
-// Watches for commits of other processes while anyone watches the store, telling the watchers anything may have changed
+// Watches for the changes other processes write while anyone watches the store, telling the watchers which sessions they changed. It
+// looks again when the database file, the log or the journal changes. While no trusted watch hears each write, it also looks every
+// changesEvery
 func (s *store) poll() {
 	ctx := context.Background()
-	var conn *sql.Conn
-	defer func() {
-		if conn != nil {
-			conn.Close()
-		}
-	}()
+	// A name watch opens none of the files, since closing a second handle on the database drops the locks SQLite holds on it
+	watch := fsx.NewNameWatch()
+	defer watch.Close()
 	last := int64(-1)
-	for range time.Tick(2 * time.Second) {
+	for {
 		s.feedMu.Lock()
 		if len(s.watchers) == 0 {
 			s.polling = false
@@ -1029,24 +1103,94 @@ func (s *store) poll() {
 			return
 		}
 		s.feedMu.Unlock()
-		if conn == nil {
-			db, err := s.read(ctx)
-			if err != nil {
-				continue
+		s.mu.Lock()
+		path, mode := s.path, s.mode
+		s.mu.Unlock()
+		if path == "" {
+			path, _ = s.file()
+		}
+		if path != "" {
+			watch.Set(path, path+"-wal", path+"-journal")
+		} else {
+			watch.Set()
+		}
+		if ids, seq, missed, err := s.foreign(ctx, last); err == nil {
+			switch {
+			case missed:
+				s.changed()
+			case len(ids) > 0:
+				s.changed(ids...)
 			}
-			if conn, err = db.Conn(ctx); err != nil {
-				continue
-			}
+			last = seq
 		}
-		var version int64
-		if err := conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version); err != nil {
-			conn.Close()
-			conn = nil
-			continue
+		// A missed change leaves a window showing a session as it was until the next write, so the period stays until a trusted watch hears
+		// every write. Each write makes and removes a delete journal, which every system hears. A log or journal kept in place is written
+		// over, which a name watch misses on the systems with kqueue
+		heard := path != "" && watch.Trusted() && (mode == sqliteconfig.Delete || fsx.NameWatchHearsWrites)
+		var t *time.Timer
+		var due <-chan time.Time
+		if !heard {
+			t = time.NewTimer(changesEvery)
+			due = t.C
 		}
-		if last >= 0 && version != last {
-			s.changed()
+		select {
+		case <-watch.Changed():
+		case <-due:
+		case <-s.feedGone:
 		}
-		last = version
+		if t != nil {
+			t.Stop()
+		}
 	}
+}
+
+// Sessions other processes changed since the change of the sequence number given, each once, with the newest sequence number read and
+// whether changes after the one given were dropped before they were read; a start of -1 reads none and only finds where the changes stand
+func (s *store) foreign(ctx context.Context, after int64) ([]string, int64, bool, error) {
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, after, false, err
+	}
+	defer done()
+	if after < 0 {
+		var newest int64
+		err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM changes`).Scan(&newest)
+		return nil, newest, false, err
+	}
+	var oldest sql.NullInt64
+	if err := db.QueryRowContext(ctx, `SELECT MIN(seq) FROM changes`).Scan(&oldest); err != nil {
+		return nil, after, false, err
+	}
+	if !oldest.Valid {
+		// Every change was dropped: one numbered past the last read was missed
+		var issued int64
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'changes'), 0)`).Scan(&issued); err != nil {
+			return nil, after, false, err
+		}
+		return nil, issued, issued > after, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT seq, writer, session_id FROM changes WHERE seq > ? ORDER BY seq`, after)
+	if err != nil {
+		return nil, after, false, err
+	}
+	defer rows.Close()
+	self, newest := s.self(), after
+	var ids []string
+	for rows.Next() {
+		var seq int64
+		var by, id string
+		if err := rows.Scan(&seq, &by, &id); err != nil {
+			return nil, after, false, err
+		}
+		newest = seq
+		if by != self && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, after, false, err
+	}
+	// Changes after the one read last were dropped unread, as when this process slept past how long they are kept
+	missed := oldest.Valid && oldest.Int64 > after+1 && after > 0
+	return ids, newest, missed, nil
 }

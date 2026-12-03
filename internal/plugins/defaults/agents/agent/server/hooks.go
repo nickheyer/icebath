@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -326,10 +325,9 @@ func (a *Agent) classifier(ctx context.Context, settings *config.Config, route p
 	}
 	return func(failure *provider.APIError) {
 		var status *int
-		statusText := "None"
 		if failure.StatusCode != 0 {
 			code := failure.StatusCode
-			status, statusText = &code, strconv.Itoa(code)
+			status = &code
 		}
 		body := failure.Body
 		if body == nil {
@@ -354,7 +352,11 @@ func (a *Agent) classifier(ctx context.Context, settings *config.Config, route p
 			failure.Message = class.Message
 		}
 		failure.Context = class.Context
-		log.Info().Msgf("API error classified by plugin hook: %s (provider=%s, status=%s)", class.Reason, failure.Provider, statusText)
+		said := log.Info().Str("reason", class.Reason).Str("provider", failure.Provider)
+		if status != nil {
+			said = said.Int("status", *status)
+		}
+		said.Msg("A plugin hook classified the API error")
 	}
 }
 
@@ -418,6 +420,11 @@ func (a *Agent) endSession(ctx context.Context, id, reason, replaced string) []s
 	if done {
 		return nil
 	}
+	return a.finalized(ctx, id, reason, replaced)
+}
+
+// Runs the on_session_finalize hooks of a session already marked ended
+func (a *Agent) finalized(ctx context.Context, id, reason, replaced string) []string {
 	ctx = context.WithoutCancel(ctx)
 	session, settings, err := a.stored(ctx, id)
 	if err != nil {
@@ -446,26 +453,10 @@ func unheard(id string, messages []string) {
 	}
 }
 
-// Hooks of a window that left its session for a new one: the session left ends as its hooks know it, what they say told in the new one,
-// then on_session_reset
+// A window that left its session for a new one: the session left ends as a new session, in this process when it runs it, its hooks told
+// and what they say told in the new one, then on_session_reset
 func (a *Agent) reset(ctx context.Context, left, id string) error {
-	r, err := a.run(id)
-	if err != nil {
-		return err
-	}
-	messages := a.endSession(ctx, left, "new_session", id)
-	r.mu.Lock()
-	for _, message := range messages {
-		a.notify(r, message)
-	}
-	r.mu.Unlock()
-	session, settings, err := a.stored(ctx, id)
-	if err != nil {
-		return err
-	}
-	a.hooks.Fire(context.WithoutCancel(ctx), settings, hooks.Reset{Session: hooks.Optional(id), Reason: "new_session", Platform: platformOf(session),
-		Old: hooks.Optional(left), New: hooks.Optional(id)})
-	return nil
+	return a.leaveFor(ctx, left, id, sessions.EndNewSession, hooks.StopNewSession)
 }
 
 // Most pre_command hooks of one session that may wait their turn

@@ -24,7 +24,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if ask.Depth == status.Brief {
 			return nil
 		}
-		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Batches", Value: "None", Mark: status.Off}}}}
+		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Batches", Mark: status.Off}}}}
 	}
 	going := 0
 	for _, record := range records {

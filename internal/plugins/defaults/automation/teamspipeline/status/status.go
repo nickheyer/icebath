@@ -2,11 +2,11 @@ package status
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
 	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {
@@ -39,8 +39,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}
 	}
-	row.Rows = append(row.Rows, status.Row{Label: "App", Value: strs.Filled(s.Creds.Client, "None") + ", from " + s.Creds.From},
-		status.Row{Label: "Posts to", Value: strs.Filled(s.Notify, "No address")})
+	app := strings.TrimSpace(s.Creds.Client)
+	if app != "" && s.Creds.From != "" {
+		app += ", from " + s.Creds.From
+	}
+	row.Rows = append(row.Rows, status.Row{Label: "App", Value: app}, status.Row{Label: "Posts to", Value: strings.TrimSpace(s.Notify)})
 	for _, sub := range s.Subscriptions {
 		mark := status.Good
 		if !sub.Live() {

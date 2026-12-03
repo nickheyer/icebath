@@ -73,7 +73,7 @@ func text(value string) string {
 	return strings.TrimSpace(cast.ToString(held(value)))
 }
 
-// The pet of one window, beside the chat in view: what it shows, how it is drawn and the clock that moves it
+// The pet of one terminal, beside the window in view: what it shows, how it is drawn and the clock that moves it
 type companion struct {
 	service  petv1connect.PetServiceClient
 	settings configv1connect.ConfigServiceClient
@@ -100,7 +100,7 @@ type companion struct {
 	frame   int
 	shown   *look
 	version uint64
-	// Chat it sits beside, the card focused last that says what its session does, and where on the screen its box starts as that chat was
+	// Window it sits beside, the card focused last that says what its session does, and where on the screen its box starts as that window was
 	// last drawn, which the way it looks is worked out from (looking.go)
 	card wm.Card
 	seat struct {
@@ -130,7 +130,7 @@ type companion struct {
 	}
 	// The hatch the window follows, whose box shows above the pet's
 	hatch watching
-	// Where the box of the pet lies among the rows beside the chat as last laid: under the box of a hatch and in from the widest of the
+	// Where the box of the pet lies among the rows beside the window as last laid: under the box of a hatch and in from the widest of the
 	// rows, and whether it is laid at all
 	inset struct {
 		x, y  int
@@ -141,7 +141,7 @@ type companion struct {
 func newCompanion(conn *connect.Client) *companion {
 	return &companion{service: petv1connect.NewPetServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn),
 		looks: map[lookKey]*look{}, making: map[lookKey]bool{}, state: pet.Idle, head: -1,
-		set: settings{scale: pet.DefaultScale, way: petconfig.DrawAuto, nap: 10 * time.Minute, look: true}}
+		set: settings{scale: pet.DefaultScale, way: petconfig.DrawAuto, nap: petconfig.DefaultSleep, look: true}}
 }
 
 // Takes the kit as the app starts, goes as the settings say and follows the hatch of the profile under way
@@ -217,7 +217,7 @@ func (c *companion) load() tea.Cmd {
 // Whether the pet is put away, or drawn by no way at all
 func (c *companion) off() bool { return !c.set.on || c.set.way == petconfig.DrawOff }
 
-// Reads again whether the profile shows the pet and which, so a pet put out or away from another window or a chat shows so here too
+// Reads again whether the profile shows the pet and which, so a pet put out or away from another terminal or a session shows so here too
 func (c *companion) follow() tea.Cmd {
 	ctx := c.kit.Env.Ctx
 	return tui.Behind(func() func() tea.Cmd {
@@ -250,7 +250,7 @@ func (c *companion) forget() tea.Cmd {
 	return c.touch()
 }
 
-// One beat of the clock: the chat in view taken, the sheet and the hatches read again now and then, the pet moved on a frame, and the
+// One beat of the clock: the window in view taken, the sheet and the hatches read again now and then, the pet moved on a frame, and the
 // next beat set, sooner while it moves than while it sleeps or shows nothing
 func (c *companion) tick(gen int) tea.Cmd {
 	if gen != c.gen {
@@ -287,7 +287,7 @@ func (c *companion) protocol() gfx.Protocol {
 	return c.kit.Env.Graphics.Pick(c.set.way).Protocol
 }
 
-// Moves the pet on: the state the session puts it in, the look of that state made when none is made and the next frame; the chat is
+// Moves the pet on: the state the session puts it in, the look of that state made when none is made and the next frame; the window is
 // drawn again only when what the box shows changed, the kit placing a frame drawn by position where the box is
 func (c *companion) step() tea.Cmd {
 	var cmds []tea.Cmd
@@ -326,7 +326,7 @@ func (c *companion) step() tea.Cmd {
 		c.state, c.shown, c.frame = state, shown, 0
 		c.version++
 	case shown.count() > 1:
-		// Every frame draws the chat again: its cells show the frame, or the kit finds the box the frame is placed over there
+		// Every frame draws the window again: its cells show the frame, or the kit finds the box the frame is placed over there
 		c.frame = (c.frame + 1) % shown.count()
 		c.version++
 	}
@@ -347,7 +347,7 @@ func (c *companion) step() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// What the session of the chat the pet sits beside does, false for a chat that does not say
+// What the session of the window the pet sits beside does, false for a window that does not say
 func (c *companion) activity() (tui.Activity, bool) {
 	doing, ok := c.card.(tui.Doing)
 	if !ok {
@@ -356,7 +356,7 @@ func (c *companion) activity() (tui.Activity, bool) {
 	return doing.Doing(), true
 }
 
-// What moves the pet, read from what the session of the chat it sits beside does: what it does, and a message the person sent it that was
+// What moves the pet, read from what the session of the window it sits beside does: what it does, and a message the person sent it that was
 // fond
 func (c *companion) signals(now time.Time, a tui.Activity, doing bool) pet.Signals {
 	if !doing {
@@ -437,7 +437,7 @@ func (c *companion) drop() {
 	c.version++
 }
 
-// The card the window manager places that holds the chat, the chat itself or the tabs it is one of, and the space it is on
+// The card the window manager places that holds the window, the window itself or the tabs it is one of, and the space it is on
 func (c *companion) holder() (wm.Card, *wm.Workspace) {
 	m := c.kit.WM
 	if ws := m.WorkspaceOf(c.card); ws != nil {
@@ -458,7 +458,7 @@ func inside(a, b wm.Box) bool {
 	return a.X >= b.X && a.Y >= b.Y && a.X+a.W <= b.X+b.W && a.Y+a.H <= b.Y+b.H
 }
 
-// Draws the chat the pet sits beside again
+// Draws the window the pet sits beside again
 func (c *companion) touch() tea.Cmd {
 	if c.card == nil {
 		return nil
@@ -501,12 +501,12 @@ func (c *companion) report() tea.Cmd {
 	})
 }
 
-// Where the chat in view drew the box of the pet on the screen, or that it did not draw it
+// Where the window in view drew the box of the pet on the screen, or that it did not draw it
 func (c *companion) Seated(x, y int, shown bool) {
 	c.seat.x, c.seat.y, c.seat.ok = x, y, shown
 }
 
-// Rows beside the transcript of the chat in view: the box of a hatch under way, then the box of the pet, which gives way where both do
+// Rows beside the transcript of the window in view: the box of a hatch under way, then the box of the pet, which gives way where both do
 // not fit beside the transcript; where the pet's box lies among them is kept for the way it looks
 func (c *companion) Rows(place string, width, rows int, t theme.Theme) []string {
 	if place != toolsapp.Beside || t.Plain {
@@ -569,7 +569,7 @@ func (c *companion) box(t theme.Theme) []string {
 	if c.state == pet.Asleep {
 		title += lipgloss.NewStyle().Foreground(t.TextDim).Render(" " + []string{"z", "zZ", "zZz"}[c.dozed/3%3])
 	}
-	head := ansi.Truncate(" "+title+" ", max(inner-2, 0), "…")
+	head := ansi.Truncate(" "+title+" ", max(inner-2, 0), "...")
 	border := t.Border
 	rows := []string{edge.Render(border.TopLeft+border.Top) + head + edge.Render(strings.Repeat(border.Top, max(inner-1-ansi.StringWidth(head), 0))+
 		border.TopRight)}

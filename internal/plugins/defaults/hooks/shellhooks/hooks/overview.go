@@ -81,17 +81,17 @@ func (r *Registrant) Overview(cfg *config.Config) ([]View, []*Target, error) {
 	// One read of the allowlist gives both what is allowed and the approval of each hook
 	list := r.list(cfg)
 	allowed := r.consented(cfg, list.pairs)
-	// Time of each script now, by the command that runs it, so a script several hooks run is looked at once
-	times := map[string]string{}
+	// Each script as it is now, by the command that runs it, so a script several hooks run is looked at once
+	scripts := map[string]scriptNow{}
 	for _, spec := range specs {
 		view := View{Spec: spec, Allowed: allowed[spec.pair()], Drift: -1}
 		if view.Allowed {
 			if entry := list.entries[spec.pair()]; config.Truthy(entry["approved_at"]) {
 				view.ApprovedAt = fmt.Sprint(entry["approved_at"])
-				now, seen := times[spec.Command]
+				now, seen := scripts[spec.Command]
 				if !seen {
-					now, _ = Mtime(spec.Command)
-					times[spec.Command] = now
+					now = scriptOf(spec.Command)
+					scripts[spec.Command] = now
 				}
 				var err error
 				if view.Drift, view.DriftWas, view.DriftNow, err = drift(now, entry); err != nil {
@@ -104,14 +104,36 @@ func (r *Registrant) Overview(cfg *config.Config) ([]View, []*Target, error) {
 	return views, targets, nil
 }
 
-// Whether the hook's script changed since it was allowed, by its time now, empty when it is missing: 1 when it did, 0 when it did not, -1
-// when either time is not known; with the time recorded and the time now
-func drift(now string, entry map[string]any) (int, string, string, error) {
+// A hook's script as it is now: its time as the allowlist writes it and the digest of its bytes, each empty when it is missing
+type scriptNow struct {
+	at, sum string
+}
+
+func scriptOf(command string) scriptNow {
+	at, _ := Mtime(command)
+	return scriptNow{at: at, sum: ScriptDigest(command)}
+}
+
+// Whether the hook's script changed since it was allowed: by the digest of its bytes where the approval keeps one, as a script changed
+// within the tick of its clock it was allowed in, or put back with an older time, keeps a time that tells nothing; else by its time now.
+// 1 when it did, 0 when it did not, -1 when it is not known; with the time recorded and the time now
+func drift(now scriptNow, entry map[string]any) (int, string, string, error) {
 	recorded := entry["script_mtime_at_approval"]
 	at := show(recorded)
 	if text, ok := recorded.(string); ok {
 		at = text
 	}
+	if was, ok := entry["script_digest_at_approval"].(string); ok && was != "" && now.sum != "" {
+		if was != now.sum {
+			return 1, at, now.at, nil
+		}
+		return 0, at, now.at, nil
+	}
+	return driftByTime(now.at, recorded, at)
+}
+
+// Whether the hook's script changed since it was allowed by its time alone, for an approval that keeps no digest of it
+func driftByTime(now string, recorded any, at string) (int, string, string, error) {
 	if now == "" || !config.Truthy(recorded) {
 		return -1, at, now, nil
 	}
@@ -242,10 +264,9 @@ func (r *Registrant) Inspect(cfg *config.Config, spec Spec) (*Check, error) {
 			check.ApprovedAt = fmt.Sprint(at)
 		}
 	}
-	if config.Truthy(entry["script_mtime_at_approval"]) {
+	if config.Truthy(entry["script_mtime_at_approval"]) || config.Truthy(entry["script_digest_at_approval"]) {
 		var err error
-		now, _ := Mtime(spec.Command)
-		if check.Drift, check.DriftWas, check.DriftNow, err = drift(now, entry); err != nil {
+		if check.Drift, check.DriftWas, check.DriftNow, err = drift(scriptOf(spec.Command), entry); err != nil {
 			return check, err
 		}
 		check.Compared = true

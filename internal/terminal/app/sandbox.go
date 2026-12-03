@@ -342,7 +342,7 @@ func (p *sandbox) read(said, then func() tea.Cmd) tea.Cmd {
 	asked := p.asked
 	p.reading++
 	if p.loaded && p.note == 0 && !p.hub.Waiting() {
-		p.note = p.hub.Busy("Checking the places to run commands…")
+		p.note = p.hub.Busy("Checking the places to run commands...")
 	}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Backends(p.kit.Env.Ctx, &terminalv1.BackendsRequest{Profile: p.profile, Folder: folder})
@@ -408,7 +408,7 @@ func (p *sandbox) find(name string) *terminalv1.Backend {
 // Runs the profile's commands on the place from the next one on, saying so once the places are read again with it in use, and that the
 // environment wins when it names another
 func (p *sandbox) use(place *terminalv1.Backend) tea.Cmd {
-	p.busy("Saving…")
+	p.busy("Saving...")
 	folder := p.folder()
 	return tui.Call(p.hub, func() (*terminalv1.UseResponse, error) {
 		return p.service.Use(p.kit.Env.Ctx, &terminalv1.UseRequest{Profile: p.profile, Backend: place.GetName(), Folder: folder})

@@ -32,7 +32,7 @@ var logsKeys = []keys.Action{
 		Default: []string{"o"}},
 	{ID: "logs.session", Context: recordsContext, Label: "session", Doc: "Show the records of one session, or of every session",
 		Default: []string{"s"}},
-	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show the records from a time on, such as 30m, 2h or 09:30",
+	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show the records from a time on",
 		Default: []string{"t"}},
 	{ID: "logs.search", Context: recordsContext, Label: "search", Doc: "Show the records of the whole log that hold every word you type",
 		Default: []string{"f"}},
@@ -158,7 +158,7 @@ func (c *catalog) open(words string) tea.Cmd {
 
 // Reads the logs again
 func (c *catalog) load() tea.Cmd {
-	c.hub.Busy("Reading the logs…")
+	c.hub.Busy("Reading the logs...")
 	return tui.AsyncTo(c.hub, func() func() tea.Cmd {
 		listed, err := c.service.Files(c.kit.Env.Ctx, &logsv1.FilesRequest{Profile: c.profile})
 		return func() tea.Cmd {

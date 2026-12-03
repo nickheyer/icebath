@@ -20,7 +20,7 @@ import (
 // A wait with no limit
 const Forever = time.Duration(math.MaxInt64)
 
-// What the waits of one request are worked out from
+// Limits are the inputs one request's waits are worked out from.
 type Limits struct {
 	// Settings of the session, and of the request's provider in its profile
 	Config   *config.Config
@@ -74,15 +74,11 @@ func silence(length time.Duration) time.Duration {
 	return length
 }
 
-// Whether the setting was given in the file or the environment rather than left at its default
-func (l Limits) set(key string) bool {
-	_, setting, ok := l.Config.Setting(key)
-	if !ok {
-		return false
-	}
-	source, _ := l.Config.Source(setting)
-	return source != config.FromDefault
-}
+// The silence and read limits worked out while the Nullable settings are unset.
+const (
+	streamStale = 3 * time.Minute
+	streamRead  = 2 * time.Minute
+)
 
 // The provider's own limit: the model's row of its limits by model, whose fields count seconds, else its own; false when neither sets one
 func (l Limits) provider(modelKey, providerKey string) (time.Duration, bool) {
@@ -95,19 +91,23 @@ func (l Limits) provider(modelKey, providerKey string) (time.Duration, bool) {
 			}
 		}
 	}
-	if length := l.Settings.GetDuration(providerKey); length > 0 {
-		return length, true
+	// Only the provider's own value counts here, not a limit its setting follows
+	if own, _ := config.Length(l.Settings.Raw(providerKey), time.Second); own > 0 {
+		return l.Settings.GetDuration(providerKey), true
 	}
 	return 0, false
 }
 
-// Whole request limit and whether the provider's own setting gave it: else transports.api_timeout, never under a second as its bound keeps
-// it
+// request returns the whole request limit and whether the provider or its model set it.
 func (l Limits) request() (time.Duration, bool) {
 	if length, ok := l.provider(providerconfig.ModelRequestTimeout, providerconfig.RequestTimeout); ok {
 		return length, true
 	}
-	return l.Config.GetDuration(transportconfig.APITimeout), false
+	// Without a provider record the transport limit is in force
+	if !l.Settings.Exists() {
+		return l.Config.GetDuration(transportconfig.APITimeout), false
+	}
+	return l.Settings.GetDuration(providerconfig.RequestTimeout), false
 }
 
 // Stale limit of a stream: the provider's own; a local server's own when the silence limit isn't set; else the silence limit, raised for a
@@ -116,11 +116,14 @@ func (l Limits) stale(ctx context.Context) time.Duration {
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		return length
 	}
-	set := l.set(transportconfig.StreamStaleTimeout)
+	set := l.Config.Present(transportconfig.StreamStaleTimeout)
 	if !set && l.Local {
 		return silence(l.Config.GetDuration(transportconfig.LocalStaleTimeout))
 	}
-	timeout := silence(l.Config.GetDuration(transportconfig.StreamStaleTimeout))
+	timeout := streamStale
+	if set {
+		timeout = silence(l.Config.GetDuration(transportconfig.StreamStaleTimeout))
+	}
 	if timeout == Forever {
 		return Forever
 	}
@@ -167,14 +170,17 @@ func (l Limits) Stream(ctx context.Context) Timeouts {
 		return t
 	}
 	t.Connect = 30 * time.Second
-	t.Read = l.Config.GetDuration(transportconfig.StreamReadTimeout)
-	if !l.set(transportconfig.StreamReadTimeout) {
-		switch {
-		case l.Local:
-			t.Read = request
-		case stale != Forever && stale > t.Read:
-			t.Read = stale
-		}
+	if l.Config.Present(transportconfig.StreamReadTimeout) {
+		t.Read = l.Config.GetDuration(transportconfig.StreamReadTimeout)
+		return t
+	}
+	switch {
+	case l.Local:
+		t.Read = request
+	case stale != Forever && stale > streamRead:
+		t.Read = stale
+	default:
+		t.Read = streamRead
 	}
 	return t
 }
@@ -206,8 +212,8 @@ func EffortFloor(effort string) time.Duration {
 // long decode, and capped at half what is left of the run
 func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration {
 	base, implicit := 90*time.Second, true
-	// The silent request limit holds nothing until a length is written for it
-	given := l.Config.Get(transportconfig.CallStaleTimeout) != nil
+	// An empty Silent request limit picks the limit from the model and the request, and a 0 sets no limit
+	given := l.Config.Present(transportconfig.CallStaleTimeout)
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		base, implicit = length, false
 	} else if given {

@@ -8,9 +8,6 @@ const (
 	Model = Key + ".model"
 	// Provider of the profile whose address and key the requests take
 	Provider = Key + ".provider"
-	BaseURL  = Key + ".base_url"
-	// Variable holding the key the requests send
-	KeyEnv = Key + ".key_env"
 
 	CodexKey   = generationconfig.ImageKey + ".openai-codex"
 	CodexModel = CodexKey + ".model"
@@ -21,3 +18,6 @@ const (
 	Name  = "openai"
 	Codex = "openai-codex"
 )
+
+// DefaultModel is both services' default quality tier.
+const DefaultModel = "gpt-image-2-medium"

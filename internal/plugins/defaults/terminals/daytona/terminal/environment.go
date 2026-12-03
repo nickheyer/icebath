@@ -88,11 +88,10 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	if err != nil {
 		return nil, err
 	}
-	cpu := max(int(math.Floor(resources.CPU)), 1)
-	memory := cmp.Or(resources.Memory, 5120)
-	disk := cmp.Or(resources.Disk, 10240)
-	memoryGB := max(1, int(math.Ceil(float64(memory)/1024)))
-	diskGB := max(1, int(math.Ceil(float64(disk)/1024)))
+	// A size left empty stays 0, which the SDK leaves out, so Daytona picks its own
+	cpu := int(math.Ceil(resources.CPU))
+	memoryGB := int(math.Ceil(float64(resources.Memory) / 1024))
+	diskGB := int(math.Ceil(float64(resources.Disk) / 1024))
 	if diskGB > diskLimit {
 		log.Warn().Msg(overLimit(cfg))
 		diskGB = diskLimit

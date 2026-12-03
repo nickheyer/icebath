@@ -27,9 +27,9 @@ const (
 
 // The ways a server connects as a list to pick from
 var ways = []tui.Choice{
-	{ID: byCommand, Title: "A command on this computer", Detail: "It runs here and talks over its input and output"},
-	{ID: byAddress, Title: "An address", Detail: "It is reached over the web"},
-	{ID: bySignin, Title: "An address with sign-in", Detail: "It is reached over the web, and you sign in to it in your browser"},
+	{ID: byCommand, Title: "Local command", Detail: "It runs here and talks over its input and output"},
+	{ID: byAddress, Title: "Web address", Detail: "It is reached over the web"},
+	{ID: bySignin, Title: "Address with sign-in", Detail: "It is reached over the web, and you sign in to it in your browser"},
 }
 
 // How a server connects
@@ -370,13 +370,13 @@ func (s *servers) reconnect(server *mcpv1.Server, to string) tea.Cmd {
 // Fields that say what runs a server on this computer: its command and the words after it
 func commandFields() []cards.Field {
 	return []cards.Field{
-		{ID: "command", Label: "Command", Help: "The program that starts the server, such as npx or uvx.", Check: func(typed string) string {
+		{ID: "command", Label: "Command", Help: "The program that starts the server.", Check: func(typed string) string {
 			if strings.TrimSpace(typed) == "" {
-				return "Give the program that starts the server."
+				return "required"
 			}
 			return ""
 		}},
-		{ID: "args", Label: "Arguments", Help: "The words after it, split as a shell splits a line, such as -y @modelcontextprotocol/server-github.",
+		{ID: "args", Label: "Arguments", Help: "The words after it, split as a shell splits a line.",
 			Check: func(typed string) string {
 				if _, err := strs.Shell(typed); err != nil {
 					return err.Error()
@@ -388,10 +388,10 @@ func commandFields() []cards.Field {
 
 // Field of the address a server is reached at
 func addressField() cards.Field {
-	return cards.Field{ID: "url", Label: "Address", Help: "The address of the server, such as https://example.com/mcp.", Check: func(typed string) string {
+	return cards.Field{ID: "url", Label: "Address", Check: func(typed string) string {
 		typed = strings.ToLower(strings.TrimSpace(typed))
 		if !strings.HasPrefix(typed, "https://") && !strings.HasPrefix(typed, "http://") {
-			return "An address starts with https:// or http://."
+			return "http:// or https://"
 		}
 		return ""
 	}}
@@ -404,7 +404,7 @@ func (s *servers) keep(name string, settings map[string]any, told string, f *tui
 	if err != nil {
 		return s.hub.Fail(err.Error())
 	}
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.SaveResponse, error) {
 		return s.service.Save(s.kit.Env.Ctx, &mcpv1.SaveRequest{Profile: s.profile, Name: name, Settings: string(data)})
 	}, func(saved *mcpv1.SaveResponse) tea.Cmd {
@@ -450,7 +450,6 @@ func (s *servers) optionList(title, key, about string, settings func() []*config
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search " + strings.ToLower(title),
 		Intro:   func() []string { return []string{about} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {

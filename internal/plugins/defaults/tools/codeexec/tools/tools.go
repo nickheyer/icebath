@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Name of the tool, which its view in the chat names too
+// Name of the tool, which its view in a window names too
 const Name = "execute_code"
 
 const description = "The agent wants to run a Python script, which can start programs and change files without the checks that commands get. " +

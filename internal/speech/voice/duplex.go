@@ -19,7 +19,6 @@ const (
 	// Floor of the trigger while speech plays, above the speaker's own sound in the room
 	playbackTrigger = 1500.0
 	triggerCeiling  = 4000.0
-	defaultBarge    = 3.0
 	// Length of one listening block
 	blockMS = 30
 )
@@ -262,9 +261,6 @@ func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, s
 		stream.Stop()
 		stream.Close()
 	}()
-	if mult == 0 {
-		mult = defaultBarge
-	}
 	detector := newBarge(m, mult, max(1, blocks(450)), max(1, blocks(300)), max(0, blocks(graceMS)))
 	preRoll := &ring[[]int16]{limit: max(1, blocks(1200))}
 	for live() {

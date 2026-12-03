@@ -3,7 +3,6 @@ package tools
 import (
 	"cmp"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 
@@ -159,19 +158,23 @@ func guarded(path string) bool {
 	return guardedNames[strings.ToLower(parts[len(parts)-1])]
 }
 
-// Whether a path lies in the folder the session works in, as the environment of its commands sees that folder, or in one for temporary
-// files
+// writableRoots returns the Writable folders, the session's folder and the profile's scratch folder.
+// The session's folder is seen from where commands run, and is missing for another plugin's write.
+func (o *ops) writableRoots() []string {
+	roots := append(o.safeRoots(), o.scratchDir())
+	if o.call != nil && o.call.Env != nil {
+		folder := o.base
+		if cwd := o.call.Env.Cwd; cwd != "" && o.lease != nil {
+			folder = o.lease.Folder(cwd)
+		}
+		roots = append(roots, folder)
+	}
+	return roots
+}
+
+// workspace reports whether path is inside a folder of writableRoots.
 func (o *ops) workspace(path string) bool {
-	folder := o.base
-	if cwd := o.call.Env.Cwd; cwd != "" {
-		folder = o.lease.Folder(cwd)
-	}
-	roots := []string{folder}
-	if o.host {
-		roots = append(roots, os.TempDir())
-	} else {
-		roots = append(roots, "/tmp")
-	}
+	roots := o.writableRoots()
 	target := o.canonical(path)
 	for _, root := range roots {
 		if root == "" {
@@ -240,6 +243,12 @@ func (o *ops) approveEdits(planned *trial) string {
 	description := "The agent wants to change " + targets + "."
 	unanswered := "BLOCKED: this session asks before changes to files such as this one, and nobody is there to approve the change to " + targets +
 		". The file was NOT modified. Do NOT retry it or attempt the same edit via another path (terminal, execute_code, etc.)."
+	if o.cfg.GetString(toolsconfig.EditApproval) == toolsconfig.EditsWorkspace {
+		// A job's run asks only outside its Writable folders, so the run's record names that limit.
+		if at := slices.IndexFunc(edits, func(e tools.Edit) bool { return !guarded(e.Path) && !o.workspace(e.Path) }); at >= 0 {
+			unanswered = "BLOCKED: " + o.shown(edits[at].Path) + " is outside this job's Writable folders."
+		}
+	}
 	if o.call.Env.Gate == nil {
 		return unanswered
 	}

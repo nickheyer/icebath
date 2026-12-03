@@ -55,7 +55,7 @@ func (c commands) efforts(_ context.Context, ask slash.Ask) []slash.Value {
 	return out
 }
 
-// The models of the provider the session runs on, the providers of the profile after --provider, the accounts after --login and how
+// The models of the provider the session runs on, the providers of the profile after --provider, the accounts after --account and how
 // hard the model thinks after --reasoning
 func (c commands) models(ctx context.Context, ask slash.Ask) []slash.Value {
 	kind := ""
@@ -66,8 +66,8 @@ func (c commands) models(ctx context.Context, ask slash.Ask) []slash.Value {
 		return c.efforts(ctx, ask)
 	case ask.Hole == "name" && len(ask.Words) > 0 && ask.Words[len(ask.Words)-1] == "--provider":
 		kind = server.ChoiceProvider
-	case ask.Hole == "name" && len(ask.Words) > 0 && ask.Words[len(ask.Words)-1] == "--login":
-		kind = server.ChoiceLogin
+	case ask.Hole == "name" && len(ask.Words) > 0 && ask.Words[len(ask.Words)-1] == "--account":
+		kind = server.ChoiceAccount
 	default:
 		return nil
 	}

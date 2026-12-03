@@ -148,7 +148,7 @@ func prefixed(verbs []string) []string {
 	return out
 }
 
-// How the local models stand: the engine, the server and what it holds, the folder, the model of new chats and the jobs under way
+// How the local models stand: the engine, the server and what it holds, the folder, the model of new sessions and the jobs under way
 func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	o := c.engine.Overview(ctx, cfg)
 	var lines []string
@@ -161,7 +161,7 @@ func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	case o.Running:
 		lines = append(lines, fmt.Sprintf("Server: running on port %d since %s.", o.Server.Port, o.Server.Since.Format(time.Kitchen)))
 	case o.Enabled:
-		lines = append(lines, "Server: stopped, and it starts when a chat asks for a local model.")
+		lines = append(lines, "Server: stopped, and it starts when a session asks for a local model.")
 	default:
 		lines = append(lines, "Server: stopped. /local start starts it.")
 	}
@@ -175,7 +175,7 @@ func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	lines = append(lines, fmt.Sprintf("Models: %d in %s, %s, with %s free on its disk.", len(o.Models), o.Folder, engine.Size(o.FolderSize),
 		engine.Size(o.Free)))
 	if o.Primary != "" {
-		lines = append(lines, "Model of new chats: "+o.Primary+".")
+		lines = append(lines, "Model of new sessions: "+o.Primary+".")
 	}
 	for _, j := range o.Jobs {
 		if j.State == engine.Running {
@@ -235,7 +235,7 @@ func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
 	if len(lines) == 0 {
 		return "The catalog of local models is empty."
 	}
-	return strings.Join(lines, "\n") + "\n/local use <id> downloads one and makes it the model of new chats."
+	return strings.Join(lines, "\n") + "\n/local use <id> downloads one and makes it the model of new sessions."
 }
 
 // Other servers of models on this computer, and the Ollama OLLAMA_HOST names on another
@@ -299,7 +299,7 @@ const guide = `/local runs the models of this computer with llama.cpp.
 /local catalog: the models icebath offers, with how each fits this computer.
 /local servers: other servers of models on this computer, such as LM Studio or Ollama.
 /local jobs: downloads and installs, and how far each is.
-/local use <id>: downloads a model where it is missing and makes it the model of new chats.
+/local use <id>: downloads a model where it is missing and makes it the model of new sessions.
 /local download <id>, load <model>, unload <model>, delete <model>, check <model>: one model.
 /local install, start, stop: the engine and the server.
 /local pause <job>: pauses a download, which goes on from where it stopped.

@@ -1,7 +1,6 @@
 package profile
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,35 +16,32 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/internal/profile/home"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a feature keeps for each profile, removed with it when it is deleted, and removed again by purge-identity when that failed. Removing
-// what is already gone is no failure
+// What a feature keeps for each profile, removed with it when it is deleted, in every process that follows the delete and again at the
+// next start while the delete is not settled. Removing what is already gone is no failure
 type Registrant interface {
 	Delete(profile string) error
 }
 
-// What a feature does once the profile in use changes, for one that keeps something of the profile in use
+// What a feature does as a profile comes into use in this process: a window here is on it, a session here runs on it, or the process
+// started on it
 type User interface {
 	Use(profile string) error
 }
 
-// What a feature runs for a profile from its folder, such as its screen or its servers, stopped before the folder moves to a new name
+// What a feature runs for a profile, such as its screen or its servers, stopped before the profile's folder moves, goes or is written over,
+// in this process and in every other one
 type Stopper interface {
 	Stop(profile string) error
 }
 
-// What a feature keeps under a profile's name, moved to its new name once its folder moved, and moved again by migrate-identity when that
-// failed. Moving what already moved is no failure
-type Renamer interface {
-	Rename(old, renamed string) error
-}
-
-// What a feature has under way in a profile that its folder must not move or go from under, such as a reply being written: why it can't
-// now, empty when nothing is
+// What a feature has under way in this process for a profile that its folder must not move or go from under, such as a reply being
+// written: why it can't now, empty when nothing is
 type Holder interface {
 	Holds(profile string) string
 }
@@ -56,7 +52,9 @@ type Needer interface {
 	Needs(profile string) string
 }
 
-// A Renamer that says what it moved, such as how many projects followed the profile's folder: lines the rename reports
+// What a feature keeps under a profile's name, moved to its new name once its folder moved, in every process that follows the rename and
+// again at the next start while the rename is not settled: the lines the rename reports, such as how many projects followed. Moving what
+// already moved is no failure
 type Mover interface {
 	Move(old, renamed string) ([]string, error)
 }
@@ -66,7 +64,7 @@ type Seeder interface {
 	Seed(making Making) ([]string, error)
 }
 
-// What a feature carries over into a profile just made from the profile it came from, such as its logins or its model: lines the create
+// What a feature carries over into a profile just made from the profile it came from, such as its accounts or its model: lines the create
 // reports after the profile's alias and keys
 type Maker interface {
 	Made(making Making) ([]string, error)
@@ -170,7 +168,7 @@ type Making struct {
 	Source string
 	// Every file of the source was copied, not its settings alone
 	All bool
-	// Profile the request came from, whose keys, logins and model a fresh profile takes unless Bare
+	// Profile the request came from, whose keys, accounts and model a fresh profile takes unless Bare
 	Launch string
 	Bare   bool
 	// Messaging channels of the source were copied with it
@@ -189,9 +187,46 @@ type Summary struct {
 
 type Registry struct {
 	registrants []Registrant
+	// Profiles an act is moving, removing or writing over now, from when this process stopped its work on them until the act ends
+	halting sync.Mutex
+	halted  map[string]bool
+}
+
+// Whether an act on the profile's folder is under way, during which nothing may start new work on the profile, such as a session's run
+func (r *Registry) Halted(name string) bool {
+	r.halting.Lock()
+	defer r.halting.Unlock()
+	return r.halted[name]
+}
+
+// Marks the profiles as under an act
+func (r *Registry) halt(names ...string) {
+	r.halting.Lock()
+	defer r.halting.Unlock()
+	if r.halted == nil {
+		r.halted = map[string]bool{}
+	}
+	for _, name := range names {
+		r.halted[name] = true
+	}
+}
+
+// Marks the act on the profiles as over
+func (r *Registry) unhalt(names ...string) {
+	r.halting.Lock()
+	defer r.halting.Unlock()
+	for _, name := range names {
+		delete(r.halted, name)
+	}
 }
 
 func (r *Registry) Register(registrant Registrant) {
+	// A rename is followed only through Move, so a registrant with a Rename of its own would never hear of one
+	if _, old := registrant.(interface {
+		Rename(old, renamed string) error
+	}); old {
+		panic(fmt.Sprintf("profile: %T follows a rename with Rename; make it Move(old, renamed string) ([]string, error)", registrant))
+	}
 	r.registrants = append(r.registrants, registrant)
 }
 
@@ -266,23 +301,15 @@ func (r *Registry) Stop(profile string) error {
 	return errors.Join(errs...)
 }
 
-func (r *Registry) Rename(old, renamed string) error {
-	_, err := r.Move(old, renamed)
-	return err
-}
-
 // Has every feature move what it keeps under the old name, the lines of those that say what they moved
 func (r *Registry) Move(old, renamed string) ([]string, error) {
 	var lines []string
 	var errs []error
 	for _, registrant := range r.registrants {
-		switch hook := registrant.(type) {
-		case Mover:
-			said, err := hook.Move(old, renamed)
+		if mover, ok := registrant.(Mover); ok {
+			said, err := mover.Move(old, renamed)
 			lines = append(lines, said...)
 			errs = append(errs, err)
-		case Renamer:
-			errs = append(errs, hook.Rename(old, renamed))
 		}
 	}
 	return lines, errors.Join(errs...)
@@ -353,21 +380,72 @@ func (r *Registry) Summarize(cfg *config.Config) Summary {
 	return out
 }
 
-// Profiles of the config folder: one folder each under profiles, holding the settings that aren't shared by all of them
+// Profiles of the settings folder: one folder each under profiles, holding the settings that aren't shared by all of them
 type Profiles struct {
 	Registry
 	config *config.Config
 	mu     sync.Mutex
-	active string
-	// Creates under way by name, so two of one name never share a staging folder
-	making map[string]*sync.Mutex
-	// Held across a rename or delete and across a catch up with one another icebath made, so this process does one at a time
-	moving  sync.Mutex
+	// Held across an act on profiles of this process and across following one another process made, so this process does one at a time
+	acting  sync.Mutex
 	windows windows
+	// How far this process followed the journal of acts (acts.go)
+	journal following
 	// Environment of a program run for a profile, nil until Spawning names it
 	spawning func(cfg *config.Config, extra map[string]string) map[string]string
 	// What the start of this process found of the container image of icebath and made of it, kept by Hand
 	boot Boot
+	// This process's record among the processes of the settings folder, nil until Running hands it over
+	self *running.Self
+	// Profiles of the sessions this process runs, nil until Working names how they are found
+	working func() []string
+	// Why another process can't let the profile's folder move or go now, such as a session of it running there; nil until Elsewhere names it
+	elsewhere func(profile string) string
+	// Tells the person on a profile, every profile for none, something once; nil until Telling names it, which leaves the warning writer
+	teller func(profile, text string)
+}
+
+// Keeps the windows here and the acts on profiles this process followed in this process's record
+func (p *Profiles) Running(self *running.Self) {
+	p.mu.Lock()
+	p.self = self
+	p.mu.Unlock()
+	p.writeWindows()
+	p.acked(p.journal.position())
+}
+
+// This process's record, nil before Running
+func (p *Profiles) Self() *running.Self {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.self
+}
+
+// Names how to learn why another process can't let a profile's folder move or go now: its sessions running there, its runs
+func (p *Profiles) Elsewhere(elsewhere func(profile string) string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.elsewhere = elsewhere
+}
+
+// Names how the person on a profile is told something, such as a profile picked to open with that is gone: the window on it shows it
+func (p *Profiles) Telling(teller func(profile, text string)) {
+	p.windows.mu.Lock()
+	p.teller = teller
+	p.windows.mu.Unlock()
+}
+
+// Tells the person on the profile the text, through the teller, else on the writer given
+func (p *Profiles) tell(warn io.Writer, profile, text string) {
+	p.windows.mu.Lock()
+	teller := p.teller
+	p.windows.mu.Unlock()
+	if teller != nil {
+		teller(profile, text)
+		return
+	}
+	if warn != nil {
+		fmt.Fprintln(warn, "⚠ "+text)
+	}
 }
 
 // Names how the environment of a program run for a profile is made, such as git copying a distribution: as the terminal makes its
@@ -391,9 +469,11 @@ func (p *Profiles) spawned(cfg *config.Config) map[string]string {
 }
 
 func New(cfg *config.Config) *Profiles {
-	p := &Profiles{config: cfg, making: map[string]*sync.Mutex{}, windows: windows{here: map[*Attendance]struct{}{}, seen: map[string]os.FileInfo{}}}
+	p := &Profiles{config: cfg, windows: windows{using: map[string]bool{}, worked: make(chan struct{}, 1)}}
 	profileconfig.Register(cfg, p.options)
 	cfg.Guard(profileconfig.Start, config.Guard{Check: p.checkOpening})
+	// The shell commands that open a profile follow it in every process that follows an act
+	p.Register(aliases{config: cfg})
 	return p
 }
 
@@ -464,11 +544,16 @@ func SudoHome(root, name string) string {
 	return dir
 }
 
-// Profile the settings every profile shares under the folder name as the one icebath opens with, read before they are loaded; empty for the
-// default one
-func Opening(root string) string {
-	shared, _ := readYAML(filepath.Join(root, "config.yaml"))[profileconfig.Key].(map[string]any)
-	name, _ := shared[strings.TrimPrefix(profileconfig.Start, profileconfig.Key+".")].(string)
+// Profile a new terminal of the settings folder opens with, read through settings of the folder that hold nothing else yet; empty for the
+// default one. What a start reads before it has its settings
+func Opening(dir string) string {
+	cfg := config.New(dir)
+	defer cfg.Close()
+	profileconfig.Register(cfg, nil)
+	if err := cfg.Load(); err != nil {
+		return ""
+	}
+	name := cfg.GetString(profileconfig.Start)
 	if name = strings.TrimSpace(name); name == Default {
 		return ""
 	}
@@ -479,11 +564,10 @@ func Opening(root string) string {
 const flagPick = "-p"
 
 // Profile picked for this run before the settings are read, and what picked it: the one -p names, else the profile folder ICEBATH_HOME names,
-// else the one a launcher pinned, else the one the icebath that started this one gave it. Empty when nothing picks one, so the run opens with
-// the profile icebath opens with
+// else the one the icebath that started this one gave it. Empty when nothing picks one, so the run opens with the profile a new terminal
+// opens with
 func Chosen(flag, home string) (name, by string) {
-	for _, pick := range [][2]string{{flag, flagPick}, {home, HomeEnv}, {os.Getenv(profileconfig.PinnedEnv), profileconfig.PinnedEnv},
-		{os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
+	for _, pick := range [][2]string{{flag, flagPick}, {home, HomeEnv}, {os.Getenv(profileconfig.ActiveEnv), profileconfig.ActiveEnv}} {
 		if name := strings.TrimSpace(pick[0]); name != "" {
 			return name, pick[1]
 		}
@@ -491,22 +575,29 @@ func Chosen(flag, home string) (name, by string) {
 	return "", ""
 }
 
-// Reads the settings, makes the default profile when it isn't there and runs this process on the profile picked for the run, which by says
-// picked as Chosen tells; else on the profile icebath opens with. A profile picked for the run that isn't there refuses the start, as a
-// mistyped name would run the wrong profile; the profile icebath opens with that is gone gives way to the default one with a warning. From
-// then on this process follows the profile it runs on when another icebath renames or deletes it, until Close
+// Reads the settings, makes the default profile when it isn't there and starts this process on the profile picked for the run, which by
+// says picked as Chosen tells; else on the profile a new terminal opens with. A profile picked for the run that isn't there refuses the
+// start, as a mistyped name would run the wrong profile; the opening profile that is gone gives way to the default one with a warning. From
+// then on this process follows the acts every process makes on profiles, until Close
 func (p *Profiles) Load(picked, by string, warn io.Writer) error {
 	if err := p.load(picked, by, warn); err != nil {
 		return err
 	}
+	// Acts made before this process started are skipped, but those not settled are tried again
+	p.journal.begin(p)
+	p.refresh()
 	p.watch()
-	// What the start in the container image did, kept for the other processes of the container by the one that prepared it
+	// The process that prepared the container keeps what its start did for the other processes of the container
 	p.record()
 	return nil
 }
 
 func (p *Profiles) load(picked, by string, warn io.Writer) error {
 	if err := p.config.Load(); err != nil {
+		return err
+	}
+	// Every registrant is in by now, so a Follows that names no setting is a mistake of the code
+	if err := p.config.CheckFollows(); err != nil {
 		return err
 	}
 	// Made as the folders of icebath are, given back to the user by an elevated run of Windows
@@ -523,16 +614,19 @@ func (p *Profiles) load(picked, by string, warn io.Writer) error {
 		case !p.Exists(name):
 			return refuse(warn, unpicked(by, "There is no profile named "+name+"."))
 		}
-		return p.use(name)
+		return p.config.Use(name)
 	}
 	opening := p.Opening()
 	name, err := Canon(opening)
 	if err != nil || !p.Exists(name) {
-		fmt.Fprintf(warn, "⚠ icebath opens with %s, a profile that is no longer there, so this window runs on the default profile. Pick the "+
-			"profile icebath opens with in /profiles.\n", opening)
 		name = Default
+		if err := p.config.Use(name); err != nil {
+			return err
+		}
+		p.tell(warn, name, opening+" no longer exists, so this terminal opened on the default profile. Pick another in /profiles.")
+		return nil
 	}
-	return p.use(name)
+	return p.config.Use(name)
 }
 
 // Refusal of a start on a profile picked for the run that isn't there, with the way out of what picked it
@@ -557,11 +651,9 @@ func refuse(warn io.Writer, text string) error {
 	return refused{}
 }
 
-// Profile in use
-func (p *Profiles) Active() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.active
+// Profile this process started on, which follows it through a rename and goes back to the default one when it is deleted
+func (p *Profiles) Start() string {
+	return p.config.Profile()
 }
 
 // Settings icebath keeps and reads
@@ -579,7 +671,8 @@ func (p *Profiles) List() ([]string, error) {
 	return Names(p.config)
 }
 
-// Every profile the settings know, by name, the default one first
+// Every profile the settings know, by name, the default one first: every folder of the profiles whose name the settings take, those whose
+// name no new profile could have among them, which Info marks unusable
 func Names(cfg *config.Config) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(cfg.ProfileDir(Default)))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -587,7 +680,7 @@ func Names(cfg *config.Config) ([]string, error) {
 	}
 	names := []string{Default}
 	for _, entry := range entries {
-		if entry.IsDir() && id.MatchString(entry.Name()) && entry.Name() != Default {
+		if entry.IsDir() && config.Named(entry.Name()) && entry.Name() != Default {
 			names = append(names, entry.Name())
 		}
 	}
@@ -605,20 +698,7 @@ func (p *Profiles) Dir(name string) string {
 	return p.config.ProfileDir(name)
 }
 
-// Runs this process on the profile from now on: the window or the command that asked has it to itself, and no other window and no later
-// start follows it. What the process starts carries it through the environment each process is given
-func (p *Profiles) Use(name string) error {
-	canon, err := Canon(name)
-	if err != nil {
-		return err
-	}
-	if !p.Exists(canon) {
-		return missing(canon)
-	}
-	return p.use(canon)
-}
-
-// Why a window can't work on the profile with the name, nil when it can: the checks of a switch, the profile in use left as it is
+// Why a window can't be on the profile with the name, nil when it can: the checks of a switch
 func (p *Profiles) Check(name string) error {
 	canon, err := Canon(name)
 	if err != nil {
@@ -630,8 +710,8 @@ func (p *Profiles) Check(name string) error {
 	return p.config.Usable(canon)
 }
 
-// Makes the profile the one a new icebath opens with when nothing picks one for the run, the default one by keeping none. Windows open now
-// stay on the profile they run on
+// Makes the profile the one a new terminal opens with when nothing picks one for the run, the default one by keeping none. Windows open now
+// stay on their profile
 func (p *Profiles) SetOpening(name string) error {
 	canon, err := Canon(name)
 	if err != nil {
@@ -647,38 +727,12 @@ func (p *Profiles) SetOpening(name string) error {
 	return p.config.Set(profileconfig.Start, value)
 }
 
-// Profile a new icebath opens with when nothing picks one for the run, the default one when none is kept
+// Profile a new terminal opens with when nothing picks one for the run, the default one when none is kept
 func (p *Profiles) Opening() string {
-	if name, ok := p.config.Stored(profileconfig.Start).(string); ok && strings.TrimSpace(name) != "" {
-		return strings.TrimSpace(name)
-	}
-	return Default
+	return strings.TrimSpace(p.config.GetString(profileconfig.Start))
 }
 
-func (p *Profiles) use(name string) error {
-	if err := p.config.Use(name); err != nil {
-		return err
-	}
-	p.mu.Lock()
-	p.active = name
-	p.mu.Unlock()
-	return p.Registry.Use(name)
-}
-
-type pickedKey struct{}
-
-// Context of a command on the profile it works on, which its requests to a server name
-func WithPicked(ctx context.Context, name string) context.Context {
-	return context.WithValue(ctx, pickedKey{}, name)
-}
-
-// Profile the command works on, as its window names it to the server; empty for none, where the server's profile in use serves
-func Picked(ctx context.Context) string {
-	name, _ := ctx.Value(pickedKey{}).(string)
-	return name
-}
-
-// Profile a screen is opened on and the rest of its argument: a leading @name names the profile, the one in use when there is none
+// Profile a screen is opened on and the rest of its argument: a leading @name names the profile, the window's when there is none
 func Split(argument string) (profile, rest string) {
 	argument = strings.TrimSpace(argument)
 	if !strings.HasPrefix(argument, "@") {
@@ -688,7 +742,7 @@ func Split(argument string) (profile, rest string) {
 	return profile, strings.TrimSpace(rest)
 }
 
-// Argument opening a screen on the profile with the rest after it, the way Split reads it; no @name for the profile in use
+// Argument opening a screen on the profile with the rest after it, the way Split reads it; no @name for the window's profile
 func Join(profile, rest string) string {
 	if profile == "" {
 		return strings.TrimSpace(rest)

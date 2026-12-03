@@ -8,8 +8,10 @@ const (
 	Image = Key + ".image"
 	// Key of the Daytona account
 	APIKey = Key + ".api_key"
-	// Address of the Daytona API, Daytona's own when empty
 	APIURL = Key + ".api_url"
 	// Region sandboxes are made in, the account's default when empty
 	Target = Key + ".target"
 )
+
+// StandardURL is Daytona's own API address.
+const StandardURL = "https://app.daytona.io/api"

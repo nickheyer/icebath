@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -147,12 +148,14 @@ func readCapped(body io.Reader, limit int, source string) ([]byte, error) {
 	return data, nil
 }
 
-// Refuses an answer whose declared length is past the cap before its body is read
+// Refuses an answer whose declared length is past the cap before its body is read, and hands each secret a request carries to the logs
+// before it goes, such as the token of the server's sign-in, which its own file keeps rather than the settings
 type capped struct {
 	inner http.RoundTripper
 }
 
 func (c capped) RoundTrip(req *http.Request) (*http.Response, error) {
+	redact.Got("", redact.Carried(req.Header)...)
 	resp, err := c.inner.RoundTrip(req)
 	if err != nil {
 		return nil, err

@@ -68,6 +68,112 @@ func Lock(ctx context.Context, path string, timeout time.Duration) (release func
 	}
 }
 
+// lockWait is one wait in the system for a lock, with its result.
+type lockWait struct {
+	f    *os.File
+	done chan struct{}
+	err  error
+	// sys keeps what the system writes into during the wait, here on the heap with the wait
+	sys lockSys
+}
+
+// idleWaits keeps, by path, the waits no caller wants any more.
+var idleWaits = struct {
+	sync.Mutex
+	byPath map[string]*lockWait
+}{byPath: map[string]*lockWait{}}
+
+// shareLook is the pause between attempts at a lock on a share, where no wait is left in the system.
+const shareLook = 2 * time.Second
+
+// AwaitLock takes the lock at path, waiting in the system until its holder releases it.
+// On a share a blocking lock waits on a word from the server that can be lost, so there it asks again every shareLook.
+func AwaitLock(ctx context.Context, path string) (release func(), err error) {
+	// The folder comes first, because statfs needs a folder that exists
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		return nil, err
+	}
+	if untoldFolder(filepath.Dir(path)) {
+		return pollLock(ctx, path)
+	}
+	idleWaits.Lock()
+	w := idleWaits.byPath[path]
+	delete(idleWaits.byPath, path)
+	idleWaits.Unlock()
+	if w == nil {
+		f, err := openLock(path)
+		if err != nil {
+			return nil, err
+		}
+		w = &lockWait{f: f, done: make(chan struct{})}
+		go func() {
+			w.err = waitLock(w)
+			close(w.done)
+		}()
+	}
+	select {
+	case <-w.done:
+		if w.err != nil {
+			w.f.Close()
+			return nil, w.err
+		}
+		if ctx.Err() != nil {
+			_ = unlock(w.f)
+			w.f.Close()
+			return nil, ctx.Err()
+		}
+		return hold(w.f), nil
+	case <-ctx.Done():
+		park(path, w)
+		return nil, ctx.Err()
+	}
+}
+
+// pollLock takes the lock at path with an attempt every shareLook, until ctx is done.
+func pollLock(ctx context.Context, path string) (func(), error) {
+	for {
+		release, ok, err := TryLock(path)
+		if err != nil || ok {
+			return release, err
+		}
+		pause := time.NewTimer(shareLook)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return nil, ctx.Err()
+		case <-pause.C:
+		}
+	}
+}
+
+// park leaves a wait for the next caller, and releases its lock if none comes.
+func park(path string, w *lockWait) {
+	idleWaits.Lock()
+	parked := idleWaits.byPath[path] == nil
+	if parked {
+		idleWaits.byPath[path] = w
+	}
+	idleWaits.Unlock()
+	go func() {
+		<-w.done
+		if parked {
+			idleWaits.Lock()
+			parked = idleWaits.byPath[path] == w
+			if parked {
+				delete(idleWaits.byPath, path)
+			}
+			idleWaits.Unlock()
+			if !parked {
+				return
+			}
+		}
+		if w.err == nil {
+			_ = unlock(w.f)
+		}
+		w.f.Close()
+	}()
+}
+
 // Opens the file at path, made with its folder when missing, holding its advisory lock until the file is closed: waiting for the lock
 // when wait is true, else false while another process or handle holds it. For a lock file that keeps data of its own, which TryLock and
 // Lock would overwrite
@@ -90,6 +196,27 @@ func OpenLocked(path string, wait bool) (*os.File, bool, error) {
 		}
 		time.Sleep(lockPoll)
 	}
+}
+
+// Makes the lock file at path with its folder and takes its advisory lock, held until the file is closed: false, the file removed again,
+// when another handle took the lock in the moment the file was there. A file already at the path is never opened and is an error that
+// is fs.ErrExist: a process that holds the lock of a file through one handle opens no second one, as closing a second handle lets the
+// lock of the first go on some network file systems
+func NewLocked(path string) (*os.File, bool, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|noFollow, 0o666)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := tryLock(f)
+	if err != nil || !ok {
+		f.Close()
+		os.Remove(path)
+		return nil, false, err
+	}
+	return f, true, nil
 }
 
 func openLock(path string) (*os.File, error) {

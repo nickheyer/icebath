@@ -18,7 +18,7 @@ import (
 // Toolset of the message tool
 const toolset = "bots"
 
-// The tool a bot messages another bot with, from its Bot Chat alone
+// The tool a bot messages another bot with, from its Bot Session alone
 type registrant struct {
 	relay *relay.Relay
 	bots  *roster.Roster
@@ -39,9 +39,9 @@ func (r registrant) Tools() []tools.Def {
 		Subject: "target",
 		Schema: tools.Schema("Send a message to ANOTHER bot (a teammate) of this icebath, or to a bot of a peer of this profile. This is "+
 			"FIRE-AND-FORGET and asynchronous, like texting: it checks the target against the live roster, delivers your message into "+
-			"that bot's own Bot Chat with your name put before it, and returns at once with an acknowledgement, status queued and a "+
+			"that bot's own Bot Session with your name put before it, and returns at once with an acknowledgement, status queued and a "+
 			"delivery_id. It does NOT return the reply, and you must not wait or poll for one: send it and finish your reply. What the "+
-			"bot answers comes back to this chat later as a message of its own that starts with \"Reply from 🤖\", or as a note that it "+
+			"bot answers comes back to this session later as a message of its own that starts with \"Reply from 🤖\", or as a note that it "+
 			"was not delivered; relay it to the user then. COMPOSE the message yourself: write what YOU want to say to that bot, lead "+
 			"with the point and include the concrete ask or result. Never paste the user's words verbatim: paraphrase the actionable "+
 			"substance, and keep private content of a one-to-one chat private. Message one clearly relevant teammate when it genuinely "+
@@ -63,7 +63,7 @@ func (r registrant) Tools() []tools.Def {
 			return ok
 		},
 		Lacks: func(*tools.Env) string {
-			return "It is offered in the Bot Chat of a bot whose Teammate rules are on, in Bots of /settings."
+			return "It is offered in the Bot Session of a bot whose Teammate rules are on, in Bots of /settings."
 		},
 		Effect: tools.Mutates,
 	}}
@@ -87,12 +87,12 @@ func refused(why, reason string, mates, peers []string) string {
 	return tools.JSON(answer)
 }
 
-// Delivers the message to the bot the target names, under the name and handle of the bot of this Bot Chat, its answer to come back here
+// Delivers the message to the bot the target names, under the name and handle of the bot of this Bot Session, its answer to come back here
 func (r registrant) send(ctx context.Context, call *tools.Call, in input) (string, error) {
 	cfg := call.Env.Config
 	me, ok := r.bots.Here(cfg.Profile())
 	if !ok || !cfg.GetBool(botsconfig.Chat) {
-		return refused(roster.Tool+" is only offered in the Bot Chat of a bot, and this session is not one. Do not retry.", "not_bot_chat",
+		return refused(roster.Tool+" is only offered in the Bot Session of a bot, and this session is not one. Do not retry.", "not_bot_chat",
 			nil, nil), nil
 	}
 	body := strings.TrimSpace(in.Message)
@@ -144,6 +144,6 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	}
 	return tools.JSON(map[string]any{"status": mail.Queued, "delivery_id": sent.ID, "to": "@" + bot.Handle,
 		"detail": "Message queued for @" + bot.Handle + ": this acknowledges the hand-off, not a reply. Do NOT wait, poll or resend. Finish " +
-			"your reply now; what the bot answers comes back to this chat as a message of its own, or a note that it was not delivered " +
+			"your reply now; what the bot answers comes back to this session as a message of its own, or a note that it was not delivered " +
 			"(report that; the message was NOT answered)."}), nil
 }

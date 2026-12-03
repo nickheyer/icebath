@@ -106,7 +106,7 @@ func (s *screen) addFolder(list *cards.List) tea.Cmd {
 			return "Write the whole path of the folder, starting with / or ~, such as ~/code/project."
 		}
 		return ""
-	}, Help: "The folder of the project, such as ~/code/project. Tab completes it."}
+	}}
 	return s.kit.Ask(s.hub, "Add a folder", field, "Trust", func(folder string) tea.Cmd {
 		before := slices.Clone(s.state.GetTrusted())
 		return s.trust(folder, false, func() {

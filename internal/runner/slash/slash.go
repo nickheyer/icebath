@@ -58,7 +58,8 @@ func (c commands) chat(ctx context.Context, call *slash.Call) (bool, string, err
 	if err != nil {
 		return false, "", err
 	}
-	source := strings.ToLower(strings.TrimSpace(session.GetSource()))
+	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	source := sessions.Surface(session)
 	if access.Local(source) {
 		return false, "", nil
 	}

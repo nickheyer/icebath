@@ -65,7 +65,7 @@ var hatchWords = map[string]string{hatchDrawing: "drawing the first looks", hatc
 	hatchKept: "kept", hatchDiscarded: "let go"}
 
 const (
-	// Columns of the box of a hatch beside the chat inside its frame, and of the look it shows there
+	// Columns of the box of a hatch beside the window inside its frame, and of the look it shows there
 	hatchBoxCols = 26
 	hatchBoxLook = 12
 	// Columns of a look on the Hatch page, and the pause before the window follows a hatch again once its stream broke
@@ -236,7 +236,7 @@ func (c *companion) stream(id string) {
 	}()
 }
 
-// Takes in the hatch as the service told it: its looks not read yet asked for, its sheet once it hatched, and the chat drawn again
+// Takes in the hatch as the service told it: its looks not read yet asked for, its sheet once it hatched, and the window drawn again
 func (c *companion) hatched(it *petv1.Hatching) tea.Cmd {
 	w := &c.hatch
 	if it.GetId() != w.id {
@@ -341,7 +341,7 @@ func pixelsOf(img *image.NRGBA) []byte {
 	return out
 }
 
-// The pet the hatch made at rest, drawn as the pet beside the chats is at its size, made again once that changed; nil before its sheet
+// The pet the hatch made at rest, drawn as the pet beside the windows is at its size, made again once that changed; nil before its sheet
 // is read
 func (c *companion) idleLook() *look {
 	w := &c.hatch
@@ -360,7 +360,7 @@ func (c *companion) idleLook() *look {
 	return w.idle
 }
 
-// Box of the hatch under way above the pet beside the chat: its title, what it does now, how far its moves went and the look it hatches
+// Box of the hatch under way above the pet beside the window: its title, what it does now, how far its moves went and the look it hatches
 // from, with how to see it; none while no hatch is under way
 func (c *companion) hatchBox(t theme.Theme) []string {
 	it := c.hatch.it
@@ -392,11 +392,11 @@ func (c *companion) hatchBox(t theme.Theme) []string {
 func framed(title string, lines []string, inner int, t theme.Theme) []string {
 	edge := lipgloss.NewStyle().Foreground(t.Steel)
 	border := t.Border
-	head := ansi.Truncate(" "+title+" ", max(inner-2, 0), "…")
+	head := ansi.Truncate(" "+title+" ", max(inner-2, 0), "...")
 	rows := []string{edge.Render(border.TopLeft+border.Top) + head + edge.Render(strings.Repeat(border.Top, max(inner-1-ansi.StringWidth(head), 0))+
 		border.TopRight)}
 	for _, line := range lines {
-		line = ansi.Truncate(line, max(inner-2, 0), "…")
+		line = ansi.Truncate(line, max(inner-2, 0), "...")
 		rows = append(rows, edge.Render(border.Left)+" "+line+strings.Repeat(" ", max(inner-2-ansi.StringWidth(line), 0))+" "+edge.Render(border.Right))
 	}
 	return append(rows, edge.Render(border.BottomLeft+strings.Repeat(border.Bottom, inner)+border.BottomRight))
@@ -520,7 +520,7 @@ func (p *hatchPage) open(description string) tea.Cmd {
 	})
 	hub, cmd := p.kit.Show(hatchScreen, p.page)
 	p.hub = hub
-	p.hub.Busy("Reading the hatches…")
+	p.hub.Busy("Reading the hatches...")
 	return tea.Batch(cmd, tui.Call(p.hub, func() (*petv1.HatchesResponse, error) {
 		return c.service.Hatches(p.kit.Env.Ctx, &petv1.HatchesRequest{})
 	}, func(listed *petv1.HatchesResponse) tea.Cmd {
@@ -539,7 +539,7 @@ func (p *hatchPage) open(description string) tea.Cmd {
 // draw says why instead
 func (p *hatchPage) describe(description string) tea.Cmd {
 	c, ctx := p.c, p.kit.Env.Ctx
-	p.hub.Busy("Reading what a hatch costs…")
+	p.hub.Busy("Reading what a hatch costs...")
 	return tui.Call(p.hub, func() (hatchAsk, error) {
 		quote, err := c.service.Quote(ctx, &petv1.QuoteRequest{})
 		if err != nil {
@@ -573,9 +573,9 @@ func (p *hatchPage) form(description string, ask hatchAsk) *cards.Form {
 		count, _ := strconv.Atoi(values["looks"])
 		looking := values["looking"] == "true"
 		return []cards.Field{
-			{ID: "concept", Label: "Pet", Value: values["concept"], Required: true, Placeholder: "a sleepy fox in a scarf",
+			{ID: "concept", Label: "Pet", Value: values["concept"], Required: true,
 				Help: "What the pet is, how it looks and its mood. Pets of brands and real people are refused by the services."},
-			{ID: "title", Label: "Title", Value: values["title"], Placeholder: "made of the words", Help: "What the pet is called beside the chats."},
+			{ID: "title", Label: "Title", Value: values["title"], Help: "What the pet is called beside the windows."},
 			{ID: "style", Label: "Style", Kind: cards.FieldChoice, Value: values["style"], Choices: styles},
 			{ID: "looks", Label: "First looks", Kind: cards.FieldChoice, Value: values["looks"], Choices: looks,
 				Help: "Looks drawn for you to pick from before the moves are drawn, each one more picture."},
@@ -629,7 +629,7 @@ func (p *hatchPage) start(f *cards.Form, values map[string]string) tea.Cmd {
 	request := &petv1.HatchRequest{Concept: strings.TrimSpace(values["concept"]), Style: values["style"], Looks: int32(looks),
 		Title: strings.TrimSpace(values["title"]), Looking: proto.Bool(values["looking"] == "true")}
 	f.SetBusy(true)
-	p.hub.Busy("Starting the hatch…")
+	p.hub.Busy("Starting the hatch...")
 	return tui.Async(func() func() tea.Cmd {
 		started, err := c.service.Hatch(ctx, request)
 		return func() tea.Cmd {
@@ -651,7 +651,7 @@ func (p *hatchPage) lines(w int) []string {
 	it := p.c.hatch.it
 	if it == nil {
 		if !p.listed {
-			return []string{render.Dim("Reading the hatches…", t)}
+			return []string{render.Dim("Reading the hatches...", t)}
 		}
 		return []string{"No pet is being hatched.",
 			render.Dim("Press n and describe one: your image service draws a few looks, you pick one, and its moves are drawn from it.", t)}
@@ -682,7 +682,7 @@ func (p *hatchPage) lines(w int) []string {
 	case hatchFailed:
 		lines = append(lines, render.Bad(strs.Full(it.GetError()), t), render.Dim("Go on draws what it lacks again, or let it go.", t))
 	case hatchKept:
-		lines = append(lines, render.Good("Kept as "+it.GetPet()+", and out beside the chats.", t), render.Dim("Press n to hatch another pet.", t))
+		lines = append(lines, render.Good("Kept as "+it.GetPet()+", and out beside the windows.", t), render.Dim("Press n to hatch another pet.", t))
 	case hatchCancelled, hatchDiscarded:
 		lines = append(lines, render.Dim("Let go, its pictures removed. Press n to hatch another pet.", t))
 	case hatchStopped:
@@ -741,7 +741,7 @@ func (p *hatchPage) looks(w int, t theme.Theme) []string {
 				case r < len(rows[j]):
 					cell = rows[j][r]
 				case r == 0 && len(rows[j]) == 0:
-					cell = render.Dim("Reading…", t)
+					cell = render.Dim("Reading...", t)
 				}
 				b.WriteString(cell + strings.Repeat(" ", max(cols-ansi.StringWidth(cell), 0)))
 			}
@@ -766,11 +766,11 @@ func (p *hatchPage) looks(w int, t theme.Theme) []string {
 	return out
 }
 
-// Lines of the pet that hatched moving at rest in the middle of the width, drawn as the pet beside the chats is
+// Lines of the pet that hatched moving at rest in the middle of the width, drawn as the pet beside the windows is
 func (p *hatchPage) ready(w int, t theme.Theme) []string {
 	l := p.c.idleLook()
 	if l == nil || l.count() == 0 {
-		return []string{render.Dim("Reading the pet…", t)}
+		return []string{render.Dim("Reading the pet...", t)}
 	}
 	frame, _ := p.frame()
 	pad := strings.Repeat(" ", max((w-l.cols)/2, 0))
@@ -840,7 +840,7 @@ func (p *hatchPage) pick() tea.Cmd {
 		return nil
 	}
 	look := drawn[max(0, min(p.at, len(drawn)-1))]
-	return p.call("Starting on the moves…", fmt.Sprintf("Drawing the moves of look %d. It goes on if you leave.", look+1),
+	return p.call("Starting on the moves...", fmt.Sprintf("Drawing the moves of look %d. It goes on if you leave.", look+1),
 		func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
 			return p.c.service.Pick(ctx, &petv1.PickRequest{Id: id, Look: look})
 		})
@@ -851,7 +851,7 @@ func (p *hatchPage) another() tea.Cmd {
 	if p.c.hatch.it.GetState() != hatchPicking {
 		return nil
 	}
-	return p.call("Asking for another look…", "Drawing another look.", func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
+	return p.call("Asking for another look...", "Drawing another look.", func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
 		return p.c.service.Another(ctx, &petv1.HatchIdRequest{Id: id})
 	})
 }
@@ -861,7 +861,7 @@ func (p *hatchPage) resume() tea.Cmd {
 	if state := p.c.hatch.it.GetState(); state != hatchStopped && state != hatchFailed {
 		return nil
 	}
-	return p.call("Going on…", "Going on with "+p.c.hatch.it.GetTitle()+".", func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
+	return p.call("Going on...", "Going on with "+p.c.hatch.it.GetTitle()+".", func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
 		return p.c.service.Resume(ctx, &petv1.HatchIdRequest{Id: id})
 	})
 }
@@ -879,24 +879,24 @@ func (p *hatchPage) discard() tea.Cmd {
 		done = "Stopped hatching " + it.GetTitle() + "."
 	}
 	p.page.Confirm(question, func() tea.Cmd {
-		return p.call("Letting it go…", done, func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
+		return p.call("Letting it go...", done, func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
 			return p.c.service.Discard(ctx, &petv1.HatchIdRequest{Id: id})
 		})
 	})
 	return nil
 }
 
-// Keeps the pet that hatched among the person's own under the title they give, and shows it beside the chats
+// Keeps the pet that hatched among the person's own under the title they give, and shows it beside the windows
 func (p *hatchPage) keep() tea.Cmd {
 	it := p.c.hatch.it
 	return p.kit.Ask(p.hub, "Keep "+it.GetTitle(), cards.Field{ID: "title", Label: "Title", Value: it.GetTitle(), Select: true}, "Keep",
 		func(title string) tea.Cmd {
-			p.hub.Busy("Keeping…")
+			p.hub.Busy("Keeping...")
 			return tui.Call(p.hub, func() (*petv1.KeepResponse, error) {
 				return p.c.service.Keep(p.kit.Env.Ctx, &petv1.KeepRequest{Id: it.GetId(), Title: title, Choose: true})
 			}, func(kept *petv1.KeepResponse) tea.Cmd {
 				return tea.Batch(p.hub.PopTo(p.page), p.c.watch(kept.GetHatch()), p.c.chose(p.kit, kept.GetPet().GetName()),
-					p.hub.Done(kept.GetPet().GetTitle()+" is yours, and out beside the chats."))
+					p.hub.Done(kept.GetPet().GetTitle()+" is yours, and out beside the windows."))
 			})
 		})
 }

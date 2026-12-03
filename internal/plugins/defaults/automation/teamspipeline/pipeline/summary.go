@@ -30,20 +30,20 @@ func Tasks() []auxiliary.Task {
 
 // What the model is handed: the meeting's id and title, its artifacts and the start of its transcript
 func prompt(m Meeting, transcript string, found []Artifact) string {
-	var listing []string
-	for _, a := range found {
-		listing = append(listing, "- "+a.Kind+":"+a.ID+":"+a.Name)
+	head := "Meeting ID: " + m.ID
+	// The title and the artifacts are left out when the meeting has none, so no word stands in for them
+	if title := strings.TrimSpace(m.Subject); title != "" {
+		head += "\nTitle: " + title
 	}
-	if len(listing) == 0 {
-		listing = []string{"- none"}
-	}
-	title := m.Subject
-	if title == "" {
-		title = "Unknown"
+	if len(found) > 0 {
+		var listing []string
+		for _, a := range found {
+			listing = append(listing, "- "+a.Kind+":"+a.ID+":"+a.Name)
+		}
+		head += "\nArtifacts:\n" + strings.Join(listing, "\n")
 	}
 	runes := []rune(transcript)
-	return "Meeting ID: " + m.ID + "\nTitle: " + title + "\nArtifacts:\n" + strings.Join(listing, "\n") + "\n\nTranscript:\n" +
-		string(runes[:min(len(runes), promptChars)])
+	return head + "\n\nTranscript:\n" + string(runes[:min(len(runes), promptChars)])
 }
 
 // Text items of a list the model gave, the empty ones left out
@@ -159,53 +159,52 @@ func (s *Summary) title(meeting string) string {
 	return "Meeting " + meeting
 }
 
-// A list of the summary in Markdown, None for an empty one
+// bulleted returns a summary list in Markdown. An empty list gives an empty text.
 func bulleted(list []string) string {
 	if len(list) == 0 {
-		return "- None"
+		return ""
 	}
 	return "- " + strings.Join(list, "\n- ")
 }
 
-// The summary in Markdown, as alpha wrote it: the title, the summary, decisions, action items, risks and the confidence
+// The summary in Markdown, as alpha wrote it: the title, the summary, decisions, action items, risks and the confidence. A part with
+// nothing in it is left out
 func (s *Summary) Markdown(meeting string) string {
-	text := strings.TrimSpace(s.Text)
-	if text == "" {
-		text = "No summary available."
+	parts := []string{"# " + s.title(meeting)}
+	for _, part := range []struct{ heading, body string }{{"Summary", strings.TrimSpace(s.Text)}, {"Key Decisions", bulleted(s.Decisions)},
+		{"Action Items", bulleted(s.Actions)}, {"Risks", bulleted(s.Risks)}, {"Participants", strings.Join(s.Participants, ", ")}} {
+		if part.body != "" {
+			parts = append(parts, "## "+part.heading+"\n"+part.body)
+		}
 	}
-	parts := []string{"# " + s.title(meeting), "## Summary\n" + text, "## Key Decisions\n" + bulleted(s.Decisions),
-		"## Action Items\n" + bulleted(s.Actions), "## Risks\n" + bulleted(s.Risks)}
-	if len(s.Participants) > 0 {
-		parts = append(parts, "## Participants\n"+strings.Join(s.Participants, ", "))
-	}
-	confidence := "Confidence: " + strings.TrimSpace(s.Confidence)
-	if s.Confidence == "" {
-		confidence = "Confidence: unknown"
+	confidence := strings.TrimSpace(s.Confidence)
+	if confidence != "" {
+		confidence = "Confidence: " + confidence
 	}
 	if s.Notes != "" {
-		confidence += "\n" + s.Notes
+		confidence = strings.TrimSpace(confidence + "\n" + s.Notes)
 	}
-	return strings.Join(append(parts, confidence), "\n\n")
+	if confidence != "" {
+		parts = append(parts, confidence)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
-// The summary in HTML, as the Teams writer of alpha posted it through Graph
+// The summary in HTML, as the Teams writer of alpha posted it through Graph. A part with nothing in it is left out
 func (s *Summary) HTML(meeting string) string {
 	var out strings.Builder
-	out.WriteString("<h2>" + html.EscapeString(s.title(meeting)) + "</h2><h3>Summary</h3><p>")
-	text := strings.TrimSpace(s.Text)
-	if text == "" {
-		text = "No summary available."
+	out.WriteString("<h2>" + html.EscapeString(s.title(meeting)) + "</h2>")
+	if text := strings.TrimSpace(s.Text); text != "" {
+		out.WriteString("<h3>Summary</h3><p>" + html.EscapeString(text) + "</p>")
 	}
-	out.WriteString(html.EscapeString(text) + "</p>")
 	for _, section := range []struct {
 		heading string
 		list    []string
 	}{{"Key decisions", s.Decisions}, {"Action items", s.Actions}, {"Risks", s.Risks}} {
-		out.WriteString("<h3>" + section.heading + "</h3>")
 		if len(section.list) == 0 {
-			out.WriteString("<p>None</p>")
 			continue
 		}
+		out.WriteString("<h3>" + section.heading + "</h3>")
 		out.WriteString("<ul>")
 		for _, item := range section.list {
 			out.WriteString("<li>" + html.EscapeString(item) + "</li>")

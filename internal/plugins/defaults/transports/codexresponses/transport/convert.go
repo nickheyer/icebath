@@ -276,7 +276,7 @@ func status(value string) string {
 	return "completed"
 }
 
-// Input items of the conversation: the person's messages, the replies with their encrypted reasoning, message items and calls, and the
+// Input items of the session's messages: the person's messages, the replies with their encrypted reasoning, message items and calls, and the
 // results of the calls
 func input(messages []*sessionsv1.Message, rules replayRules) []any {
 	var items []any
@@ -402,7 +402,7 @@ func replayReasoning(reasoning []map[string]any, seen map[string]bool, rules rep
 		madeModel, _ := item["_issuer_model"].(string)
 		if rules.issuer != "" && made != "" && made != rules.issuer || !readable(rules.issuer, madeModel, rules.model) {
 			log.Warn().Msgf("Dropping reasoning item minted by %s/%s while calling %s/%s — encrypted_content is sealed to its issuer and "+
-				"model. This happens when a session switches model mid-conversation.", made, madeModel, rules.issuer, rules.model)
+				"model. This happens when a session switches model partway through.", made, madeModel, rules.issuer, rules.model)
 			continue
 		}
 		if id != "" {
@@ -467,7 +467,7 @@ func replayMessages(kept carried, trimmed bool, rules replayRules) []any {
 	return out
 }
 
-// Whether the conversation ends on the results of the tool calls the last reply made
+// Whether the messages end on the results of the tool calls the last reply made
 func afterTools(messages []*sessionsv1.Message) bool {
 	trailing := map[string]bool{}
 	ids := func(raw string) []string {

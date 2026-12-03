@@ -109,7 +109,7 @@ func TestMatrix(t *testing.T) {
 	server := httptest.NewServer(api)
 	t.Cleanup(server.CloseClientConnections)
 	cfg := gatewaytest.Config(t, matrixconfig.Register, map[string]any{matrixconfig.Homeserver: server.URL,
-		matrixconfig.UserID: "@ice:example.org", matrixconfig.AccessToken: "TOKEN"})
+		matrixconfig.UserID: "@ice:example.org", matrixconfig.AccessToken: "TOKEN", matrixconfig.AutoJoin: true})
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
 		t.Fatal("a profile with a homeserver, an account and a token is not ready")

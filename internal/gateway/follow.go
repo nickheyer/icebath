@@ -470,7 +470,7 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 				r.mu.Lock()
 				r.Partly = &made
 				r.mu.Unlock()
-				r.late()
+				link.late(r)
 				if err := g.save(ctx, link.Config, r); err != nil {
 					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a reply reached its chat could not be kept")
 				}
@@ -567,6 +567,7 @@ func (g *Gateway) resume(link *Link) {
 		link.Log().Warn().Err(err).Msg("The chats of a chat app could not be read")
 	}
 	for _, r := range routes {
+		g.interrupted(link.ctx, link, r)
 		g.catchUp(link.ctx, link, r)
 		g.followed(link, r, false)
 	}
@@ -575,31 +576,63 @@ func (g *Gateway) resume(link *Link) {
 		return
 	}
 	changes, stop := store.Subscribe()
+	woken := link.wakes()
 	g.background(func() {
 		defer stop()
-		retry := time.NewTicker(firstBehind)
-		defer retry.Stop()
+		// A timer runs only while a chat is behind, set to the first one's wait. One still behind after its try waits firstBehind
+		var floor time.Time
 		for {
+			var timer *time.Timer
+			var due <-chan time.Time
+			if next := g.behindUntil(link); !next.IsZero() {
+				if next.Before(floor) {
+					next = floor
+				}
+				timer = time.NewTimer(time.Until(next))
+				due = timer.C
+			}
+			floor = time.Time{}
+			open := true
 			select {
 			case <-link.ctx.Done():
-				return
 			case ids, ok := <-changes:
-				if !ok {
-					return
+				if open = ok; ok {
+					g.changed(link, store, ids)
 				}
-				g.changed(link, store, ids)
-			case <-retry.C:
+			case <-woken:
+			case <-due:
 				for _, r := range g.known(link) {
 					r.mu.Lock()
-					due := !r.behind.IsZero() && !r.behind.After(time.Now())
+					late := !r.behind.IsZero() && !r.behind.After(time.Now())
 					r.mu.Unlock()
-					if due {
+					if late {
 						g.catchUp(link.ctx, link, r)
 					}
 				}
+				floor = time.Now().Add(firstBehind)
+			}
+			if timer != nil {
+				timer.Stop()
+			}
+			if link.ctx.Err() != nil || !open {
+				return
 			}
 		}
 	})
+}
+
+// behindUntil returns when the link's first late chat catches up again, or zero while no chat is late.
+func (g *Gateway) behindUntil(link *Link) time.Time {
+	var next time.Time
+	for _, r := range g.known(link) {
+		r.mu.Lock()
+		at := r.behind
+		r.mu.Unlock()
+		if !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next
 }
 
 // Brings the chats whose sessions changed up to them, every chat's when the store does not say which did

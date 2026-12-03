@@ -227,14 +227,14 @@ func clientConfig(a account) reflect.Value {
 	return pointer
 }
 
-// Image setting, icebath's own sandbox when unset
+// Image setting
 func image(cfg *config.Config) string {
-	return cmp.Or(strings.TrimSpace(cfg.GetString(modalconfig.Image)), sandbox.Image)
+	return strings.TrimSpace(cfg.GetString(modalconfig.Image))
 }
 
-// Image setting as a person is told it, as the settings write it, every ${NAME} kept; icebath's own sandbox when unset
+// Image setting as a person is told it, as the settings write it, every ${NAME} kept
 func imageShown(cfg *config.Config) string {
-	return cmp.Or(terminal.Written(cfg, modalconfig.Image), sandbox.Image)
+	return terminal.Written(cfg, modalconfig.Image)
 }
 
 // Why a sandbox can't be made, as the agent is told it

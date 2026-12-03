@@ -16,56 +16,63 @@ import (
 
 // A session of a JSONL backup as its line holds it, the fields of record read back; a null leaves its field empty
 type kept struct {
-	ID            string        `json:"id"`
-	Profile       string        `json:"profile_name"`
-	Source        string        `json:"source"`
-	CreatedSource string        `json:"created_source"`
-	UserID        string        `json:"user_id"`
-	SessionKey    string        `json:"session_key"`
-	ChatID        string        `json:"chat_id"`
-	ChatType      string        `json:"chat_type"`
-	ThreadID      string        `json:"thread_id"`
-	DisplayName   string        `json:"display_name"`
-	Origin        string        `json:"origin_json"`
-	Model         string        `json:"model"`
-	ModelConfig   string        `json:"model_config"`
-	SystemPrompt  string        `json:"system_prompt"`
-	Parent        string        `json:"parent_session_id"`
-	Started       *float64      `json:"started_at"`
-	Ended         *float64      `json:"ended_at"`
-	EndReason     string        `json:"end_reason"`
-	MessageCount  int64         `json:"message_count"`
-	ToolCalls     int64         `json:"tool_call_count"`
-	Input         int64         `json:"input_tokens"`
-	Output        int64         `json:"output_tokens"`
-	CacheRead     int64         `json:"cache_read_tokens"`
-	CacheWrite    int64         `json:"cache_write_tokens"`
-	Reasoning     int64         `json:"reasoning_tokens"`
-	APICalls      int64         `json:"api_call_count"`
-	Directory     string        `json:"cwd"`
-	GitBranch     string        `json:"git_branch"`
-	GitRoot       string        `json:"git_repo_root"`
-	Provider      string        `json:"billing_provider"`
-	BaseURL       string        `json:"billing_base_url"`
-	Estimated     float64       `json:"estimated_cost_usd"`
-	Actual        float64       `json:"actual_cost_usd"`
-	CostStatus    string        `json:"cost_status"`
-	CostSource    string        `json:"cost_source"`
-	Pricing       string        `json:"pricing_version"`
-	Title         string        `json:"title"`
-	TitleSource   string        `json:"title_source"`
-	Active        *float64      `json:"last_activity_at"`
-	Activity      string        `json:"last_activity_description"`
-	Rewinds       int64         `json:"rewind_count"`
-	Archived      bool          `json:"archived"`
-	AutoArchived  bool          `json:"auto_archived"`
-	Pinned        bool          `json:"pinned"`
-	Hidden        bool          `json:"hidden"`
-	Yolo          bool          `json:"yolo"`
-	Read          *float64      `json:"last_read_at"`
-	BranchedFrom  string        `json:"_branched_from"`
-	Tools         []string      `json:"tool_names"`
-	Messages      []keptMessage `json:"messages"`
+	ID             string        `json:"id"`
+	Profile        string        `json:"profile_name"`
+	Source         string        `json:"source"`
+	Surface        string        `json:"surface"`
+	Relation       string        `json:"relation"`
+	ConversationID string        `json:"conversation_id"`
+	Account        string        `json:"account"`
+	Effort         string        `json:"effort"`
+	Speed          string        `json:"speed"`
+	RouteFrom      string        `json:"route_from"`
+	SubagentID     string        `json:"subagent_id"`
+	TranscriptPath string        `json:"transcript_path"`
+	UserID         string        `json:"user_id"`
+	SessionKey     string        `json:"session_key"`
+	ChatID         string        `json:"chat_id"`
+	ChatType       string        `json:"chat_type"`
+	ThreadID       string        `json:"thread_id"`
+	DisplayName    string        `json:"display_name"`
+	Origin         string        `json:"origin_json"`
+	Model          string        `json:"model"`
+	ModelConfig    string        `json:"model_config"`
+	SystemPrompt   string        `json:"system_prompt"`
+	Parent         string        `json:"parent_session_id"`
+	Started        *float64      `json:"started_at"`
+	Ended          *float64      `json:"ended_at"`
+	EndReason      string        `json:"end_reason"`
+	MessageCount   int64         `json:"message_count"`
+	ToolCalls      int64         `json:"tool_call_count"`
+	Input          int64         `json:"input_tokens"`
+	Output         int64         `json:"output_tokens"`
+	CacheRead      int64         `json:"cache_read_tokens"`
+	CacheWrite     int64         `json:"cache_write_tokens"`
+	Reasoning      int64         `json:"reasoning_tokens"`
+	APICalls       int64         `json:"api_call_count"`
+	Directory      string        `json:"cwd"`
+	GitBranch      string        `json:"git_branch"`
+	GitRoot        string        `json:"git_repo_root"`
+	Provider       string        `json:"billing_provider"`
+	BaseURL        string        `json:"billing_base_url"`
+	Estimated      float64       `json:"estimated_cost_usd"`
+	Actual         float64       `json:"actual_cost_usd"`
+	CostStatus     string        `json:"cost_status"`
+	CostSource     string        `json:"cost_source"`
+	Pricing        string        `json:"pricing_version"`
+	Title          string        `json:"title"`
+	TitleSource    string        `json:"title_source"`
+	Active         *float64      `json:"last_activity_at"`
+	Activity       string        `json:"last_activity_description"`
+	Rewinds        int64         `json:"rewind_count"`
+	Archived       bool          `json:"archived"`
+	AutoArchived   bool          `json:"auto_archived"`
+	Pinned         bool          `json:"pinned"`
+	Hidden         bool          `json:"hidden"`
+	Yolo           bool          `json:"yolo"`
+	Read           *float64      `json:"last_read_at"`
+	Tools          []string      `json:"tool_names"`
+	Messages       []keptMessage `json:"messages"`
 }
 
 // A message of a session of a JSONL backup, the fields of message read back
@@ -163,12 +170,12 @@ func fromSeconds(seconds *float64) *timestamppb.Timestamp {
 }
 
 func (k kept) transcript() *sessionsv1.Transcript {
-	session := &sessionsv1.Session{Id: k.ID, Profile: k.Profile, Source: k.Source, CreatedSource: k.CreatedSource, Model: k.Model,
-		ModelConfig: k.ModelConfig, ParentId: k.Parent, Created: fromSeconds(k.Started), Ended: fromSeconds(k.Ended), EndReason: k.EndReason,
+	session := &sessionsv1.Session{Id: k.ID, Profile: k.Profile, Source: k.Source, Surface: k.Surface, Relation: k.Relation,
+		ConversationId: k.ConversationID, Account: k.Account, Effort: k.Effort, Speed: k.Speed, RouteFrom: k.RouteFrom, SubagentId: k.SubagentID,
+		TranscriptPath: k.TranscriptPath, Model: k.Model, ModelConfig: k.ModelConfig, ParentId: k.Parent, Created: fromSeconds(k.Started), Ended: fromSeconds(k.Ended), EndReason: k.EndReason,
 		Messages: k.MessageCount, ToolCalls: k.ToolCalls, Directory: k.Directory, GitBranch: k.GitBranch, GitRoot: k.GitRoot, Provider: k.Provider,
 		BaseUrl: k.BaseURL, Title: k.Title, TitleSource: k.TitleSource, Updated: fromSeconds(k.Active), Activity: k.Activity, Rewinds: k.Rewinds,
 		Archived: k.Archived, AutoArchived: k.AutoArchived, Pinned: k.Pinned, Hidden: k.Hidden, Yolo: k.Yolo, Read: fromSeconds(k.Read),
-		BranchedFrom: k.BranchedFrom,
 		Peer: &sessionsv1.Peer{UserId: k.UserID, SessionKey: k.SessionKey, ChatId: k.ChatID, ChatType: k.ChatType, ThreadId: k.ThreadID,
 			DisplayName: k.DisplayName, Origin: k.Origin},
 		Usage: &sessionsv1.Usage{Input: k.Input, Output: k.Output, CacheRead: k.CacheRead, CacheWrite: k.CacheWrite, Reasoning: k.Reasoning,

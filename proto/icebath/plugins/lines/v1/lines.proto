@@ -4,8 +4,8 @@ package icebath.plugins.lines.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Lines a person runs in a chat after a !, in their own shell in the chat's folder: what each prints, shown as it comes and kept beside the
-// session for its transcript, never read by the model
+// Lines a person runs in a window after a !, in their own shell in the session's folder: what each prints, shown as it comes and kept
+// beside the session for its transcript, never read by the model
 service LineService {
   // Runs the line, each piece of output told as it comes and how it ended last; ending the call stops it
   rpc Run(RunRequest) returns (stream RunEvent);
@@ -14,12 +14,12 @@ service LineService {
 }
 
 message RunRequest {
-  // Session of the chat, empty before it has one
+  // Session of the window, empty before it has one
   string session_id = 1;
-  // Profile of the chat, the one in use when empty
+  // Profile of the window, the one in use when empty
   string profile = 2;
   string line = 3;
-  // Folder of a chat that has no session yet
+  // Folder of a window that has no session yet
   string folder = 4;
   // The person's shell, the server's own when empty or not found there
   string shell = 5;

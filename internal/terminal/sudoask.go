@@ -40,11 +40,11 @@ const (
 	sudoUnheard   = "unheard"
 )
 
-// How a place asks a person for the sudo password itself, such as a chat with its question or a page with its form: what they typed, empty
+// How a place asks a person for the sudo password itself, such as a session with its question or a page with its form: what they typed, empty
 // when they declined or nobody answered
 type SudoAsker func(ctx context.Context) string
 
-// A sudo password asked of whoever sits at a window of icebath, for work no place of its own asks for
+// A sudo password asked of whoever sits at a terminal of icebath, for work no place of its own asks for
 type SudoAsk struct {
 	ID string
 	// Profile and session of the work, the session empty for work of none
@@ -81,6 +81,27 @@ type sudoAsks struct {
 	waiting   map[string]pendingSudo
 	listening map[int]sudoListener
 	next      int
+	// Window id holding a session, empty when none does; nil until Holding is called
+	holder func(session string) string
+}
+
+// Sets how to find the window holding a session: its id, or empty when no window holds it
+func (t *Terminal) Holding(holder func(session string) string) {
+	t.asks.mu.Lock()
+	defer t.asks.mu.Unlock()
+	t.asks.holder = holder
+}
+
+// Whether the window should get the ask: work with no session, a session no window holds, or a session this window holds
+func (t *Terminal) SudoFor(window string, ask SudoAsk) bool {
+	t.asks.mu.Lock()
+	holder := t.asks.holder
+	t.asks.mu.Unlock()
+	if ask.Session == "" || holder == nil {
+		return true
+	}
+	held := holder(ask.Session)
+	return held == "" || held == window
 }
 
 func newSudoAsks() *sudoAsks {
@@ -307,11 +328,11 @@ func sudoUnanswered(command, outcome string) error {
 	need := "`" + command + "` needs the sudo password of this computer"
 	switch outcome {
 	case sudoUnheard:
-		return errors.New(need + ", and no window of icebath was open to ask for it. Set Sudo in /sandbox, or try again with icebath open.")
+		return errors.New(need + ", and no terminal of icebath was open to ask for it. Set Sudo in /sandbox, or try again with icebath open.")
 	case sudoSkipped:
-		return errors.New(need + ", and it was declined at the window. Set Sudo in /sandbox, or give it when icebath asks for it.")
+		return errors.New(need + ", and it was declined at the terminal. Set Sudo in /sandbox, or give it when icebath asks for it.")
 	case sudoTimedOut:
-		return errors.New(need + ", and nobody gave it at a window of icebath within " + strs.Span(sudoAskWait) + ". Set Sudo in /sandbox, or " +
+		return errors.New(need + ", and nobody gave it at a terminal of icebath within " + strs.Span(sudoAskWait) + ". Set Sudo in /sandbox, or " +
 			"give it when icebath asks for it.")
 	}
 	return errors.New("`" + command + "` did not run, as the work that needed the sudo password for it stopped.")

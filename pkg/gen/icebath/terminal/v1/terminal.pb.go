@@ -173,7 +173,7 @@ type ListRequest struct {
 	// One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it; none when no
 	// process or several match
 	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile whose processes to list, such as that of the chat whose processes a window shows: the window's when empty, else the one in use
+	// Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, else the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -278,7 +278,7 @@ type KillRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Id of the process, or the start of one, in whichever session of the profile it runs
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile of the process: the window's when empty, else the one in use
+	// Profile of the process: the terminal's when empty, else the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -385,7 +385,7 @@ type StopRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Session whose running processes stop, those of the profile started outside a session when empty
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile whose processes stop: the window's when empty, else the one in use
+	// Profile whose processes stop: the terminal's when empty, else the one in use
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -713,7 +713,7 @@ type BackendsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile to look at, the one in use when empty
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the window works in, which a place checks for what it links there, such as a Vercel project
+	// Folder the terminal works in, which a place checks for what it links there, such as a Vercel project
 	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -829,7 +829,7 @@ type UseRequest struct {
 	Backend string                 `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
 	// Profile whose commands run there, the one in use when empty
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the window works in, which the place is checked from
+	// Folder the terminal works in, which the place is checked from
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -945,7 +945,7 @@ type PrepareRequest struct {
 	Backend string                 `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
 	// Profile whose settings the backend is readied for, the one in use when empty
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the window or command that asked works in, which a backend linked to a project by its folder, such as Vercel, reads the link
+	// Folder the terminal or command that asked works in, which a backend linked to a project by its folder, such as Vercel, reads the link
 	// from; none read when empty
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1156,10 +1156,10 @@ func (x *SudoAsk) GetAgain() bool {
 
 type SudoAsksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose asks the window hears: the window's when empty, else the one in use
+	// Profile whose asks the terminal hears: the terminal's when empty, else the one in use
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Ids of the asks the window shows already, as it listens again after its listening ended: each that no longer waits is told settled,
-	// so the window takes its prompt away
+	// Ids of the asks the terminal shows already, as it listens again after its listening ended: each that no longer waits is told settled,
+	// so the terminal takes its prompt away
 	Shown         []string `protobuf:"bytes,2,rep,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1297,7 +1297,7 @@ type AnswerSudoRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Password string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
-	// Profile of the work that asked: the window's when empty, else the one in use
+	// Profile of the work that asked: the terminal's when empty, else the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1356,7 +1356,7 @@ func (x *AnswerSudoRequest) GetProfile() string {
 
 type AnswerSudoResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// No ask of the id waits any more, as another window answered it or it was given up
+	// No ask of the id waits any more, as another terminal answered it or it was given up
 	Gone          bool `protobuf:"varint,1,opt,name=gone,proto3" json:"gone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

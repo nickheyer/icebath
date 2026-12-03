@@ -37,12 +37,15 @@ func (h *Extensions) attend(profile string) {
 	}
 	cfg := h.Config(profile)
 	h.Go(func() {
+		// The update loop looks after the profile's extensions from now on
 		waits := h.defaults(h.ctx, cfg)
+		h.rouse()
 		if h.looksAfter(profile) {
 			h.Guests(cfg)
 		}
 		if waits && power.Wait(h.ctx, cfg, power.Downloads, "The default extensions of "+profile) == nil && h.looksAfter(profile) {
 			h.defaults(h.ctx, cfg)
+			h.rouse()
 			h.Guests(cfg)
 		}
 	})
@@ -137,7 +140,7 @@ func (h *Extensions) Seed(making profile.Making) ([]string, error) {
 	return nil, nil
 }
 
-// Looks after the profile now in use, behind the switch
+// Starts looking after a profile once a window here is on it or a session of it runs here
 func (h *Extensions) Use(name string) error {
 	h.attend(name)
 	return nil

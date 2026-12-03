@@ -84,6 +84,14 @@ func (n *names) keep(profile string, providers []*providerv1.Provider) {
 // Count of the listings kept so far, which rows that show names keep what they made by
 func (n *names) seen() uint64 { return n.kept.Load() }
 
+// Whether the last listing of the profile names a provider of the id
+func (n *names) has(profile, id string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, ok := n.shown[profile][id]
+	return ok
+}
+
 // Name the provider is shown by, its own name while no listing named it, and whether a listing of the profile was kept
 func (n *names) of(profile, id string) (string, bool) {
 	n.mu.Lock()
@@ -243,7 +251,6 @@ func (p *providers) open(search string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search providers",
 		Intro: func() []string {
 			lines := []string{intro}
 			if warm := p.warning(); warm != "" {
@@ -282,7 +289,7 @@ func (p *providers) open(search string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if shown[i].provider == nil {
-				return []string{"A company that runs models, such as Anthropic or OpenAI, or a model server of your own."}
+				return []string{"A company that runs models, or a model server of your own."}
 			}
 			return p.describe(shown[i].provider)
 		},
@@ -345,7 +352,7 @@ func (p *providers) remove(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 		text = "Remove " + entry.GetDisplayName() + " and its " + strs.Count(n, "account") + "? Every setting and session that names it is cleared."
 	}
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Removing " + entry.GetDisplayName() + "…")
+		p.hub.Busy("Removing " + entry.GetDisplayName() + "...")
 		return tui.Call(p.hub, func() (*providerv1.RemoveResponse, error) {
 			return p.service.Remove(p.kit.Env.Ctx, &providerv1.RemoveRequest{Profile: p.profile, Provider: entry.GetName()})
 		}, func(removed *providerv1.RemoveResponse) tea.Cmd {

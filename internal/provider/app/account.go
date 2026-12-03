@@ -336,7 +336,7 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 	case actSignIn, actKey:
 		return p.reconnect(entry, account, row.name == actKey)
 	case actRenew:
-		p.hub.Busy("Renewing the sign-in of " + account.GetTitle() + "…")
+		p.hub.Busy("Renewing the sign-in of " + account.GetTitle() + "...")
 		return tui.Call(p.hub, func() (*providerv1.RenewResponse, error) {
 			return p.service.Renew(p.kit.Env.Ctx, &providerv1.RenewRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
 		}, func(renewed *providerv1.RenewResponse) tea.Cmd {
@@ -347,14 +347,14 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 			return tea.Batch(p.hub.Done(done), p.load(entry.GetName()))
 		})
 	case actForget:
-		p.hub.Busy("Forgetting the limit…")
+		p.hub.Busy("Forgetting the limit...")
 		return tui.Call(p.hub, func() (*providerv1.ResetResponse, error) {
 			return p.service.Reset(p.kit.Env.Ctx, &providerv1.ResetRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
 		}, func(*providerv1.ResetResponse) tea.Cmd {
 			return tea.Batch(p.hub.Done("Forgot the limit of "+account.GetTitle()+". It is tried again with the next request."), p.load(entry.GetName()))
 		})
 	case actTurns:
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*providerv1.SetTurnsResponse, error) {
 			return p.service.SetTurns(p.kit.Env.Ctx, &providerv1.SetTurnsRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName(),
 				On: !account.GetRotate()})
@@ -366,7 +366,7 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 	case actKeep:
 		l.Confirm(cards.Question{Text: "Keep the key from " + account.GetKeyEnv() + " in icebath? " + account.GetTitle() + " stops reading the variable.",
 			Verb: "Keep"}, func() tea.Cmd {
-			p.hub.Busy("Keeping the key…")
+			p.hub.Busy("Keeping the key...")
 			return tui.Call(p.hub, func() (*providerv1.KeepKeyResponse, error) {
 				return p.service.KeepKey(p.kit.Env.Ctx, &providerv1.KeepKeyRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
 			}, func(*providerv1.KeepKeyResponse) tea.Cmd {
@@ -405,7 +405,7 @@ func (p *providers) move(entry *providerv1.Provider, account *providerv1.Account
 	if to < 0 || to >= len(all) {
 		return nil
 	}
-	p.hub.Busy("Moving " + account.GetTitle() + "…")
+	p.hub.Busy("Moving " + account.GetTitle() + "...")
 	return tui.Call(p.hub, func() (*providerv1.MoveAccountResponse, error) {
 		return p.service.MoveAccount(p.kit.Env.Ctx, &providerv1.MoveAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName(),
 			Priority: int32(to)})
@@ -417,12 +417,12 @@ func (p *providers) move(entry *providerv1.Provider, account *providerv1.Account
 
 // Asks the account's new name: the name shown changes, and the key it is kept under follows it
 func (p *providers) renameAccount(entry *providerv1.Provider, account *providerv1.Account) tea.Cmd {
-	field := cards.Field{Label: "Name", Value: account.GetTitle(), Select: true, Help: "The name you know this account by, such as Work or Personal."}
+	field := cards.Field{Label: "Name", Value: account.GetTitle(), Select: true}
 	return p.kit.Ask(p.hub, "Rename", field, "Rename", func(title string) tea.Cmd {
 		if title == account.GetTitle() {
 			return nil
 		}
-		p.hub.Busy("Renaming…")
+		p.hub.Busy("Renaming...")
 		return tui.Call(p.hub, func() (*providerv1.RenameAccountResponse, error) {
 			return p.service.RenameAccount(p.kit.Env.Ctx, &providerv1.RenameAccountRequest{Profile: p.profile, Provider: entry.GetName(),
 				Account: account.GetName(), Name: title})
@@ -471,9 +471,6 @@ func (p *providers) accountFacts(entry *providerv1.Provider, account *providerv1
 	}
 	if fingerprint := account.GetFingerprint(); fingerprint != "" {
 		facts = append(facts, "Fingerprint "+fingerprint)
-	}
-	if n := account.GetRequests(); n > 0 {
-		facts = append(facts, strs.Count(int(n), "request"))
 	}
 	if len(facts) > 0 {
 		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))

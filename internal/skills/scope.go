@@ -152,9 +152,9 @@ func (s *Scope) ExternalWritten() (folders, told []string) {
 	return folders, told
 }
 
-// Configured folder new skills are written to, none when unset or the profile's own folder
+// CreateDir returns the folder for new skills when it is not the profile's own folder.
 func (s *Scope) CreateDir() string {
-	raw := strings.TrimSpace(s.Config.GetString(skillsconfig.CreateDir))
+	raw := strings.TrimSpace(s.Config.GetPath(skillsconfig.CreateDir))
 	if raw == "" {
 		return ""
 	}
@@ -536,8 +536,10 @@ func walk(dir string, seen map[string]bool, record *folderWalk, visit func(folde
 	}
 	seen[real] = true
 	folder := folderTime{path: dir}
-	if info, err := os.Stat(dir); err == nil && info.IsDir() {
-		folder.mod, folder.there = info.ModTime().UnixNano(), true
+	if fsx.IsDir(dir) {
+		version, settled := fsx.Settled(dir)
+		folder.version, folder.there = version, true
+		record.settled = record.settled && settled
 	}
 	record.folders = append(record.folders, folder)
 	entries, err := os.ReadDir(dir)

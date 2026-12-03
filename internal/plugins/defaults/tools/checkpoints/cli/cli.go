@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	checkpointsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1/checkpointsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -69,7 +68,7 @@ func folder(project *checkpointsv1.Project) string {
 // Prints the sizes of the store and the archives, every project by when it was last snapshotted, and the archives
 func status(cmd *cobra.Command, service checkpointsv1connect.CheckpointServiceClient, limit int) error {
 	c := cli.NewConsole(cmd)
-	info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+	info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{})
 	if err != nil {
 		return err
 	}
@@ -103,7 +102,7 @@ func status(cmd *cobra.Command, service checkpointsv1connect.CheckpointServiceCl
 			if project.GetTouched() != nil {
 				touched = project.GetTouched().AsTime()
 			}
-			rows = append(rows, []string{workdir, strs.Number(float64(project.GetCommits())), cmp.Or(render.When(touched), "Unknown"), state})
+			rows = append(rows, []string{workdir, strs.Number(float64(project.GetCommits())), render.When(touched), state})
 		}
 		c.Blank()
 		c.Table([]string{"Folder", "Checkpoints", "Saved", "State"}, rows)
@@ -158,10 +157,9 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			request := &checkpointsv1.PruneRequest{Profile: picked.Picked(cmd.Context()), RetentionDays: int32(retention), MaxSizeMb: int32(megabytes),
-				Orphans: !keepOrphans}
+			request := &checkpointsv1.PruneRequest{RetentionDays: int32(retention), MaxSizeMb: int32(megabytes), Orphans: !keepOrphans}
 			if request.Orphans && !force {
-				info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+				info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{})
 				if err != nil {
 					return err
 				}
@@ -192,23 +190,19 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 					request.Allow = append(request.Allow, project.GetHash())
 				}
 			}
-			age := "No age limit"
-			if retention > 0 {
-				age = strs.Span(time.Duration(retention) * 24 * time.Hour)
-			}
-			most := "No limit"
-			if megabytes > 0 {
-				most = strs.Size(float64(megabytes) * 1024 * 1024)
-			}
 			orphans := "Keep their checkpoints"
 			if request.Orphans {
 				orphans = "Delete their checkpoints"
 			}
-			c.Pairs("Deleting old checkpoints", [][2]string{
-				{"Unchanged", age},
-				{"Gone", orphans},
-				{"Limit", most},
-			})
+			var pairs [][2]string
+			if retention > 0 {
+				pairs = append(pairs, [2]string{"Unchanged", strs.Span(time.Duration(retention) * 24 * time.Hour)})
+			}
+			pairs = append(pairs, [2]string{"Gone", orphans})
+			if megabytes > 0 {
+				pairs = append(pairs, [2]string{"Limit", strs.Size(float64(megabytes) * 1024 * 1024)})
+			}
+			c.Pairs("Deleting old checkpoints", pairs)
 			result, err := service.Prune(cmd.Context(), request)
 			if err != nil {
 				return err
@@ -243,7 +237,7 @@ func clearAll(service checkpointsv1connect.CheckpointServiceClient) *cobra.Comma
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+			info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{})
 			if err != nil {
 				return err
 			}
@@ -260,7 +254,7 @@ func clearAll(service checkpointsv1connect.CheckpointServiceClient) *cobra.Comma
 			if !confirmed(cmd, force, "Delete every checkpoint of every folder? /rollback can then restore nothing saved before.") {
 				return exit(1)
 			}
-			result, err := service.Clear(cmd.Context(), &checkpointsv1.ClearRequest{Profile: picked.Picked(cmd.Context())})
+			result, err := service.Clear(cmd.Context(), &checkpointsv1.ClearRequest{})
 			if err != nil {
 				c.Failure(tui.Reason(err))
 				return exit(2)
@@ -283,7 +277,7 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+			info, err := service.Status(cmd.Context(), &checkpointsv1.StatusRequest{})
 			if err != nil {
 				return err
 			}
@@ -304,7 +298,7 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 			if !confirmed(cmd, force, "Delete these archives? They cannot be brought back.") {
 				return exit(1)
 			}
-			result, err := service.ClearLegacy(cmd.Context(), &checkpointsv1.ClearLegacyRequest{Profile: picked.Picked(cmd.Context())})
+			result, err := service.ClearLegacy(cmd.Context(), &checkpointsv1.ClearLegacyRequest{})
 			if err != nil {
 				return err
 			}

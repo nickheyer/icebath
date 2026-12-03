@@ -3,6 +3,7 @@ package diagnostics
 import (
 	"context"
 	"math"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"time"
@@ -15,8 +16,10 @@ import (
 )
 
 const (
-	// How often the memory watch looks
+	// Shortest time the memory watch measures growth over, which it counts per this time
 	lookEvery = 10 * time.Second
+	// quietFor outlasts the runtime's forced collection every two minutes.
+	quietFor = 150 * time.Second
 	// Live heap from which fast growth is worth a warning, lowered to half of the high level where the budget is small
 	warnFloor = 600 << 20
 	// Shares of the budget of the heap at which the watch acts: caches go and a dump is written at the high level, and at the last a dump
@@ -125,49 +128,100 @@ func measured() snapshot {
 
 // What the watch knows between its looks
 type watching struct {
-	// Heap at the look before, negative before the first so a process that starts large is not taken for one that grew
+	// last is the base heap for growth, measured at at. It is negative before the first look, so a large start never counts as growth
 	last int64
+	at   time.Time
 	// Fast growth was warned of, and the heap has not gone under the level of the warning since
 	warned bool
 	// Levels that acted since the heap was last under the high level, and when a dump of the high level was last written
 	acted  map[Trigger]bool
 	dumped time.Time
+	// inUse tells whether last measured the heap in use rather than the live heap.
+	inUse bool
 }
 
-// Looks every ten seconds while the context runs and Memory watch is on, acting on the level the heap is at
+// watch looks after each garbage collection while the context runs and Memory watch is on, acting on the level the heap is at. The live
+// heap it reads changes at a collection alone, and an idle process collects only now and then.
 func (d *Diagnostics) watch(ctx context.Context) {
 	w := watching{last: -1, acted: map[Trigger]bool{}}
-	tick := time.NewTicker(lookEvery)
-	defer tick.Stop()
+	cycles := collections(ctx)
+	// With no collection for quietFor, the collector is off, so the heap in use is read
+	quiet := time.NewTimer(quietFor)
+	defer quiet.Stop()
 	for {
+		inUse := false
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-tick.C:
-			if !d.config.GetBool(diagnosticsconfig.Watch) {
-				w = watching{last: -1, acted: map[Trigger]bool{}}
-				continue
-			}
-			d.look(&w, now)
+		case <-cycles:
+			quiet.Reset(quietFor)
+		case <-quiet.C:
+			quiet.Reset(lookEvery)
+			inUse = true
 		}
+		if !d.config.GetBool(diagnosticsconfig.Watch) {
+			w = watching{last: -1, acted: map[Trigger]bool{}}
+			continue
+		}
+		d.look(&w, time.Now(), inUse)
 	}
+}
+
+// sentinel is a cleanup's object, and each cleanup reports a collection. It is too large for the tiny allocator, which may keep it beside
+// live objects.
+type sentinel struct{ _ [32]byte }
+
+// collections returns a channel told after each garbage collection until the context ends.
+func collections(ctx context.Context) <-chan struct{} {
+	cycles := make(chan struct{}, 1)
+	var arm func()
+	arm = func() {
+		runtime.AddCleanup(new(sentinel), func(struct{}) {
+			if ctx.Err() != nil {
+				return
+			}
+			select {
+			case cycles <- struct{}{}:
+			default:
+			}
+			arm()
+		}, struct{}{})
+	}
+	arm()
+	return cycles
 }
 
 // One look: fast growth under the high level is warned of once, until the heap went under the level of the warning; at the high level
 // caches go, memory goes back to the system and a dump is written, at most once in each Pause between dumps; at the last level all caches
-// go, a dump is written and the process ends as a stop signal ends it. Each level acts once until the heap went under the high level
-func (d *Diagnostics) look(w *watching, now time.Time) {
+// go, a dump is written and the process ends as a stop signal ends it. Each level acts once until the heap went under the high level.
+// Growth is counted per lookEvery, measured over lookEvery at least, as collections come at any pace
+func (d *Diagnostics) look(w *watching, now time.Time, inUse bool) {
 	s, l := measured(), d.Levels()
-	if s.heap < l.High && w.last >= 0 {
+	if inUse {
+		s.heap = s.used
+	}
+	// Growth compares one measure with itself, so a change of measure starts it again
+	if inUse != w.inUse {
+		w.last, w.inUse = -1, inUse
+	}
+	grew := false
+	if w.last >= 0 {
+		if elapsed := now.Sub(w.at); elapsed >= lookEvery {
+			grew = float64(s.heap-w.last)*float64(lookEvery)/float64(elapsed) >= float64(l.Step)
+			w.last, w.at = s.heap, now
+		}
+	} else {
+		w.last, w.at = s.heap, now
+	}
+	if s.heap < l.High {
 		switch {
-		case !w.warned && s.heap >= l.Warn && s.heap-w.last >= l.Step:
+		case !w.warned && s.heap >= l.Warn && grew:
 			w.warned = true
 			d.growing(s)
 		case s.heap < l.Warn:
 			w.warned = false
 		}
 	}
-	w.last = s.heap
 	var level Trigger
 	switch {
 	case s.heap >= l.Last:

@@ -10,7 +10,7 @@ import (
 	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
 )
 
-// Where new sessions start written as a reference to a variable is judged by the project the variable names, refused naming the reference
+// Start project written as a reference to a variable is judged by the project the variable names, refused naming the reference
 // rather than the variable's value
 func TestTheActiveProjectIsJudgedAsRead(t *testing.T) {
 	dir := t.TempDir()

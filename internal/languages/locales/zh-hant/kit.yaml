@@ -2,7 +2,6 @@
 "↑ %d more": "↑ 還有 %d 項"
 "↓ %d more": "↓ 還有 %d 項"
 "Nothing matches.": "沒有符合的項目。"
-"Search commands": "搜尋指令"
 "TABS %d": "分頁 %d"
 "Copied %d line. ⟨plural⟩ Copied %d lines.":
   other: "已複製 %d 行。"
@@ -17,14 +16,13 @@
 "%d line selected ⟨plural⟩ %d lines selected":
   other: "已選取 %d 行"
 "Removed the attached images.": "已移除附加的圖片。"
-"Type / for commands, or %s for the command palette": "輸入 / 使用指令，或按 %s 開啟指令面板"
 "history %d/%d": "歷史 %d/%d"
 "No match:": "無相符項目："
 "Search this session:": "搜尋此工作階段："
 "Search history:": "搜尋歷史："
 "Done": "完成"
-"This can't be empty.": "此欄不能空白。"
-"Enter a number.": "請輸入數字。"
+"required": "必填"
+"a number": "數字"
 "▸ More options": "▸ 更多選項"
 "▾ Fewer options": "▾ 較少選項"
 "No": "否"
@@ -33,7 +31,6 @@
 "Press enter to close": "按 Enter 關閉"
 "%s found ⟨plural⟩ %s found":
   other: "找到 %s 項"
-"Search": "搜尋"
 "Nothing here yet.": "這裡還沒有內容。"
 "Nothing matches “%s”.": "沒有與「%s」相符的內容。"
 "%s clears the search.": "按 %s 清除搜尋。"
@@ -44,15 +41,20 @@
 "next": "下一項"
 "show": "顯示"
 "change": "變更"
+"copy": "複製"
 "Next": "下一步"
 "choose": "選擇"
 "Nothing here starts with that.": "這裡沒有以此開頭的內容。"
 "+%s more ⟨plural⟩ +%s more":
   other: "+還有 %s 項"
-"Reading the folder…": "正在讀取資料夾…"
-"Loading…": "載入中…"
+"Reading the folder...": "正在讀取資料夾..."
+"Loading...": "載入中..."
 "Nothing to choose from.": "沒有可選的內容。"
-"searching for \"%s\"…": "正在搜尋「%s」…"
+"Add an item": "新增一項"
+"%s is already in the list.": "%s 已在清單中。"
+"Remove %s?": "移除 %s？"
+"Remove": "移除"
+"searching for \"%s\"...": "正在搜尋「%s」..."
 "%d-%d of %d": "%d-%d／%d"
 "playing, %s of %s": "播放中，%s／%s"
 "%s of %s": "%s／%s"
@@ -92,8 +94,8 @@
   other: "已附加 %[1]s 張圖片，%[2]s"
 "%s attached ⟨plural⟩ %s attached":
   other: "已附加 %s"
-"reading %s image… ⟨plural⟩ reading %s images…":
-  other: "正在讀取 %s 張圖片…"
+"reading %s image... ⟨plural⟩ reading %s images...":
+  other: "正在讀取 %s 張圖片..."
 "Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
   other: "已將貼上的 %s 行摺疊為一個標籤。它會隨訊息完整送出。"
 "%s unfolds it.": "按 %s 展開。"
@@ -139,6 +141,8 @@
 "%s: %s": "%s：%s"
 "The shell did not start: %s": "shell 未能啟動：%s"
 "Every key now goes to the shell. %s gives them back.": "現在所有按鍵都會送到 shell。按 %s 還原。"
+"Restart %s?": "重新啟動 %s？"
+"restart": "重新啟動"
 "Every key now goes to the shell.": "現在所有按鍵都會送到 shell。"
 "Window keys work again.": "視窗按鍵恢復可用。"
 "No more prompts. Moving between prompts needs shell integration.": "沒有更多要求了。在要求之間移動需要 shell 整合。"
@@ -168,3 +172,5 @@
 "Replies under way wait until then.": "進行中的回覆會等到那時。"
 "Suspending to the shell is not supported on Windows.": "Windows 不支援暫停到 shell。"
 "Suspending to the shell needs job control, and the shell that started icebath has none.": "暫停到 shell 需要工作控制，而啟動 icebath 的 shell 沒有工作控制。"
+"%s session ⟨plural⟩ %s sessions":
+  other: "%s 個工作階段"

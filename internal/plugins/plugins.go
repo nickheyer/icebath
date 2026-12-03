@@ -130,6 +130,8 @@ type Registries struct {
 	Config *config.Config
 	// Connect services the server mounts
 	Server *server.Registry
+	// The windows that reach the server, whose sessions go to the next window that writes them once they are gone
+	Windows *server.Windows
 	// Screens of the terminal app: windows, dialogs, slash commands, keys and the settings they follow
 	App *app.Registry
 	// Commands of the command line
@@ -158,7 +160,7 @@ type Registries struct {
 	Slash *slash.Registry
 	// Sections of the agent's system prompt
 	Prompt *prompt.Registry
-	// How the chat shows the calls of tools whose arguments and text are not the best way to read them
+	// How a window shows the calls of tools whose arguments and text are not the best way to read them
 	Views *toolsapp.Registry
 	// Services that answer web searches and read pages
 	Web *web.Registry
@@ -187,7 +189,7 @@ type Registries struct {
 	SecretCommands *cli.Registry
 	// How the secret stores screen shows each store and what it can do with it
 	SecretStores *secretsapp.Registry
-	// Password managers the autofill vault reads website logins from, and through the host the vault of each profile
+	// Password managers the autofill vault reads website accounts from, and through the host the vault of each profile
 	Vault *vault.Registry
 	// Cloud browser services and browsers that hold pages of their own, and through the host the Chromium of this machine
 	Browser *browser.Registry
@@ -334,6 +336,7 @@ func New(
 	return &Registries{
 		Config:      cfg,
 		Server:      pluginsserver.Register(srv),
+		Windows:     srv.Windows,
 		App:         pluginsapp.Register(a),
 		CLI:         pluginscli.Register(c),
 		Profile:     pluginsprofile.Register(pr),

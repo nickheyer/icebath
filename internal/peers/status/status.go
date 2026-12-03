@@ -28,7 +28,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	row := status.Row{Label: "Peers", Value: strs.Count(len(listed), "peer"), Mark: status.Plain}
 	if len(listed) == 0 {
-		row.Value, row.Mark = "None", status.Off
+		row.Mark = status.Off
 	}
 	rows := []status.Row{row}
 	reached := strings.TrimSpace(ask.Config.GetString(serverconfig.PublicURL))

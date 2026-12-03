@@ -25,17 +25,19 @@ func Register(registry *generation.Registry, providers *provider.Registry, creds
 	registry.Register(&services{providers: providers, creds: creds, models: m})
 }
 
-// Key and address of the profile's DeepInfra provider or DeepInfra key
-func (s *services) route(cfg *config.Config) (provider.Route, bool) {
-	route, ok := s.creds.Kind(s.providers, cfg, deepinfraprovider.Name)
+// Key and address of the profile's DeepInfra provider, added the first time a DeepInfra key is found for it
+func (s *services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
+	route, ok := s.creds.Kind(ctx, s.providers, cfg, deepinfraprovider.Name)
 	route.BaseURL = strings.TrimRight(strs.Filled(route.BaseURL, deepinfraprovider.BaseURL), "/")
-	route.Provider, route.Spec = deepinfraprovider.Name, deepinfraprovider.Name
+	route.Spec = deepinfraprovider.Name
 	return route, ok
 }
 
 // Models of the catalog whose surface tags hold the tag; none when it can't be read
 func (s *services) tagged(ctx context.Context, cfg *config.Config, tag string) []map[string]any {
-	route, _ := s.route(cfg)
+	route, _ := s.creds.KindView(s.providers, cfg, deepinfraprovider.Name)
+	route.BaseURL = strings.TrimRight(strs.Filled(route.BaseURL, deepinfraprovider.BaseURL), "/")
+	route.Spec = deepinfraprovider.Name
 	items, _ := s.models.Tagged(ctx, cfg, route, tag)
 	return items
 }
@@ -45,8 +47,7 @@ func (s *services) Services(*config.Config) []generation.Service {
 		Name:  deepinfraconfig.Name,
 		Title: "DeepInfra",
 		Ready: func(cfg *config.Config) bool {
-			_, ok := s.creds.GlanceKind(s.providers, cfg, deepinfraprovider.Name)
-			return ok
+			return s.creds.Offers(s.providers, cfg, deepinfraprovider.Name)
 		},
 		Setup: generation.Setup{Badge: "paid", Prompt: "DeepInfra API key", Link: "https://deepinfra.com/dash/api_keys",
 			Providers: []string{deepinfraprovider.Name}},

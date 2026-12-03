@@ -2,13 +2,16 @@ package config
 
 const (
 	Key = "context"
-	// Engine that manages the long conversations of new sessions
+	// Engine that keeps new sessions within the model's limit as they grow long
 	Engine = Key + ".engine"
-	// Engine icebath ships, summarising the middle of a conversation
+	// Engine icebath ships, summarising the middle of a session
 	Compressor = "compressor"
 )
 
-// How conversations near the model's limit are shortened, for whichever engine runs them
+// StartShare is the default share of the window that starts a summary, for every model and for one in the table.
+const StartShare = 0.5
+
+// How sessions near the model's limit are shortened, for whichever engine runs them
 const (
 	CompressionKey = Key + ".compression"
 	Enabled        = CompressionKey + ".enabled"
@@ -26,7 +29,7 @@ const (
 	PrepareAhead    = CompressionKey + ".prepare_ahead"
 	MaxAttempts     = CompressionKey + ".max_attempts"
 	AbortOnFailure  = CompressionKey + ".abort_on_summary_failure"
-	// No compression until a memory provider saved a checkpoint of the chat
+	// No compression until a memory provider saved a checkpoint of the session
 	CheckpointRequired = CompressionKey + ".checkpoint_required"
 	ProgressNotices    = CompressionKey + ".progress_notices"
 	// Seconds the summary step may stay silent, and may take in all

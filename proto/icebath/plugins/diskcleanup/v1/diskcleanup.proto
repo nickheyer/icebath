@@ -20,7 +20,7 @@ service DiskCleanupService {
 }
 
 message StatusRequest {
-  // Profile it is of, the window's when empty
+  // Profile it is of, the terminal's when empty
   string profile = 1;
 }
 

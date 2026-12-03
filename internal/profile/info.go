@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // One profile as its listing and details show it
@@ -27,14 +28,21 @@ type Info struct {
 	DistributionSource  string
 	// It gets every skill that comes with icebath, and keeps pulling what another profile imports from other agents
 	Bundled, SyncImports bool
+	// Why no window can be on it, such as a folder made by hand under a name no profile can have; empty when one can
+	Unusable string
 	Meta
 }
 
-// What a profile is: where, what it runs and what tells about it; an error for one that is not there
+// What a profile is: where, what it runs and what tells about it; an error for one that is not there. A folder whose name breaks the rule
+// of names is told of too, with why no window can be on it
 func (p *Profiles) Info(name string) (Info, error) {
 	canon, err := Canon(name)
+	unusable := ""
 	if err != nil {
-		return Info{}, err
+		if !p.config.Exists(name) {
+			return Info{}, err
+		}
+		canon, unusable = name, strs.Sentence(err.Error())+" Rename it to use it."
 	}
 	if !p.Exists(canon) {
 		return Info{}, unknown(canon)
@@ -43,7 +51,8 @@ func (p *Profiles) Info(name string) (Info, error) {
 	summary := p.Summarize(p.config.In(canon))
 	info := Info{Name: canon, Path: dir, Default: canon == Default, Sticky: canon == p.Opening(), Model: summary.Model,
 		Provider: summary.Provider, Skills: len(summary.Skills), HasEnv: fsx.Exists(filepath.Join(dir, ".env")),
-		HasSoul: fsx.Exists(filepath.Join(dir, "SOUL.md")), Bundled: bundled(dir), SyncImports: syncing(dir), Meta: ReadMeta(dir)}
+		HasSoul: fsx.Exists(filepath.Join(dir, "SOUL.md")), Bundled: bundled(dir), SyncImports: syncing(dir), Unusable: unusable,
+		Meta: ReadMeta(dir)}
 	manifest, err := keptManifests.of(filepath.Join(dir, ManifestFile), func() (*Manifest, error) { return ReadManifest(dir) })
 	if err == nil && manifest != nil {
 		info.Distribution, info.DistributionVersion, info.DistributionSource = manifest.Name, manifest.Version, manifest.Source

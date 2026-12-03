@@ -42,11 +42,12 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 		return connect.NewError(connect.CodeInvalidArgument, "Your message is empty. Type something to send.")
 	}
 	message.display = strings.TrimSpace(message.display)
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	// The store is read before the run's lock
 	if err := a.blocked(ctx, r); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if !message.auto {
 		r.release()
 	}

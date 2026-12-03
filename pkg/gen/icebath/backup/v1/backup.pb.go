@@ -677,7 +677,7 @@ type Done struct {
 	Undo string `protobuf:"bytes,6,opt,name=undo,proto3" json:"undo,omitempty"`
 	// Stores that hold fewer records after a restore, each a sentence
 	Fewer []string `protobuf:"bytes,7,rep,name=fewer,proto3" json:"fewer,omitempty"`
-	// Windows working on the profiles of a restore, which stopped it with nothing done until asked again with others
+	// Terminals working on the profiles of a restore, which stopped it with nothing done until asked again with others
 	Windows int32 `protobuf:"varint,8,opt,name=windows,proto3" json:"windows,omitempty"`
 	// A restore stopped for who signed the backup, nothing done until asked again with trust: the key that signed it, empty for none
 	Untrusted bool   `protobuf:"varint,9,opt,name=untrusted,proto3" json:"untrusted,omitempty"`
@@ -1065,7 +1065,7 @@ type RestoreRequest struct {
 	As string `protobuf:"bytes,5,opt,name=as,proto3" json:"as,omitempty"`
 	// The person confirmed restoring a backup another installation signed, or none signed
 	Trust bool `protobuf:"varint,6,opt,name=trust,proto3" json:"trust,omitempty"`
-	// The windows working on the profiles may go on while their files are written over
+	// The terminals working on the profiles may go on while their files are written over
 	Others bool `protobuf:"varint,7,opt,name=others,proto3" json:"others,omitempty"`
 	// Only what every profile shares is written back, no profile's folder
 	Common        bool `protobuf:"varint,8,opt,name=common,proto3" json:"common,omitempty"`

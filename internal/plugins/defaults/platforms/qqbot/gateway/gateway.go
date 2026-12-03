@@ -149,13 +149,13 @@ type bot struct {
 // it, and then opens the socket the bot hears on
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	b := &bot{link: link, api: strings.TrimRight(strs.Filled(cfg.GetString(qqbotconfig.APIURL), qqbotconfig.DefaultAPIURL), "/"),
-		tokenURL: strs.Filled(cfg.GetString(qqbotconfig.TokenURL), qqbotconfig.DefaultTokenURL),
-		portal:   strings.TrimRight(strs.Filled(cfg.GetString(qqbotconfig.PortalURL), qqbotconfig.DefaultPortalURL), "/"),
+	b := &bot{link: link, api: strings.TrimRight(cfg.GetString(qqbotconfig.APIURL), "/"),
+		tokenURL: cfg.GetString(qqbotconfig.TokenURL),
+		portal:   strings.TrimRight(cfg.GetString(qqbotconfig.PortalURL), "/"),
 		client:   link.Client(0), markdown: cfg.GetBool(qqbotconfig.Markdown), last: map[string]string{}, typed: map[string]time.Time{},
 		counter: int(time.Now().UnixMilli() % sequences), done: make(chan struct{})}
 	if cfg.GetBool(qqbotconfig.Sandbox) {
-		b.api = strings.TrimRight(strs.Filled(cfg.GetString(qqbotconfig.SandboxURL), qqbotconfig.DefaultSandboxURL), "/")
+		b.api = strings.TrimRight(cfg.GetString(qqbotconfig.SandboxURL), "/")
 	}
 	b.App, b.Secret = strings.TrimSpace(cfg.GetString(qqbotconfig.AppID)), strings.TrimSpace(cfg.GetString(qqbotconfig.ClientSecret))
 	if b.App == "" || b.Secret == "" {

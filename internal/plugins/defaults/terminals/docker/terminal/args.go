@@ -113,7 +113,7 @@ func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options
 		}
 		args = append(args, "--pids-limit", pidsLimit)
 	}
-	if o.shm != "" && o.shm != "0" && !setsShm(o.extra) {
+	if o.shm != "" && !setsShm(o.extra) {
 		args = append(args, "--shm-size", o.shm)
 	}
 	if o.disk > 0 && runtime.GOOS != "darwin" {

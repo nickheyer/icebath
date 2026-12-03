@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -22,24 +21,15 @@ import (
 // How long a change waits for another icebath to let go of the lock of the projects
 const lockWait = 10 * time.Second
 
-// How long after a change of projects.json its size and time of change may still not tell it from a change right after it, as a file
-// system may keep the time of change to the second or two
-const settle = 2 * time.Second
-
-// What tells whether projects.json was written since it was last read: the file read, its size and time of change then, and when it was
-// read
+// What tells whether projects.json was written since it was last read: its version then, kept only from a read of a settled file, as one
+// changed a moment ago may change again without its version moving
 type stamp struct {
-	file os.FileInfo
-	size int64
-	at   time.Time
-	read time.Time
+	version string
 }
 
-// Whether the facts are those of the file read and unchanged since: the same file of the same size and time of change, read long enough
-// after that change that no later one could keep its time. A file read within that time, or before its time of change as a clock set back
-// has it, is read again
-func (s stamp) same(info os.FileInfo) bool {
-	return s.file != nil && os.SameFile(s.file, info) && info.Size() == s.size && info.ModTime().Equal(s.at) && s.read.Sub(s.at) >= settle
+// Whether the version is that of the file as it was read and the file is settled
+func (s stamp) same(version string, settled bool) bool {
+	return settled && s.version != "" && s.version == version
 }
 
 // The file as it is written: the projects in the order they were made
@@ -145,18 +135,17 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	path := p.path()
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	version, settled := fsx.Settled(path)
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		p.kept, p.stamp = Snapshot{}, stamp{}
 		return Snapshot{}, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return Snapshot{}, unreadable(path, reason(err))
 	}
-	if p.stamp.same(info) {
+	if p.stamp.same(version, settled) {
 		return p.kept, nil
 	}
-	projects, now, err := read(path)
+	projects, err := read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		p.kept, p.stamp = Snapshot{}, stamp{}
 		return Snapshot{}, nil
@@ -164,7 +153,11 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, unreadable(path, reason(err))
 	}
-	p.kept, p.stamp = snapshot(projects), now
+	// Taken before the file was read, so a change while it was read moves it; kept only while the file is settled
+	p.kept, p.stamp = snapshot(projects), stamp{}
+	if settled {
+		p.stamp = stamp{version: version}
+	}
 	return p.kept, nil
 }
 
@@ -178,33 +171,22 @@ func (p *Projects) load() ([]Project, error) {
 	return copied(kept.projects), nil
 }
 
-// Projects the file at the path holds, and what tells the file as it was read: its facts are taken from the open file the bytes come from,
-// so both are of one file however another icebath replaces it
-func read(path string) ([]Project, stamp, error) {
-	f, err := os.Open(path)
+// Projects the file at the path holds
+func read(path string) ([]Project, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, stamp{}, err
-	}
-	defer f.Close()
-	began := time.Now()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, stamp{}, err
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, stamp{}, err
+		return nil, err
 	}
 	var held file
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &held); err != nil {
-			return nil, stamp{}, err
+			return nil, err
 		}
 	}
 	if err := check(held.Projects); err != nil {
-		return nil, stamp{}, err
+		return nil, err
 	}
-	return held.Projects, stamp{file: info, size: info.Size(), at: info.ModTime(), read: began}, nil
+	return held.Projects, nil
 }
 
 // Why projects written into the file by hand can't be kept as they are, nil when they can: each needs an id and a slug no other has, a

@@ -42,17 +42,17 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		unwatched.Rows = append(unwatched.Rows, status.Row{Label: place.label, Value: status.Chosen(cfg, place.key)})
 	}
 	through := status.Row{Label: "Prompts go through", Value: status.Chosen(cfg, approvalsconfig.Transport)}
-	// A channel other than the chat says how it asks: beside the chat or in its place, the kinds it takes and whether its answers last
+	// A channel other than the session says how it asks: beside the session or in its place, the kinds it takes and whether its answers last
 	if name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport))); name != "" && name != approvalsconfig.Builtin {
-		place := "In place of the chat"
+		place := "In place of the session"
 		if cfg.GetBool(approvalsconfig.TransportBeside) {
-			place = "Beside the chat, the first answer taken"
+			place = "Beside the session, the first answer taken"
 		}
 		lasts := "Once and deny alone"
 		if cfg.GetBool(approvalsconfig.TransportLasting) {
 			lasts = "May last for the session or for good"
 		}
-		takes := "Nothing, every approval is asked in the chat"
+		takes := "Nothing, every approval is asked in the session"
 		if kinds := cfg.GetStringSlice(approvalsconfig.TransportKinds); len(kinds) > 0 {
 			takes = strs.Capital(strs.And(kinds))
 		}

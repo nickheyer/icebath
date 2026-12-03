@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pdfpages"
 )
 
-// What a chat attaches with the programs of this computer and what closes its replies, told in the full report: how images on the
+// What a session attaches with the programs of this computer and what closes its replies, told in the full report: how images on the
 // clipboard are read, how the pages of a PDF are attached, whether a reply lists the edits that failed and closes with a summary
 type attaching struct{}
 
@@ -36,7 +36,7 @@ func switched(label string, on bool, does string) status.Row {
 	return status.Row{Label: label, Value: does, Mark: status.Good}
 }
 
-// How the pages of a PDF a chat attaches go: as images poppler renders, or as their text where it is missing
+// How the pages of a PDF a session attaches go: as images poppler renders, or as their text where it is missing
 func pdfRow() status.Row {
 	if missing := pdfpages.Lacks(clipimage.Installed); missing != nil {
 		return status.Row{Label: "PDF pages", Value: "As text, poppler is missing", Mark: status.Warn, Notes: []string{missing.Error() + " " +

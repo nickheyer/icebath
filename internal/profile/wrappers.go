@@ -13,16 +13,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/profile/home"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Characters of a candidate alias read when looking for the launch line of one icebath wrote
+// Characters of a candidate alias read when looking for the line icebath wrote in it
 const aliasHead = 8192
 
-// What every alias icebath writes says ahead of the profile it opens
+// What every alias icebath writes says ahead of the profile it opens, then " in " and its settings folder
 const aliasMarker = "icebath -p"
 
 // Folder of the aliases, short commands that open icebath on a profile: the person's folder of the commands icebath puts on PATH
@@ -61,27 +63,82 @@ func head(path string, n int) (string, error) {
 	return strings.TrimPrefix(string(buf[:read]), "\xef\xbb\xbf"), nil
 }
 
-// Whether the file is an alias icebath wrote
-func ours(path string) bool {
-	text, err := head(path, aliasHead)
-	return err == nil && strings.Contains(text, aliasMarker)
+// An alias icebath wrote, as its file says: the profile it opens and the settings folder of that profile
+type written struct {
+	profile, folder string
 }
 
-// Alias icebath wrote under the name, empty when there is none
+// What the alias file says, false for a file that is no alias icebath wrote. An alias that names no folder opens the folder icebath uses
+// when ICEBATH_HOME is not set
+func readAlias(path string) (written, bool) {
+	content, err := head(path, aliasHead)
+	if err != nil {
+		return written{}, false
+	}
+	at := strings.Index(content, aliasMarker+" ")
+	if at < 0 {
+		return written{}, false
+	}
+	line, _, _ := strings.Cut(content[at+len(aliasMarker)+1:], "\n")
+	line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	name, folder, _ := strings.Cut(line, " in ")
+	fields := strings.Fields(name)
+	if len(fields) == 0 {
+		return written{}, false
+	}
+	canon, err := Normalize(fields[0])
+	if err != nil {
+		return written{}, false
+	}
+	if folder = strings.TrimSpace(folder); folder == "" {
+		folder = plainFolder()
+	}
+	return written{profile: canon, folder: folder}, true
+}
+
+// Settings folder icebath uses when ICEBATH_HOME is not set, empty when the system names no config folder
+func plainFolder() string {
+	configured, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	suffix, _ := home.Suffix(os.Getenv(home.SuffixVariable))
+	return filepath.Join(configured, home.Name+suffix)
+}
+
+// Whether two names of settings folders name one folder
+func sameFolder(a, b string) bool {
+	return a != "" && b != "" && fsx.Resolved(filepath.Clean(a)) == fsx.Resolved(filepath.Clean(b))
+}
+
+// Settings folder this process's command line works in, as Home names it; empty when there is none
+func currentFolder() string {
+	root, _, err := Home()
+	if err != nil {
+		return ""
+	}
+	return root
+}
+
+// Alias icebath wrote under the name, of any settings folder, empty when there is none
 func OurAlias(alias string) (string, error) {
 	path, err := AliasPath(alias)
 	if err != nil {
 		return "", err
 	}
-	if ours(path) {
+	if _, ok := readAlias(path); ok {
 		return path, nil
 	}
 	return "", nil
 }
 
-// Why the name can't be an alias, empty when it can: reserved, a command of icebath, or a command already on the PATH that is not an alias
-// icebath wrote
+// Why the name can't be an alias, empty when it can: reserved, a command of icebath, an alias of another settings folder, or a command
+// already on the PATH that is not an alias icebath wrote
 func Collision(name string) (string, error) {
+	return collision(currentFolder(), name)
+}
+
+func collision(folder, name string) (string, error) {
 	canon, err := Normalize(name)
 	if err != nil {
 		return "", err
@@ -94,6 +151,13 @@ func Collision(name string) (string, error) {
 	}
 	if subcommands[canon] {
 		return fmt.Sprintf("%s is the name of an icebath command.", canon), nil
+	}
+	expected, err := AliasPath(canon)
+	if err != nil {
+		return "", err
+	}
+	if alias, ok := readAlias(expected); ok && !sameFolder(alias.folder, folder) {
+		return fmt.Sprintf("%s opens a profile of the settings folder %s already.", canon, fsx.Tilde(alias.folder)), nil
 	}
 	tool := "which"
 	if runtime.GOOS == "windows" {
@@ -115,11 +179,7 @@ func Collision(name string) (string, error) {
 	if existing == "" {
 		return "", nil
 	}
-	expected, err := AliasPath(canon)
-	if err != nil {
-		return "", err
-	}
-	if existing == expected && ours(expected) {
+	if _, ok := readAlias(expected); ok && existing == expected {
 		return "", nil
 	}
 	return fmt.Sprintf("%s is already a command on this computer, at %s.", canon, existing), nil
@@ -134,9 +194,15 @@ func AliasesOnPath() (bool, error) {
 	return slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir), nil
 }
 
-// Writes the alias that opens icebath on the profile target, or on the profile of its own name: its file, or an error saying why it could
-// not be written
+// Writes the alias that opens icebath on the profile target, or on the profile of its own name, of the settings folder this command line
+// works in: its file, or an error saying why it could not be written
 func MakeAlias(name, target string) (string, error) {
+	return makeAlias(currentFolder(), name, target)
+}
+
+// Writes the alias that opens icebath on the profile of the settings folder, the folder written into it so it opens that one whatever
+// ICEBATH_HOME says where it runs
+func makeAlias(folder, name, target string) (string, error) {
 	canon, err := Normalize(name)
 	if err != nil {
 		return "", err
@@ -161,17 +227,20 @@ func MakeAlias(name, target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	exe, lookErr := exec.LookPath("icebath")
+	if lookErr != nil || exe == "" {
+		exe = "icebath"
+	}
 	if runtime.GOOS == "windows" {
-		err = fsx.Write(path, []byte(fmt.Sprintf("@echo off\r\nicebath -p %s %%*\r\n", profile)), 0o644)
+		// setlocal keeps the folder out of the console the command runs in
+		err = fsx.Write(path, []byte(fmt.Sprintf("@echo off\r\nsetlocal\r\nrem %s %s in %s\r\nset \"%s=%s\"\r\n\"%s\" -p %s %%*\r\n", aliasMarker,
+			profile, folder, home.Variable, folder, exe, profile)), 0o644)
 	} else {
-		exe, lookErr := exec.LookPath("icebath")
-		if lookErr != nil || exe == "" {
-			exe = "icebath"
-		}
-		err = fsx.Write(path, []byte(fmt.Sprintf("#!/bin/sh\nexec %s -p %s \"$@\"\n", strs.Quote(exe), profile)), 0o755)
+		err = fsx.Write(path, []byte(fmt.Sprintf("#!/bin/sh\n# %s %s in %s\n%s=%s exec %s -p %s \"$@\"\n", aliasMarker, profile, folder,
+			home.Variable, strs.Quote(folder), strs.Quote(exe), profile)), 0o755)
 	}
 	if err != nil {
-		return "", fmt.Errorf("The alias %s could not be written: %s.", path, failure(err))
+		return "", fmt.Errorf("The shell command %s could not be written: %s.", path, failure(err))
 	}
 	return path, nil
 }
@@ -184,8 +253,13 @@ func failure(err error) string {
 	return strings.TrimSuffix(strings.TrimSpace(err.Error()), ".")
 }
 
-// Removes the alias icebath wrote under the name, whether there was one
+// Removes the alias icebath wrote under the name for the settings folder this command line works in, whether there was one
 func RemoveAlias(name string) (bool, error) {
+	return removeAlias(currentFolder(), name)
+}
+
+// Removes the alias icebath wrote under the name for the settings folder, whether there was one; an alias of another folder stays
+func removeAlias(folder, name string) (bool, error) {
 	canon, err := Normalize(name)
 	if err != nil {
 		return false, err
@@ -193,9 +267,13 @@ func RemoveAlias(name string) (bool, error) {
 	if ValidAlias(canon) != nil {
 		return false, nil
 	}
-	path, err := OurAlias(canon)
-	if err != nil || path == "" {
+	path, err := AliasPath(canon)
+	if err != nil {
 		return false, err
+	}
+	alias, ok := readAlias(path)
+	if !ok || !sameFolder(alias.folder, folder) {
+		return false, nil
 	}
 	return os.Remove(path) == nil, nil
 }
@@ -222,40 +300,79 @@ func Command(name string) (done, failed string) {
 	return "The shell command " + canon + " opens icebath on this profile.", ""
 }
 
-// Moves the shell command of a renamed profile to its new name, made for it even when the old name had none: what was done, or what failed
-func FollowAlias(old, renamed string) (done, failed string) {
-	if _, err := RemoveAlias(old); err != nil {
+// Moves the shell commands of a renamed profile of the settings folder to its new name: one named after the profile takes the new name,
+// one named otherwise opens the new name. Nothing for a profile that had none
+func followAlias(folder, old, renamed string) (done, failed string) {
+	aliases, err := aliasesOf(folder)
+	if err != nil {
+		return "", "icebath could not look for the shell command of " + old + ": " + failure(err) + "."
+	}
+	alias, ok := aliases[old]
+	if !ok {
+		return "", ""
+	}
+	if alias != old {
+		if _, err := makeAlias(folder, alias, renamed); err != nil {
+			return "", strs.Sentence(err.Error())
+		}
+		return "The shell command " + alias + " opens " + renamed + " now.", ""
+	}
+	if _, err := removeAlias(folder, old); err != nil {
 		return "", "The shell command " + old + " could not be removed: " + failure(err) + "."
 	}
-	collision, err := Collision(renamed)
+	collision, err := collision(folder, renamed)
 	switch {
 	case err != nil:
 		return "", "No shell command named " + renamed + " was made: " + failure(err) + "."
 	case collision != "":
 		return "", "No shell command named " + renamed + " was made, because " + strs.Lower(strings.TrimSuffix(collision, ".")) + "."
 	}
-	if _, err := MakeAlias(renamed, ""); err != nil {
+	if _, err := makeAlias(folder, renamed, ""); err != nil {
 		return "", strs.Sentence(err.Error())
 	}
 	return "The shell command is " + renamed + " now.", ""
 }
 
-// Removes the shell command icebath wrote for a deleted profile: what was done, nothing when there was none, or what failed
-func DropAlias(name string) (done, failed string) {
-	path, err := OurAlias(name)
+// Removes the shell commands icebath wrote for a deleted profile of the settings folder
+func dropAlias(folder, name string) (done, failed string) {
+	canon, err := Normalize(name)
 	if err != nil {
-		return "", "icebath could not look for the shell command " + name + ": " + failure(err) + "."
-	}
-	if path == "" {
 		return "", ""
 	}
-	if removed, err := RemoveAlias(name); err != nil || !removed {
-		return "", "The shell command " + fsx.Tilde(path) + " could not be removed."
+	dir, err := AliasDir()
+	if err != nil {
+		return "", ""
 	}
-	return "Removed the shell command " + fsx.Tilde(path) + ".", ""
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", ""
+		}
+		return "", "icebath could not look for the shell command of " + name + ": " + failure(err) + "."
+	}
+	var removed, kept []string
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		alias, ok := readAlias(path)
+		if !ok || alias.profile != canon || !sameFolder(alias.folder, folder) {
+			continue
+		}
+		if os.Remove(path) == nil {
+			removed = append(removed, fsx.Tilde(path))
+		} else {
+			kept = append(kept, fsx.Tilde(path))
+		}
+	}
+	if len(kept) > 0 {
+		failed = "The shell command " + strs.And(kept) + " could not be removed."
+	}
+	if len(removed) > 0 {
+		done = "Removed the shell command " + strs.And(removed) + "."
+	}
+	return done, failed
 }
 
-// Alias that opens the profile, empty when none does
+// Alias that opens the profile of the settings folder this command line works in, empty when none does
 func AliasOf(profile string) (string, error) {
 	canon, err := Normalize(profile)
 	if err != nil {
@@ -265,8 +382,14 @@ func AliasOf(profile string) (string, error) {
 	return aliases[canon], err
 }
 
-// Alias of each profile, read in one pass over the folder of aliases, one named otherwise winning over one named for the profile
+// Alias of each profile of the settings folder this command line works in, read in one pass over the folder of aliases, one named otherwise
+// winning over one named for the profile
 func Aliases() (map[string]string, error) {
+	return aliasesOf(currentFolder())
+}
+
+// Alias of each profile of the settings folder, one named otherwise winning over one named for the profile
+func aliasesOf(folder string) (map[string]string, error) {
 	out := map[string]string{}
 	dir, err := AliasDir()
 	if err != nil {
@@ -299,29 +422,43 @@ func Aliases() (map[string]string, error) {
 		if windows && ext != ".bat" || !windows && ext != "" {
 			continue
 		}
-		content, err := head(path, aliasHead)
-		if err != nil {
-			continue
-		}
-		at := strings.Index(content, aliasMarker+" ")
-		if at < 0 {
-			continue
-		}
-		fields := strings.Fields(content[at+len(aliasMarker)+1:])
-		if len(fields) == 0 {
-			continue
-		}
-		canon, err := Normalize(fields[0])
-		if err != nil {
+		found, ok := readAlias(path)
+		if !ok || !sameFolder(found.folder, folder) {
 			continue
 		}
 		alias := entry.Name()
 		if windows {
 			alias = strings.TrimSuffix(alias, ext)
 		}
-		if _, have := out[canon]; alias != canon || !have {
-			out[canon] = alias
+		if _, have := out[found.profile]; alias != found.profile || !have {
+			out[found.profile] = alias
 		}
 	}
 	return out, nil
+}
+
+// The shell commands of the profiles of the settings folder as profiles are renamed and deleted, in every process that follows the act
+type aliases struct {
+	config *config.Config
+}
+
+// Removes the shell commands of a deleted profile
+func (a aliases) Delete(profile string) error {
+	if _, failed := dropAlias(a.config.Dir(), profile); failed != "" {
+		return Worded(failed)
+	}
+	return nil
+}
+
+// Moves the shell commands of a renamed profile to its new name
+func (a aliases) Move(old, renamed string) ([]string, error) {
+	done, failed := followAlias(a.config.Dir(), old, renamed)
+	var lines []string
+	if done != "" {
+		lines = append(lines, done)
+	}
+	if failed != "" {
+		return lines, Worded(failed)
+	}
+	return lines, nil
 }

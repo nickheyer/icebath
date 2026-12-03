@@ -907,10 +907,12 @@ func (p *Plan) Empty() bool {
 // entry renamed is never lost on the way. A rename only read into a whole table that its owner refuses gives way to the write as it was
 // sent: the entry kept whole under its new name, the old one taken out
 func (p *Plan) Keep() error {
-	c := p.config
 	if len(p.changes) == 0 {
 		return nil
 	}
+	// Every write of the plan lands with no other write of the same files between them
+	c, end := p.config.together()
+	defer end()
 	if len(p.changes) == 1 && p.changes[0].to == "" && p.changes[0].key == p.key && equal(p.changes[0].value, p.kept) {
 		return c.Change(p.key, p.kept)
 	}
@@ -939,6 +941,10 @@ func (p *Plan) Keep() error {
 		if err := c.Refused(key, each.value); err != nil {
 			return err
 		}
+	}
+	// Every file the plan writes is held before its first write, in one order, so a file that can't be held leaves nothing half written
+	if err := c.holdAll(p.written()); err != nil {
+		return err
 	}
 	// Entries whose rename gave way to the write as it was sent, by their new keys, and the old entries to take out after everything else
 	whole := map[string]bool{}
@@ -984,11 +990,15 @@ func renamedTo(each change) string {
 // Makes the writes of the plan as the owner of the key makes its own, past the guard of the key, which checked the value whole already:
 // every write found unlocked first, then made as Keep makes them
 func (p *Plan) Own() error {
-	c := p.config
 	if len(p.changes) == 0 {
 		return nil
 	}
+	c, end := p.config.together()
+	defer end()
 	if err := p.unlocked(); err != nil {
+		return err
+	}
+	if err := c.holdAll(p.written()); err != nil {
 		return err
 	}
 	return p.made(func(each change) error {
@@ -997,6 +1007,15 @@ func (p *Plan) Own() error {
 		}
 		return c.Set(each.key, each.value)
 	})
+}
+
+// Keys the plan writes
+func (p *Plan) written() []string {
+	keys := make([]string, 0, len(p.changes))
+	for _, each := range p.changes {
+		keys = append(keys, each.key)
+	}
+	return keys
 }
 
 // Why a write of the plan can't be made here, nil when none is locked: an entry renamed under either of its names

@@ -23,7 +23,7 @@ type Unanswerable string
 func (u Unanswerable) Error() string { return string(u) }
 
 // Asks the person of the session questions another than the agent puts, such as an extension, as the clarify tool asks them and shown as
-// asked by from (the extension Foo) wherever the session is shown: the app, the chat it talks to, an editor, a run of the HTTP API.
+// asked by from (the extension Foo) wherever the session is shown: the app, the chat app it talks to, an editor, a run of the HTTP API.
 // Questions the session waits on already are answered first, the wait counting against the context. Refused with an Unanswerable where
 // nobody can answer: a run of one query, a scheduled job or another run nobody attends, a subagent's session, a session nothing shows
 func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Question) (tools.Reply, error) {
@@ -45,10 +45,10 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 		return tools.Reply{}, Unanswerable("The session runs one query and ends, so nobody answers questions in it.")
 	case r.subagent() != nil:
 		return tools.Reply{}, Unanswerable("The session is a subagent's, and nobody answers questions in a subagent's session.")
-	case !a.approvals.Answerable(approvals.Context{Session: id, Config: settings, Source: session.GetSource(), Finite: r.finite.Load()}):
+	case !a.approvals.Answerable(approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()}):
 		return tools.Reply{}, Unanswerable("The session runs with nobody to answer it, such as a scheduled job, so nobody answers questions in it.")
 	}
-	// The chat the session talks to follows it, so the questions reach it outside a reply too
+	// The chat app the session talks to follows it, so the questions reach it outside a reply too
 	if a.chats != nil && a.chats.Host() != nil {
 		a.chats.Host().Attend(r.profile, id)
 	}
@@ -56,7 +56,7 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 	shown := len(r.watchers) > 0
 	r.mu.Unlock()
 	if !shown {
-		return tools.Reply{}, Unanswerable("Nothing shows the session now, no window, chat or editor, so nobody would see the questions.")
+		return tools.Reply{}, Unanswerable("Nothing shows the session now, no window, chat app or editor, so nobody would see the questions.")
 	}
 	return a.questioned(ctx, r, questions, from, 0)
 }
@@ -101,7 +101,7 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	if a.terminal != nil {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
 	}
-	asking := approvals.Context{Session: id, Config: settings, Source: session.GetSource(), Finite: r.finite.Load()}
+	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
 		return a.questioned(ctx, r, questions, from, 0)
 	}

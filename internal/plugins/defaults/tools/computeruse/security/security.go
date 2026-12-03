@@ -48,7 +48,7 @@ func driver(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 				return "Only a signed driver controls the screen now.", nil
 			}})
 	}
-	if program := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(computeruseconfig.DriverCommand))); program != "" && fsx.IsFile(program) {
+	if program := cfg.GetPath(computeruseconfig.DriverCommand); program != "" && fsx.IsFile(program) {
 		found, err := security.Swappable(program, "program-", "the driver that controls the screen")
 		if err != nil {
 			return nil, err

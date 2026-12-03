@@ -301,15 +301,14 @@ func (c *catalog) Catalog(ctx context.Context, env *models.Env) (models.Catalog,
 	c.mu.Lock()
 	unread := time.Since(c.unread[path]) < directoryRetry && !env.Refresh
 	c.mu.Unlock()
-	rows := env.Host.Manifest(env.Config, openrouterconfig.Name, env.Refresh)
-	if len(rows) == 0 {
-		for _, id := range env.Host.Spec(env.Route).StaticModels {
-			note, ok := notes[id]
-			if !ok && strings.HasSuffix(id, ":free") {
-				note = "free"
-			}
-			rows = append(rows, models.ManifestModel{ID: id, Description: note})
+	// The models its catalog curates, as every kind's list starts from them
+	var rows []models.ManifestModel
+	for _, id := range env.Host.KindList(env.Config, env.Host.Spec(env.Route), env.Refresh) {
+		note, ok := notes[id]
+		if !ok && strings.HasSuffix(id, ":free") {
+			note = "free"
 		}
+		rows = append(rows, models.ManifestModel{ID: id, Description: note})
 	}
 	fallback := models.Catalog{Fallback: true, Notes: map[string]string{}}
 	for _, row := range rows {

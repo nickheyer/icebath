@@ -78,8 +78,10 @@ type Hook struct {
 	// Why it can't be changed here when an administrator declares it, in words; empty when it can
 	Managed string `protobuf:"bytes,30,opt,name=managed,proto3" json:"managed,omitempty"`
 	// Why a declared route does not read, in words naming its key; it takes no event until it does
-	Problem       string `protobuf:"bytes,31,opt,name=problem,proto3" json:"problem,omitempty"`
-	Setting       string `protobuf:"bytes,32,opt,name=setting,proto3" json:"setting,omitempty"`
+	Problem string `protobuf:"bytes,31,opt,name=problem,proto3" json:"problem,omitempty"`
+	Setting string `protobuf:"bytes,32,opt,name=setting,proto3" json:"setting,omitempty"`
+	// Folders its runs change without asking, besides the session's folder
+	Writable      []string `protobuf:"bytes,33,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -336,6 +338,13 @@ func (x *Hook) GetSetting() string {
 		return x.Setting
 	}
 	return ""
+}
+
+func (x *Hook) GetWritable() []string {
+	if x != nil {
+		return x.Writable
+	}
+	return nil
 }
 
 // A scheme of signature a webhook may take
@@ -1384,7 +1393,7 @@ var File_icebath_plugins_webhooks_v1_webhooks_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/webhooks/v1/webhooks.proto\x12\x1bicebath.plugins.webhooks.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc7\a\n" +
+	"*icebath/plugins/webhooks/v1/webhooks.proto\x12\x1bicebath.plugins.webhooks.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe3\a\n" +
 	"\x04Hook\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x16\n" +
@@ -1421,7 +1430,8 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\bdeclared\x18\x1d \x01(\bR\bdeclared\x12\x18\n" +
 	"\amanaged\x18\x1e \x01(\tR\amanaged\x12\x18\n" +
 	"\aproblem\x18\x1f \x01(\tR\aproblem\x12\x18\n" +
-	"\asetting\x18  \x01(\tR\asetting\"\x82\x01\n" +
+	"\asetting\x18  \x01(\tR\asetting\x12\x1a\n" +
+	"\bwritable\x18! \x03(\tR\bwritable\"\x82\x01\n" +
 	"\x06Scheme\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +

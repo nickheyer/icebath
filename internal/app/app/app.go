@@ -127,7 +127,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 }
 
 // What follows the settings of Theme: the style the app wears, the light style and whether it is worn, whether the windows move and a
-// comet runs round the one in front, and what each picture of the backdrop of a new chat is
+// comet runs round the one in front, and what each picture of the backdrop of a new session is
 func themed() map[string]func(*tui.Kit, string) tea.Cmd {
 	follows := map[string]func(*tui.Kit, string) tea.Cmd{
 		appconfig.Style: func(kit *tui.Kit, value string) tea.Cmd {
@@ -181,7 +181,7 @@ func pictureOf(value string) string {
 	return strings.TrimSpace(picture)
 }
 
-// A picture of the backdrop was set, or the app started with it: new chats draw their backdrop from the pictures as they are now, every
+// A picture of the backdrop was set, or the app started with it: new sessions draw their backdrop from the pictures as they are now, every
 // card drawn again once as a new look has them. A file that can't be drawn is looked at off the UI loop and said in a toast; one that
 // can be is said nothing of, and nothing reaches the UI loop for it
 func backdrop(kit *tui.Kit, slot brand.Slot, value string) tea.Cmd {
@@ -196,13 +196,9 @@ func backdrop(kit *tui.Kit, slot brand.Slot, value string) tea.Cmd {
 	})
 }
 
-// What the row of a picture of the backdrop shows: icebath, None, or the file
+// shownPicture returns the picture's name or file, and nothing for no picture.
 func shownPicture(ask tui.Ask) string {
-	picture := pictureOf(ask.Values[ask.Key])
-	if picture == brand.None {
-		return "None"
-	}
-	return picture
+	return pictureOf(ask.Values[ask.Key])
 }
 
 // Picker of a picture of the backdrop: icebath's, none, or a file to name
@@ -263,7 +259,9 @@ func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	case current == brand.None:
 		list.Select(1)
 	}
-	return hub.Push(list)
+	cmd := hub.Push(list)
+	kit.Emptying(hub, list, ask, current)
+	return cmd
 }
 
 // Saves the value of a setting of the profile in use as its control in Settings does, saying in a toast what that control says

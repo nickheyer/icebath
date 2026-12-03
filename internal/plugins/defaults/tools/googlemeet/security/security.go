@@ -33,8 +33,8 @@ func announce(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	return []security.Finding{{Severity: security.Medium, Title: "The Google Meet bot writes down calls without saying so",
 		About: "The bot joins under its name and writes down what everyone says from the call's captions, and says nothing of it in the " +
 			"call's chat. Recording people without telling them is unlawful in many places.",
-		Fix:     "Turn on Say who it is under Google Meet in the settings, or tell the people in each call yourself.",
-		Repairs: "Turns on Say who it is under Google Meet.", Repair: func(context.Context) (string, error) {
+		Fix:     "Turn on Announce under Google Meet in the settings, or tell the people in each call yourself.",
+		Repairs: "Turns on Announce under Google Meet.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(meetconfig.Announce, true); err != nil {
 				return "", err
 			}
@@ -50,8 +50,8 @@ func chats(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return []security.Finding{{Severity: security.Low, Title: "People in chat apps send the Google Meet bot into calls",
 		About: "Whoever a chat app lets run /meet can have the bot join a call under this profile, speak there and read what was said in " +
 			"it, its signed-in Google account too.",
-		Fix:     "Limit who may run /meet in the access settings of each chat app, or turn off Join from chat apps under Google Meet.",
-		Repairs: "Turns off Join from chat apps under Google Meet.", Repair: func(context.Context) (string, error) {
+		Fix:     "Limit who may run /meet in the access settings of each chat app, or turn off From chat apps under Google Meet.",
+		Repairs: "Turns off From chat apps under Google Meet.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(meetconfig.FromChats, false); err != nil {
 				return "", err
 			}

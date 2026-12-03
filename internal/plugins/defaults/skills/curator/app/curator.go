@@ -170,7 +170,7 @@ func (p *page) open(target string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
-	p.hub.Busy("Reading the curator…")
+	p.hub.Busy("Reading the curator...")
 	// The state and the options are read side by side, and where the page was opened at is reached once both are, as long as the state
 	// could be read
 	both := 2
@@ -185,7 +185,7 @@ func (p *page) open(target string) tea.Cmd {
 
 // Reads the state and the options again, the note saying so until the state is read
 func (p *page) refresh() tea.Cmd {
-	p.hub.Busy("Reading the curator again…")
+	p.hub.Busy("Reading the curator again...")
 	return tea.Batch(p.load(func() tea.Cmd {
 		if p.hub.Waiting() {
 			p.hub.Quiet()
@@ -341,7 +341,7 @@ func (p *page) reach(target string) tea.Cmd {
 			return p.skillPage(name)
 		}
 		if change := p.act(name, strings.ToLower(verb)); change != nil {
-			return p.call("Saving…", change)
+			return p.call("Saving...", change)
 		}
 	}
 	if p.skill(target) != nil {
@@ -409,13 +409,13 @@ func (p *page) call(busy string, call func() (*curatorv1.ChangeResponse, error))
 }
 
 func (p *page) pause(paused bool) tea.Cmd {
-	return p.call("Saving…", func() (*curatorv1.ChangeResponse, error) {
+	return p.call("Saving...", func() (*curatorv1.ChangeResponse, error) {
 		return p.service.Pause(p.kit.Env.Ctx, &curatorv1.PauseRequest{Profile: p.profile, Paused: paused})
 	})
 }
 
 func (p *page) stop() tea.Cmd {
-	return p.call("Stopping…", func() (*curatorv1.ChangeResponse, error) {
+	return p.call("Stopping...", func() (*curatorv1.ChangeResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &curatorv1.StopRequest{Profile: p.profile})
 	})
 }
@@ -665,7 +665,7 @@ func (p *page) runPage(id string) tea.Cmd {
 				}
 				pg.Confirm(cards.Question{Text: "Put back every change of the run of " + render.When(run.GetStarted().AsTime()) + "? Skills it archived come " +
 					"back and merges are undone.", Verb: "Put back"}, func() tea.Cmd {
-					return p.call("Putting back…", func() (*curatorv1.ChangeResponse, error) {
+					return p.call("Putting back...", func() (*curatorv1.ChangeResponse, error) {
 						return p.service.Undo(p.kit.Env.Ctx, &curatorv1.UndoRequest{Profile: p.profile, Id: id})
 					})
 				})
@@ -702,7 +702,6 @@ func (p *page) skills() tea.Cmd {
 		Key:     Screen + ":skills",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Search:  "Search skills",
 		Intro: func() []string {
 			return []string{"Every skill of the profile. The curator tends the agent's own and those you adopt, never one you pin."}
 		},
@@ -823,7 +822,7 @@ func (p *page) skillActs(name string) []*job {
 		return nil
 	}
 	act := func(title, about, verb string) *job {
-		return &job{title: title, about: about, verb: verb, run: func(*cards.List) tea.Cmd { return p.call("Saving…", p.act(name, verb)) }}
+		return &job{title: title, about: about, verb: verb, run: func(*cards.List) tea.Cmd { return p.call("Saving...", p.act(name, verb)) }}
 	}
 	var acts []*job
 	if s.GetState() == skills.StateArchived {
@@ -851,7 +850,7 @@ func (p *page) skillActs(name string) []*job {
 					if s.GetNeeded() {
 						text = "Archive " + name + "? A scheduled job, a bundle or every session loads it and then finds it gone. You can restore it here."
 					}
-					l.Confirm(cards.Question{Text: text, Verb: "Archive"}, func() tea.Cmd { return p.call("Saving…", p.act(name, "archive")) })
+					l.Confirm(cards.Question{Text: text, Verb: "Archive"}, func() tea.Cmd { return p.call("Saving...", p.act(name, "archive")) })
 					return nil
 				}})
 		}
@@ -964,7 +963,6 @@ func (p *page) changes(skill string) tea.Cmd {
 		Key:     Screen + ":changes:" + skill,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Search:  "Search changes",
 		Intro: func() []string {
 			return []string{"Who changed what and when, newest first. Taking a change back keeps what was there as a change of its own."}
 		},
@@ -1019,12 +1017,12 @@ func (p *page) changes(skill string) tea.Cmd {
 						return nil
 					}
 					limit += changesPage
-					return read("Reading older changes…", nil)
+					return read("Reading older changes...", nil)
 				}
 				c := changes[i]
 				l.Confirm(cards.Question{Text: "Take back “" + actionWords(c.GetAction()) + " " + c.GetSkill() + "” of " + render.When(c.GetWhen().AsTime()) + "?",
 					Verb: "Take back"}, func() tea.Cmd {
-					p.hub.Busy("Taking back…")
+					p.hub.Busy("Taking back...")
 					request := &curatorv1.RevertRequest{Profile: p.profile, Id: c.GetId()}
 					return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
 						return p.service.Revert(p.kit.Env.Ctx, request)
@@ -1039,7 +1037,7 @@ func (p *page) changes(skill string) tea.Cmd {
 	})
 	view.ToggleDetail()
 	p.watch(view)
-	return tea.Batch(p.hub.Push(view), read("Reading the changes…", nil))
+	return tea.Batch(p.hub.Push(view), read("Reading the changes...", nil))
 }
 
 // Asks how many days, lists what an archive of unused skills or a deletion of archived ones would take, and asks before it acts
@@ -1062,7 +1060,7 @@ func (p *page) prune(purge bool) tea.Cmd {
 				return p.hub.Fail("Type a number of days, such as 30.")
 			}
 			request := &curatorv1.PruneRequest{Profile: p.profile, Days: int32(n), DryRun: true}
-			p.hub.Busy("Finding skills…")
+			p.hub.Busy("Finding skills...")
 			return tui.Call(p.hub, func() (*curatorv1.PruneResponse, error) { return p.clean(purge, request) }, func(found *curatorv1.PruneResponse) tea.Cmd {
 				p.hub.Quiet()
 				if len(found.GetNames()) == 0 {
@@ -1116,7 +1114,7 @@ func (p *page) matches(f *tui.Flow, purge bool, verb string, days int, names []s
 					text = "Delete " + strs.Count(len(names), "archived skill") + " for good? Nothing brings them back."
 				}
 				l.Confirm(cards.Question{Text: text, Verb: verb, Deletes: purge}, func() tea.Cmd {
-					p.hub.Busy("Working…")
+					p.hub.Busy("Working...")
 					request := &curatorv1.PruneRequest{Profile: p.profile, Days: int32(days)}
 					return tui.Call(p.hub, func() (*curatorv1.PruneResponse, error) { return p.clean(purge, request) },
 						func(done *curatorv1.PruneResponse) tea.Cmd {

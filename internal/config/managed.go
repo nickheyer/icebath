@@ -133,10 +133,13 @@ func (c *Config) pinLock(key string, env bool) *LockedError {
 	return &LockedError{Key: key, By: ByAdministrator, Source: c.managedSource(file)}
 }
 
-// One of the administrator's files as last read, by the version of the file it was read from
+// One of the administrator's files as last read, by the version of the file it was read from and whether it was settled then, and the
+// bytes it held
 type adminFile struct {
-	stamp  string
-	values map[string]any
+	stamp   string
+	settled bool
+	values  map[string]any
+	data    []byte
 }
 
 // Folder of the administrator's settings as ManagedDir finds it, looked for once for a reading
@@ -153,16 +156,24 @@ func (c *Config) managedSource(name string) string {
 }
 
 // Values of one of the administrator's files as parse reads them, kind naming that reading, and the version they were read from, read again
-// only once it changes; a file that does not read is told loudly and pins nothing
+// only once it changes, or while it had changed too lately to tell; a file that does not read is told loudly and pins nothing
 func (c *core) adminRead(path, kind string, parse func(data []byte) (map[string]any, error)) (map[string]any, string) {
-	stamp := version(path)
+	stamp, settled := fsx.Settled(path)
+	key := path + "\x00" + kind
 	if stamp == "" {
+		// A file that went is told as one that changed, before anything reads what is left
+		c.adminMu.Lock()
+		defer c.adminMu.Unlock()
+		if _, had := c.admin[key]; had {
+			delete(c.admin, key)
+			c.freshened("")
+		}
 		return nil, ""
 	}
 	c.adminMu.Lock()
-	cached, ok := c.admin[path+"\x00"+kind]
+	cached, ok := c.admin[key]
 	c.adminMu.Unlock()
-	if ok && cached.stamp == stamp {
+	if ok && cached.settled && cached.stamp == stamp {
 		return cached.values, stamp
 	}
 	data, err := os.ReadFile(path)
@@ -184,8 +195,13 @@ func (c *core) adminRead(path, kind string, parse func(data []byte) (map[string]
 		values = nil
 	}
 	c.adminMu.Lock()
-	c.admin[path+"\x00"+kind] = adminFile{stamp: stamp, values: values}
-	c.adminMu.Unlock()
+	defer c.adminMu.Unlock()
+	was, had := c.admin[key]
+	c.admin[key] = adminFile{stamp: stamp, settled: settled, values: values, data: data}
+	// Other bytes than the last read found are told before anything reads what they gave
+	if !had || !bytes.Equal(was.data, data) {
+		c.freshened("")
+	}
 	return values, stamp
 }
 
@@ -203,8 +219,20 @@ func (c *core) adminConfig(data []byte) (map[string]any, error) {
 	if !ok {
 		return nil, &shapeError{kind: kindOf(doc)}
 	}
-	values, _ := c.expand(pinnable(m), os.LookupEnv, func() string { return "the environment icebath started with" }).(map[string]any)
+	values, _ := c.expand(pinnable(m), pinLookup, pinPlace).(map[string]any)
 	return values, nil
+}
+
+// pinLookup looks up a variable that a pin names, in the environment icebath started in.
+// A blank variable keeps its reference, so the pin that names it counts as not set (pinValue).
+func pinLookup(name string) (string, bool) {
+	value, ok := os.LookupEnv(name)
+	return value, ok && strings.TrimSpace(value) != ""
+}
+
+// pinPlace names where the variables of a pin are looked up, as a warning about one that is not set says it.
+func pinPlace() string {
+	return "the environment icebath started with"
 }
 
 // Settings of the administrator's config.yaml as adminConfig reads them, but as the file writes them, every reference kept: what a person is
@@ -585,10 +613,23 @@ func pinValue(setting Setting, known bool, pin any) any {
 	if !known {
 		return pin
 	}
-	// The text of a pin is what the administrator gives, whatever references it holds: no person's variable stands in for it
-	checked, err := setting.checked(pin, false)
-	if err != nil {
+	// A pin is judged by the one rule, as a file's value is. Its text is what the administrator gives: no variable is read into it, so a
+	// reference left in it sets nothing
+	taken, ok := setting.taken(pin, false)
+	if !ok {
 		return setting.DefaultValue()
 	}
-	return checked
+	// A pinned list of text is handed out as a list of text
+	if items, isList := taken.([]any); isList {
+		if _, records := setting.Default.([]any); !records {
+			list := make([]string, 0, len(items))
+			for _, item := range items {
+				if text, isText := item.(string); isText {
+					list = append(list, text)
+				}
+			}
+			return list
+		}
+	}
+	return taken
 }

@@ -166,7 +166,7 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 			"directive and specific.", nil)
 	}
 	restrictions := "- Children cannot call delegate_task, clarify, memory, or cronjob.\n"
-	if depth := maxSpawnDepth(cfg); depth >= 2 && cfg.GetBool(delegationconfig.OrchestratorEnabled) {
+	if depth := maxSpawnDepth(cfg); depth >= 2 {
 		restrictions = "- Children cannot call clarify, memory, or cronjob.\n" + fmt.Sprintf("- Children can themselves delegate while depth remains "+
 			"(max_spawn_depth=%d). The runtime derives this from depth automatically.\n", depth)
 	}
@@ -217,6 +217,9 @@ type batch struct {
 	// told nothing of it
 	by    string
 	quiet bool
+	// The batch runs in the background as a unit the ledger keeps, set before its goroutine starts and never changed after: its cost goes
+	// into its record, where whoever tells its session charges it
+	background bool
 }
 
 // Runs a delegate_task call: a control action on running children, or the subagents of its tasks spawned, in the call or in the background
@@ -339,11 +342,21 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 		}
 		c, err := a.spawn(ctx, b, t, places[i], b.writers[i])
 		if err != nil {
+			// The call is refused whole: the subagents made for it go with their sessions, which never ran, and a one-shot run gets back what
+			// it was charged for them
+			store, serr := a.store()
 			for _, built := range b.children {
-				if built != nil {
-					built.cleanup()
+				if built == nil {
+					continue
+				}
+				built.cleanup()
+				if serr == nil {
+					if _, err := store.Delete(context.WithoutCancel(ctx), built.session()); err != nil {
+						log.Warn().Str("session", built.session()).Err(err).Msg("Could not remove the session of a subagent that never ran")
+					}
 				}
 			}
+			a.refundOneshot(parent, cfg, call.Env, len(tasks)-len(b.refused))
 			return nil, errorResult(err.Error())
 		}
 		b.children[i] = c
@@ -389,6 +402,20 @@ func (a *Agent) oneshotBudget(parent *run, cfg *config.Config, env *tools.Env, r
 	}
 	top.spawned += requested
 	return ""
+}
+
+// Gives a one-shot run back what oneshotBudget charged it for a call whose subagents could not all be made
+func (a *Agent) refundOneshot(parent *run, cfg *config.Config, env *tools.Env, charged int) {
+	if !env.OneShot || cfg.GetInt(delegationconfig.OneshotMaxChildren) == 0 {
+		return
+	}
+	top := parent
+	for top.child != nil {
+		top = top.child.parent
+	}
+	top.mu.Lock()
+	top.spawned = max(top.spawned-charged, 0)
+	top.mu.Unlock()
 }
 
 // Runs the subagents of a call to their ends, several at once up to the limit, and gives what they came to; a parent's stop, when it is
@@ -522,25 +549,40 @@ func (a *Agent) finalize(ctx context.Context, b *batch, results []*entry) {
 	for _, e := range results {
 		total += e.cost
 	}
+	// A background unit's cost goes into its record under the ledger's lock, with the mark that nothing more comes of the unit: the session
+	// is charged by whoever tells it, as the ledger lets each part of the cost be taken once
+	if b.background {
+		a.async.update(b.unit, func(kept *record) {
+			kept.Cost += max(total, 0)
+			kept.Settled = true
+		})
+		return
+	}
 	if total <= 0 {
 		return
 	}
+	// A call in the turn charges the session whose turn it is, which this process runs
+	if err := a.countSubagents(ctx, b.parent.sessionID(), total); err != nil {
+		log.Warn().Str("session", b.parent.sessionID()).Err(err).Msg("Could not add the subagents' cost to the session")
+	}
+}
+
+// Adds what subagents cost to the usage of the session, as estimated where the session knows no better
+func (a *Agent) countSubagents(ctx context.Context, session string, total float64) error {
 	store, err := a.store()
 	if err != nil {
-		return
+		return err
 	}
 	row := &sessionsv1.Usage{EstimatedCost: total}
-	if session, err := store.Get(ctx, b.parent.sessionID()); err == nil {
-		if status := session.GetUsage().GetCostStatus(); status == "" || status == "unknown" {
+	if read, err := store.Get(ctx, session); err == nil {
+		if status := read.GetUsage().GetCostStatus(); status == "" || status == "unknown" {
 			row.CostStatus = "estimated"
 		}
-		if source := session.GetUsage().GetCostSource(); source == "" || source == "none" {
+		if source := read.GetUsage().GetCostSource(); source == "" || source == "none" {
 			row.CostSource = "subagent"
 		}
 	}
-	if err := store.RecordUsage(context.WithoutCancel(ctx), b.parent.sessionID(), sessions.Billing{}, "subagent", row); err != nil {
-		log.Debug().Str("session", b.parent.sessionID()).Err(err).Msg("Could not add the subagents' cost to the session")
-	}
+	return store.RecordUsage(context.WithoutCancel(ctx), session, sessions.Billing{}, "subagent", row)
 }
 
 // Fires subagent_stop for each subagent of the batch that finished: its session, role, summary with its secrets masked, status, the tool

@@ -27,7 +27,7 @@ func TestAProgramOfThePersonsChoiceIsAProvider(t *testing.T) {
 	t.Cleanup(func() { cfg.Close() })
 	settings := cfg.In("default")
 	spec, ok := providers.Spec("acp-agent")
-	if !ok || spec.Name != acpconfig.Name || spec.Mode != provider.ModeACP || spec.AuthType != provider.AuthTypeExternalProcess {
+	if !ok || spec.Name != acpconfig.Name || spec.Mode != provider.ModeACP {
 		t.Fatalf("the kind is %+v, %v", spec, ok)
 	}
 	// A provider of the kind runs nothing until the person says what, then the program and the arguments they gave

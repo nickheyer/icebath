@@ -421,7 +421,7 @@ func (a *Agent) evaluateGoal(ctx context.Context, r *run, reply string, began ti
 	}
 	g.TurnsUsed++
 	g.LastTurn = time.Now()
-	r.waiting("Checking whether the goal is done…")
+	r.waiting("Checking whether the goal is done...")
 	judged := a.judge(ctx, r, g, reply)
 	r.waiting("")
 	g.LastVerdict, g.LastReason = judged.verdict, judged.reason
@@ -526,7 +526,7 @@ func (a *Agent) commitGoal(ctx context.Context, r *run, g *goalState) error {
 	if len(current.Gates) != len(g.Gates) {
 		g.Gates = current.Gates
 	}
-	return a.saveGoal(ctx, r, g)
+	return a.swapGoal(ctx, r, current, g)
 }
 
 // After a turn that began at the time given: the goal judged on its reply, an empty one counting as a turn not done, what the judge said

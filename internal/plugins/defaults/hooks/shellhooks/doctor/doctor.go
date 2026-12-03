@@ -174,7 +174,7 @@ func (c checks) webhooks(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	var out []doctor.Finding
 	for _, target := range c.shell.Targets(cfg) {
 		if target.Missing {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + target.Label() + " posts unsigned",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + target.Label() + " posts nothing",
 				Detail: target.Variable + " is not set", Key: "unsigned:" + target.Key,
 				Fix: "Set " + target.Variable + " in the .env of the profile, or name another variable on the page of the webhook in /hooks."})
 		}

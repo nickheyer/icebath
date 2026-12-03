@@ -2,7 +2,6 @@
 package browser
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,16 +36,20 @@ func Register(registry *browser.Registry) {
 func key(cfg *config.Config) string { return strings.TrimSpace(cfg.GetString(firecrawlconfig.APIKey)) }
 
 func base(cfg *config.Config) string {
-	return strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(firecrawlconfig.APIURL)), "https://api.firecrawl.dev"), "/")
+	return strings.TrimRight(strings.TrimSpace(cfg.GetString(firecrawlconfig.APIURL)), "/")
 }
 
-// API address as the settings write it, every ${NAME} kept: what an error or the log says in place of the address it comes to. The usual
-// address when the setting comes to none
+// shownBase returns the written API address with every ${NAME} kept, for errors and the log in place of the address.
+// A value that counts as not set shows the address in force.
 func shownBase(cfg *config.Config) string {
-	if strings.TrimSpace(cfg.GetString(firecrawlconfig.APIURL)) == "" {
-		return "https://api.firecrawl.dev"
+	if _, setting, ok := cfg.Setting(firecrawlconfig.APIURL); ok && cfg.Invalid(setting) {
+		return base(cfg)
 	}
-	return strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Written(firecrawlconfig.APIURL))), "/")
+	written := strings.TrimSpace(cast.ToString(cfg.Written(firecrawlconfig.APIURL)))
+	if written == "" {
+		return base(cfg)
+	}
+	return strings.TrimRight(written, "/")
 }
 
 func headers(cfg *config.Config) (map[string]string, error) {

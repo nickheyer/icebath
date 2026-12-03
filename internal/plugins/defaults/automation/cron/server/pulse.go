@@ -22,6 +22,8 @@ type pulse struct {
 	mu sync.Mutex
 	// When a tick last began, and when one last read the jobs of every profile without failing
 	beat, good time.Time
+	// next is when the sleeping scheduler plans its next look, zero while only a wake starts it.
+	next time.Time
 	// By profile: runs late that were made up, runs late that were skipped as runs missed are not made up, and ticks that could not read
 	// the jobs
 	caught, late, unread map[string]int
@@ -55,6 +57,8 @@ type JobEnd struct {
 type Pulse struct {
 	// When a tick last began, and when one last read the jobs of every profile without failing; zero before one did
 	Beat, Good time.Time
+	// Next is when the scheduler plans its next look, zero while only a jobs change wakes it.
+	Next time.Time
 	// By profile: runs late that were made up, runs late that were skipped, and ticks that could not read the jobs
 	Caught, Late, Unread map[string]int
 	// By profile: runs an outside clock never fired that this icebath fired once their grace passed
@@ -83,6 +87,13 @@ func (p *pulse) ticked(good bool) {
 		return
 	}
 	p.beat, p.exhausted = time.Now(), false
+}
+
+// planned notes when the next look comes, zero while only a wake starts it.
+func (p *pulse) planned(next time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.next = next
 }
 
 // Whether the open files ran out in the last tick
@@ -160,6 +171,6 @@ func (s *Scheduler) Pulse() Pulse {
 	p := &s.pulse
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return Pulse{Beat: p.beat, Good: p.good, Caught: maps.Clone(p.caught), Late: maps.Clone(p.late), Unread: maps.Clone(p.unread),
+	return Pulse{Beat: p.beat, Good: p.good, Next: p.next, Caught: maps.Clone(p.caught), Late: maps.Clone(p.late), Unread: maps.Clone(p.unread),
 		Unfired: maps.Clone(p.unfired), Ends: slices.Clone(p.ends), Fault: p.fault, FaultAt: p.faultAt}
 }

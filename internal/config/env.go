@@ -37,14 +37,12 @@ type Environment interface {
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Variables every process started with the environment of a profile carries, so an icebath it runs works in the same folder on the same
-// profile, whatever profile another window or process runs on: the folder of icebath's settings and profiles, the profile of one run, and
-// the profile a launcher pins over it
+// profile, whatever profile another window or process is on: the folder of icebath's settings and profiles, and the profile
 const (
 	HomeVariable    = "ICEBATH_HOME"
 	ProfileVariable = "ICEBATH_PROFILE"
-	PinnedVariable  = "ICEBATH_PROFILE_NAME"
-	// Profile on its server the window an icebath was started from works on, which the icebath it started opens its own window on when it
-	// reaches the same server
+	// Profile on the server of another computer the window an icebath was started from is on, which the icebath it started opens its own
+	// window on when it reaches the same server
 	WindowVariable = "ICEBATH_WINDOW_PROFILE"
 )
 
@@ -55,7 +53,7 @@ func (c *Config) Carried() map[string]string {
 	if profile == "" {
 		return map[string]string{}
 	}
-	return map[string]string{HomeVariable: c.Dir(), ProfileVariable: profile, PinnedVariable: profile}
+	return map[string]string{HomeVariable: c.Dir(), ProfileVariable: profile}
 }
 
 // Whether the name can name a variable
@@ -74,11 +72,11 @@ var unwritable = map[string]bool{
 	"GIT_SSH_COMMAND": true, "GIT_EXEC_PATH": true, "GIT_SHELL": true, "GIT_SSH": true, "GIT_ASKPASS": true, "SSH_ASKPASS": true,
 	"SUDO_ASKPASS": true, "GIT_EDITOR": true, "GIT_SEQUENCE_EDITOR": true, "GIT_PAGER": true, "GIT_EXTERNAL_DIFF": true, "GIT_PROXY_COMMAND": true,
 	"GIT_TEMPLATE_DIR": true, "GIT_DIR": true, "BASH_ENV": true, "ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true, "VIMINIT": true,
-	"EXINIT": true, HomeVariable: true, ProfileVariable: true, PinnedVariable: true, WindowVariable: true, "ICEBATH_CONFIG": true, "ICEBATH_ENV": true,
+	"EXINIT": true, HomeVariable: true, ProfileVariable: true, WindowVariable: true, "ICEBATH_CONFIG": true, "ICEBATH_ENV": true,
 	"ICEBATH_CONFIG_PATH": true, "ICEBATH_ENV_PATH": true, "ICEBATH_OPTIONAL_MCPS": true, "ICEBATH_YOLO_MODE": true, "ICEBATH_ACCEPT_HOOKS": true,
 	"ICEBATH_REDACT_SECRETS": true, "ICEBATH_INTERACTIVE": true, "ICEBATH_EXEC_ASK": true, "ICEBATH_GATEWAY_SESSION": true,
 	"ICEBATH_CRON_SESSION": true, "ICEBATH_SINGLE_QUERY_SESSION": true, "ICEBATH_SESSION_KEY": true, "ICEBATH_SESSION_PLATFORM": true,
-	"ICEBATH_RUNTIME_DIR": true, "ICEBATH_DISABLE_LAZY_INSTALLS": true,
+	"ICEBATH_RUNTIME_DIR": true, "ICEBATH_LAZY_INSTALLS": true,
 }
 
 // Families of names the .env writer refuses every member of
@@ -112,7 +110,7 @@ func (c *Config) layer() Environment {
 // Settings of the same profile whose variables come from its .env and this process alone: what an Environment reads its own settings
 // through
 func (c *Config) Plain() *Config {
-	return &Config{core: c.core, profile: c.profile, plain: true, making: c.making}
+	return &Config{core: c.core, profile: c.profile, plain: true, making: c.making, batch: c.batch}
 }
 
 // Value of the variable for the profile: what the administrator's .env sets, else what the stores of its settings supply, else its .env,
@@ -138,7 +136,7 @@ type lookedUp struct {
 func (c *Config) lookupEnv(name string) (string, bool) {
 	// The folder and the profile a process of the profile carries are the profile's own, as Environ has them, whatever this process was
 	// started with
-	if name == HomeVariable || name == ProfileVariable || name == PinnedVariable {
+	if name == HomeVariable || name == ProfileVariable {
 		if value, ok := c.Carried()[name]; ok {
 			return value, true
 		}
@@ -169,13 +167,22 @@ func (c *Config) Getenv(name string) string {
 	return value
 }
 
-// Value of the variable for the profile with the name as this computer keeps it, the one in use's for no name or a profile this computer
-// keeps none of: what work done here for a profile reads, such as the proxy of a sign-in run in a window or a terminal
+// Value of the variable for the profile with the name as this computer keeps it: what work done here for a profile reads, such as the
+// proxy of a sign-in run in a window or a terminal. For no name, or a profile this computer keeps none of, such as one of a server on
+// another computer, this computer's own value, never another profile's
 func (c *Config) EnvOf(profile, name string) string {
 	if profile != "" && c.Exists(profile) {
 		return c.In(profile).Getenv(name)
 	}
-	return c.Getenv(name)
+	return c.Computer(name)
+}
+
+// Value of the variable on this computer whatever profile: what the administrator's .env sets, else this process's environment
+func (c *Config) Computer(name string) string {
+	if value, ok := c.loadedAdminEnv()[name]; ok {
+		return value
+	}
+	return os.Getenv(name)
 }
 
 // Value of the setting the variable sets, which reads the variable before its file, else of the variable alone when no setting names it:
@@ -231,63 +238,71 @@ const opToken = "OP_SERVICE_ACCOUNT_TOKEN"
 // File of the profile folder whose variables fill in those neither the shell nor the .env set, such as a 1Password service account token
 const opFile = ".op.env"
 
-// .env beside the icebath program, the variables of an install that every profile reads
+// .env beside the icebath program, the variables of an install that every profile reads; empty when the program can't be found
 func ProjectEnvPath() string {
 	exe, err := os.Executable()
 	if err != nil {
-		wd, _ := os.Getwd()
-		return filepath.Join(wd, ".env")
+		return ""
 	}
 	return filepath.Join(filepath.Dir(fsx.Resolved(exe)), ".env")
 }
 
-// Variables the profile has beside its .env and this process's, read once and again as its settings are: over, those of the .env beside
-// the icebath program when the profile has no .env, which then stand over this process's as the profile's own would; fill, those that fill
-// in what neither the shell nor the .env sets: the profile's .op.env, unless either already sets a 1Password service account token, then the
-// .env beside the program. A reading reads them once
+// Variables the profile has beside its .env and this process's, read again whenever one of their files changes: over, those of the .env
+// beside the icebath program when the profile has no .env, which then stand over this process's as the profile's own would; fill, those that
+// fill in what neither the shell nor the .env sets: the profile's .op.env, unless either already sets a 1Password service account token,
+// then the .env beside the program. A reading reads them once
 func (c *Config) Layers() (over, fill map[string]string) {
 	read := keep(c.standing(), topic{kind: "layers"}, c.loadLayers)
 	return read.over, read.fill
 }
 
-// Variables the profile has beside its .env and this process's as Layers gives them, read the first time they are asked for
+// Variables the profile has beside its .env and this process's as Layers gives them, read again when the profile's .env, its .op.env or
+// the program's .env changed since they were read, or one of them had changed too lately to tell then
 func (c *Config) loadLayers() envLayers {
 	name := c.Profile()
+	path := c.EnvPath()
+	op, project := filepath.Join(filepath.Dir(path), opFile), ProjectEnvPath()
+	stamp, settled := versions(path, op, project)
 	c.envMu.Lock()
 	defer c.envMu.Unlock()
-	if read, ok := c.layers[name]; ok {
+	if read, ok := c.layers[name]; ok && read.settled && read.stamp == stamp {
 		return read
 	}
-	path := c.EnvPath()
-	project, err := ReadDotenv(ProjectEnvPath())
-	if err != nil {
-		log.Warn().Str("path", ProjectEnvPath()).Err(err).Msg("The .env beside icebath could not be read; its variables are left out")
+	read, err := ReadDotenv(project)
+	if err != nil && c.once("dotenv", project, version(project)) {
+		log.Warn().Str("path", project).Err(err).Msg("The .env beside icebath could not be read; its variables are left out")
 	}
 	over, fill := map[string]string{}, map[string]string{}
 	dotenv, _ := ReadDotenv(path)
 	if os.Getenv(opToken) == "" && dotenv[opToken] == "" {
-		op, err := ReadDotenv(filepath.Join(filepath.Dir(path), opFile))
-		if err != nil {
+		vars, err := ReadDotenv(op)
+		if err != nil && c.once("dotenv", op, version(op)) {
 			log.Warn().Err(err).Msg("The profile's .op.env could not be read; its variables are left out")
 		}
-		maps.Copy(fill, op)
+		maps.Copy(fill, vars)
 	}
 	if fsx.Exists(path) {
-		for key, value := range project {
+		for key, value := range read {
 			if _, ok := fill[key]; !ok {
 				fill[key] = value
 			}
 		}
 	} else {
-		over = project
+		over = read
 	}
-	c.layers[name] = envLayers{over: over, fill: fill}
+	// Other variables than the last read found are told before the lock is let go and anything reads them
+	if was, ok := c.layers[name]; !ok || !maps.Equal(was.over, over) || !maps.Equal(was.fill, fill) {
+		defer c.core.freshened(name)
+	}
+	c.layers[name] = envLayers{over: over, fill: fill, stamp: stamp, settled: settled}
 	return c.layers[name]
 }
 
-// Variables beside a profile's .env as last read
+// Variables beside a profile's .env as last read, the versions of their files then, and whether every one was settled then
 type envLayers struct {
 	over, fill map[string]string
+	stamp      string
+	settled    bool
 }
 
 // Variables of this process as a map, the first of a repeated name winning
@@ -308,10 +323,11 @@ func (c *Config) EnvPath() string {
 	return filepath.Join(c.ProfileDir(c.Profile()), ".env")
 }
 
-// .env of a profile as last read, by the version of the file it was read from
+// .env of a profile as last read, by the version of the file it was read from and whether it was settled then
 type envFile struct {
-	stamp  string
-	values map[string]string
+	stamp   string
+	settled bool
+	values  map[string]string
 }
 
 // Variables the profile's .env assigns, read again whenever the version of the file changes; read once for a reading
@@ -320,19 +336,23 @@ func (c *Config) Dotenv() map[string]string {
 	return keep(c.standing(), topic{kind: "dotenv", name: path}, func() map[string]string { return c.loadDotenv(path) })
 }
 
-// Variables the .env at the path assigns, read again whenever the version of the file changes
+// Variables the .env at the path assigns, read again whenever the version of the file changes or it had changed too lately to tell
 func (c *Config) loadDotenv(path string) map[string]string {
-	stamp := version(path)
+	stamp, settled := fsx.Settled(path)
 	c.envMu.Lock()
 	defer c.envMu.Unlock()
-	if read, ok := c.dotenvs[path]; ok && read.stamp == stamp {
+	if read, ok := c.dotenvs[path]; ok && read.settled && read.stamp == stamp {
 		return read.values
 	}
 	read, err := ReadDotenv(path)
 	if err != nil && c.once("dotenv", path, stamp) {
 		log.Warn().Str("path", path).Err(err).Msg("The profile's .env could not be read; its variables are left out")
 	}
-	c.dotenvs[path] = envFile{stamp: stamp, values: read}
+	// Other variables than the last read found are told before the lock is let go and anything reads them
+	if was, ok := c.dotenvs[path]; !ok || !maps.Equal(was.values, read) {
+		defer c.core.freshened(c.core.profileOfFile(path))
+	}
+	c.dotenvs[path] = envFile{stamp: stamp, settled: settled, values: read}
 	return read
 }
 
@@ -526,9 +546,9 @@ func envRefusal(locked *LockedError) error {
 	return errors.New(locked.Refusal())
 }
 
-// Saves the variable in the profile's .env, replacing the line that assigned it, the file kept 0600 and written at once. A value loses
-// its line breaks and its characters outside ASCII, which a request can't carry, telling what it took out. Through a reading, what the
-// reading kept is dropped before and after it
+// Saves the variable in the profile's .env, replacing the line that assigned it, under the lock beside the file so no other write of it
+// is lost, the file kept 0600. A value loses its line breaks and its characters outside ASCII, which a request can't carry, telling what
+// it took out. Through a reading, what the reading kept is dropped before and after it
 func (c *Config) SaveEnv(name, value string) error {
 	c.readAgain()
 	defer c.readAgain()
@@ -543,33 +563,28 @@ func (c *Config) SaveEnv(name, value string) error {
 	if warning != "" {
 		log.Warn().Msg(strings.TrimSpace(warning))
 	}
-	var lines []string
-	if data, err := os.ReadFile(path); err == nil {
-		lines = strings.SplitAfter(string(data), "\n")
+	err := fsx.Update(path, 0o600, func(data []byte) ([]byte, error) {
+		lines := strings.SplitAfter(string(data), "\n")
 		if last := len(lines) - 1; last >= 0 && lines[last] == "" {
 			lines = lines[:last]
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	line := name + "=" + quote(value) + "\n"
-	if at := slices.IndexFunc(lines, func(l string) bool { n, _, ok := assignment(l); return ok && n == name }); at >= 0 {
-		lines[at] = line
-	} else {
-		if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
-			lines[n-1] += "\n"
+		line := name + "=" + quote(value) + "\n"
+		if at := slices.IndexFunc(lines, func(l string) bool { n, _, ok := assignment(l); return ok && n == name }); at >= 0 {
+			lines[at] = line
+		} else {
+			if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
+				lines[n-1] += "\n"
+			}
+			lines = append(lines, line)
 		}
-		lines = append(lines, line)
-	}
-	if err := fsx.Write(path, []byte(strings.Join(lines, "")), 0o600); err != nil {
-		return err
-	}
+		return []byte(strings.Join(lines, "")), nil
+	})
 	c.forgetDotenv(c.Profile())
-	return nil
+	return err
 }
 
-// Removes every line of the profile's .env that assigns the variable, the file kept 0600 and written at once; whether any did. Through a
-// reading, what the reading kept is dropped before and after it
+// Removes every line of the profile's .env that assigns the variable, under the lock beside the file, the file kept 0600; whether any
+// did. Through a reading, what the reading kept is dropped before and after it
 func (c *Config) RemoveEnv(name string) (bool, error) {
 	c.readAgain()
 	defer c.readAgain()
@@ -577,28 +592,21 @@ func (c *Config) RemoveEnv(name string) (bool, error) {
 		return false, envRefusal(locked)
 	}
 	path := c.EnvPath()
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if !fsx.Exists(path) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	var kept []string
 	removed := false
-	for _, line := range strings.SplitAfter(string(data), "\n") {
-		if assigned, _, ok := assignment(line); ok && assigned == name {
-			removed = true
-			continue
+	err := fsx.Update(path, 0o600, func(data []byte) ([]byte, error) {
+		var kept []string
+		for _, line := range strings.SplitAfter(string(data), "\n") {
+			if assigned, _, ok := assignment(line); ok && assigned == name {
+				removed = true
+				continue
+			}
+			kept = append(kept, line)
 		}
-		kept = append(kept, line)
-	}
-	if !removed {
-		return false, nil
-	}
-	if err := fsx.Write(path, []byte(strings.Join(kept, "")), 0o600); err != nil {
-		return false, err
-	}
+		return []byte(strings.Join(kept, "")), nil
+	})
 	c.forgetDotenv(c.Profile())
-	return true, nil
+	return removed && err == nil, err
 }

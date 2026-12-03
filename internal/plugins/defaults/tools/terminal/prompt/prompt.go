@@ -117,7 +117,7 @@ func (r registrant) local(env *prompt.Env) []string {
 // when none is known, never the folder the server process started in, which no window of a shared server works in
 func (r registrant) cwd(env *prompt.Env) string {
 	configured := strings.TrimSpace(env.Config.GetString(hostconfig.Cwd))
-	if !terminal.Placeholder(configured) {
+	if configured != "" {
 		if path := fsx.ExpandHome(configured); fsx.IsDir(path) {
 			return path
 		}

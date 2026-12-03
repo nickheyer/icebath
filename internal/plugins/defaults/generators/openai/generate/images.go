@@ -17,39 +17,36 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Address and key OpenAI image requests take: the address set for them, else that of the provider image_gen.openai.provider names, else the
-// OpenAI provider's; the key in the variable image_gen.openai.key_env names, else the named provider's, else the OpenAI key. The accounts of
-// the providers are those a request goes out with, their sign-ins renewed when due
-func (s services) endpoint(cfg *config.Config) provider.Route {
-	return s.address(cfg, s.creds.Route, s.creds.Kind)
-}
-
-// Address and key endpoint gives, for the page that shows whether OpenAI images can be used rather than a request about to go out: the
-// accounts of the providers glanced at, nothing renewed or probed while the page waits and what is due done behind
-func (s services) glance(cfg *config.Config) provider.Route {
-	return s.address(cfg, s.creds.Glance, s.creds.GlanceKind)
-}
-
-// Address and key OpenAI image requests take, the provider image_gen.openai.provider names routed and the OpenAI provider found by the ways
-// given
-func (s services) address(cfg *config.Config, routing func(instance provider.Instance, model string) (provider.Route, error),
-	kind func(providers *provider.Registry, cfg *config.Config, kind string) (provider.Route, bool)) provider.Route {
-	var named provider.Route
+// Address and key OpenAI image requests take: those of the provider Provider names, else of the profile's OpenAI provider, added the first
+// time an OpenAI key is found for it; the account is the one a request goes out with, its sign-in renewed when due
+func (s services) endpoint(ctx context.Context, cfg *config.Config) provider.Route {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if instance, ok := s.providers.Instance(cfg, name); ok {
-			if route, err := routing(instance, ""); err == nil {
-				named = route
+			if route, err := s.creds.Route(ctx, instance, "", nil); err == nil {
+				return openAIRoute(route)
 			}
 		}
 	}
-	own, _ := kind(s.providers, cfg, openaiapiconfig.Name)
-	route := provider.Route{Provider: openaiconfig.Name, Spec: openaiapiconfig.Name}
-	route.BaseURL = strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(openaiconfig.BaseURL)), named.BaseURL, own.BaseURL,
-		strings.TrimSpace(cfg.Getenv(openaiapiconfig.BaseURLEnv)), generation.OpenAIBase), "/")
-	if variable := strings.TrimSpace(cfg.GetString(openaiconfig.KeyEnv)); variable != "" {
-		route.APIKey = strings.TrimSpace(cfg.Getenv(variable))
+	route, _ := s.creds.Kind(ctx, s.providers, cfg, openaiapiconfig.Name)
+	return openAIRoute(route)
+}
+
+// Whether OpenAI images can be made now, for the page that shows it, read as everything is kept: nothing renewed or added
+func (s services) ready(cfg *config.Config) bool {
+	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
+		if instance, ok := s.providers.Instance(cfg, name); ok {
+			if viewed, err := s.creds.View(instance, "", "", nil); err == nil && viewed.Route.APIKey != "" {
+				return true
+			}
+		}
 	}
-	route.APIKey = cmp.Or(route.APIKey, named.APIKey, own.APIKey)
+	return s.creds.Offers(s.providers, cfg, openaiapiconfig.Name)
+}
+
+// The route with OpenAI's own address when it names none
+func openAIRoute(route provider.Route) provider.Route {
+	route.Spec = openaiapiconfig.Name
+	route.BaseURL = strings.TrimRight(cmp.Or(route.BaseURL, generation.OpenAIBase), "/")
 	return route
 }
 
@@ -65,10 +62,10 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 			log.Warn().Msgf("image_gen.openai.provider '%s' matches no provider of the profile", name)
 		}
 	}
-	route := s.endpoint(cfg)
+	route := s.endpoint(ctx, cfg)
 	if route.APIKey == "" {
-		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("OPENAI_API_KEY not set (or the variable named by image_gen.openai.key_env is "+
-			"empty). The user connects OpenAI in /providers, or picks another image service with /images.", "auth_required")
+		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("No OpenAI key is set. The user connects OpenAI in /providers, "+
+			"or picks another image service with /images.", "auth_required")
 	}
 	t := pick(models, request.Model, true)
 	call := generation.Call{Provider: openaiconfig.Name, Model: t.id, Prompt: prompt, Aspect: aspect}
@@ -79,7 +76,7 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 	if found, ok := s.providers.Spec(openaiapiconfig.Name); ok {
 		spec = found
 	}
-	additions, failed := spec.Additional(cfg.View(providerconfig.Key).View(openaiapiconfig.Name), route.BaseURL, true, false)
+	additions, failed := spec.Additional(cfg.View(providerconfig.Key).View(cmp.Or(route.Provider, openaiapiconfig.Name)), route.BaseURL, true, false)
 	if failed != nil {
 		return call.Fail(failed.Error(), "invalid_headers")
 	}

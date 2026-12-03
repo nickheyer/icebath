@@ -128,17 +128,14 @@ func (p *providers) timeouts(entry *providerv1.Provider) map[string]map[string]a
 
 // The models with time limits of their own, in words
 func timeoutsWords(table map[string]map[string]any) string {
-	if len(table) == 0 {
-		return "None"
-	}
 	return strs.Count(len(table), "model")
 }
 
-// Seconds a limit of a model holds in words
+// seconds returns a model's limit in words, or empty when it is unset.
 func seconds(value any) string {
 	n, _ := value.(int)
 	if n <= 0 {
-		return "As the provider"
+		return ""
 	}
 	return strs.Count(n, "second")
 }
@@ -174,8 +171,14 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 			cells = make([][]string, 0, len(models)+1)
 			for _, model := range models {
 				limits := table[model]
-				cells = append(cells, []string{model, "", render.Dim(seconds(limits[providerconfig.ModelRequestTimeout])+" · silence "+
-					strings.ToLower(seconds(limits[providerconfig.ModelStaleTimeout])), look)})
+				var parts []string
+				if text := seconds(limits[providerconfig.ModelRequestTimeout]); text != "" {
+					parts = append(parts, text)
+				}
+				if text := seconds(limits[providerconfig.ModelStaleTimeout]); text != "" {
+					parts = append(parts, "silence "+text)
+				}
+				cells = append(cells, []string{model, "", render.Dim(strings.Join(parts, " · "), look)})
 			}
 			cells = append(cells, []string{"Add a limit for a model", render.Dim(look.Glyphs.Forward, look), ""})
 			made, madeOK = key, true
@@ -235,15 +238,15 @@ func limitFields(limits map[string]any) []cards.Field {
 			return ""
 		}
 		if n, err := strconv.Atoi(text); err != nil || n < 0 {
-			return "Type a whole number of seconds."
+			return "a whole number"
 		}
 		return ""
 	}
 	return []cards.Field{
-		{ID: providerconfig.ModelRequestTimeout, Label: "Timeout", Value: value(providerconfig.ModelRequestTimeout), Check: check,
-			Help: "Seconds one request to this model may take, such as 600. Left empty, the provider's limit applies."},
-		{ID: providerconfig.ModelStaleTimeout, Label: "Silence", Value: value(providerconfig.ModelStaleTimeout), Check: check,
-			Help: "Seconds a reply of this model may stay silent, such as 120. Left empty, the provider's limit applies."},
+		{ID: providerconfig.ModelRequestTimeout, Label: "Timeout", Value: value(providerconfig.ModelRequestTimeout), Check: check, Unit: "seconds",
+			Help: "Longest one request to this model may take."},
+		{ID: providerconfig.ModelStaleTimeout, Label: "Silence", Value: value(providerconfig.ModelStaleTimeout), Check: check, Unit: "seconds",
+			Help: "Longest a reply of this model may stay silent."},
 	}
 }
 

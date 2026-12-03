@@ -90,19 +90,19 @@ func (l *Look) Credential(account Account) (Credential, bool) {
 	return l.registry.Credential(account)
 }
 
-// Whether a request can go to the provider now, with the account and the credential it goes out with, as the registry's Ready says
-func (l *Look) Ready(instance provider.Instance, wires map[provider.APIMode]provider.Factory) (Account, Credential, error) {
-	return l.registry.Ready(instance, wires)
-}
-
-// Route a request for the model would take now, as the registry's Peek reads it
-func (l *Look) Peek(instance provider.Instance, model string) (provider.Route, error) {
-	return l.registry.Peek(instance, model)
+// What a request to the provider for the model would go out with now, as the registry's View reads it
+func (l *Look) View(instance provider.Instance, model, held string, wires map[provider.APIMode]provider.Factory) (Viewed, error) {
+	return l.registry.View(instance, model, held, wires)
 }
 
 // How the account lists, as the registry's State says
 func (l *Look) State(account Account) (string, time.Time) {
 	return l.registry.State(account)
+}
+
+// What icebath learned of the account, as the registry's Status reads it
+func (l *Look) Status(account Account) Status {
+	return l.registry.Status(account)
 }
 
 // Why the account has no credential to use now, as the registry's Missing says

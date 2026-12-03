@@ -183,16 +183,25 @@ type Model struct {
 	// Text the last sweep with the mouse copied and when, kept for a copy command run after it
 	lastSel   string
 	lastSelAt time.Time
-	// How the bar fitted last frame, kept until it fits more loosely with room to spare, and the widest each dial has been with its text
-	// padded to it, by the count of the fits that saw it last
-	barLevel, barKept, barField, barCompact int
-	dialWidths                              map[dialKey]dialWidth
-	dialGen                                 uint64
+	// How the bar fitted last, kept until it fits more loosely with room to spare, and the widest each dial has been with its text padded to
+	// it, by the count of the fits that saw it last
+	barShape   barShape
+	dialWidths map[dialKey]dialWidth
+	dialGen    uint64
+	// Count of the changes of the bar's status and of what it lays out, and what the bar was last fitted from besides the status
+	barGen  uint64
+	barGate barGate
+	// Sessions of this terminal as placed on the bar, what opens one by its key, and the command that lists them all
+	sessions    []sessionSpot
+	sessionOpen func(key string) tea.Cmd
+	sessionMore string
 	// Rows the bar is fitted from each frame, kept from frame to frame: the dials that say something and the same padded to their widths
 	barDials, steadied []Segment
-	// Lanes of the bar with the workspaces holding a waiting sheet marked, and the words of the waiting item the first of them makes
+	// Lanes of the bar as last made, and the words of the waiting item the first waiting sheet makes
 	sheetLanes map[*Workspace]Lane
 	sheetNote  sheetNote
+	// The spaces, their cards, the keys of the cards, the focus or the arrangement changed since Reshaped was last asked
+	reshaped bool
 }
 
 // Configures the manager at construction
@@ -432,11 +441,17 @@ func (m *Model) flow() flowLook {
 	}
 	spins := false
 	for _, c := range m.chips {
-		switch {
-		case c.ws.urgent, c.lane.Signal == Blocked:
+		if c.ws.urgent || c.lane.Signal == Blocked {
 			out.live = true
-		case c.lane.Signal == Working:
+		}
+	}
+	// A session that works turns its spinner, and one that waits on the person beats
+	for _, s := range m.sessions {
+		switch s.signal {
+		case Working:
 			spins = true
+		case Blocked:
+			out.live = true
 		}
 	}
 	if m.docked() == nil && m.notice.Text != "" {
@@ -571,6 +586,7 @@ func (m *Model) RemoveWorkspace(i int) tea.Cmd {
 	for _, e := range ws.entries() {
 		cmds = append(cmds, m.dropSheets(e), m.send(e, FocusMsg{}), m.send(e, ClosedMsg{}))
 	}
+	m.reshape()
 	m.spaces = slices.Delete(m.spaces, i, i+1)
 	if m.leaving == ws {
 		m.leaving = nil
@@ -667,13 +683,77 @@ func (m *Model) CloseFocused() tea.Cmd {
 	return m.closeEntry(e)
 }
 
-// Focuses the card, switching to its workspace when it is in another
+// Focuses the card, switching to its space when it is in another and showing its tab when it is one tab of a group
 func (m *Model) Focus(c Card) tea.Cmd {
 	e := m.entryOf(c)
 	if e == nil {
 		return nil
 	}
-	return m.focusEntry(e)
+	var cmds []tea.Cmd
+	if g, grouped := e.card.(*Tabs); grouped && e.card != c {
+		if i := slices.Index(g.cards, c); i >= 0 && i != g.active {
+			e.dirty = true
+			cmds = append(cmds, g.Select(i))
+		}
+	}
+	return tea.Batch(append(cmds, m.focusEntry(e))...)
+}
+
+// Opens the card on the stage, or focuses the card with its key wherever that one is open
+func (m *Model) OpenOrFocus(c Card) tea.Cmd {
+	if c == nil {
+		return nil
+	}
+	if have, _ := m.Find(keyOf(c)); have != nil {
+		return m.Focus(have)
+	}
+	return m.Open(m.Active(), c)
+}
+
+// Puts next in the place of old: the same frame, tab, space and focus, and old is told it closed. When a card with next's key is open
+// already, that card is focused instead and old stays. When old is open nowhere, next opens on the stage
+func (m *Model) Replace(old, next Card) tea.Cmd {
+	if next == nil {
+		return nil
+	}
+	if have, _ := m.Find(keyOf(next)); have != nil && have != old {
+		return m.Focus(have)
+	}
+	e := m.entryOf(old)
+	if e == nil || e.closing {
+		return m.OpenHere(next)
+	}
+	if g, grouped := e.card.(*Tabs); grouped && e.card != old {
+		g.cards[slices.Index(g.cards, old)] = next
+	} else {
+		e.card = next
+	}
+	cmds := []tea.Cmd{m.dropSheetsOf(e, old)}
+	_, blurred := old.Update(FocusMsg{})
+	_, closed := old.Update(ClosedMsg{})
+	cmds = append(cmds, blurred, closed, next.Init())
+	e.dirty, e.decode, e.urgency, e.button = true, 0, Calm, 0
+	if e.ws != nil && e.ws.focus == e && e.ws == m.Active() && m.overlay == nil {
+		cmds = append(cmds, m.send(e, FocusMsg{Focused: true}))
+	}
+	m.reshape()
+	return tea.Batch(append(cmds, m.wake())...)
+}
+
+// Whether the spaces, their cards, the keys of the cards, the focus or the arrangement changed since the last time this was asked
+func (m *Model) Reshaped() bool {
+	changed := m.reshaped
+	m.reshaped = false
+	return changed
+}
+
+// Notes that a card's key or the state it keeps between runs changed, so the layout is kept again
+func (m *Model) LayoutChanged() { m.reshape() }
+
+// Notes that the spaces, their cards, the focus or the arrangement changed: the layout is kept again and the bar fitted again
+func (m *Model) reshape() {
+	m.reshaped = true
+	m.barGen++
 }
 
 // Cell of the screen the terminal last reported the pointer at and when, false while the terminal is not asked to report its every move,
@@ -1105,8 +1185,13 @@ func (m *Model) SetStatus(ps *tea.ProgramStatus) {
 	m.owed = true
 }
 
-// Sets the terminal window title
-func (m *Model) SetWindowTitle(title string) { m.title = title }
+// Sets the terminal's title, drawn with the next frame when it changed
+func (m *Model) SetWindowTitle(title string) {
+	if m.title != title {
+		m.title = title
+		m.owed = true
+	}
+}
 
 // Supplies what the bar shows each frame, the lane of every workspace, the waiting item and the dials
 func (m *Model) SetBar(fn func() Status) { m.report = fn }
@@ -1200,6 +1285,7 @@ func (m *Model) newEntry(c Card, ws *Workspace) *entry {
 // Moves focus to the entry, switching to its workspace and raising it when it floats
 func (m *Model) focusEntry(e *entry) tea.Cmd {
 	var cmds []tea.Cmd
+	m.reshape()
 	if i := slices.Index(m.spaces, e.ws); i >= 0 && i != m.active {
 		cmds = append(cmds, m.Switch(i))
 	}
@@ -1357,6 +1443,7 @@ func clampBox(b Box, sw, sh int) Box {
 
 // Recomputes the resting boxes of a workspace and starts new cards from their pop in position
 func (m *Model) retarget(ws *Workspace) {
+	m.reshape()
 	if m.width == 0 || m.height == 0 {
 		return
 	}
@@ -1465,9 +1552,17 @@ func (m *Model) letGo() {
 }
 
 func (m *Model) send(e *entry, msg tea.Msg) tea.Cmd {
+	// A tab group that shows another tab after the message, as a click on its strip makes it, keeps the layout again
+	shown := -1
+	if g, grouped := e.card.(*Tabs); grouped {
+		shown = g.active
+	}
 	c, cmd := e.card.Update(msg)
 	if c != nil {
 		e.card = c
+	}
+	if g, grouped := e.card.(*Tabs); grouped && g.active != shown {
+		m.reshape()
 	}
 	e.dirty = true
 	return cmd

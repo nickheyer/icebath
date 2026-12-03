@@ -21,7 +21,7 @@ const (
 	// Untracked files rendered as new files, and those listed by name
 	untrackedDiffs  = 50
 	untrackedListed = 15
-	// Lines and characters of a diff shown in the chat
+	// Lines and characters of a diff shown in the window
 	diffLines = 60
 	diffChars = 3000
 )

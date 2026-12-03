@@ -16,7 +16,7 @@ import (
 // Views of what the image and video tools made
 type views struct{}
 
-// The image that image_generate made or image_upscale enlarged is drawn in the chat as its terminal draws images, under a line naming what
+// The image that image_generate made or image_upscale enlarged is drawn in the window as its terminal draws images, under a line naming what
 // made it and above where it is kept; a video, from video_generate or any tool handing back a video's envelope, is that line and where the
 // video is
 func (v *views) Views() []toolsapp.View {
@@ -27,7 +27,7 @@ func (v *views) Views() []toolsapp.View {
 	}
 }
 
-// What a result says, as far as the chat shows it
+// What a result says, as far as the window shows it
 type result struct {
 	Success  bool    `json:"success"`
 	Image    string  `json:"image"`

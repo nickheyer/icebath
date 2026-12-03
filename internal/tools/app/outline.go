@@ -38,7 +38,7 @@ func Outline(value any, width int, look theme.Theme) []string {
 }
 
 // Rows of the arguments a call was given as a person reads them, unfolded under its title: each argument a row of its name and value, a
-// long text under its name as its lines. They are laid out once for each width and look, a chat drawing the call again reading them from
+// long text under its name as its lines. They are laid out once for each width and look, a window drawing the call again reading them from
 // memory
 func Arguments(raw string, width int, look theme.Theme) []string {
 	key := basis{kind: kindArguments, width: width, look: look.ID(), text: maphash.String(seed, raw), sizes: [3]int{len(raw)}}
@@ -94,8 +94,8 @@ func (o *outliner) value(value any, depth int) {
 }
 
 func (o *outliner) object(object map[string]any, depth int) {
+	// An empty object adds no line, so no word stands in for a value
 	if len(object) == 0 {
-		o.add(depth, render.Dim("Nothing", o.look))
 		return
 	}
 	for _, key := range sortedKeys(object) {
@@ -128,7 +128,6 @@ func (o *outliner) field(name string, value any, depth int) {
 
 func (o *outliner) list(items []any, depth int) {
 	if len(items) == 0 {
-		o.add(depth, render.Dim("None", o.look))
 		return
 	}
 	if line, fits := o.inline(items, o.width-2*depth); fits {
@@ -207,11 +206,12 @@ func (o *outliner) table(items []any, depth int) bool {
 	return true
 }
 
-// A plain value as text: a text as it is, a number as it was written, a switch as yes or no, nothing as none; false for an object or list
+// A plain value as text: a text as it is, a number as it was written, a switch as yes or no, and a null as an empty text. The bool is
+// false for an object or a list.
 func scalar(value any) (string, bool) {
 	switch v := value.(type) {
 	case nil:
-		return "none", true
+		return "", true
 	case string:
 		return v, true
 	case bool:

@@ -244,9 +244,9 @@ type LocalModelsServiceClient interface {
 	Install(context.Context, *v1.InstallRequest) (*v1.JobResponse, error)
 	// Downloads a model of the catalog, or a build of a repository of Hugging Face
 	Download(context.Context, *v1.DownloadRequest) (*v1.JobResponse, error)
-	// Makes a model the one of new chats: the engine and the model brought where they are missing, the server started and the model loaded
+	// Makes a model the one of new sessions: the engine and the model brought where they are missing, the server started and the model loaded
 	Use(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Makes a model on disk the one of new chats, starting nothing
+	// Makes a model on disk the one of new sessions, starting nothing
 	Choose(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
 	// Checks the files of a model against the sha256 they were downloaded with
 	Check(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
@@ -297,9 +297,9 @@ type LocalModelsServiceHandler interface {
 	Install(context.Context, *v1.InstallRequest) (*v1.JobResponse, error)
 	// Downloads a model of the catalog, or a build of a repository of Hugging Face
 	Download(context.Context, *v1.DownloadRequest) (*v1.JobResponse, error)
-	// Makes a model the one of new chats: the engine and the model brought where they are missing, the server started and the model loaded
+	// Makes a model the one of new sessions: the engine and the model brought where they are missing, the server started and the model loaded
 	Use(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Makes a model on disk the one of new chats, starting nothing
+	// Makes a model on disk the one of new sessions, starting nothing
 	Choose(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
 	// Checks the files of a model against the sha256 they were downloaded with
 	Check(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)

@@ -5,6 +5,7 @@ package mediacache
 
 import (
 	"fmt"
+	"io/fs"
 	"mime"
 	"os"
 	"path/filepath"
@@ -32,6 +33,8 @@ const (
 	Videos      = "cache/videos"
 	Documents   = "cache/documents"
 	Screenshots = "cache/screenshots"
+	// Copies of files of this computer while they are sent on (Copy), never handed to a sandbox
+	Sending = "cache/sending"
 )
 
 // The caches Sweep lets old files go from
@@ -61,6 +64,15 @@ type TooLargeError struct {
 
 func (e *TooLargeError) Error() string {
 	return fmt.Sprintf("it is more than the %s a file may be", strs.Size(float64(e.Limit)))
+}
+
+// A file the disk has no room for a copy of
+type NoRoomError struct {
+	Free int64
+}
+
+func (e *NoRoomError) Error() string {
+	return fmt.Sprintf("the disk has %s free, too little for a copy of it", strs.Size(float64(e.Free)))
 }
 
 // What was sent as one kind of thing and holds another that can't stand in for it, such as the page an address answers with once the
@@ -176,6 +188,34 @@ func Sweep(cfg *config.Config, age time.Duration) int {
 				removed++
 			}
 		}
+	}
+	return removed + sweepCopies(cfg, cutoff)
+}
+
+// Lets go of the copies of files sent on that nothing touched since the cutoff, those a send that ended without letting them go left, and
+// of the folders left empty; says how many copies went
+func sweepCopies(cfg *config.Config, cutoff time.Time) int {
+	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
+	removed := 0
+	var folders []string
+	filepath.WalkDir(root, func(at string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil
+		case entry.IsDir():
+			if at != root {
+				folders = append(folders, at)
+			}
+			return nil
+		}
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) && os.Remove(at) == nil {
+			removed++
+		}
+		return nil
+	})
+	// The deepest first, so a folder whose folders went goes too; one that holds anything is left, which Remove refuses on its own
+	for i := len(folders) - 1; i >= 0; i-- {
+		os.Remove(folders[i])
 	}
 	return removed
 }

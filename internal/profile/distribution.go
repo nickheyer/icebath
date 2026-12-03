@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/git"
@@ -40,9 +41,9 @@ var distOwned = []string{"SOUL.md", "config.yaml", "mcp.json", "skills", "cron",
 // carries
 var userOwned = func() map[string]bool {
 	out := map[string]bool{}
-	for _, name := range []string{"memories", "sessions", "plans", "workspace", "home", "backups", "cache", "local", "installs", "tools",
+	for _, name := range []string{"memories", "shell-output", "plans", "workspace", "home", "backups", "cache", "local", "installs", "tools",
 		"icebath-agent", ".worktrees", "profiles", "bin", "node_modules", ".icebath-runtime", "node", "state.db", "state.db-shm", "state.db-wal",
-		"icebath_state.db", "response_store.db", "response_store.db-shm", "response_store.db-wal", "gateway.pid", "gateway_state.json", "processes.json",
+		"icebath_state.db", "response_store.db", "response_store.db-shm", "response_store.db-wal", "gateway.pid", "gateway_state.json", "jobs",
 		"auth.json", ".env", "auth.lock", ".config.yaml.lock", ".env.lock", "active_profile", ".update_check", "source-checks", "errors.log",
 		".icebath_history", "image_cache", "audio_cache", "document_cache", "browser_screenshots", "checkpoints", "sandboxes", "logs"} {
 		out[name] = true
@@ -768,17 +769,53 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 		return nil, distError("A profile named %s already exists in %s. Update it in /profiles, or install over it.",
 			plan.Manifest.Name, plan.Target)
 	}
+	target := filepath.Base(plan.Target)
+	if plan.Existing {
+		// Written over while every process stopped its work on the profile, which reads it afresh after
+		_, err = p.act(actReplace, []string{target}, "", Asking{Others: true}, nil, func() (bool, error) {
+			p.config.Forget(target)
+			return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, false)
+		})
+		if err != nil {
+			return nil, err
+		}
+		p.secureProfile(target)
+		return plan, nil
+	}
+	// A new profile is made beside the others and published with one rename, then every feature puts in what a new profile gets
+	if err := fsx.MakeUserDir(p.root(), 0o700); err != nil {
+		return nil, err
+	}
+	staging, err := os.MkdirTemp(p.root(), ".install-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(staging)
 	for _, dir := range layout {
-		if err := os.MkdirAll(filepath.Join(plan.Target, dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(staging, dir), 0o755); err != nil {
 			return nil, err
 		}
 	}
-	if err := copyPayload(plan.Staged, plan.Target, plan.Manifest, false); err != nil {
+	if err := copyPayload(plan.Staged, staging, plan.Manifest, false); err != nil {
 		return nil, err
 	}
-	p.config.Forget(plan.Manifest.Name)
-	// The folder takes the mode and the owner the home asks, as the folders of every profile do
-	p.secureProfile(filepath.Base(plan.Target))
+	check := func() error {
+		if fsx.Lexists(plan.Target) {
+			return taken(target)
+		}
+		return nil
+	}
+	_, err = p.act(actCreate, []string{target}, "", Asking{}, check, func() (bool, error) {
+		return true, os.Rename(staging, plan.Target)
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The folder takes the mode and the owner the settings folder asks, as the folders of every profile do
+	p.secureProfile(target)
+	if _, err := p.Seed(Making{Profile: target, Launch: p.Start()}); err != nil {
+		log.Warn().Str("profile", target).Err(err).Msg("What a new profile gets could not all be put into an installed distribution")
+	}
 	return plan, nil
 }
 
@@ -824,17 +861,16 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 		return nil, err
 	}
 	plan.PreservesConfig = !forceConfig
-	if err := copyPayload(plan.Staged, plan.Target, plan.Manifest, plan.PreservesConfig); err != nil {
+	// Written over while every process stopped its work on the profile, which reads it afresh after
+	_, err = p.act(actReplace, []string{canon}, "", Asking{Others: true}, nil, func() (bool, error) {
+		p.config.Forget(canon)
+		return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, plan.PreservesConfig)
+	})
+	if err != nil {
 		return nil, err
 	}
-	p.config.Forget(canon)
-	// What the update wrote takes the mode and the owner the home asks, as an install's does
+	// What the update wrote takes the mode and the owner the settings folder asks, as an install's does
 	p.secureProfile(canon)
-	if canon == p.Active() {
-		if err := p.config.Use(canon); err != nil {
-			return nil, err
-		}
-	}
 	return plan, nil
 }
 

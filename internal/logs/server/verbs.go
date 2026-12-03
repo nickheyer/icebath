@@ -23,7 +23,7 @@ import (
 // Name of the log of every record, which a read naming none reads
 const mainLog = "icebath"
 
-// Records a read gives at most, and as many as each place shows when none are asked for: a read of the service, the terminal app, a chat
+// Records a read gives at most, and as many as each place shows when none are asked for: a read of the service, the terminal app, any other place
 const (
 	linesMost    = 5000
 	defaultLines = 500
@@ -31,7 +31,7 @@ const (
 	chatLines    = 30
 )
 
-// Longest answer a chat shows
+// Longest answer one message of a chat app takes
 const chatLimit = 3500
 
 // The words of /logs as the sessions and the chat apps run them, answered in text a person reads
@@ -66,7 +66,7 @@ const guide = "**/logs** — read the logs of icebath and of what it runs.\n" +
 	"  `--search <words>`       Records that hold every word\n" +
 	"  `--older`                The files the log turned over to as well\n" +
 	"\n" +
-	"In a chat the command admins read the logs of this profile alone, every secret, email address and phone number masked. The Logs " +
+	"Away from the terminal app the command admins read the logs of this profile alone, every secret, email address and phone number masked. The Logs " +
 	"screen of the terminal app follows a log as it grows."
 
 // What words of /logs ask for
@@ -203,7 +203,7 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	cfg := from.Config
 	if !from.Here {
 		if cfg.GetString(logsconfig.Chats) == logsconfig.Nobody {
-			return "", errors.New("The logs are read in the terminal app of the computer icebath runs on. Read in chats under Logs in " +
+			return "", errors.New("The logs are read in the terminal app of the computer icebath runs on. Read from other places under Logs in " +
 				"/settings lets the command admins read them here.")
 		}
 		if from.Limited {
@@ -231,7 +231,7 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	return v.shown(cfg, from.Here, read), nil
 }
 
-// The records of a read as a reply: what was read, then each record as a line, those a chat can't hold left out from the oldest on
+// The records of a read as a reply: what was read, then each record as a line, those one message of a chat app can't hold left out from the oldest on
 func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	head := "**" + read.file.Title + "**, " + described(read)
 	if len(read.records) == 0 {

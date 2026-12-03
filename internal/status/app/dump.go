@@ -63,7 +63,7 @@ func (p *page) summary(keys bool) tea.Cmd {
 func (d *dump) read() tea.Cmd {
 	p := d.page
 	d.reading = true
-	p.hub.Busy("Writing the setup summary…")
+	p.hub.Busy("Writing the setup summary...")
 	keys := d.keys
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		response, err := p.service.Dump(p.kit.Env.Ctx, &statusv1.DumpRequest{Profile: p.profile, Keys: keys})

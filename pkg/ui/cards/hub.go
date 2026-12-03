@@ -22,10 +22,13 @@ const HubContext = "hub"
 // Keymap context of the keys a hub answers on every view that takes no typing, stepping back and reading again
 const HubViewContext = "hub.view"
 
+// HubEmptyContext is the keymap context while the selected choice may be left unset.
+const HubEmptyContext = "hub.emptying"
+
 // Keys shared by every screen of things to manage, registered with the keymap of the app
 func RegisterHubKeys(km *keys.Map) {
 	for name, doc := range map[string]string{HubContext: "dialog rows", HubViewContext: "dialogs", MenuAreasContext: "the areas of a menu",
-		MenuPageContext: "the page of a menu"} {
+		MenuPageContext: "a menu's page", HubEmptyContext: "choices that may be left unset"} {
 		if keys.ContextDocs[name] == "" {
 			if err := keys.AddContext(name, doc); err != nil {
 				panic(err)
@@ -34,16 +37,23 @@ func RegisterHubKeys(km *keys.Map) {
 	}
 	for _, a := range []keys.Action{
 		{ID: "hub.use", Context: HubContext, Label: "open", Doc: "Open or use the selected row", Default: []string{"enter"}, Quiet: true},
-		{ID: "hub.add", Context: HubContext, Label: "add", Doc: "Add a new item", Default: []string{"alt+n"}, Quiet: true},
-		{ID: "hub.edit", Context: HubContext, Label: "edit", Doc: "Edit the selected row", Default: []string{"ctrl+e"}, Quiet: true},
-		{ID: "hub.rename", Context: HubContext, Label: "rename", Doc: "Rename the selected row", Default: []string{"f2"}, Quiet: true},
-		{ID: "hub.remove", Context: HubContext, Label: "remove", Doc: "Remove the selected row", Default: []string{"ctrl+d"}, Quiet: true},
+		// These keys follow the leader, since a list's filter takes ctrl+e and ctrl+d.
+		{ID: "hub.add", Context: HubContext, Label: "add", Doc: "Add a new item", Quiet: true},
+		{ID: "hub.edit", Context: HubContext, Label: "edit", Doc: "Edit the selected row", Quiet: true},
+		{ID: "hub.rename", Context: HubContext, Label: "rename", Doc: "Rename the selected row", Quiet: true},
+		{ID: "hub.remove", Context: HubContext, Label: "remove", Doc: "Remove the selected row", Quiet: true},
+		keys.Leading("row", "hub.add", "add", "Add a new item", "N"),
+		keys.Leading("row", "hub.edit", "edit", "Edit the selected row", "ctrl+e"),
+		keys.Leading("row", "hub.rename", "rename", "Rename the selected row", "ctrl+r"),
+		keys.Leading("row", "hub.remove", "remove", "Remove the selected row", "D"),
 		{ID: "hub.up", Context: HubContext, Label: "move up", Doc: "Move the selected row up a list whose order matters", Default: []string{"shift+up"},
 			Quiet: true},
 		{ID: "hub.down", Context: HubContext, Label: "move down", Doc: "Move the selected row down a list whose order matters",
 			Default: []string{"shift+down"}, Quiet: true},
 		{ID: "hub.back", Context: HubViewContext, Label: "back", Doc: "Go back, or close the dialog", Default: []string{"esc"}, Quiet: true},
 		{ID: "hub.refresh", Context: HubViewContext, Label: "refresh", Doc: "Reload the rows", Default: []string{"ctrl+r"}, Quiet: true},
+		// The same key as the form's empty key, which clears what was typed
+		{ID: "hub.empty", Context: HubEmptyContext, Label: "empty", Doc: "Leave the choice unset", Default: []string{"ctrl+l"}, Quiet: true},
 		{ID: "menu.in", Context: MenuAreasContext, Label: "open", Doc: "Give the keys to the page of the area", Default: []string{"right"}, Quiet: true},
 		{ID: "menu.out", Context: MenuPageContext, Label: "back", Doc: "Give the keys back to the areas", Default: []string{"left"}, Quiet: true},
 	} {
@@ -106,9 +116,17 @@ type Hub struct {
 	// Runs once the hub holds depth views, once
 	next  func() tea.Cmd
 	depth int
+	// emptying is the choice the empty key leaves unset, or nil.
+	emptying *emptying
 	// The view on top as last drawn and its rows cut or padded to the body, and the note as last wrapped
 	body  bodyShot
 	noted noteShot
+}
+
+// emptying is a choice that may be left unset while its view is on top.
+type emptying struct {
+	view wm.Card
+	then func() tea.Cmd
 }
 
 // The view on top as last drawn, for the width and the rows it was drawn at, and its rows cut or padded to them
@@ -207,6 +225,47 @@ func (h *Hub) Shown() bool {
 		return h.menu.shows(h)
 	}
 	return h.shown
+}
+
+// Empties has the empty key run then while view, made already, is on top of the hub. Then closes the view.
+// A nil view or then forgets the choice before.
+func (h *Hub) Empties(view wm.Card, then func() tea.Cmd) {
+	h.emptying = nil
+	if view != nil && then != nil {
+		h.emptying = &emptying{view: view, then: then}
+	}
+}
+
+// stackMsg asks the hub with from among its views to put view on top.
+type stackMsg struct{ from, view wm.Card }
+
+func (m stackMsg) Addressee() wm.Card { return m.from }
+
+// leaveMsg asks the hub with view among its views to close it.
+type leaveMsg struct{ view wm.Card }
+
+func (m leaveMsg) Addressee() wm.Card { return m.view }
+
+// stack puts view on top of the hub with from among its views.
+// A cards view uses it, since it has no hub to push onto.
+func stack(from, view wm.Card) tea.Cmd {
+	return func() tea.Msg { return stackMsg{from: from, view: view} }
+}
+
+// leave closes view in the hub it is in.
+func leave(view wm.Card) tea.Cmd { return func() tea.Msg { return leaveMsg{view: view} } }
+
+// empties reports whether the empty key leaves a choice unset now: its view is the one on top.
+func (h *Hub) empties() bool {
+	e := h.emptying
+	return e != nil && h.face() == e.view
+}
+
+// emptied leaves the choice unset.
+func (h *Hub) emptied() tea.Cmd {
+	e := h.emptying
+	h.emptying = nil
+	return e.then()
 }
 
 // Puts a view on top, the one under it waiting until it closes
@@ -538,11 +597,17 @@ func (h *Hub) Contexts() []string {
 	if !form && (filtering || !takesTyping(out)) {
 		out = append(slices.Clone(out), HubViewContext)
 	}
+	if h.empties() {
+		out = append(slices.Clone(out), HubEmptyContext)
+	}
 	return out
 }
 
 // Whether the view on top has a use for the action, so a key it leaves unused goes on to the next action bound to it
 func (h *Hub) Answers(action string) bool {
+	if action == "hub.empty" {
+		return h.empties()
+	}
 	a, ok := h.Top().(wm.Answerer)
 	return !ok || a.Answers(action)
 }
@@ -588,6 +653,10 @@ func (h *Hub) Hints() []wm.Hint {
 				label = lang.T("clear search")
 			}
 		}
+	}
+	// A choice list has no empty row, so its button shows the key that empties it.
+	if _, listed := h.face().(*List); listed && h.empties() {
+		hints = append(slices.Clone(hints), wm.Hint{Action: "hub.empty"})
 	}
 	if slices.ContainsFunc(hints, func(hint wm.Hint) bool { return hint.Action == out }) {
 		return hints
@@ -688,6 +757,17 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			h.note = ""
 		}
 		return h, nil
+	case stackMsg:
+		if h.holder(msg.from) != nil {
+			return h, h.Push(msg.view)
+		}
+		return h, nil
+	case leaveMsg:
+		if h.holder(msg.view) != nil {
+			Stir()
+			return h, h.Close(msg.view)
+		}
+		return h, nil
 	case wm.Addressed:
 		// A message for one of the views goes to it, wherever it is stacked
 		if view := h.holder(msg.Addressee()); view != nil {
@@ -712,6 +792,11 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	case wm.ActionMsg:
 		// A step back the hub takes itself closes views or clears a filter, which may change what other cards show
 		switch msg.ID {
+		case "hub.empty":
+			if h.empties() {
+				Stir()
+				return h, h.emptied()
+			}
 		case "hub.back":
 			Stir()
 			return h, h.back()

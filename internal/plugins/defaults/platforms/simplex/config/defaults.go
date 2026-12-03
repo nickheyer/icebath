@@ -20,7 +20,7 @@ func Register(cfg *config.Config) {
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "SimpleX", gatewayconfig.Has{Reactions: true, Quotes: true})...)
 	settings = append(settings, config.Setting{Key: AutoAccept, Title: "Accept contacts", About: "Take whoever asks to connect as a contact.",
-		Help: "Who may write to the agent is still decided by the settings below.", Default: true, Env: []string{"SIMPLEX_AUTO_ACCEPT"}})
+		Help: "Who may write to the agent is still decided by the settings below.", Default: false, Env: []string{"SIMPLEX_AUTO_ACCEPT"}})
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,

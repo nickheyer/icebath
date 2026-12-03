@@ -1,9 +1,7 @@
 package server
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -23,11 +21,8 @@ const speechInterrupted = "[Note: the user interrupted your previous spoken repl
 // Weakest effort every reasoning wire takes, sent in place of off to a route that cannot switch reasoning off
 const floorEffort = "low"
 
-// Endpoint the provider openai stands for when the profile has no provider of that name
-const openAIBase = "https://api.openai.com/v1"
-
-// Route and effort of a turn the person spoke. While the voice chat model runs it, the session's fallback state is set aside and put back as
-// the turn ends, so nothing the voice chat model met outlives the turn
+// Route and effort of a turn the person spoke. While the voice mode model runs it, the session's fallback state is set aside and put back as
+// the turn ends, so nothing the voice mode model met outlives the turn
 type voiceTurn struct {
 	instance provider.Instance
 	route    provider.Route
@@ -47,7 +42,7 @@ func (r *run) said(text string, voice bool) queued {
 	return q
 }
 
-// Task the session's model calls are kept under: the voice chat helper's while its model runs a turn the person spoke, else none
+// Task the session's model calls are kept under: the voice mode helper's while its model runs a turn the person spoke, else none
 func (r *run) routeTask() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -61,89 +56,52 @@ func voiceKey(name string) string {
 	return auxiliaryconfig.Key + "." + speechconfig.VoiceChat + "." + name
 }
 
-// Provider, model and endpoint the voice chat helper names for the turn, false when it follows the model the session runs on: auto or main
-// with an endpoint is a custom endpoint, with a model the session's provider; a provider with no model takes its model for side jobs; the
-// provider openai the profile has none of is the OpenAI endpoint
-func (a *Agent) voiceTarget(settings *config.Config, aux *auxiliary.Client, live provider.Route) (string, string, string, bool, bool) {
-	name := strings.ToLower(strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Provider))))
+// Provider by its id and model the voice mode helper names for the turn, false when it follows the model the session runs on: automatic
+// or the session's provider with a model is that model on the session's provider; a provider with no model takes its model for side jobs
+func (a *Agent) voiceTarget(settings *config.Config, aux *auxiliary.Client, live provider.Route) (string, string, bool, bool) {
+	name := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Provider)))
 	model := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Model)))
-	base := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.BaseURL)))
 	auto := false
 	switch name {
 	case "", auxiliaryconfig.Auto, auxiliaryconfig.Main:
-		switch {
-		case base != "":
-			name = auxiliaryconfig.Custom
-		case model != "":
-			name, auto = strings.ToLower(strings.TrimSpace(live.Provider)), true
-		default:
-			return "", "", "", false, false
+		if model == "" {
+			return "", "", false, false
 		}
+		name, auto = live.Provider, true
 	}
 	if model == "" && aux != nil {
 		model = aux.Helper(name)
 	}
-	if name == "" || model == "" || base == "" && name == strings.ToLower(live.Provider) && model == live.Model {
-		return "", "", "", false, false
+	if name == "" || model == "" || name == live.Provider && model == live.Model {
+		return "", "", false, false
 	}
-	if _, ok := a.provider(settings, name); !ok && name == "openai" {
-		name, base = auxiliaryconfig.Custom, strings.TrimRight(cmp.Or(base, strings.TrimSpace(settings.Getenv("OPENAI_BASE_URL")), openAIBase), "/")
-	}
-	return name, model, base, auto, true
+	return name, model, auto, true
 }
 
-// Instance and route of the voice chat helper's entry: an endpoint with the key and wire its settings give, else the model on the provider
-// named, a model shortcut landing where it says, with the helper's own key and wire over the provider's
-func (a *Agent) voiceRoute(settings *config.Config, aux *auxiliary.Client, name, model, base string, auto bool, live provider.Route) (provider.Instance,
+// Instance and route of the voice mode helper's entry through the one resolver: the model on the provider named, a model shortcut landing
+// where it says, on the account the session is on there
+func (a *Agent) voiceRoute(ctx context.Context, r *run, settings *config.Config, name, model string, auto bool, live provider.Route) (provider.Instance,
 	provider.Route, error) {
-	if base != "" {
-		if aux == nil {
-			return provider.Instance{}, provider.Route{}, errors.New("No helper models are set up.")
-		}
-		// The address the voice chat setting gives is shown as it writes it; one taken from elsewhere is as it is
-		written := ""
-		if strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.BaseURL))) == base {
-			written = writtenText(settings, voiceKey(auxiliaryconfig.BaseURL))
-		}
-		route, err := aux.Endpoint(speechconfig.VoiceChat, name, model, base, written)
-		if err != nil {
-			return provider.Instance{}, route, err
-		}
-		instance := standIn(route)
-		if found, ok := a.providers.Instance(settings, route.Provider); ok {
-			instance = found
-		}
-		return instance, route, nil
-	}
 	explicit := name
 	if auto {
 		explicit = ""
 	}
-	instance, route, err := a.routeModel(settings, explicit, live.Provider, model)
+	instance, route, err := a.routeModelBy(settings, explicit, live.Provider, model, a.requesting(ctx, r))
 	if err != nil {
 		return instance, route, err
 	}
-	key := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.APIKey)))
-	if env := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.KeyEnv))); key == "" && env != "" {
-		key = strings.TrimSpace(settings.Getenv(env))
-	}
-	if key != "" {
-		route.APIKey, route.Auth = key, provider.AuthAPIKey
-	}
-	if mode := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.APIMode))); provider.KnownMode(mode) {
-		route.Mode = provider.APIMode(mode)
-	}
-	return instance, route, nil
+	// Model guards judge the voice mode model as they judge any model the settings pick
+	return instance, route, a.models.Host().Unattended(ctx, settings, route, live.Model)
 }
 
-// Binds the voice chat route and effort for the turn: the helper's entry when it names one other than the model the session runs on, it
-// resolves and the conversation stays under the point its context engine compresses at on it, else the session's own with the person told
+// Binds the voice mode route and effort for the turn: the helper's entry when it names one other than the model the session runs on, it
+// resolves and the session stays under the point its context engine compresses at on it, else the session's own with the person told
 // once why; the helper's effort, off lifted to the weakest effort where the route cannot switch reasoning off
 func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, aux *auxiliary.Client, live provider.Route,
 	measure func(provider.Route) int) {
 	turn := &voiceTurn{}
-	if name, model, base, auto, ok := a.voiceTarget(settings, aux, live); ok {
-		instance, route, err := a.voiceRoute(settings, aux, name, model, base, auto, live)
+	if name, model, auto, ok := a.voiceTarget(settings, aux, live); ok {
+		instance, route, err := a.voiceRoute(ctx, r, settings, name, model, auto, live)
 		reason := ""
 		switch {
 		case err != nil:
@@ -178,12 +136,10 @@ func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, 
 	}
 	r.mu.Lock()
 	if turn.bound {
-		// A failure of the voice chat model walks the chain from where the session stands, and what the session's route turned down of
-		// reasoning is not the voice chat model's
+		// A failure of the voice mode model walks the chain from where the session stands, and what the session's route turned down of
+		// reasoning is not the voice mode model's
 		turn.prior, turn.refused = r.failover, r.refused
-		if prior := r.failover; prior != nil {
-			r.failover = &failover{next: prior.next, backoff: prior.backoff}
-		}
+		r.failover = r.failover.fresh()
 		r.refused = refusals{}
 	}
 	r.voice = turn
@@ -196,7 +152,7 @@ func (a *Agent) voiceFloor(ctx context.Context, settings *config.Config, route p
 	thinking, known := a.models.Host().Thinking(ctx, settings, route)
 	host := provider.Hostname(route.BaseURL)
 	switch {
-	case a.learned.Floored(settings.Profile(), route), known && thinking.Mandatory,
+	case a.auxiliary.Floored(settings.Profile(), route), known && thinking.Mandatory,
 		route.Mode == provider.ModeAnthropicMessages && provider.MandatoryThinking(route.Model):
 		return floorEffort
 	case route.Mode == provider.ModeCodexResponses && host != "api.x.ai":
@@ -205,7 +161,7 @@ func (a *Agent) voiceFloor(ctx context.Context, settings *config.Config, route p
 	return "none"
 }
 
-// Whether the conversation stays under the point the session's context engine compresses at once it is bound to the route
+// Whether the session stays under the point the session's context engine compresses at once it is bound to the route
 func (a *Agent) voiceFits(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route, aux *auxiliary.Client,
 	measure func(provider.Route) int) bool {
 	engine := a.engine(r, a.contextEnv(ctx, r, settings, instance, route, aux))
@@ -216,22 +172,23 @@ func (a *Agent) voiceFits(ctx context.Context, r *run, settings *config.Config, 
 	return limit <= 0 || measure(route) < limit
 }
 
-// Logs a voice chat route that went unused, and tells the person once a session
+// Logs a voice mode route that went unused, and tells the person once a session
 func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reason string) {
 	log.Warn().Msgf("auxiliary.%s route %s/%s not used: %s; the voice turn runs on %s/%s", speechconfig.VoiceChat, name, model, reason,
 		live.Provider, live.Model)
+	title := a.providerTitle(a.settings(r), name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.warnedVoice {
 		return
 	}
 	r.warnedVoice = true
-	a.notify(r, fmt.Sprintf("⚠ The voice chat model %s on %s can't be used, so what you say is answered by %s. %s Check its model "+
-		"with /settings voice chat.", model, name, live.Model, strs.Full(reason)))
+	a.notify(r, fmt.Sprintf("⚠ The voice mode model %s on %s can't be used, so what you say is answered by %s. %s Check its model "+
+		"with /settings voice mode.", model, title, live.Model, strs.Full(reason)))
 }
 
 // Puts the session's own route, fallback state, effort and what its route refused of reasoning back after a turn the person spoke; the
-// voice chat model found unable to switch reasoning off is remembered, so later calls to it send the weakest effort at once
+// voice mode model found unable to switch reasoning off is remembered, so later calls to it send the weakest effort at once
 func (a *Agent) endVoice(r *run) {
 	settings := a.settings(r)
 	r.mu.Lock()
@@ -244,17 +201,17 @@ func (a *Agent) endVoice(r *run) {
 	}
 	r.mu.Unlock()
 	if floored {
-		a.learned.Floor(settings.Profile(), v.route)
+		a.auxiliary.Floor(settings.Profile(), v.route)
 	}
 	if v != nil {
 		a.changed(r)
 	}
 }
 
-// Route and effort the session reports and keeps as its own: those it runs on, and through a turn the voice chat model, the acting model of
+// Route and effort the session reports and keeps as its own: those it runs on, and through a turn the voice mode model, the acting model of
 // a mixture or the model a run asks for runs, the route and effort it had before
 func (a *Agent) own(r *run) (provider.Route, string) {
-	return a.ownBy(r, a.credentials.Route)
+	return a.ownBy(r, a.viewing(r))
 }
 
 // Route and effort the session reports and keeps as its own, as own gives them, the account of its own route read as the routing reads it
@@ -265,7 +222,7 @@ func (a *Agent) ownBy(r *run, read routing) (provider.Route, string) {
 	routed := w != nil && w.routed
 	bound := routed || mix != nil || v != nil && v.bound
 	// The fallback the session stood on before the turn set it aside: a run's first, as it binds before the turn starts, then a mixture's,
-	// as it binds before the voice chat model
+	// as it binds before the voice mode model
 	var set *failover
 	switch {
 	case routed:

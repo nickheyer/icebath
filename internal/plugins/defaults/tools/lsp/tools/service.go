@@ -54,7 +54,9 @@ type service struct {
 	// Goroutines of the service that end with it
 	work sync.WaitGroup
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// reaping is true while the reaper runs, which it does only while a client lives
+	reaping   bool
 	clients   map[key]*client
 	broken    map[key]failure
 	spawns    map[key]*spawning
@@ -77,10 +79,6 @@ func newService(m *Manager, cfg *config.Config, s settings) *service {
 	if s.excludeInvalid {
 		m.logf(zerolog.WarnLevel, "Skipped in /lsp must be a list of folder patterns, such as ~/big-monorepo or /srv/*/vendor. Until it is, LSP "+
 			"checks no workspace.")
-	}
-	if s.enabled && s.idle > 0 {
-		sv.work.Add(1)
-		go sv.reaper()
 	}
 	return sv
 }
@@ -389,6 +387,12 @@ func (s *service) client(ctx context.Context, path string) (*client, error) {
 	s.mu.Lock()
 	s.clients[k] = c
 	s.used[k] = time.Now()
+	// The first client starts the reaper, which ends with the last one
+	if !s.reaping && s.settings.enabled && s.settings.idle > 0 && s.ctx.Err() == nil {
+		s.reaping = true
+		s.work.Add(1)
+		go s.reaper()
+	}
 	s.mu.Unlock()
 	s.m.logActive(srv.id, root)
 	spawn.client = c
@@ -438,7 +442,7 @@ func (s *service) touch(c *client) {
 	}
 }
 
-// Stops idle clients every so often, a failed sweep never ending it
+// Stops idle clients every so often, a failed sweep never ending it, until no client is left
 func (s *service) reaper() {
 	defer s.work.Done()
 	interval := min(time.Minute, s.settings.idle)
@@ -453,6 +457,13 @@ func (s *service) reaper() {
 		if err := s.reap(); err != nil && !cancelled(err) {
 			s.m.logf(zerolog.DebugLevel, "LSP idle reaper sweep error: %s", err)
 		}
+		s.mu.Lock()
+		if len(s.clients) == 0 {
+			s.reaping = false
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
 	}
 }
 

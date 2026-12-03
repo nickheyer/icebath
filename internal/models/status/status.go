@@ -53,12 +53,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	switched := status.Row{Label: "Large switch", Value: "Never asked", Mark: status.Off}
 	if threshold := cfg.GetInt(modelsconfig.GuardSwitch); threshold > 0 {
-		switched.Value, switched.Mark = "Asked from "+strs.Thousands(threshold)+" tokens a chat holds", status.Good
+		switched.Value, switched.Mark = "Asked from "+strs.Thousands(threshold)+" tokens a session holds", status.Good
 	}
 	accepted := cfg.GetStringSlice(modelsconfig.GuardAccepted)
-	notAsked := status.Row{Label: "Models not asked about", Value: "None"}
+	notAsked := status.Row{Label: "Models not asked about", Value: strs.Count(len(accepted), "model")}
 	if len(accepted) > 0 {
-		notAsked.Value = strs.Count(len(accepted), "model")
 		for _, model := range accepted {
 			notAsked.Rows = append(notAsked.Rows, status.Row{Label: model})
 		}

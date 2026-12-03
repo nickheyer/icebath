@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Name of the tool, which its view in the chat names too
+// Name of the tool, which its view in a window names too
 const Name = "clarify"
 
 const (

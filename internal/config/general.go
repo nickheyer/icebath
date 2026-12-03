@@ -18,8 +18,28 @@ const (
 	Timezone = GeneralKey + ".timezone"
 )
 
+// Where the settings of every profile are kept, one setting for the whole settings folder
+const (
+	StorageKey = "settings"
+	BackendKey = StorageKey + ".backend"
+)
+
 // Registers the settings of icebath itself, a time zone checked as it is saved
 func (c *Config) general() {
+	c.Register(Sections{{
+		Key:    StorageKey,
+		Global: true,
+		Title:  "Settings storage",
+		About:  "Where settings are kept",
+		Group:  GroupApp,
+		Order:  25,
+		Into:   GeneralKey,
+		Settings: []Setting{
+			{Key: BackendKey, Title: "Settings kept in", Help: "Remote Config is a settings server your administrator runs.", Default: "file",
+				Options: Options(Option{Value: "file", Title: "This computer"}, Option{Value: "remote", Title: "Remote Config"}),
+				Env:     []string{BackendEnv}, Apply: Restart, Advanced: true},
+		},
+	}})
 	c.Register(Sections{{
 		Key:   GeneralKey,
 		Title: "General",
@@ -27,8 +47,7 @@ func (c *Config) general() {
 		Group: GroupApp,
 		Order: 20,
 		Settings: []Setting{
-			{Key: Timezone, Title: "Time zone", About: "The time zone for dates, times and schedules.",
-				Help: "Picked from the zones this computer knows, such as Europe/Berlin.", Default: "", Zero: "This computer's",
+			{Key: Timezone, Title: "Time zone", About: "The time zone for dates, times and schedules.", Default: "", Empty: true,
 				Env: []string{"ICEBATH_TIMEZONE"}, Names: zones},
 		},
 	}})
@@ -38,7 +57,7 @@ func (c *Config) general() {
 			return nil
 		}
 		if _, err := time.LoadLocation(name); err != nil {
-			return fmt.Errorf("%s is not a time zone this computer knows. Pick one from the list, such as Europe/Berlin.", name)
+			return fmt.Errorf("%s is not a time zone this computer knows. Pick one from the list.", name)
 		}
 		return nil
 	}})

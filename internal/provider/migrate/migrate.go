@@ -235,7 +235,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		if err := cfg.SaveEnv(variable, v.Key); err != nil {
 			return landed, err
 		}
-		if err := (credentials.Lifecycle{Providers: l.providers}).Saved(cfg, variable, "", v.Key); err != nil {
+		if err := (credentials.Lifecycle{Providers: l.providers, Credentials: l.credentials}).Saved(cfg, variable, "", v.Key); err != nil {
 			return landed, err
 		}
 		landed.Parts = append(landed.Parts, "env:"+variable)
@@ -308,7 +308,7 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 			if _, err := cfg.RemoveEnv(variable); err != nil {
 				return "", err
 			}
-			if _, err := (credentials.Lifecycle{Providers: l.providers}).Removed(cfg, variable, old); err != nil {
+			if _, err := (credentials.Lifecycle{Providers: l.providers, Credentials: l.credentials}).Removed(cfg, variable, old); err != nil {
 				return "", err
 			}
 		}

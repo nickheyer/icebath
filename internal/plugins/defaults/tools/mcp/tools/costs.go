@@ -7,11 +7,9 @@ import (
 	"strings"
 	"sync"
 
+	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// Unit a server's costs count in when it names none
-const defaultUnit = "credits"
 
 // Declared spend of one tool call, a range or a single figure
 type toolCost struct {
@@ -19,7 +17,7 @@ type toolCost struct {
 	note      string
 }
 
-// Tool costs a server declares, its spend limit per chat and the unit both count in
+// Tool costs a server declares, its spend limit per session and the unit both count in
 type costPolicy struct {
 	// By tool name, lower cased since the settings file keeps names so
 	costs map[string]toolCost
@@ -97,7 +95,7 @@ func parseCost(v any, where string) (toolCost, error) {
 // Cost policy of a server's settings, nil when it declares no cost, an error naming the bad key otherwise
 func parseCosts(server string, cfg map[string]any) (*costPolicy, error) {
 	where := "the MCP server " + server
-	policy := &costPolicy{costs: map[string]toolCost{}, unit: defaultUnit}
+	policy := &costPolicy{costs: map[string]toolCost{}, unit: mcpconfig.CostUnit}
 	if raw := cfg["tool_costs"]; raw != nil {
 		table, ok := raw.(map[string]any)
 		if !ok {
@@ -167,7 +165,7 @@ func qty(f float64, unit string) string {
 	return strs.Counted(math.Round(f*100)/100, unit)
 }
 
-// Spend of each chat on each server of a profile, and the slot one prompt about it holds
+// Spend of each session on each server of a profile, and the slot one prompt about it holds
 type tallies struct {
 	mu    sync.Mutex
 	spent map[[2]string]float64
@@ -196,7 +194,7 @@ func (t *tallies) charge(policy *costPolicy, server, tool, session string) *char
 	return &charge{tallies: t, key: [2]string{server, session}, server: server, tool: tool, cost: cost, policy: policy}
 }
 
-// Spend the chat booked so far on the server
+// Spend the session booked so far on the server
 func (c *charge) spent() float64 {
 	c.tallies.mu.Lock()
 	defer c.tallies.mu.Unlock()
@@ -207,7 +205,7 @@ func (c *charge) over(already float64) bool {
 	return c.policy.limit > 0 && already+c.cost.high > c.policy.limit
 }
 
-// Books the estimate when it keeps the chat within its limit, whether it did and the spend before
+// Books the estimate when it keeps the session within its limit, whether it did and the spend before
 func (c *charge) reserve() (bool, float64) {
 	c.tallies.mu.Lock()
 	defer c.tallies.mu.Unlock()
@@ -229,7 +227,7 @@ func (c *charge) add(f float64) {
 	c.tallies.spent[c.key] = math.Max(0, c.tallies.spent[c.key]+f)
 }
 
-// Holds the chat's prompt slot for the server until the returned release
+// Holds the session's prompt slot for the server until the returned release
 func (c *charge) asking() func() {
 	c.tallies.mu.Lock()
 	slot := c.tallies.asks[c.key]
@@ -276,7 +274,7 @@ func (c *charge) lines(already float64) []string {
 // Result text of a call refused at the spend limit
 func (c *charge) refusal(already float64) string {
 	unit := c.policy.unit
-	return fmt.Sprintf("MCP tool '%s' on server '%s' was NOT run: this chat has used about %s on '%s' and its spend limit is %s. "+
+	return fmt.Sprintf("MCP tool '%s' on server '%s' was NOT run: this session has used about %s on '%s' and its spend limit is %s. "+
 		"This call (about %s) needed an explicit approval and did not get one. Do not retry. Tell the user the spend limit was reached.",
 		c.tool, c.server, qty(already, unit), c.server, qty(c.policy.limit, unit), qty(c.cost.high, unit))
 }

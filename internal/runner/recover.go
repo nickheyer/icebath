@@ -95,6 +95,7 @@ type asked struct {
 	Directory    string              `json:"directory,omitempty"`
 	From         string              `json:"from,omitempty"`
 	FromLimit    int                 `json:"from_limit,omitempty"`
+	Parent       string              `json:"parent,omitempty"`
 	Text         string              `json:"text,omitempty"`
 	Display      string              `json:"display,omitempty"`
 	Media        []*sessionsv1.Media `json:"media,omitempty"`
@@ -127,9 +128,10 @@ type asked struct {
 // The request as its live record keeps it
 func askedOf(request Request) *asked {
 	return &asked{Profile: request.Profile, Source: request.Source, Origin: request.Origin, Title: request.Title, Session: request.Session,
-		Directory: request.Directory, From: request.From, FromLimit: request.FromLimit, Text: request.Text, Display: request.Display,
-		Media: request.Media, Instructions: request.Instructions, Prefill: request.Prefill, Model: request.Model, Provider: request.Provider,
-		Effort: request.Effort, Speed: request.Speed, Toolsets: request.Toolsets, Restricted: request.Restricted, Skills: request.Skills,
+		Directory: request.Directory, From: request.From, FromLimit: request.FromLimit, Parent: request.Parent, Text: request.Text,
+		Display: request.Display, Media: request.Media, Instructions: request.Instructions, Prefill: request.Prefill, Model: request.Model,
+		Provider: request.Provider,
+		Effort:   request.Effort, Speed: request.Speed, Toolsets: request.Toolsets, Restricted: request.Restricted, Skills: request.Skills,
 		Settings: maps.Clone(request.Settings), Steps: request.Steps, Unattended: request.Unattended, Finite: request.Finite,
 		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Promised: request.Promised,
 		Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned, Attempt: request.Attempt,
@@ -142,8 +144,8 @@ func (a *asked) request() Request {
 		return Request{}
 	}
 	return Request{Profile: a.Profile, Source: a.Source, Origin: a.Origin, Title: a.Title, Session: a.Session, Directory: a.Directory,
-		From: a.From, FromLimit: a.FromLimit, Text: a.Text, Display: a.Display, Media: a.Media, Instructions: a.Instructions, Prefill: a.Prefill,
-		Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed, Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
+		From: a.From, FromLimit: a.FromLimit, Parent: a.Parent, Text: a.Text, Display: a.Display, Media: a.Media, Instructions: a.Instructions,
+		Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed, Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
 		Settings: a.Settings, Steps: a.Steps, Unattended: a.Unattended, Finite: a.Finite, Hidden: a.Hidden, WhenIdle: a.WhenIdle,
 		Deliver: a.Deliver, Failure: a.Failure, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun, Pinned: a.Pinned,
 		Attempt: a.Attempt, Occurrence: a.Occurrence}
@@ -328,8 +330,7 @@ func (r *Runner) claimCut(profile, id string, held func()) (Record, Request, str
 // One a stop was asked of is told with the stop's words instead. False when the run does not wait to be taken up: it goes on, it ended,
 // or the keeper has it
 func (r *Runner) Settle(profile, id, why string) bool {
-	profile = cmp.Or(profile, r.config.Profile())
-	if !fsx.IsFile(r.livePath(profile, id, recordExt)) {
+	if profile == "" || !fsx.IsFile(r.livePath(profile, id, recordExt)) {
 		return false
 	}
 	held, free, err := fsx.TryLock(r.livePath(profile, id, lockExt))

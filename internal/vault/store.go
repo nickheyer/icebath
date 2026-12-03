@@ -24,7 +24,7 @@ import (
 // Kinds of item a vault keeps
 var Kinds = []string{"login", "payment", "address"}
 
-// What a login's identifier is
+// What an account's identifier is
 var IdentifierTypes = []string{"email", "phone", "username"}
 
 // Fields of a card and of an address in the order they are asked, each with the WHATWG autocomplete token a fill targets
@@ -78,7 +78,7 @@ func (e *Error) Error() string { return e.Msg }
 type Item struct {
 	ID, Kind, Label, Origin, Created string
 	IdentifierType, Identifier       string
-	// A login keeps an authenticator key
+	// An account keeps an authenticator key
 	OTP bool
 	// Every site the item may be filled on, when there is more than one
 	Origins []string
@@ -113,29 +113,9 @@ func (r record) item() Item {
 // Read modify write cycles of every vault of this process, the file lock guarding them from other processes
 var stores sync.Mutex
 
-// Version of a file as stat sees it: whether it is there, its size, permission bits and modification time
-type stamp struct {
-	there bool
-	size  int64
-	mode  fs.FileMode
-	mod   int64
-}
-
-// Version of the file at the path, false when stat fails for another reason than the file not being there
-func stampOf(path string) (stamp, bool) {
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return stamp{}, true
-	}
-	if err != nil {
-		return stamp{}, false
-	}
-	return stamp{there: true, size: info.Size(), mode: info.Mode(), mod: info.ModTime().UnixNano()}, true
-}
-
 // Items of a vault as last read, with the versions of the files they were read from: the vault, its key file and the pointer to its key
 type sight struct {
-	files [3]stamp
+	files [3]string
 	items []Item
 }
 
@@ -547,31 +527,30 @@ func (s *Store) write(records []record) error {
 	return fsx.Write(s.vaultPath(), f.encrypt(data), 0o600)
 }
 
-// Versions of the files the vault's items are read from, false when one can't be told
-func (s *Store) stamps() ([3]stamp, bool) {
-	var files [3]stamp
+// Versions of the files the vault's items are read from, and whether all of them are settled: one changed a moment ago may change again
+// without its version moving
+func (s *Store) stamps() ([3]string, bool) {
+	var files [3]string
+	all := true
 	for i, path := range []string{s.vaultPath(), s.keyPath(), s.refPath()} {
-		got, ok := stampOf(path)
-		if !ok {
-			return files, false
-		}
-		files[i] = got
+		version, settled := fsx.Settled(path)
+		files[i], all = version, all && settled
 	}
-	return files, true
+	return files, all
 }
 
-// Items of the vault as last read while its files are as they were then, false when one changed or the vault was not read. Asked without
-// the vault's lock, as each of its files is only ever replaced whole and every change of one changes its version
+// Items of the vault as last read while its files are as they were then, false when one changed, changed a moment ago or the vault was not
+// read. Asked without the vault's lock, as each of its files is only ever replaced whole and every change of one changes its version
 func (s *Store) seen() ([]Item, bool) {
-	files, ok := s.stamps()
-	if !ok {
+	files, settled := s.stamps()
+	if !settled {
 		return nil, false
 	}
 	return s.kept(files)
 }
 
 // Items of the vault as last read when its files had the versions given, false when they had others or it was not read
-func (s *Store) kept(files [3]stamp) ([]Item, bool) {
+func (s *Store) kept(files [3]string) ([]Item, bool) {
 	sightings.mu.Lock()
 	defer sightings.mu.Unlock()
 	held, ok := sightings.held[s.dir]
@@ -581,10 +560,11 @@ func (s *Store) kept(files [3]stamp) ([]Item, bool) {
 	return copied(held.items), true
 }
 
-// Every item, as last read while the vault's files are as they were then, else read and kept; run holding the vault's lock
+// Every item, as last read while the vault's files are as they were then, else read, and kept once its files are settled; run holding the
+// vault's lock
 func (s *Store) listed() ([]Item, error) {
-	before, known := s.stamps()
-	if known {
+	before, settled := s.stamps()
+	if settled {
 		if items, ok := s.kept(before); ok {
 			return items, nil
 		}
@@ -599,7 +579,7 @@ func (s *Store) listed() ([]Item, error) {
 	}
 	// Kept by the versions after the read, which may have tightened the key file or given a copied vault a keychain entry of its own, and
 	// only when the vault file was not replaced while it was read
-	if files, ok := s.stamps(); ok && known && files[0] == before[0] {
+	if files, after := s.stamps(); after && settled && files[0] == before[0] {
 		sightings.mu.Lock()
 		if len(sightings.held) >= sightsKept {
 			clear(sightings.held)
@@ -610,11 +590,11 @@ func (s *Store) listed() ([]Item, error) {
 	return items, nil
 }
 
-// Record of an item from what it holds: a login keeps its identifier as metadata and only its password and authenticator key secret, a card
+// Record of an item from what it holds: an account keeps its identifier as metadata and only its password and authenticator key secret, a card
 // or an address only the fields of its kind. Every item needs the address of the site it is filled on, or it is never filled
 func build(kind, label, origin string, secret map[string]string) (record, error) {
 	if !slices.Contains(Kinds, kind) {
-		return record{}, &Error{fmt.Sprintf("The vault keeps logins, payment cards and addresses, not “%s”.", kind)}
+		return record{}, &Error{fmt.Sprintf("The vault keeps accounts (login), payment cards (payment) and addresses (address), not “%s”.", kind)}
 	}
 	if label = strings.TrimSpace(label); label == "" {
 		return record{}, &Error{"Give the item a name."}
@@ -630,11 +610,11 @@ func build(kind, label, origin string, secret map[string]string) (record, error)
 	if kind == "login" {
 		idType := secret["identifier_type"]
 		if !slices.Contains(IdentifierTypes, idType) {
-			return record{}, &Error{"A login signs in with an email, a phone number or a username, not “" + idType + "”."}
+			return record{}, &Error{"An account signs in with an email, a phone number or a username, not “" + idType + "”."}
 		}
 		identifier, password := strings.TrimSpace(secret["identifier"]), secret["password"]
 		if identifier == "" || password == "" {
-			return record{}, &Error{"A login needs what you sign in with and a password."}
+			return record{}, &Error{"An account needs what you sign in with and a password."}
 		}
 		seed, err := NormalizeOTP(secret["otp_secret"])
 		if err != nil {

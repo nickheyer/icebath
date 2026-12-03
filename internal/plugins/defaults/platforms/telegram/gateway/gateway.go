@@ -346,7 +346,8 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 		link.Log().Warn().Strs("listed", listed).Strs("kept", fallbacks).
 			Msg("Fallback addresses that are no IPv4 addresses on the open internet are left out")
 	}
-	if discover := link.Config.GetBool(telegramconfig.Discover); own && (len(fallbacks) > 0 || discover) {
+	discover := link.Config.GetBool(telegramconfig.Discover)
+	if own && (len(fallbacks) > 0 || discover) {
 		// Telegram's own Bot API is reached at other addresses where its name can't be
 		ways := &paths{env: env, listed: fallbacks, discover: discover, limit: link.Config.GetDuration(telegramconfig.DiscoverLimit),
 			log: link.Log()}
@@ -363,6 +364,11 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	if err != nil {
 		if refused, ok := errors.AsType[*failure](err); ok && (refused.Code == http.StatusUnauthorized || refused.Code == http.StatusNotFound) {
 			return nil, errors.New("Telegram does not know the bot's token. Copy it again from @BotFather into Token in /settings telegram.")
+		}
+		// No answer at all from Telegram's own address, so the row offers to look its addresses up
+		if _, answered := errors.AsType[*failure](err); !answered && own && !discover && ctx.Err() == nil {
+			link.Offers(gateway.Remedy{Key: telegramconfig.Discover, State: "Can't reach Telegram",
+				Ask: "Telegram does not answer from this network. Ask Google and Cloudflare for its addresses, and connect again?"})
 		}
 		return nil, later(err)
 	}

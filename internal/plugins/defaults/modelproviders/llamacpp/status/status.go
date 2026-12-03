@@ -36,7 +36,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		server.Value, server.Mark = fmt.Sprintf("Running on port %d, %s in memory", o.Server.Port, strs.Count(len(o.Loaded), "model")),
 			status.Good
 	case o.Enabled:
-		server.Value, server.Mark = "Starts when a chat asks for a local model", status.Off
+		server.Value, server.Mark = "Starts when a session asks for a local model", status.Off
 	default:
 		server.Value, server.Mark = "Stopped", status.Off
 	}
@@ -80,7 +80,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			row.Mark, row.Notes = status.Bad, []string{m.Problem}
 		}
 		if m.ID == o.Primary {
-			row.Value += ", the model of new chats"
+			row.Value += ", the model of new sessions"
 		}
 		models.Rows = append(models.Rows, row)
 	}

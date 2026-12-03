@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
@@ -184,11 +185,42 @@ func convert(model string, d *description, dir string) error {
 	return os.WriteFile(filepath.Join(dir, "tokens.txt"), tokens(d), 0o644)
 }
 
+// Longest a voice waits for its files to settle before it is converted
+const settleWait = 10 * time.Second
+
+// Versions of the files at the paths (fsx.Settled), joined, once every one is settled: one changed a moment ago may change again without
+// its version moving, so what is kept under its version is read only once it settled. An error when they keep changing or the context ends
+func settledVersions(ctx context.Context, paths ...string) (string, error) {
+	deadline := time.Now().Add(settleWait)
+	for {
+		joined, settled := "", true
+		for _, path := range paths {
+			version, still := fsx.Settled(path)
+			joined, settled = joined+version+"|", settled && still
+		}
+		if settled {
+			return joined, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("%s keeps changing, so the voice is not converted yet. Try again once it is in place.", paths[0])
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
 // Voice of a model file you already have, as Piper publishes it with its .onnx.json, or already converted for the engine, the phoneme
 // data it needs fetched through the proxy and authorities of the job's profile
 func adopt(ctx context.Context, job *speech.Job, model string) (voice, error) {
 	sp := job.Speech
-	info, err := os.Stat(model)
+	if _, err := os.Stat(model); err != nil {
+		return voice{}, err
+	}
+	// The voice converted from them is kept under the versions of the model and its description, taken before either is read
+	versions, err := settledVersions(ctx, model, model+".json")
 	if err != nil {
 		return voice{}, err
 	}
@@ -218,7 +250,7 @@ func adopt(ctx context.Context, job *speech.Job, model string) (voice, error) {
 	if err != nil {
 		return voice{}, err
 	}
-	sum := sha256.Sum256([]byte(abs + "|" + strconv.FormatInt(info.Size(), 10) + "|" + strconv.FormatInt(info.ModTime().UnixNano(), 10)))
+	sum := sha256.Sum256([]byte(abs + "|" + versions))
 	converted := filepath.Join(sp.Assets(), "piper-voices", hex.EncodeToString(sum[:12]))
 	v := voice{model: filepath.Join(converted, "voice.onnx"), tokens: filepath.Join(converted, "tokens.txt"), data: filepath.Join(espeak, "espeak-ng-data")}
 	if fsx.Exists(v.tokens) {

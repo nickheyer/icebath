@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// The helper model that reviews a conversation for what to keep
+// The helper model that reviews a session for what to keep
 type tasks struct {
 	tools *tools.Registry
 }
@@ -28,14 +28,15 @@ func (t tasks) choices() []config.Option {
 }
 
 func (t tasks) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: memoryconfig.ReviewTask, Title: "Memory reviews", About: "The model that reviews a conversation for what to remember",
+	return []auxiliary.Task{{Name: memoryconfig.ReviewTask, Title: "Memory reviews", About: "The model that reviews a session for what to remember",
 		Order: 65, Session: true, Settings: []config.Setting{
-			{Key: memoryconfig.ReviewEnabled, Title: "Automatic", About: "Review the conversation every so often for what to remember.",
-				Help: "/refine reviews it whenever you ask, also when this is off.", Default: true},
+			{Key: memoryconfig.ReviewEnabled, Title: "Automatic", About: "Review the session every so often for what to remember.",
+				Help: "/refine reviews it whenever you ask, also when this is off.", Default: false},
 			{Key: memoryconfig.ReviewExtraTools, Title: "Tools", About: "Tools a review may use besides memory, skills, file reading and search.",
-				Default: []string{}, Zero: "None", Options: t.choices, Advanced: true},
+				Default: []string{}, Empty: true, Options: t.choices, Advanced: true},
 			{Key: memoryconfig.ReviewBudget, Title: "Budget", About: "The most a whole review may send to the model.",
-				Default: 0, Counts: "tokens", Zero: "Three quarters of the window", Least: config.Num(0), Advanced: true},
+				Help: "Empty uses three quarters of the model's window.", Default: 0, Counts: "tokens", Empty: true, Least: config.Num(1),
+				Advanced: true},
 			{Key: memoryconfig.ReviewDefer, Title: "Wait", About: "Whether a review waits until the session it reviews stops replying.",
 				Default: memoryconfig.DeferAuto, Advanced: true, Options: config.Options(
 					config.Option{Value: memoryconfig.DeferAuto, Title: "Automatic", About: "Wait while the session replies, so both don't share the model"},

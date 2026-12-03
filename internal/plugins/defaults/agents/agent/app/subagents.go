@@ -25,11 +25,11 @@ const (
 	thinkingTail = 6
 	notesTail    = 6
 	toolsTail    = 8
-	// Finished spawn trees a chat keeps for /replay
+	// Finished spawn trees a window keeps for /replay
 	treesKept = 10
 )
 
-// What a chat knows of one subagent: the fields its events carried, merged, and the newest of its thinking, notes and tool steps
+// What a window knows of one subagent: the fields its events carried, merged, and the newest of its thinking, notes and tool steps
 type agentProgress struct {
 	*agentv1.Subagent
 	thinking, notes, tools []string
@@ -60,11 +60,6 @@ type spawnDock struct {
 // Tenth of a second running times are counted at, which render.Elapsed shows them to under a minute: what is drawn of subagents that work
 // is drawn again only as it moves on
 func spawnTick(now time.Time) int64 { return now.UnixMilli() / 100 }
-
-// Whether a subagent of the fan-out running now still works, its time counting on every frame
-func (s *spawnState) working() bool {
-	return slices.ContainsFunc(s.agents, func(a *agentProgress) bool { return inFlight(a.GetStatus()) })
-}
 
 // Moves one subagent by its lifecycle event; the tree finished, when the event completes a subagent of a tree already kept, so it is saved
 // again
@@ -297,8 +292,6 @@ func statusWord(status string) string {
 		return "ran out of time"
 	case "interrupted":
 		return "stopped"
-	case "":
-		return "unknown"
 	}
 	return status
 }
@@ -548,6 +541,50 @@ func (s *spawnState) live() []*agentv1.Subagent {
 	return out
 }
 
+// The one list of the session's subagents every view reads: those its stream told of, then those the server runs under it that the stream
+// did not name, such as subagents still at work after their turn ended
+func (c *chat) subagents() []*agentv1.Subagent {
+	agents := c.spawn.live()
+	sessions := c.desk.registry.subagentsOf(c)
+	// Id of the subagent that runs in each session, which a subagent under it names as its parent
+	ran := map[string]string{}
+	for _, a := range agents {
+		if a.GetSessionId() != "" {
+			ran[a.GetSessionId()] = a.GetId()
+		}
+	}
+	for _, s := range sessions {
+		if s.GetSubagentId() != "" {
+			ran[s.GetSessionId()] = s.GetSubagentId()
+		}
+	}
+	depth := map[string]int32{}
+	for _, s := range sessions {
+		id := cmp.Or(s.GetSubagentId(), s.GetSessionId())
+		if parent, under := depth[s.GetParentId()]; under {
+			depth[s.GetSessionId()] = parent + 1
+		} else {
+			depth[s.GetSessionId()] = 0
+		}
+		if slices.ContainsFunc(agents, func(a *agentv1.Subagent) bool { return a.GetId() == id || a.GetSessionId() == s.GetSessionId() }) {
+			continue
+		}
+		status := "completed"
+		switch {
+		case s.GetBusy():
+			status = "running"
+		case s.GetFailed():
+			status = "failed"
+		}
+		agents = append(agents, &agentv1.Subagent{Id: id, ParentId: ran[s.GetParentId()], SessionId: s.GetSessionId(),
+			Goal: cmp.Or(s.GetGoal(), s.GetTitle()), Model: s.GetModel(), Status: status, Started: s.GetStarted(), Depth: depth[s.GetSessionId()]})
+	}
+	return agents
+}
+
+// Count that moves whenever the subagents of the session may have changed, which what is drawn of them is kept by
+func (c *chat) agentsVersion() int { return c.spawn.version + int(c.desk.registry.version) }
+
 // Rows of the fan-out running now as last drawn, with what they were drawn for: kept until the subagents change, and while one of them
 // still works until the tenth of a second its time is counted at moves on
 type spawnDrawing struct {
@@ -570,12 +607,12 @@ type spawnReadout struct {
 // What the status line says of the subagents, worked out again only once they or the caps changed
 func (c *chat) hudText() string {
 	limits := c.limits
-	now := spawnReadout{version: c.spawn.version, paused: limits.GetPaused(), depth: limits.GetMaxSpawnDepth(), wide: limits.GetMaxConcurrentChildren(),
+	now := spawnReadout{version: c.agentsVersion(), paused: limits.GetPaused(), depth: limits.GetMaxSpawnDepth(), wide: limits.GetMaxConcurrentChildren(),
 		read: true}
 	if kept := c.hud; kept.read && kept.version == now.version && kept.paused == now.paused && kept.depth == now.depth && kept.wide == now.wide {
 		return kept.text
 	}
-	now.text = spawnHUD(c.spawn.live(), limits)
+	now.text = spawnHUD(c.subagents(), limits)
 	c.hud = now
 	return now.text
 }
@@ -583,7 +620,8 @@ func (c *chat) hudText() string {
 // Rows of the fan-out running now in the transcript: its headline, then each subagent under its parent with its newest step
 func (c *chat) spawnRows(w int) []row {
 	t := c.kit.Env.Theme
-	if len(c.spawn.agents) == 0 {
+	agents := c.subagents()
+	if len(agents) == 0 {
 		return nil
 	}
 	open := c.open("spawn", true)
@@ -591,22 +629,23 @@ func (c *chat) spawnRows(w int) []row {
 		c.painted.opens["spawn"] = open
 	}
 	var tick int64
-	if open && c.spawn.working() {
+	if open && slices.ContainsFunc(agents, func(a *agentv1.Subagent) bool { return inFlight(a.GetStatus()) }) {
 		tick = spawnTick(time.Now())
 	}
+	version := c.agentsVersion()
 	kept := c.spawned
-	if kept.rows != nil && kept.version == c.spawn.version && kept.width == w && kept.look == t.ID() && kept.open == open && kept.tick == tick {
+	if kept.rows != nil && kept.version == version && kept.width == w && kept.look == t.ID() && kept.open == open && kept.tick == tick {
 		return kept.rows
 	}
-	rows := c.spawnDrawn(w, open)
-	c.spawned = spawnDrawing{version: c.spawn.version, width: w, look: t.ID(), open: open, tick: tick, rows: rows}
+	rows := c.spawnDrawn(agents, w, open)
+	c.spawned = spawnDrawing{version: version, width: w, look: t.ID(), open: open, tick: tick, rows: rows}
 	return rows
 }
 
-// Rows of the fan-out running now, drawn anew
-func (c *chat) spawnDrawn(w int, open bool) []row {
+// Rows of the subagents of the session, drawn anew
+func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open bool) []row {
 	t := c.kit.Env.Theme
-	tree := spawnTree(c.spawn.live())
+	tree := spawnTree(agents)
 	totals := spawnTotals(tree)
 	head := render.Heading("Subagents", t) + render.Dim("  "+spawnSummary(totals), t)
 	if spark := sparkline(widths(tree)); spark != "" {
@@ -624,7 +663,10 @@ func (c *chat) spawnDrawn(w int, open bool) []row {
 	for _, node := range flatten(tree) {
 		a := node.agent
 		line := strings.Repeat("  ", int(a.GetDepth())+1) + statusGlyph(a.GetStatus(), t) + " " + cmp.Or(strs.Line(a.GetGoal()), "Subagent")
-		meta := []string{statusWord(a.GetStatus())}
+		var meta []string
+		if word := statusWord(a.GetStatus()); word != "" {
+			meta = append(meta, word)
+		}
 		if a.GetToolCount() > 0 {
 			meta = append(meta, strs.Count(int(a.GetToolCount()), "tool call"))
 		}
@@ -662,12 +704,13 @@ func (s *spawnState) latest(id string) string {
 // one line when folded or where the room holds no subagent under the head. Drawn again only once the subagents, the room, the fold, the
 // look or the keys changed, or the tenth of a second their times are counted at moved on
 func (c *chat) agentDock(w, limit int) []string {
-	if len(c.spawn.agents) == 0 {
+	agents := c.subagents()
+	if len(agents) == 0 {
 		return nil
 	}
 	t := c.kit.Env.Theme
 	now := time.Now()
-	key := spawnDock{ok: true, version: c.spawn.version, width: w, limit: limit, folded: c.folded, look: t.ID(), keys: c.kit.Env.Keys.Version()}
+	key := spawnDock{ok: true, version: c.agentsVersion(), width: w, limit: limit, folded: c.folded, look: t.ID(), keys: c.kit.Env.Keys.Version()}
 	// Folded, the dock counts no time
 	if !c.folded {
 		key.tick = spawnTick(now)
@@ -676,16 +719,16 @@ func (c *chat) agentDock(w, limit int) []string {
 		kept.folded == key.folded && kept.look == key.look && kept.keys == key.keys && kept.tick == key.tick {
 		return kept.rows
 	}
-	key.rows = c.agentDrawn(w, limit, now)
+	key.rows = c.agentDrawn(agents, w, limit, now)
 	c.spawn.dock = key
 	return key.rows
 }
 
 // Dock rows of the subagents working now, drawn anew
-func (c *chat) agentDrawn(w, limit int, now time.Time) []string {
+func (c *chat) agentDrawn(agents []*agentv1.Subagent, w, limit int, now time.Time) []string {
 	t := c.kit.Env.Theme
 	var working []*agentv1.Subagent
-	for _, a := range c.spawn.live() {
+	for _, a := range agents {
 		if inFlight(a.GetStatus()) {
 			working = append(working, a)
 		}
@@ -707,7 +750,7 @@ func (c *chat) agentDrawn(w, limit int, now time.Time) []string {
 	if hidden := len(working) - len(shown); hidden > 0 {
 		head += fmt.Sprintf(", %d not shown", hidden)
 	}
-	fold := c.kit.Env.Keys.Display("agent.dock")
+	fold := c.kit.Env.Keys.Reach("agent.dock")
 	out := []string{"  " + render.Truncate(render.Cool(head+" · /agents opens them · "+fold+" folds this", t), cols, t)}
 	for _, a := range shown {
 		took := ""

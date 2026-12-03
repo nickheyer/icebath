@@ -123,7 +123,7 @@ func results(messages []*sessionsv1.Message) map[string]*sessionsv1.Message {
 	return out
 }
 
-// Instructions of a request: what its system messages ahead of the conversation say
+// Instructions of a request: what its system messages ahead of the session's messages say
 func instructions(messages []*sessionsv1.Message) string {
 	var parts []string
 	for _, message := range messages {

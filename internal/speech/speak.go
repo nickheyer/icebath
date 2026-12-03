@@ -25,8 +25,7 @@ type Sink struct {
 	Data func(data []byte) error
 }
 
-// Voice that streams the profile's speech, nil for speech written as whole files: tts.streaming.provider, auto trying every voice that
-// streams in its order, else the voice the profile speaks with
+// streamer returns the voice that streams the profile's speech, false for whole files.
 func (j *Job) streamer() (Voice, bool) {
 	choice := Normal(j.Config.GetString(speechconfig.StreamingProvider))
 	if choice == speechconfig.AutoStreaming {
@@ -39,8 +38,7 @@ func (j *Job) streamer() (Voice, bool) {
 		}
 		return Voice{}, false
 	}
-	name := cmp.Or(choice, Normal(j.Config.GetString(speechconfig.TTSProvider)))
-	voice, ok := j.Speech.Voice(j.Config, name)
+	voice, ok := j.Speech.Voice(j.Config, choice)
 	if !ok || voice.Stream == nil || voice.Stream.Ready != nil && !voice.Stream.Ready(j) {
 		return Voice{}, false
 	}

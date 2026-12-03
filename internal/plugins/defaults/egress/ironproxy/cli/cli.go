@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 	ironpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/packages"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	egressv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
@@ -134,7 +133,7 @@ func (e egress) setup() *cobra.Command {
 				"that a web page or a file tricks never sees them.", "",
 				c.Paint("iron-proxy is at "+ironpackages.Repository+", under the Apache 2.0 license.", cli.Dim))
 			if rotate && c.Interactive() {
-				status, err := e.service.Status(ctx, &egressv1.StatusRequest{Profile: picked.Picked(ctx)})
+				status, err := e.service.Status(ctx, &egressv1.StatusRequest{})
 				if err != nil {
 					return err
 				}
@@ -146,7 +145,7 @@ func (e egress) setup() *cobra.Command {
 					}
 				}
 			}
-			ok, err := e.turn(ctx, c, &egressv1.TurnRequest{Profile: picked.Picked(ctx), On: true, Again: true, TunnelPort: int32(port),
+			ok, err := e.turn(ctx, c, &egressv1.TurnRequest{On: true, Again: true, TunnelPort: int32(port),
 				FromBitwarden: fromBitwarden, NoBitwarden: noBitwarden, Rotate: rotate, Stopped: noRestart})
 			if err != nil || !ok {
 				return cmpErr(err)
@@ -234,7 +233,7 @@ func (e egress) turn(ctx context.Context, c *cli.Console, request *egressv1.Turn
 
 func (e egress) start(cmd *cobra.Command) error {
 	c := cli.NewConsole(cmd)
-	started, err := e.service.Start(cmd.Context(), &egressv1.StartRequest{Profile: picked.Picked(cmd.Context())})
+	started, err := e.service.Start(cmd.Context(), &egressv1.StartRequest{})
 	if err != nil {
 		return c.Fail("✗ The key proxy could not start. " + tui.Reason(err))
 	}
@@ -257,7 +256,7 @@ func (e egress) start(cmd *cobra.Command) error {
 
 func (e egress) stop(cmd *cobra.Command, _ []string) error {
 	c := cli.NewConsole(cmd)
-	stopped, err := e.service.Stop(cmd.Context(), &egressv1.StopRequest{Profile: picked.Picked(cmd.Context())})
+	stopped, err := e.service.Stop(cmd.Context(), &egressv1.StopRequest{})
 	if err != nil {
 		return err
 	}
@@ -272,7 +271,7 @@ func (e egress) stop(cmd *cobra.Command, _ []string) error {
 // Stops the daemon when one runs, then starts it through every check of the key source
 func (e egress) restart(cmd *cobra.Command, _ []string) error {
 	c := cli.NewConsole(cmd)
-	stopped, err := e.service.Stop(cmd.Context(), &egressv1.StopRequest{Profile: picked.Picked(cmd.Context())})
+	stopped, err := e.service.Stop(cmd.Context(), &egressv1.StopRequest{})
 	if err != nil {
 		return err
 	}
@@ -284,7 +283,7 @@ func (e egress) restart(cmd *cobra.Command, _ []string) error {
 
 func (e egress) reload(cmd *cobra.Command, _ []string) error {
 	c := cli.NewConsole(cmd)
-	if _, err := e.service.Reload(cmd.Context(), &egressv1.ReloadRequest{Profile: picked.Picked(cmd.Context())}); err != nil {
+	if _, err := e.service.Reload(cmd.Context(), &egressv1.ReloadRequest{}); err != nil {
 		return c.Fail("✗ The rules could not be reloaded. " + tui.Reason(err))
 	}
 	c.Say(c.Tick() + " The key proxy read its rules again, without a restart and without dropping connections.")
@@ -300,7 +299,7 @@ func (e egress) status() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			status, err := e.service.Status(cmd.Context(), &egressv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+			status, err := e.service.Status(cmd.Context(), &egressv1.StatusRequest{})
 			if err != nil {
 				return err
 			}
@@ -348,7 +347,7 @@ func (e egress) status() *cobra.Command {
 }
 
 func (e egress) disable(cmd *cobra.Command, _ []string) error {
-	ok, err := e.turn(cmd.Context(), cli.NewConsole(cmd), &egressv1.TurnRequest{Profile: picked.Picked(cmd.Context())})
+	ok, err := e.turn(cmd.Context(), cli.NewConsole(cmd), &egressv1.TurnRequest{})
 	if err != nil || !ok {
 		return cmpErr(err)
 	}
@@ -357,7 +356,7 @@ func (e egress) disable(cmd *cobra.Command, _ []string) error {
 
 func (e egress) config(cmd *cobra.Command, _ []string) error {
 	c := cli.NewConsole(cmd)
-	status, err := e.service.Status(cmd.Context(), &egressv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+	status, err := e.service.Status(cmd.Context(), &egressv1.StatusRequest{})
 	if err != nil {
 		return err
 	}

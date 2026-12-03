@@ -53,7 +53,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Title: "Updates",
 		Short: "Update icebath, and pick the channel new versions come from",
 		Slash: []string{"update"},
-		Usage: "[check|plan|channel|channels|history|show|settle|id …]",
+		Usage: "[check|plan|channel|channels|history|show|settle|id ...]",
 		Area:  updatesconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
@@ -188,7 +188,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, p.hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading the updates of icebath…")
+	p.hub.Busy("Reading the updates of icebath...")
 	reads := 2
 	read := func() tea.Cmd {
 		if reads--; reads == 0 && p.hub.Waiting() {
@@ -422,7 +422,7 @@ func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
 
 // Picks the channel this install follows among stable, main and those of the channel archive
 func (p *page) pickChannel() tea.Cmd {
-	p.hub.Busy("Reading the channels…")
+	p.hub.Busy("Reading the channels...")
 	return tui.Call(p.hub, func() (*updatev1.ChannelsResponse, error) {
 		return p.service.Channels(p.kit.Env.Ctx, &updatev1.ChannelsRequest{})
 	}, func(listed *updatev1.ChannelsResponse) tea.Cmd {
@@ -444,7 +444,7 @@ func (p *page) pickChannel() tea.Cmd {
 			intro = append(intro, problem)
 		}
 		return p.kit.PickFrom(p.hub, "Channel", intro, "Follow", choices, current, func(choice tui.Choice) tea.Cmd {
-			p.hub.Busy("Keeping the channel…")
+			p.hub.Busy("Keeping the channel...")
 			return tui.Call(p.hub, func() (*updatev1.ChannelResponse, error) {
 				return p.service.Channel(p.kit.Env.Ctx, &updatev1.ChannelRequest{Name: choice.ID})
 			}, func(set *updatev1.ChannelResponse) tea.Cmd {
@@ -456,7 +456,7 @@ func (p *page) pickChannel() tea.Cmd {
 
 // Looks for a newer version now
 func (p *page) look() tea.Cmd {
-	p.hub.Busy("Looking for a newer version…")
+	p.hub.Busy("Looking for a newer version...")
 	return tui.Call(p.hub, func() (*updatev1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &updatev1.CheckRequest{})
 	}, func(found *updatev1.CheckResponse) tea.Cmd {
@@ -473,7 +473,7 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	if p.updating {
 		return nil
 	}
-	p.hub.Busy("Looking at what an update would do…")
+	p.hub.Busy("Looking at what an update would do...")
 	return tui.Call(p.hub, func() (*updatev1.PlanResponse, error) {
 		return p.service.Plan(p.kit.Env.Ctx, &updatev1.PlanRequest{})
 	}, func(planned *updatev1.PlanResponse) tea.Cmd {
@@ -496,7 +496,7 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 	p.updating, p.lines = true, nil
 	p.list.Refresh()
-	p.hub.Busy("Updating icebath…")
+	p.hub.Busy("Updating icebath...")
 	kit := p.kit
 	return tui.Async(func() func() tea.Cmd {
 		stream, err := p.service.Apply(kit.Env.Ctx, &updatev1.ApplyRequest{Options: &updatev1.Options{Yes: yes, By: "screen"}})
@@ -545,7 +545,7 @@ func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 
 // Settles what an update left part way or still owes
 func (p *page) settle() tea.Cmd {
-	p.hub.Busy("Settling what the update owes…")
+	p.hub.Busy("Settling what the update owes...")
 	return tui.Call(p.hub, func() (*updatev1.SettleResponse, error) {
 		return p.service.Settle(p.kit.Env.Ctx, &updatev1.SettleRequest{})
 	}, func(settled *updatev1.SettleResponse) tea.Cmd {

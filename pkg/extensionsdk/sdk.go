@@ -156,8 +156,8 @@ type Host interface {
 	//	}
 	//	deploy(answers.Values["target"][0], answers.Values["token"][0])
 	AskUser(ctx context.Context, sessionID string, questions []Question, timeout time.Duration) (Answers, error)
-	// Asks the agent of a session of the profile a question about its conversation as it stands, for a manifest whose requests name
-	// side_questions, the conversation and what waits to be sent to it left as they are: over the session's own last request, which keeps
+	// Asks the agent of a session of the profile a question about the session as it stands, for a manifest whose requests name
+	// side_questions, the session and what waits to be sent to it left as they are: over the session's own last request, which keeps
 	// the provider's prompt cache, tools refused, else by the helper model of side questions over a transcript of it, whose answer is
 	// maxTokens long at most (2048 when zero). It waits at most the timeout, a minute when zero and 3 minutes at most, and its tokens count to
 	// the session as a side question of the extension:
@@ -249,7 +249,7 @@ type Host interface {
 	//	}
 	SessionFolder(ctx context.Context, sessionID string) (SessionWhere, error)
 	// Moves a session of the profile to work in another folder, whole or relative to its own, for a manifest whose requests name cd, under
-	// the rules of a person's /cd from a chat: inside the folder the session works in or a folder of a project, one the profile's guard of
+	// the rules of a person's /cd from a chat app: inside the folder the session works in or a folder of a project, one the profile's guard of
 	// the tools lets be read; its commands follow:
 	//
 	//	where, err := host.MoveSession(ctx, call.SessionID, "web")

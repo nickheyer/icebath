@@ -95,14 +95,9 @@ func (u *Updater) defaultChannel(in install.Install) string {
 	return Main
 }
 
-// Repository the releases of the install come from: the one set in the settings or the environment, else the one its installer recorded,
-// else icebath's own
+// repository returns the install's release repository: the setting, or the installer's record, or icebath's address.
 func (u *Updater) repository(in install.Install) string {
-	_, setting, _ := u.config.Setting(updatesconfig.Repository)
-	if source, _ := u.config.Source(setting); source != config.FromDefault {
-		return u.config.GetString(updatesconfig.Repository)
-	}
-	return cmp.Or(in.Stamp.Repository, install.Repository)
+	return cmp.Or(strings.TrimSpace(u.config.GetString(updatesconfig.Repository)), in.Stamp.Repository, install.Repository)
 }
 
 // Keeps the channel this install follows from now on, refusing an install whose updates are not icebath's; what to know of the change

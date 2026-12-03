@@ -22,6 +22,8 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	if err := out.SendHeaders(); err != nil {
 		return err
 	}
+	// Send only asks of work with no session, of sessions no window holds, or of sessions this window holds
+	window := server.WindowID(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -29,6 +31,9 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 		case event, open := <-events:
 			if !open {
 				return nil
+			}
+			if event.Settled == "" && !s.terminal.SudoFor(window, event.Ask) {
+				continue
 			}
 			if err := out.Send(sudoEvent(event)); err != nil {
 				return err

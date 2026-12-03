@@ -33,7 +33,7 @@ const (
 	quietMost  = time.Second
 )
 
-// The transport of the turns of the subagents extensions run themselves, which keep the conversation of each subagent's session
+// The transport of the turns of the subagents extensions run themselves, which keep the messages of each subagent's session
 type carrier struct {
 	subagents *subagents
 }
@@ -48,23 +48,23 @@ func (c carrier) Factories() map[provider.APIMode]provider.Factory {
 	}}
 }
 
-// Whether the route is of a subagent an extension runs, whose conversation the extension keeps
+// Whether the route is of a subagent an extension runs, whose messages the extension keeps
 func (c carrier) Holds(route provider.Route) bool {
 	return route.Mode == mode
 }
 
-// Has the extension compact the conversation it keeps for the subagent's session, saying what came of it
+// Has the extension compact the messages it keeps for the subagent's session, saying what came of it
 func (c carrier) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error) {
 	extension, key, ok := addressed(route.BaseURL)
 	if !ok {
 		return "", fmt.Errorf("The route of the subagent names no extension that runs it: %s", route.Shown())
 	}
-	at := site{extension: extension, key: key, from: route.Provider}
+	at := site{extension: extension, key: key, from: route.Address.As}
 	var said protocolv1.Text
 	if err := c.subagents.call(ctx, cfg, at, &protocolv1.DelegationCompact{Route: key, Session: session}, &said, startLimit); err != nil {
 		return "", err
 	}
-	return cmp.Or(strings.TrimSpace(said.GetText()), "The extension "+route.Provider+" compacted the subagent's conversation."), nil
+	return cmp.Or(strings.TrimSpace(said.GetText()), "The extension "+route.Address.As+" compacted the subagent's session."), nil
 }
 
 // Client of a route of a subagent an extension runs: each turn of the subagent is the extension's, followed as it goes
@@ -76,7 +76,7 @@ type client struct {
 
 func (c *client) Route() provider.Route { return c.route }
 
-// Runs one turn of the subagent on the extension: started with the conversation so far, then followed until it ended, what it writes
+// Runs one turn of the subagent on the extension: started with the messages so far, then followed until it ended, what it writes
 // streamed, each step it takes stored as it comes, what the person sends meanwhile handed over and what it asks of the person answered
 // through the session's approvals and questions. A turn the caller stops is stopped on the extension too
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
@@ -84,7 +84,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	if cfg == nil {
 		cfg = c.subagents.host.Config("")
 	}
-	at := site{extension: c.extension, key: c.key, from: c.route.Provider}
+	at := site{extension: c.extension, key: c.key, from: c.route.Address.As}
 	if fn == nil {
 		fn = func(provider.StreamEvent) error { return nil }
 	}
@@ -111,8 +111,8 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 
 // Failure of a turn as the session reads it: the provider's, never the subagent's, naming the extension
 func (c *client) failed(err error, what string) error {
-	return &provider.APIError{Provider: c.route.Provider, Model: c.route.Model, Kind: provider.ErrServer, Own: true, Err: err,
-		Message: fmt.Sprintf("The extension %s %s: %s", c.route.Provider, what, strs.Full(err.Error()))}
+	return &provider.APIError{Model: c.route.Model, Kind: provider.ErrServer, Own: true, Err: err,
+		Message: fmt.Sprintf("The extension %s %s: %s", c.route.Address.As, what, strs.Full(err.Error()))}
 }
 
 // One turn being followed
@@ -269,8 +269,8 @@ func (f *following) answer(ctx context.Context, query *protocolv1.DelegationQuer
 // it, or the failure it ended with
 func (f *following) ended(events *protocolv1.DelegationEvents) (*provider.Response, error) {
 	if failure := strings.TrimSpace(events.GetFailure()); failure != "" {
-		return nil, &provider.APIError{Provider: f.route.Provider, Model: f.route.Model, Kind: provider.ErrServer, Own: true,
-			Message: "The subagent the extension " + f.route.Provider + " runs failed: " + strs.Full(failure)}
+		return nil, &provider.APIError{Model: f.route.Model, Kind: provider.ErrServer, Own: true,
+			Message: "The subagent the extension " + f.route.Address.As + " runs failed: " + strs.Full(failure)}
 	}
 	out := &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: cmp.Or(events.GetAnswer(), f.held),
 		Reasoning: strings.TrimSpace(f.thought)}, FinishReason: "stop", Model: strings.TrimSpace(events.GetModel())}
@@ -290,7 +290,7 @@ func (f *following) stop() {
 		return
 	}
 	if err := guest.Ask(ctx, kind, f.key, &protocolv1.DelegationStop{Turn: f.turn}, nil, stopLimit); err != nil && !errors.Is(err, context.Canceled) {
-		warn(f.cfg.Profile(), f.route.Provider, err)
+		warn(f.cfg.Profile(), f.route.Address.As, err)
 	}
 }
 

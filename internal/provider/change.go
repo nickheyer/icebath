@@ -28,18 +28,13 @@ type Follower interface {
 }
 
 func (r *Registry) Follow(follower Follower) {
-	r.followers = append(r.followers, follower)
+	root := r.root()
+	root.followers = append(root.followers, follower)
 }
 
-// Followers of the registry and of the registries nested in it
+// Followers of the host's registry, those registered through any registry registered into it among them
 func (r *Registry) followed() []Follower {
-	out := slices.Clone(r.followers)
-	for _, registrant := range r.registrants {
-		if nested, ok := registrant.(*Registry); ok {
-			out = append(out, nested.followed()...)
-		}
-	}
-	return out
+	return slices.Clone(r.root().followers)
 }
 
 // Tells everything that names providers and accounts of a change: the settings that pick one, then the followers. What each changed
@@ -167,7 +162,7 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 			text, _ := item.(string)
 			named, rest := text, ""
 			if setting.Picks == providerconfig.PickModel {
-				named, rest = providerconfig.Split(text)
+				named, rest = providerconfig.Split(text, func(id string) bool { return id == change.Provider })
 			}
 			switch {
 			case named != change.Provider:
@@ -197,7 +192,7 @@ func carry(v held, setting config.Setting, key string, change Change, done map[s
 		for name := range typed {
 			named, rest := name, ""
 			if setting.Picks == providerconfig.PickModel {
-				named, rest = providerconfig.Split(name)
+				named, rest = providerconfig.Split(name, func(id string) bool { return id == change.Provider })
 			}
 			switch {
 			case named != change.Provider:

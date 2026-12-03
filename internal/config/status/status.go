@@ -38,7 +38,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		files.Value = "Remote Config"
 		files.Rows = append(files.Rows, status.Row{Label: "Remote Config", Value: remote})
 	}
-	env := status.Row{Label: ".env", Value: "None", Mark: status.Off}
+	env := status.Row{Label: ".env", Mark: status.Off}
 	if variables := cfg.Dotenv(); len(variables) > 0 {
 		env = status.Row{Label: ".env", Value: strs.Count(len(variables), "variable") + " in " + cfg.EnvPath()}
 	}
@@ -60,12 +60,12 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		files.Rows = append(files.Rows, status.Row{Label: "Variables declared", Value: strs.Count(len(variables), "variable"),
 			Notes: []string{strs.Filled(declarer.Environment, declarer.By) + " declares them, over every other."}})
 	}
-	changed := status.Row{Label: "Changed", Value: "None: every setting has its default"}
+	changed := status.Row{Label: "Changed"}
 	count := 0
 	for _, section := range config.Listed(cfg.Sections()) {
 		var rows []status.Row
 		for _, setting := range section.Settings {
-			if setting.Internal {
+			if setting.Internal || !cfg.Shown(setting) {
 				continue
 			}
 			source, variable := cfg.Source(setting)
@@ -78,19 +78,9 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			}
 			switch source {
 			case config.FromEnvironment:
-				row.Value = strs.Filled(row.Value, "Set") + ", from " + variable
-				if setting.Secret {
-					row.Value = "from " + variable
-				}
+				row.Notes = append(row.Notes, "env "+variable)
 			case config.FromManaged:
-				by := "pinned by your administrator"
-				if declared {
-					by = "declared by " + declarer.By
-				}
-				row.Value = strs.Filled(row.Value, "Set") + ", " + by
-				if setting.Secret {
-					row.Value = by
-				}
+				row.Notes = append(row.Notes, "locked")
 			}
 			rows = append(rows, row)
 		}
@@ -100,9 +90,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		count += len(rows)
 		changed.Rows = append(changed.Rows, status.Row{Label: section.Title, Value: section.Key, Rows: rows})
 	}
-	if count > 0 {
-		changed.Value = strs.Count(count, "setting") + " changed from the default"
-	}
+	changed.Value = strs.Count(count, "setting")
 	return []status.Section{{Name: status.Settings, Rows: []status.Row{files, changed}}}
 }
 
@@ -118,7 +106,7 @@ func kept(path string) string {
 func shown(value any) string {
 	switch v := value.(type) {
 	case nil:
-		return "Nothing"
+		return ""
 	case bool:
 		return strs.OnOff(v)
 	case time.Duration:

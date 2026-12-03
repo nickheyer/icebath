@@ -318,7 +318,7 @@ func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
 	})
 }
 
-// Hands the service the conversation of a session whose context was compacted, on the profile's worker
+// Hands the service the messages of a session whose context was compacted, on the profile's worker
 func (m *Memory) Compact(cfg *config.Config, session string, conversation []Exchange) {
 	service, name, ok := m.serving(cfg)
 	if !ok || len(conversation) == 0 {
@@ -330,7 +330,7 @@ func (m *Memory) Compact(cfg *config.Config, session string, conversation []Exch
 	})
 }
 
-// Hands the service the whole conversation of a session that closed, on the profile's worker, and forgets the session's ask
+// Hands the service every message of a session that closed, on the profile's worker, and forgets the session's ask
 func (m *Memory) End(cfg *config.Config, session string, conversation []Exchange) {
 	m.amu.Lock()
 	delete(m.asked, session)

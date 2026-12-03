@@ -147,9 +147,9 @@ func (s *signing) lines(w int) []string {
 	case s.ended:
 		out = append(out, render.Good("Signed in.", t))
 	case link == "" && len(said) == 0:
-		out = append(out, cards.Spinning("Starting the sign-in to "+name+"…", s.since, t))
+		out = append(out, cards.Spinning("Starting the sign-in to "+name+"...", s.since, t))
 	default:
-		out = append(out, cards.Spinning("Waiting for you to finish signing in…", s.since, t))
+		out = append(out, cards.Spinning("Waiting for you to finish signing in...", s.since, t))
 	}
 	return out
 }
@@ -321,7 +321,7 @@ func (s *signing) open(hub *cards.Hub) tea.Cmd {
 	if link == "" {
 		return nil
 	}
-	hub.Busy("Opening the sign-in address in your browser…")
+	hub.Busy("Opening the sign-in address in your browser...")
 	return tui.Async(func() func() tea.Cmd {
 		err := browser.Open(s.kit.Env.Ctx, link)
 		return func() tea.Cmd {
@@ -337,7 +337,7 @@ func (s *signing) copy(hub *cards.Hub, text, what string) tea.Cmd {
 	if text == "" {
 		return nil
 	}
-	hub.Busy("Copying " + what + "…")
+	hub.Busy("Copying " + what + "...")
 	return tui.Async(func() func() tea.Cmd {
 		ok := clip.WriteText(s.kit.Env.Ctx, text)
 		return func() tea.Cmd {

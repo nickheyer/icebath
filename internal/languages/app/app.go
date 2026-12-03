@@ -318,7 +318,7 @@ func (w *window) export(kit *tui.Kit, language *languagesv1.Language) tea.Cmd {
 	})
 }
 
-// Picker of the language setting: the languages of the profile, Automatic first
+// pick lists the profile's languages for the language setting.
 func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	var listed []*languagesv1.Language
 	var list *cards.List
@@ -335,7 +335,7 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Intro:   func() []string { return ask.Intro },
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
-			rows := [][]string{{"", lang.T("Automatic")}}
+			var rows [][]string
 			for _, language := range listed {
 				rows = append(rows, []string{language.GetEndonym(), language.GetEnglish()})
 			}
@@ -343,14 +343,18 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if i <= 0 || i > len(listed) {
-					return choose("")
+				if i < 0 || i >= len(listed) {
+					return nil
 				}
-				return choose(listed[i-1].GetId())
+				return choose(listed[i].GetId())
 			},
 		},
 	})
-	return tea.Batch(hub.Push(list), tui.AsyncTo(list, func() func() tea.Cmd {
+	pushed := hub.Push(list)
+	var held string
+	_ = yaml.Unmarshal([]byte(ask.Values[ask.Key]), &held)
+	kit.Emptying(hub, list, ask, held)
+	return tea.Batch(pushed, tui.AsyncTo(list, func() func() tea.Cmd {
 		response, err := w.service.List(context.WithoutCancel(kit.Env.Ctx), &languagesv1.ListRequest{Profile: ask.Profile})
 		if err != nil {
 			return nil
@@ -362,12 +366,12 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	}))
 }
 
-// What the row of the language setting shows: Automatic, or what the language calls itself
+// shown returns the chosen language's own name, or nothing when none is chosen.
 func (w *window) shown(ask tui.Ask) string {
 	var id string
 	yaml.Unmarshal([]byte(ask.Values[ask.Key]), &id)
 	if id = strings.TrimSpace(id); id == "" {
-		return lang.T("Automatic")
+		return ""
 	}
 	known, _ := base.Describe(id)
 	return known.Endonym

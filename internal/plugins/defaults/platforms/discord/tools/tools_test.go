@@ -379,7 +379,7 @@ func TestDiscordTools(t *testing.T) {
 	if chat, manage := on("discord"); chat || !manage {
 		t.Errorf("with one action of managing allowed the tools are offered as %v, %v", chat, manage)
 	}
-	set(discordconfig.ServerActions, []string{})
+	set(discordconfig.ServerActions, discordconfig.ServerActionNames)
 	set(discordconfig.Token, "WRONG")
 	if got := call("discord", map[string]any{"action": "fetch_messages", "channel_id": "12"}); !strings.HasPrefix(got["error"].(string), "Discord API error 401: ") {
 		t.Errorf("a token Discord does not know gave %v", got)

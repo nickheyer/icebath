@@ -34,6 +34,12 @@ func served(t *testing.T, values map[string]any) (*agent, *gatewaytest.Heard, st
 	if _, set := values[a2aconfig.Port]; !set {
 		values[a2aconfig.Port] = 0
 	}
+	// Requests reach the agent as any agent's would, unless the test names the agents it trusts
+	if _, named := values[a2aconfig.TrustedPeers]; !named {
+		if _, set := values[a2aconfig.AnyPeer]; !set {
+			values[a2aconfig.AnyPeer] = true
+		}
+	}
 	cfg := gatewaytest.Config(t, a2aconfig.Register, values)
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { registry.Register(shared) })
 	link, heard := gatewaytest.Link(t, cfg, platform)

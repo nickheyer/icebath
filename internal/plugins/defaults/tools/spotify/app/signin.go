@@ -86,7 +86,7 @@ func (s *signing) lines(int) []string {
 		return []string{render.Warm("The sign-in to Spotify stopped when this page left the screen.", t), render.Dim("Go back and sign in again.", t)}
 	}
 	if s.link == "" {
-		return []string{cards.Spinning("Starting the sign-in…", s.since, t)}
+		return []string{cards.Spinning("Starting the sign-in...", s.since, t)}
 	}
 	wait := "icebath waits for Spotify to send your browser back to " + s.redirect + ". If your browser runs on another computer than " +
 		"icebath, that page does not load: paste the address it ended on."
@@ -208,7 +208,7 @@ func (s *signing) copy() tea.Cmd {
 	if link == "" {
 		return nil
 	}
-	s.hub.Busy("Copying the link…")
+	s.hub.Busy("Copying the link...")
 	return tui.Async(func() func() tea.Cmd {
 		ok := clip.WriteText(s.kit.Env.Ctx, link)
 		return func() tea.Cmd {
@@ -226,14 +226,14 @@ func (s *signing) paste() tea.Cmd {
 		return nil
 	}
 	id := s.id
-	field := cards.Field{Label: "Address", Help: "The address your browser showed after you allowed icebath, such as " +
-		"http://127.0.0.1:43827/spotify/callback?code=… It counts even if the page there did not load."}
+	field := cards.Field{Label: "Address", Help: "The address your browser showed after you allowed icebath. It counts even if the page " +
+		"there did not load."}
 	return s.kit.Ask(s.hub, "Paste the address", field, "Send", func(text string) tea.Cmd {
-		s.hub.Busy("Sending the address…")
+		s.hub.Busy("Sending the address...")
 		return tui.Call(s.hub, func() (*spotifyv1.PasteResponse, error) {
 			return s.service.Paste(s.kit.Env.Ctx, &spotifyv1.PasteRequest{Profile: s.profile, Id: id, Pasted: text})
 		}, func(*spotifyv1.PasteResponse) tea.Cmd {
-			s.hub.Busy("Sent the address. Finishing the sign-in…")
+			s.hub.Busy("Sent the address. Finishing the sign-in...")
 			return nil
 		})
 	})

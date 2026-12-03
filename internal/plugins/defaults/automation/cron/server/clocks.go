@@ -350,8 +350,10 @@ func (s *Scheduler) register(ctx context.Context, cfg *config.Config, job *Job) 
 	return nil
 }
 
-// Tells the outside clock of the profile its jobs changed, in the background, for one that keeps them elsewhere
+// Wakes the built-in clock, and tells the outside clock of the profile its jobs changed, in the background, for one that keeps them
+// elsewhere
 func (s *Scheduler) changed(cfg *config.Config) {
+	s.poke()
 	clock, _ := s.Clock(cfg)
 	if clock.Inside || clock.Changed == nil {
 		return

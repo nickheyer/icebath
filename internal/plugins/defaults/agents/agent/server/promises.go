@@ -138,14 +138,15 @@ func (a *Agent) agentNames(settings *config.Config) []string {
 		}
 		return filepath.Base(command)
 	}
+	// A kind that runs as an agent program here names the program it starts
 	for _, spec := range a.providers.Specs() {
-		if spec.AuthType == provider.AuthTypeExternalProcess {
+		if spec.Mode == provider.ModeACP {
 			add(spec.Name, spec.DisplayName, program(spec.ProcessCommand))
 			add(spec.Aliases...)
 		}
 	}
 	for _, instance := range a.providers.Instances(settings) {
-		if instance.Spec.AuthType == provider.AuthTypeExternalProcess {
+		if instance.Spec.Mode == provider.ModeACP {
 			add(instance.ID, instance.Label(), program(instance.Settings.GetString(providerconfig.Command)))
 		}
 	}

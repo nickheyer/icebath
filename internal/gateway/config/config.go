@@ -183,7 +183,7 @@ func ProgressPreview(name string) string {
 	return Display(name, LeafPreview)
 }
 
-// Characters of what a call works on that a line of tool progress shows where its setting holds zero
+// PreviewBuiltIn is the default preview length in characters.
 const PreviewBuiltIn = 40
 
 // Lets /verbose typed in a chat change what the chats of its app are shown of the tools a reply runs
@@ -287,7 +287,9 @@ const (
 	ResetWords = SessionsKey + ".reset_words"
 	// A chat nothing was written in for this long starts over in a new session, never when zero
 	IdleReset = SessionsKey + ".idle_reset"
-	// Hour of the day, from 0 to 23, past which a chat starts over when its session is from before it, never when it is Never
+	// DailyResetOn turns on the daily fresh start at the DailyReset hour.
+	DailyResetOn = SessionsKey + ".daily_reset_on"
+	// DailyReset is an hour from 0 to 23.
 	DailyReset = SessionsKey + ".daily_reset"
 	// Rules that have chats of this profile's accounts answered by another profile, the one that names the most of a message winning
 	ProfileRoutes = SessionsKey + ".profile_routes"
@@ -332,9 +334,6 @@ const (
 	RouteUser    = "user"
 	RouteProfile = "profile"
 )
-
-// Value of the hour chats start over at that stands for no hour
-const Never = -1
 
 // Settings of how the chats of a profile's chat apps see a reply while it is written
 const (

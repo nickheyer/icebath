@@ -559,11 +559,12 @@ const file_icebath_pause_v1_pause_proto_rawDesc = "" +
 	"\fonly_profile\x18\x03 \x01(\bR\vonlyProfile\"U\n" +
 	"\x0fUnpauseResponse\x12.\n" +
 	"\x06lifted\x18\x01 \x03(\v2\x16.icebath.pause.v1.StopR\x06lifted\x12\x12\n" +
-	"\x04said\x18\x02 \x01(\tR\x04said2\xec\x01\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said2\xb4\x02\n" +
 	"\fPauseService\x12B\n" +
 	"\x03Get\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\x12H\n" +
 	"\x05Pause\x12\x1e.icebath.pause.v1.PauseRequest\x1a\x1f.icebath.pause.v1.PauseResponse\x12N\n" +
-	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponseB\xc6\x01\n" +
+	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponse\x12F\n" +
+	"\x05Watch\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse0\x01B\xc6\x01\n" +
 	"\x14com.icebath.pause.v1B\n" +
 	"PauseProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/pause/v1;pausev1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Pause.V1\xca\x02\x10Icebath\\Pause\\V1\xe2\x02\x1cIcebath\\Pause\\V1\\GPBMetadata\xea\x02\x12Icebath::Pause::V1b\x06proto3"
 
@@ -592,23 +593,25 @@ var file_icebath_pause_v1_pause_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
 }
 var file_icebath_pause_v1_pause_proto_depIdxs = []int32{
-	8, // 0: icebath.pause.v1.Stop.at:type_name -> google.protobuf.Timestamp
-	0, // 1: icebath.pause.v1.GetResponse.stops:type_name -> icebath.pause.v1.Stop
-	0, // 2: icebath.pause.v1.GetResponse.holding:type_name -> icebath.pause.v1.Stop
-	1, // 3: icebath.pause.v1.GetResponse.holds:type_name -> icebath.pause.v1.Hold
-	0, // 4: icebath.pause.v1.PauseResponse.stop:type_name -> icebath.pause.v1.Stop
-	0, // 5: icebath.pause.v1.UnpauseResponse.lifted:type_name -> icebath.pause.v1.Stop
-	2, // 6: icebath.pause.v1.PauseService.Get:input_type -> icebath.pause.v1.GetRequest
-	4, // 7: icebath.pause.v1.PauseService.Pause:input_type -> icebath.pause.v1.PauseRequest
-	6, // 8: icebath.pause.v1.PauseService.Unpause:input_type -> icebath.pause.v1.UnpauseRequest
-	3, // 9: icebath.pause.v1.PauseService.Get:output_type -> icebath.pause.v1.GetResponse
-	5, // 10: icebath.pause.v1.PauseService.Pause:output_type -> icebath.pause.v1.PauseResponse
-	7, // 11: icebath.pause.v1.PauseService.Unpause:output_type -> icebath.pause.v1.UnpauseResponse
-	9, // [9:12] is the sub-list for method output_type
-	6, // [6:9] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	8,  // 0: icebath.pause.v1.Stop.at:type_name -> google.protobuf.Timestamp
+	0,  // 1: icebath.pause.v1.GetResponse.stops:type_name -> icebath.pause.v1.Stop
+	0,  // 2: icebath.pause.v1.GetResponse.holding:type_name -> icebath.pause.v1.Stop
+	1,  // 3: icebath.pause.v1.GetResponse.holds:type_name -> icebath.pause.v1.Hold
+	0,  // 4: icebath.pause.v1.PauseResponse.stop:type_name -> icebath.pause.v1.Stop
+	0,  // 5: icebath.pause.v1.UnpauseResponse.lifted:type_name -> icebath.pause.v1.Stop
+	2,  // 6: icebath.pause.v1.PauseService.Get:input_type -> icebath.pause.v1.GetRequest
+	4,  // 7: icebath.pause.v1.PauseService.Pause:input_type -> icebath.pause.v1.PauseRequest
+	6,  // 8: icebath.pause.v1.PauseService.Unpause:input_type -> icebath.pause.v1.UnpauseRequest
+	2,  // 9: icebath.pause.v1.PauseService.Watch:input_type -> icebath.pause.v1.GetRequest
+	3,  // 10: icebath.pause.v1.PauseService.Get:output_type -> icebath.pause.v1.GetResponse
+	5,  // 11: icebath.pause.v1.PauseService.Pause:output_type -> icebath.pause.v1.PauseResponse
+	7,  // 12: icebath.pause.v1.PauseService.Unpause:output_type -> icebath.pause.v1.UnpauseResponse
+	3,  // 13: icebath.pause.v1.PauseService.Watch:output_type -> icebath.pause.v1.GetResponse
+	10, // [10:14] is the sub-list for method output_type
+	6,  // [6:10] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_icebath_pause_v1_pause_proto_init() }

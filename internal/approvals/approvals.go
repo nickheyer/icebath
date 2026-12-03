@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Channel that shows approval prompts to the user, such as an app on their phone or a company's approval system: in place of the chat, or
+// Channel that shows approval prompts to the user, such as an app on their phone or a company's approval system: in place of the session, or
 // beside it as the profile asks, the first answer taken
 type Transport struct {
 	// Value of approvals.transport that picks it
@@ -38,7 +38,7 @@ type Transport struct {
 type Settlement struct {
 	// SettledElsewhere, SettledExpired or SettledWithdrawn
 	How string
-	// Answer given elsewhere, and where, such as in the chat; empty for a request nobody answered
+	// Answer given elsewhere, and where, such as in the session; empty for a request nobody answered
 	Choice, Where string
 }
 
@@ -90,7 +90,7 @@ func (r *Registry) Live(profile string) []Transport {
 }
 
 // Transports fixed once they are registered, then those the live registrants bring the profile of the settings now, one of a name a fixed
-// one or the chat has left out
+// one or the session has left out
 func (r *Registry) Of(cfg *config.Config) []Transport {
 	transports := r.Transports()
 	for _, transport := range r.Live(cfg.Profile()) {
@@ -313,7 +313,7 @@ func Confirms(cfg *config.Config) bool {
 
 // Whether the key is allowed for the session or always, an entry of the allowlist read as it reads for use
 func (a *Approvals) approved(cfg *config.Config, id, key string) bool {
-	if slices.ContainsFunc(items(cfg, approvalsconfig.Allowlist), func(each item) bool { return strings.TrimSpace(each.used) == key }) {
+	if slices.ContainsFunc(items(cfg, approvalsconfig.Allowlist), func(each config.Item) bool { return slices.Contains(uses(each), key) }) {
 		return true
 	}
 	a.mu.Lock()

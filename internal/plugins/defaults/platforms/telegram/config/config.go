@@ -70,6 +70,9 @@ const DefaultBaseURL = "https://api.telegram.org"
 // What an address of the Bot API writes where the token goes
 const TokenMark = "{token}"
 
+// MenuMost is how many commands Telegram lists in a bot's menu.
+const MenuMost = 100
+
 // Addresses Telegram's own Bot API answers at, tried where its name can't be reached
 var DefaultFallbacks = []string{"149.154.167.220", "149.154.166.110"}
 

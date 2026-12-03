@@ -8,7 +8,6 @@ import (
 )
 
 func TestHeldAccountIsOffered(t *testing.T) {
-	first := []tui.Choice{{ID: "", Title: "The account op uses by default"}}
 	accounts := []*onepasswordv1.Account{{Address: "my.1password.com", Email: "me@example.com"}}
 	ids := func(choices []tui.Choice) []string {
 		var out []string
@@ -18,12 +17,12 @@ func TestHeldAccountIsOffered(t *testing.T) {
 		return out
 	}
 	// The account in use as the settings write it is offered when it is none of the accounts op knows, so picking it keeps it so
-	if got := ids(withHeld(first, accounts, " ${OP_ACCOUNT} ")); len(got) != 3 || got[1] != "my.1password.com" || got[2] != "${OP_ACCOUNT}" {
+	if got := ids(withHeld(nil, accounts, " ${OP_ACCOUNT} ")); len(got) != 2 || got[0] != "my.1password.com" || got[1] != "${OP_ACCOUNT}" {
 		t.Fatalf("the choices are %v", got)
 	}
-	// One op knows, and none at all, add nothing
+	// One op knows, and none at all, add nothing, and no choice stands for an unset account
 	for _, held := range []string{"my.1password.com", ""} {
-		if got := ids(withHeld(first, accounts, held)); len(got) != 2 {
+		if got := ids(withHeld(nil, accounts, held)); len(got) != 1 || got[0] == "" {
 			t.Fatalf("with %q held the choices are %v", held, got)
 		}
 	}

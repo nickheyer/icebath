@@ -190,12 +190,15 @@ func (e *Emulator) shellMark(text string) {
 	switch kind {
 	case "A":
 		l.Marks |= MarkPrompt
+		e.running = false
 	case "B":
 		l.Marks |= MarkInput
 	case "C":
 		l.Marks |= MarkOutput
+		e.running = true
 	case "D":
 		l.Marks |= MarkEnd
+		e.running = false
 		code, _, _ := strings.Cut(rest, ";")
 		if n, err := strconv.Atoi(strings.TrimSpace(code)); err == nil {
 			l.Exit = n

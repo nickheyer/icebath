@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		Order: 80,
 		Settings: []config.Setting{
 			{Key: CallbackTimeout, Title: "Plugin time limit", About: "How long a hook of a plugin may take before it is cut off.", Default: 30 * time.Second,
-				Zero: "No limit", Min: config.Bound(0), Max: config.Bound(10 * time.Minute), DefaultBelow: true, Advanced: true},
+				Empty: true, Min: config.Bound(0), Max: config.Bound(10 * time.Minute), DefaultBelow: true, Advanced: true},
 			{Key: StreamReasoning, Title: "Share reasoning", About: "Let hooks follow the reasoning of the model as it streams in.", Default: false,
 				Advanced: true},
 			{Key: PayloadMaxChars, Title: "Data limit", About: "The most text of each request and reply that a hook is handed.", Default: 50000,
@@ -30,13 +30,13 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: SpillEnabled, Title: "Save to a file", About: "Save long output from hooks and plugins to a file and keep a preview.", Default: true},
 			{Key: SpillMaxChars, Title: "Size limit", About: "How long output may get before it is saved to a file.", Default: 10000,
-				Zero: "10,000 characters", Counts: "characters", Advanced: true},
+				Counts: "characters", Least: config.Num(1), Advanced: true},
 			{Key: SpillPreviewHead, Title: "Preview start", About: "How much of the start of saved output the preview keeps.", Default: 500,
 				Counts: "characters", Least: config.Num(0), Advanced: true},
 			{Key: SpillPreviewTail, Title: "Preview end", About: "How much of the end of saved output the preview keeps.", Default: 500,
 				Counts: "characters", Least: config.Num(0), Advanced: true},
-			{Key: SpillDirectory, Title: "Folder", About: "The folder that long output is saved in.", Help: "By default a folder named hook_outputs in the profile's folder.",
-				Default: "", Zero: "Profile's hook_outputs", Advanced: true, Path: &config.Path{Kind: config.PathFolder}},
+			{Key: SpillDirectory, Title: "Folder", About: "The folder that long output is saved in.", Default: "hook_outputs", Advanced: true,
+				Path: &config.Path{Kind: config.PathFolder, InProfile: true}},
 		},
 	}})
 }

@@ -24,13 +24,10 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          provider.ModelsURL(base),
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
-		AuthType:           provider.AuthTypeAPIKey,
 		KeyEnv:             []string{deepinfraconfig.APIKeyEnv},
 		Aliases:            []string{"deep-infra", "deepinfra-ai"},
 		DefaultModel:       deepinfraconfig.DefaultModel,
 		FallbackModels:     []string{},
-		ModelListing:       true,
-		HealthCheck:        true,
 		VisionToolMessages: true,
 		DefaultAuxModel:    "deepseek-ai/DeepSeek-V4-Flash",
 	}}

@@ -261,8 +261,8 @@ func (o *ops) document(raw, resolved string, offset, limit int, byContent bool) 
 	if offset == 1 && !out.Truncated && !redacted && !o.longLines(page) && !out.TruncatedLines && o.host {
 		o.r.memory.markBaseline(o.track, resolved, "")
 		o.r.memory.stamp(o.track, resolved)
-		if !o.unguarded() {
-			o.r.memory.recordRead(o.track, resolved, false)
+		if version, ok := versionOf(resolved); ok && !o.unguarded() {
+			o.r.memory.recordRead(o.track, resolved, version, false)
 		}
 	}
 	return result(out), true
@@ -292,9 +292,11 @@ func (o *ops) stub(key dedupKey, raw string) string {
 }
 
 // Bookkeeping of a read that returned content: what may be stubbed, what the session holds whole, and how many times in a row the same
-// region was read
-func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, partial, redacted bool, end, total int, before fileMeta, hasBefore bool,
-	snapshot *fileVersion) int {
+// region was read. Only a read of a file settled before it (fsx.Settled) may be answered with the unchanged stub later, as one changed a
+// moment ago may change again without its version moving; the read is known by the version looked at before it, none when the file did not
+// hold it through the read, so a write after it is told the file changed
+func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, partial, redacted bool, end, total int, before fileMeta, hasBefore,
+	settled bool, snapshot *fileVersion) int {
 	m := o.r.memory
 	var version fileVersion
 	hasVersion := false
@@ -316,11 +318,15 @@ func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, pa
 	t.hits.del(key)
 	t.served.set(key, struct{}{})
 	count := t.repeat(fmt.Sprintf("read\x00%s\x00%d\x00%d", raw, offset, limit))
-	if at, ok := mtime(resolved); ok {
-		t.stamps.set(resolved, at)
+	seen := ""
+	if stable {
+		seen = before.version
 	}
+	t.stamps.set(resolved, seen)
 	if stable && count < repeatsBlock {
-		t.dedup.set(key, before)
+		if settled {
+			t.dedup.set(key, before)
+		}
 		baseline, has := t.baselines.get(resolved)
 		complete = has && baseline == version
 		if !complete {
@@ -338,14 +344,14 @@ func (o *ops) noteRead(raw, resolved string, offset, limit int, key dedupKey, pa
 	if !complete {
 		t.baselines.del(resolved)
 	}
-	if !stable || count >= repeatsBlock {
+	if !stable || !settled || count >= repeatsBlock {
 		t.dedup.del(key)
 		t.served.del(key)
 	}
 	t.trim()
 	m.mu.Unlock()
 	if !o.unguarded() {
-		m.recordRead(t, resolved, !complete)
+		m.recordRead(t, resolved, seen, !complete)
 	}
 	if complete {
 		skills.MarkRead(o.ctx, resolved)
@@ -394,9 +400,9 @@ func (o *ops) read(raw string, offset, limit int) string {
 	served := o.track.served.has(key)
 	m.mu.Unlock()
 	var before fileMeta
-	hasBefore := false
+	hasBefore, settled := false, false
 	if o.host {
-		before, hasBefore = metadata(resolved)
+		before, hasBefore, settled = metadataSettled(resolved)
 	}
 	if hasCached && hasBefore && before == cached && served {
 		m.mu.Lock()
@@ -459,7 +465,7 @@ func (o *ops) read(raw string, offset, limit int) string {
 		end = min(end, r.TotalLines)
 	}
 	count := o.noteRead(raw, resolved, offset, limit, key, offset > 1 || r.Truncated, redacted || r.TruncatedLines, end, r.TotalLines, before,
-		hasBefore, r.version)
+		hasBefore, settled, r.version)
 	if count >= repeatsBlock {
 		return failure(fmt.Sprintf("BLOCKED: You have read this exact file region %d times in a row. The content has NOT changed. You already have "+
 			"this information. STOP re-reading and proceed with your task.", count), "path", raw, "already_read", count, tools.GuardrailRefusal, true)

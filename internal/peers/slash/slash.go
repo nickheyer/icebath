@@ -23,8 +23,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after /peers for the profile of the session they were typed in, as words of a chat: a key is not taken there, and a
-// person a chat app limits to some of its commands runs only the words that read
+// Runs the words after /peers for the profile of the session they were typed in, as words typed in a session: a key is not taken there,
+// and a person a chat app limits to some of its commands runs only the words that read
 func (c commands) peers(ctx context.Context, call *slash.Call) (string, error) {
 	said, _, err := c.verbs.Run(ctx, peersserver.From{Config: call.Config, Limited: call.Commands != nil, Chat: true}, call.Argument)
 	return said, err

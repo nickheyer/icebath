@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/status"
 )
 
-// Loops and heartbeats: prompts that come back to a chat on their own through the runner host, set with /loop and /heartbeat, and the
+// Loops and heartbeats: prompts that come back to a session on their own through the runner host, set with /loop and /heartbeat, and the
 // screen that shows and controls every one of the profile
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)

@@ -48,7 +48,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := langfusev1connect.NewLangfuseServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupMore,
 		Order:   70,
 		Title:   "Langfuse",
 		Short:   "Where the traces of your sessions go in Langfuse",
@@ -139,7 +139,7 @@ func (p *page) lines(w int) []string {
 	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how the traces stand…", p.asked, t)}
+		return []string{cards.Spinning("Reading how the traces stand...", p.asked, t)}
 	case p.err != nil && p.standing == nil:
 		return wrap(render.Bad("How the traces stand could not be read. "+tui.Reason(p.err), t))
 	}
@@ -168,12 +168,13 @@ func (p *page) lines(w int) []string {
 			"computer for "+s.GetAddress()+", carrying "+s.GetCarried()+".")...)
 	}
 	lines = append(lines, "")
-	secret := "Not set"
+	// A secret kept shows dots, as every secret does
+	secret := ""
 	if s.GetSecretKeySet() {
-		secret = "Set"
+		secret = "••••••••"
 	}
 	share := strconv.FormatFloat(s.GetSampleRate()*100, 'f', -1, 64) + "%"
-	facts := [][2]string{{"Address", s.GetAddress()}, {"Public key", strs.Filled(s.GetPublicKey(), "Not set")}, {"Secret key", secret},
+	facts := [][2]string{{"Address", s.GetAddress()}, {"Public key", strings.TrimSpace(s.GetPublicKey())}, {"Secret key", secret},
 		{"Content", strs.Full(s.GetCarried())}, {"Share traced", share}, {"Sender named", yes(s.GetEndUser())}, {"Images", yes(s.GetMedia())}}
 	if s.GetEnvironment() != "" {
 		facts = append(facts, [2]string{"Environment", s.GetEnvironment()})
@@ -267,11 +268,11 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 	}
 	on := !p.standing.GetEnabled()
 	question := cards.Question{Text: "Stop sending the traces of this profile to " + p.standing.GetAddress() + "?", Verb: "Turn off"}
-	busy := "Turning it off…"
+	busy := "Turning it off..."
 	if on {
 		question = cards.Question{Text: "Send the prompts, replies, tool calls and results of this profile's sessions to " + p.standing.GetAddress() +
 			", carrying " + p.standing.GetCarried() + "?", Verb: "Turn on"}
-		busy = "Turning it on…"
+		busy = "Turning it on..."
 	}
 	card.Confirm(question, func() tea.Cmd {
 		p.hub.Busy(busy)
@@ -288,7 +289,7 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 
 // Sends a test trace and says how it went
 func (p *page) test(*cards.Page) tea.Cmd {
-	p.hub.Busy("Sending a test trace…")
+	p.hub.Busy("Sending a test trace...")
 	return tui.Call(p.hub, func() (*langfusev1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
 	}, func(tested *langfusev1.TestResponse) tea.Cmd {
@@ -302,7 +303,7 @@ func (p *page) test(*cards.Page) tea.Cmd {
 
 // Sends the traces that wait now
 func (p *page) flush(*cards.Page) tea.Cmd {
-	p.hub.Busy("Sending the traces that wait…")
+	p.hub.Busy("Sending the traces that wait...")
 	return tui.Call(p.hub, func() (*langfusev1.ChangeResponse, error) {
 		return p.service.Flush(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
 	}, func(flushed *langfusev1.ChangeResponse) tea.Cmd {

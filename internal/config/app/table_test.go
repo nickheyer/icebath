@@ -38,7 +38,7 @@ func TestFieldsOfGroups(t *testing.T) {
 
 func TestSecretsHeldByReference(t *testing.T) {
 	secret := &configv1.Setting{Title: "Value", Kind: configv1.Kind_KIND_TEXT, Secret: true}
-	for value, want := range map[any]string{"${GITHUB_TOKEN}": "${GITHUB_TOKEN}", config.Hidden: config.Hidden, "": config.NotSet} {
+	for value, want := range map[any]string{"${GITHUB_TOKEN}": "${GITHUB_TOKEN}", config.Hidden: config.Hidden, "": ""} {
 		if got := fieldWords(secret, value); got != want {
 			t.Fatalf("a secret holding %v is said as %q", value, got)
 		}
@@ -57,7 +57,7 @@ func TestReferencesTyped(t *testing.T) {
 		{number, "${COUNT}", true}, {number, "0", false}, {number, "many", false}, {length, "${WAIT}", true}, {length, "soon", false},
 		{address, "${ADDRESS}/mcp", true}, {address, "ftp://x", false},
 	} {
-		if problem := check(tc.setting, tc.typed); (problem == "") != tc.ok {
+		if problem := check(tc.setting, tc.typed, ""); (problem == "") != tc.ok {
 			t.Fatalf("%s typed %q is refused with %q", tc.setting.GetTitle(), tc.typed, problem)
 		}
 	}

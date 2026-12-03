@@ -32,12 +32,9 @@ const (
 	Failures = "failed_trajectories.jsonl"
 )
 
-// Folder the trajectories of the profile's sessions are saved in
+// Folder returns the absolute folder the profile's trajectories are saved in.
 func Folder(cfg *config.Config) string {
-	if dir := strings.TrimSpace(cfg.GetString(trajectoriesconfig.Folder)); dir != "" {
-		return filepath.Clean(fsx.ExpandHome(dir))
-	}
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "trajectories")
+	return cfg.GetPath(trajectoriesconfig.Folder)
 }
 
 // Whether the profile saves the trajectory of a session each time one of its replies ends

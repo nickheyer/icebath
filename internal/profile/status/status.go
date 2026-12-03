@@ -76,7 +76,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	env := status.Row{Label: ".env", Value: filepath.Join(info.Path, ".env"), Mark: status.Good}
 	if !info.HasEnv {
-		env = status.Row{Label: ".env", Value: "None", Mark: status.Off}
+		env = status.Row{Label: ".env", Mark: status.Off}
 	}
 	own.Rows = append(own.Rows, env)
 	if info.HasSoul {

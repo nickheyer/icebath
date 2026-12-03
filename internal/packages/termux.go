@@ -522,7 +522,7 @@ func (h *Packages) plan(ctx context.Context, env httpx.Env, p *Package, target s
 	}
 	c := &closure{plan: plan, version: plan.Take[0].Version}
 	for _, q := range plan.Take {
-		c.archives = append(c.archives, Artifact{URL: termux.Pool(termux.Upstream, q.Filename), SHA256: q.SHA256})
+		c.archives = append(c.archives, Artifact{URL: termux.Pool(termux.Upstream, q.Filename), SHA256: q.SHA256, Size: q.Size})
 	}
 	return c, nil
 }

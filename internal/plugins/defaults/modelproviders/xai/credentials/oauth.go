@@ -124,12 +124,7 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 	if err != nil {
 		return true, err
 	}
-	for field, value := range tokens.fields() {
-		if err := account.Fields.Set(field, value); err != nil {
-			return true, err
-		}
-	}
-	return true, nil
+	return true, account.Rewrite(tokens.fields())
 }
 
 // Tokens of a Grok sign-in and the endpoint they renew at

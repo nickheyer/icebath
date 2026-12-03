@@ -26,14 +26,14 @@ func switching(registry *monitoring.Registry, agent *server.Agent) {
 
 func (switches) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.model.switches", About: "Models a person picked for a chat, for the profile or for one reply", Unit: "{switch}",
+		{Name: "icebath.agent.model.switches", About: "Models a person picked for a session, for the profile or for one reply", Unit: "{switch}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "reach", Values: reaches}}, From: switched},
 	}
 }
 
 func (switches) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: switched, About: "A person picked a model for a chat, for the profile or for one reply", Severity: monitoring.Info,
+		{Name: switched, About: "A person picked a model for a session, for the profile or for one reply", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "reach", Values: reaches}}},
 	}
 }

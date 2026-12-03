@@ -36,13 +36,13 @@ func Register(host *doctor.Doctor, service providerv1connect.ProviderServiceHand
 }
 
 // The checks of how the providers stand, of the headers they add and of what the main model costs at each speed, and one check for each
-// provider that lists its models of whether it answers with its key
+// provider of whether it answers with its key, which says nothing of a provider whose models nothing lists
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	out := []doctor.Check{{Name: "provider.providers", Title: "Providers", Area: doctor.AreaModels, Order: 10, Run: c.standing},
 		{Name: "provider.headers", Title: "Headers providers add", Area: doctor.AreaModels, Order: 12, Run: c.headers},
 		{Name: "provider.speeds", Title: "Prices of each speed", Area: doctor.AreaModels, Order: 13, Run: c.speeds}}
 	for _, instance := range c.providers.Instances(cfg) {
-		if !instance.Spec.ModelListing && !instance.Spec.HealthCheck {
+		if !instance.Known || instance.Spec.Local {
 			continue
 		}
 		id := instance.ID
@@ -60,7 +60,8 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 func (c checks) headers(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, instance := range c.providers.Instances(cfg) {
-		route, err := c.credentials.Peek(instance, "")
+		viewed, err := c.credentials.View(instance, "", "", nil)
+		route := viewed.Route
 		keyed := err == nil && (strings.TrimSpace(route.APIKey) != "" || route.Sign != nil)
 		base := route.BaseURL
 		if base == "" {
@@ -199,11 +200,11 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 	if !ok {
 		return nil, nil
 	}
-	route, err := c.credentials.Look().Peek(instance, "")
+	viewed, err := c.credentials.View(instance, "", "", nil)
 	if err != nil {
 		return nil, nil
 	}
-	name := instance.Label()
+	route, name := viewed.Route, instance.Label()
 	catalog := c.models.Catalog(ctx, cfg, route, true)
 	unlisted := catalog.Unlisted
 	switch {

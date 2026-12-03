@@ -24,10 +24,9 @@ import (
 )
 
 // The speed of a session that changes as it runs: the window of automatic and first reply speed with the timer that tells the windows
-// once it closes, and the models whose provider refused the faster tier for the session's account
+// once it closes. A provider refusing the faster tier is kept with the account's status, where every session on the account sees it
 type speeding struct {
 	window fast.Window
-	latch  fast.Latch
 	mu     sync.Mutex
 	closes *time.Timer
 }
@@ -88,9 +87,9 @@ func (r *run) speeder() *run {
 	return r
 }
 
-// Tier the session's next request to the model asks for: the speed's own with every request, the fast one while the window of automatic or
-// first reply speed is open; none for a model whose provider refused the faster tier for the account, until it is asked again
-func (a *Agent) asking(r *run, settings *config.Config, model string) string {
+// Tier the session's next request on the route asks for: the speed's own with every request, the fast one while the window of automatic or
+// first reply speed is open; none for a model whose provider refused the faster tier for the route's account, until it is asked again
+func (a *Agent) asking(r *run, settings *config.Config, instance provider.Instance, route provider.Route) string {
 	now, at := time.Now(), r.speeder()
 	tier := speedTier(settings)
 	if provider.BoundedTier(tier) {
@@ -99,12 +98,12 @@ func (a *Agent) asking(r *run, settings *config.Config, model string) string {
 			tier = "priority"
 		}
 	}
-	// The slow tier answers a person only where they chose it for the chat, or where a run or a subagent's task asks it for its own work:
+	// The slow tier answers a person only where they chose it for the session, or where a run or a subagent's task asks it for its own work:
 	// never from the profile's Speed alone
 	if tier == "flex" && a.speedFrom(r) == speedProfile {
 		tier = ""
 	}
-	if tier != "" && at.speed.latch.Latched(model, now) {
+	if tier != "" && !a.credentials.Slowed(instance, route.Account, route.Model).IsZero() {
 		return ""
 	}
 	return tier
@@ -126,7 +125,7 @@ func (a *Agent) requestFields(r *run, settings *config.Config, instance provider
 			return extra
 		}
 	}
-	if fields := speedFields(a.asking(r, settings, route.Model), route.Model, instance.Spec.Name, route.BaseURL); len(fields) > 0 {
+	if fields := speedFields(a.asking(r, settings, instance, route), route.Model, instance.Spec.Name, route.BaseURL); len(fields) > 0 {
 		return withSpeed(extra, fields)
 	}
 	return extra
@@ -140,7 +139,7 @@ func (a *Agent) beginFast(ctx context.Context, r *run, settings *config.Config, 
 		return
 	}
 	tier := speedTier(settings)
-	first := tier == fast.Cold && watched && a.firstReply(ctx, r)
+	first := tier == provider.SpeedCold && watched && a.firstReply(ctx, r)
 	opened := r.speed.window.Begin(tier, first, watched, settings.GetDuration(agentconfig.FastWindow), time.Now())
 	a.timeFast(r)
 	if opened {
@@ -200,11 +199,11 @@ func (a *Agent) timeFast(r *run) {
 func tierServed(tier string) string {
 	switch tier {
 	case "fast", "priority":
-		return agentconfig.SpeedFast
+		return provider.SpeedFast
 	case "ultrafast":
-		return agentconfig.SpeedUltrafast
+		return provider.SpeedUltrafast
 	case "flex":
-		return agentconfig.SpeedSlow
+		return provider.SpeedSlow
 	}
 	return ""
 }
@@ -226,12 +225,18 @@ func (a *Agent) served(r *run, route provider.Route, request *provider.Request, 
 	switch tier := response.Usage; {
 	case response.Refused != "":
 		outcome = SpeedRefused
-		if now := time.Now(); r.speeder().speed.latch.Mark(route.Model, now) {
-			log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
-				Msgf("The provider refused the faster tier for this account; asking for the usual one until %s",
-					now.Add(fast.Again).Format(time.TimeOnly))
-			go a.changed(r)
+		instance, ok := a.provider(a.settings(r), route.Provider)
+		if !ok || !a.credentials.Slowed(instance, route.Account, route.Model).IsZero() {
+			break
 		}
+		until := time.Now().Add(provider.FastAgain)
+		if err := a.credentials.Slow(instance, route.Account, route.Model, until); err != nil {
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("The refused faster tier could not be kept with the account")
+			break
+		}
+		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
+			Msgf("The provider refused the faster tier for this account; asking for the usual one until %s", until.Format(time.TimeOnly))
+		go a.changed(r)
 	case tier != nil && tier.Tier != "" && tier.Tier != "default" && tier.Tier != "standard":
 		outcome = SpeedServed
 	}
@@ -247,7 +252,7 @@ func (a *Agent) served(r *run, route provider.Route, request *provider.Request, 
 // model has no faster tier
 func (a *Agent) speedOf(r *run) (string, string) {
 	settings := a.settings(r)
-	instance, route, err := a.current(r)
+	instance, route, err := a.currentBy(r, a.viewing(r))
 	return speedOn(settings, instance, route, err)
 }
 
@@ -288,39 +293,42 @@ func (a *Agent) speedFrom(r *run) string {
 // is closed. First reply speed says nothing once its window closed for good
 func (a *Agent) speedShown(r *run) (string, time.Time) {
 	settings := a.settings(r)
-	instance, route, err := a.current(r)
+	instance, route, err := a.currentBy(r, a.viewing(r))
 	word, tier := speedOn(settings, instance, route, err)
 	now, at := time.Now(), r.speeder()
-	if tier == "" || at.speed.latch.Latched(route.Model, now) {
+	if tier == "" || !a.credentials.Slowed(instance, route.Account, route.Model).IsZero() {
 		return "", time.Time{}
 	}
 	until := at.speed.window.Until(now)
-	if word == agentconfig.SpeedCold && until.IsZero() {
+	if word == provider.SpeedCold && until.IsZero() {
 		return "", time.Time{}
 	}
 	return word, until
 }
 
-// A model whose provider refused the faster tier for the account in a session the agent holds open, left out of its requests until Until
+// A model whose provider refused the faster tier for one of its accounts, left out of the requests on that account until Until: the
+// provider and the account by the names a person knows them by, the account empty for the credential outside the accounts
 type Slowed struct {
-	Session, Model string
-	Until          time.Time
+	Provider, Account, Model string
+	Until                    time.Time
 }
 
-// Models whose provider refused the faster tier in the sessions of the profile the agent holds open, by session and model
+// Models whose provider refused the faster tier for an account of the profile, by provider, account and model
 func (a *Agent) Slowed(profile string) []Slowed {
-	now := time.Now()
 	var out []Slowed
-	for _, r := range a.held() {
-		if r.profileName() != profile {
-			continue
-		}
-		for model, until := range r.speed.latch.Held(now) {
-			out = append(out, Slowed{Session: r.sessionID(), Model: model, Until: until})
+	for _, instance := range a.providers.Instances(a.config.In(profile)) {
+		for account, models := range a.credentials.SlowedModels(instance) {
+			shown := ""
+			if account != "" {
+				shown = instance.AccountTitle(account)
+			}
+			for model, until := range models {
+				out = append(out, Slowed{Provider: instance.Label(), Account: shown, Model: model, Until: until})
+			}
 		}
 	}
 	slices.SortFunc(out, func(x, y Slowed) int {
-		return cmp.Or(strings.Compare(x.Session, y.Session), strings.Compare(x.Model, y.Model))
+		return cmp.Or(strings.Compare(x.Provider, y.Provider), strings.Compare(x.Account, y.Account), strings.Compare(x.Model, y.Model))
 	})
 	return out
 }
@@ -334,7 +342,7 @@ func (a *Agent) speedState(r *run) (string, *timestamppb.Timestamp) {
 	return speed, timestamppb.New(until)
 }
 
-// The speed the chat runs at and whether its model has it, as /fast alone says: for automatic and first reply speed how long the window
+// The speed the session runs at and whether its model has it, as /fast alone says: for automatic and first reply speed how long the window
 // lasts and whether it is open now; a model whose provider refused the faster tier for the account, until when; where the speed comes from
 func (a *Agent) SpeedNow(id string) (string, error) {
 	r, err := a.run(id)
@@ -343,7 +351,7 @@ func (a *Agent) SpeedNow(id string) (string, error) {
 	}
 	// The route is worked out once, for the speed and for what the note says of its model
 	settings := a.settings(r)
-	instance, route, routeErr := a.current(r)
+	instance, route, routeErr := a.currentBy(r, a.viewing(r))
 	speed, tier := speedOn(settings, instance, route, routeErr)
 	window := settings.GetDuration(agentconfig.FastWindow)
 	length := strs.Span(window)
@@ -351,34 +359,34 @@ func (a *Agent) SpeedNow(id string) (string, error) {
 	var text string
 	switch {
 	case provider.BoundedTier(speed) && window <= 0:
-		text = "Speed is " + agentconfig.SpeedTitle(speed) + " in this chat, but Fast window is zero, so requests go at normal speed. " +
+		text = "Speed is " + provider.SpeedTitle(speed) + " in this session, but Fast window is zero, so requests go at normal speed. " +
 			"/settings fast window gives it a length."
-	case speed == agentconfig.SpeedAuto:
-		text = "This chat runs at automatic speed: fast for " + length + " after each message you send, then normal."
-	case speed == agentconfig.SpeedCold:
-		text = "This chat runs fast on its first reply alone, for " + length + ", then normal."
+	case speed == provider.SpeedAuto:
+		text = "This session runs at automatic speed: fast for " + length + " after each message you send, then normal."
+	case speed == provider.SpeedCold:
+		text = "This session runs fast on its first reply alone, for " + length + ", then normal."
 	default:
-		text = "This chat runs at " + speed + " speed."
+		text = "This session runs at " + speed + " speed."
 	}
 	switch from := a.speedFrom(r); {
 	case from == speedSubagent:
 		text += " The subagent's task or Speed of the subagent settings asked for it."
-	case from == speedProfile && speed != agentconfig.SpeedNormal:
-		text += " New chats run at it too, as Speed of the profile sets it."
+	case from == speedProfile && speed != provider.SpeedNormal:
+		text += " New sessions run at it too."
 	}
 	switch {
 	case routeErr != nil:
-	case speed != agentconfig.SpeedNormal && tier == "":
+	case speed != provider.SpeedNormal && tier == "":
 		text += " Its model " + route.Model + " does not have a faster tier, so requests go at normal speed."
-	case speed == agentconfig.SpeedNormal && offersOn(instance, route, agentconfig.SpeedFast):
+	case speed == provider.SpeedNormal && offersOn(instance, route, provider.SpeedFast):
 		text += " Its model has fast mode: /fast fast turns it on for every request, /fast auto for a while after each message."
 	}
-	if until := at.speed.latch.Until(route.Model, now); tier != "" && !until.IsZero() {
+	if until := a.credentials.Slowed(instance, route.Account, route.Model); tier != "" && !until.IsZero() {
 		text += fmt.Sprintf(" %s refused the faster tier of %s for your account, so requests go at normal speed until %s, when it is asked "+
 			"again.", cmp.Or(a.providerTitle(settings, route.Provider), "The provider"), route.Model, until.Local().Format("15:04"))
 	} else if until := at.speed.window.Until(now); tier != "" && !until.IsZero() {
 		text += " Requests go fast for " + strs.Span(until.Sub(now).Round(time.Second)) + " more."
-	} else if tier != "" && speed == agentconfig.SpeedAuto {
+	} else if tier != "" && speed == provider.SpeedAuto {
 		text += " Requests go at normal speed until your next message."
 	}
 	return text, nil
@@ -389,7 +397,7 @@ func (a *Agent) offers(r *run, speed string) bool {
 	if _, err := provider.Tier(speed); err != nil {
 		return false
 	}
-	instance, route, err := a.current(r)
+	instance, route, err := a.currentBy(r, a.viewing(r))
 	return err == nil && offersOn(instance, route, speed)
 }
 
@@ -407,7 +415,7 @@ func (a *Agent) respeed(r *run) {
 	}
 }
 
-// Switches the session's speed, or with global the speed of new chats of its profile, to fast, or back to normal from fast or ultrafast,
+// Switches the session's speed, or with global the speed of new sessions of its profile, to fast, or back to normal from fast or ultrafast,
 // as alpha's toggle does. The note the control gives
 func (a *Agent) ToggleSpeed(ctx context.Context, id string, global bool) (string, error) {
 	r, err := a.run(id)
@@ -418,21 +426,21 @@ func (a *Agent) ToggleSpeed(ctx context.Context, id string, global bool) (string
 	if global {
 		settings, set = a.config.In(r.profileName()), a.SetProfileSpeed
 	}
-	next := agentconfig.SpeedFast
+	next := provider.SpeedFast
 	if provider.StaticTier(speedTier(settings)) {
-		next = agentconfig.SpeedNormal
+		next = provider.SpeedNormal
 	}
 	return set(ctx, id, next, false)
 }
 
-// Sets the speed of new chats of the session's profile, as Speed keeps it; with clear new chats run at normal speed again. The note the
-// control gives, which says so when the chat keeps its own
+// Sets the speed of new sessions of the session's profile, as Speed keeps it; with clear new sessions run at normal speed again. The note the
+// control gives, which says so when the session keeps its own
 func (a *Agent) SetProfileSpeed(ctx context.Context, id, speed string, clear bool) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
 	}
-	value := agentconfig.SpeedNormal
+	value := provider.SpeedNormal
 	if !clear {
 		if value, err = speedValue(speed); err != nil {
 			return "", err
@@ -443,9 +451,9 @@ func (a *Agent) SetProfileSpeed(ctx context.Context, id, speed string, clear boo
 	}
 	a.respeed(r)
 	a.changed(r)
-	said := "Speed is now " + agentconfig.SpeedTitle(value) + " in every chat of the profile that keeps no speed of its own."
+	said := "Speed is now " + provider.SpeedTitle(value) + " in new sessions of the profile."
 	if a.speedFrom(r) == speedChat {
-		said += " This chat keeps its own, " + agentconfig.SpeedTitle(provider.TierWord(speedTier(a.ownSettings(r)))) +
+		said += " This session keeps its own, " + provider.SpeedTitle(provider.TierWord(speedTier(a.ownSettings(r)))) +
 			": /fast reset lets the profile's take over."
 	}
 	return said, nil

@@ -69,14 +69,14 @@ type ran struct {
 func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r ran
 	if !call.Decode(&r) {
-		// A result too long for the chat that went to a file, which the guard leaves to a view whose call carries a screenshot
+		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a screenshot
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	data, _, _ := generation.Inline(call.Display)
 	picture := toolsapp.PictureOf(data, r.Screenshot, 0)
 	shown := &toolsapp.Shown{Pictures: toolsapp.Pictures(picture)}
 	if r.Real != "" {
-		shown.Rows = append(shown.Rows, toolsapp.Notes(look, "Your own browser profile could not be used, so the page opened without your logins.")...)
+		shown.Rows = append(shown.Rows, toolsapp.Notes(look, "Your own browser profile could not be used, so the page opened signed out of your sites.")...)
 	}
 	output := toolsapp.Text(r.Output)
 	switch {
@@ -224,7 +224,7 @@ func vaultLine(call toolsapp.Call) string {
 	case "fill":
 		return detailed("fill", site(r.Origin))
 	case "save_login":
-		return detailed("save login", site(r.Origin))
+		return detailed("save account", site(r.Origin))
 	case "enter_code":
 		return detailed("enter code", site(r.Origin))
 	case "unlock":
@@ -237,7 +237,7 @@ func vaultLine(call toolsapp.Call) string {
 var filledWords = map[string]string{"login": "the password", "payment": "the card", "address": "the address"}
 
 // What each kind of saved item is called
-var kindWords = map[string]string{"login": "Login", "payment": "Card", "address": "Address"}
+var kindWords = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
 
 // The saved items as a table, or what was filled, saved or unlocked, by the action of the call
 func vaultResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
@@ -257,7 +257,7 @@ func vaultResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 		}
 		return &toolsapp.Shown{Head: render.Good(r.Display+" unlocked", look)}
 	case "save_login":
-		shown := &toolsapp.Shown{Head: render.Good("Saved the login of "+site(r.Origin), look), Open: true}
+		shown := &toolsapp.Shown{Head: render.Good("Saved the account of "+site(r.Origin), look), Open: true}
 		if r.Identity != "" {
 			shown.Rows = append(shown.Rows, render.Dim("Signs in as "+r.Identity, look))
 		}

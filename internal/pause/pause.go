@@ -34,8 +34,19 @@ const file = "paused.json"
 // within a second of it
 const fresh = time.Second
 
-// How often the watch looks at the stops kept on disk, acting on those put in force or lifted in another icebath
+// watchEvery is how often the watch looks at the stop files unless the system's watch on them is trusted.
 const watchEvery = 2 * time.Second
+
+// watchFloor is how often the watch reads the stops even though the settings folder did not change, unless the system's watch is trusted.
+// That catches a stop that no icebath announced: a file that someone put into a profile's folder by hand, or an announcement that failed.
+const watchFloor = 30 * time.Second
+
+// Names of the files told makes and removes in the settings folder, and how old one left by a process that ended between the two must be
+// for a watch to remove it
+const (
+	toldPattern = ".paused-*"
+	toldLeft    = time.Minute
+)
 
 // Word that names every profile as the scope of a stop
 const Everything = "all"
@@ -209,6 +220,24 @@ type Pause struct {
 	acted map[string]Stop
 	// What is told of each stop as it comes into force and as it is lifted, nil until monitoring hands its function over
 	tell func(stop Stop, on bool)
+	// changes holds the channels told as a stop comes into force or is lifted (Changes)
+	changes map[chan struct{}]bool
+}
+
+// Changes returns a channel told each time a stop comes into force or is lifted, until stop is called.
+func (p *Pause) Changes() (<-chan struct{}, func()) {
+	changed := make(chan struct{}, 1)
+	p.mu.Lock()
+	if p.changes == nil {
+		p.changes = map[chan struct{}]bool{}
+	}
+	p.changes[changed] = true
+	p.mu.Unlock()
+	return changed, func() {
+		p.mu.Lock()
+		delete(p.changes, changed)
+		p.mu.Unlock()
+	}
 }
 
 // A stop as its file was read: whether it is in force, and when the file was read
@@ -289,13 +318,18 @@ func (p *Pause) forget(path string) {
 	delete(p.read, path)
 }
 
-// The stop that holds the work of the profile, the one of everything first; false when none does. The profile of this process for none
+// Forgets what was read of every file, so the watch acts on the files as they are now and not on a reading taken before what changed them
+func (p *Pause) forgetAll() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.read)
+}
+
+// The stop holding the profile's work, checking the stop of everything first; false when none does. An empty profile checks only the stop
+// of everything
 func (p *Pause) Paused(profile string) (Stop, bool) {
-	if stop, held := p.stop(""); held {
-		return stop, true
-	}
-	if profile == "" {
-		profile = p.config.Profile()
+	if stop, held := p.stop(""); held || profile == "" {
+		return stop, held
 	}
 	return p.stop(profile)
 }
@@ -364,6 +398,9 @@ func (p *Pause) Engage(ctx context.Context, profile, by, reason string) (Stop, b
 		return Stop{}, false, 0, fmt.Errorf("The stop could not be kept in %s, so nothing was paused: %v.", path, err)
 	}
 	p.forget(path)
+	if profile != "" {
+		p.told()
+	}
 	stopped := p.acting(context.WithoutCancel(ctx))
 	return stop, already, stopped, nil
 }
@@ -387,23 +424,100 @@ func (p *Pause) Lift(ctx context.Context, scopes ...string) ([]Stop, error) {
 		}
 		p.forget(path)
 		lifted = append(lifted, stop)
+		if profile != "" {
+			p.told()
+		}
 	}
 	p.acting(context.WithoutCancel(ctx))
 	return lifted, errors.Join(errs...)
 }
 
-// Looks every two seconds at the stops kept on disk until the context ends, acting on those put in force or lifted in another icebath
-func (p *Pause) Watch(ctx context.Context) error {
-	tick := time.NewTicker(watchEvery)
-	defer tick.Stop()
-	for {
-		p.settle(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
+// Has the watch of every icebath of the settings folder read the stops again: the stop of everything is made and removed in the settings
+// folder itself, which changes it, and a stop of a profile in the profile's folder, so a file is made and removed in the settings folder
+// too. Two icebaths telling at once make two files of their own names; one left by a process that ended between the two is removed by the
+// next watch to start or to read the stops whole
+func (p *Pause) told() {
+	f, err := os.CreateTemp(p.config.Dir(), toldPattern)
+	if err != nil {
+		log.Warn().Err(err).Msg("The other icebaths could not be told of a stop of a profile at once; they hold it as their work starts " +
+			"and stop what runs within half a minute")
+		return
+	}
+	f.Close()
+	os.Remove(f.Name())
+}
+
+// Removes the files told left in the settings folder as its process ended between making and removing them; one younger than toldLeft
+// may be another icebath's telling under way and is left to it
+func (p *Pause) leftTold() {
+	found, _ := filepath.Glob(filepath.Join(p.config.Dir(), toldPattern))
+	for _, path := range found {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > toldLeft {
+			os.Remove(path)
 		}
 	}
+}
+
+// Watch acts on stops that another icebath puts in force or lifts, until the context ends.
+// It reads the stop files when the system reports a change to one (fsx.Watch).
+// Unless that watch is trusted (fsx.Watch.Trusted), for example on a share, and until the watch has passed its proof in this process,
+// it also looks every watchEvery. While a stop is in force here, each such look reads the stops. While none is, a look is one stat on the settings folder,
+// and the stops are read only when the folder changed, when it changed too recently for its version to show a further change
+// (fsx.Settled), and every watchFloor regardless.
+// Every read takes the files fresh from disk.
+func (p *Pause) Watch(ctx context.Context) error {
+	p.leftTold()
+	// The stop files are watched, and also checked every watchEvery unless the watch is trusted
+	watch := fsx.NewWatch()
+	defer watch.Close()
+	seen, trusted, whole, told := "", false, time.Now(), true
+	for {
+		p.mu.Lock()
+		holding := len(p.acted) > 0
+		p.mu.Unlock()
+		stamp, settled := fsx.Settled(p.config.Dir())
+		floor := !watch.Trusted() && time.Since(whole) >= watchFloor
+		if told || stamp != seen || !trusted || holding || floor {
+			seen, trusted, whole = stamp, settled, time.Now()
+			if floor || told {
+				p.leftTold()
+			}
+			p.forgetAll()
+			p.settle(ctx)
+		}
+		// A profile made since is watched from now on, and its stops read once more for what came before its watch
+		if told = watch.Set(p.watched()...); told {
+			continue
+		}
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if !watch.Trusted() {
+			timer = time.NewTimer(watchEvery)
+			tick = timer.C
+		}
+		select {
+		case <-ctx.Done():
+		case <-watch.Changed():
+			told = true
+		case <-tick:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+}
+
+// watched returns the files of the stops: everything's, each profile's, and the folder of the profiles for one made later.
+func (p *Pause) watched() []string {
+	paths := []string{p.path(""), p.config.ProfileDir("")}
+	found, _ := filepath.Glob(p.config.ProfileDir("*"))
+	for _, dir := range found {
+		paths = append(paths, filepath.Join(dir, file))
+	}
+	return paths
 }
 
 // Acts on what changed since this process last looked, as acting does; how many things going on the stops that came into force stopped
@@ -436,6 +550,14 @@ func (p *Pause) acting(ctx context.Context) int {
 		}
 	}
 	tell := p.tell
+	if len(came)+len(went) > 0 {
+		for changed := range p.changes {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+	}
 	p.mu.Unlock()
 	stopped := 0
 	for _, stop := range came {

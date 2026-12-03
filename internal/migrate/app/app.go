@@ -47,7 +47,7 @@ var migrateKeys = []keys.Action{
 		Default: []string{"k"}},
 	{ID: "migrate.into", Context: migrateContext, Label: "into", Doc: "Bring it into a profile made for it, or into this one",
 		Default: []string{"n"}},
-	{ID: "migrate.value", Context: migrateContext, Label: "value", Doc: "Give a value the program takes, such as a folder",
+	{ID: "migrate.value", Context: migrateContext, Label: "value", Doc: "Give a value the program takes",
 		Default: []string{"v"}},
 	{ID: "migrate.run", Context: migrateContext, Label: "bring in", Doc: "Bring in what the plan takes", Default: []string{"i"}},
 }
@@ -65,7 +65,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   47,
 		Title:   "Migrate",
-		Short:   "Bring in the setup of another agent program, such as Claude Code or OpenClaw",
+		Short:   "Bring in another agent program's setup",
 		Slash:   []string{"migrate"},
 		Usage:   "[program] [@profile]",
 		Area:    migrateconfig.Key,
@@ -149,7 +149,7 @@ func (p *programs) open(opening string) tea.Cmd {
 			"migrate.clean":  p.on(p.clean),
 			"migrate.prompt": p.on(p.prompt),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Looking for other agents…")
+				p.hub.Busy("Looking for other agents...")
 				return p.load()
 			},
 		},
@@ -164,7 +164,7 @@ func (p *programs) open(opening string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Looking for other agents…")
+	p.hub.Busy("Looking for other agents...")
 	return tea.Batch(cmd, p.load())
 }
 
@@ -397,7 +397,7 @@ func (p *programs) clean(r place) tea.Cmd {
 		return p.hub.Say("icebath leaves the folder of "+r.source.GetTitle()+" as it is.", cards.NoteInfo)
 	}
 	request := &migratev1.CleanRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath(), Dry: true}
-	p.hub.Busy("Looking at the folder…")
+	p.hub.Busy("Looking at the folder...")
 	return tui.Call(p.hub, func() (*migratev1.CleanResponse, error) {
 		return p.service.Clean(p.kit.Env.Ctx, request)
 	}, func(dry *migratev1.CleanResponse) tea.Cmd {
@@ -415,7 +415,7 @@ func (p *programs) clean(r place) tea.Cmd {
 
 // Renames the program's folder as the cleanup asks; one the program running refused asks whether to rename it anyway
 func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
-	p.hub.Busy("Renaming the folder…")
+	p.hub.Busy("Renaming the folder...")
 	return tui.Async(func() func() tea.Cmd {
 		done, err := p.service.Clean(p.kit.Env.Ctx, request)
 		return func() tea.Cmd {

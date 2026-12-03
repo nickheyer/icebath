@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/rs/zerolog/log"
-	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
@@ -39,9 +38,8 @@ func (m Mount) Told() (string, string) {
 // writes it
 func CredentialFiles(cfg *config.Config) []Mount {
 	dir := cfg.ProfileDir(cfg.Profile())
-	used := cfg.GetStringSlice(terminalconfig.CredentialFiles)
 	said := Said{}
-	said.Add(used, cast.ToStringSlice(cfg.Written(terminalconfig.CredentialFiles)))
+	used := said.Items(cfg.Items(terminalconfig.CredentialFiles))
 	var mounts []Mount
 	for _, rel := range used {
 		told := strings.TrimSpace(said.Say(rel))

@@ -65,7 +65,7 @@ func (s *screen) updates() tea.Cmd {
 	seen := s.updated
 	check := func() tea.Cmd {
 		seen = s.updated
-		s.hub.Busy("Checking for updates…")
+		s.hub.Busy("Checking for updates...")
 		asked++
 		request, mine := &skillsv1.CheckRequest{Scope: s.scope()}, asked
 		return tui.Async(func() func() tea.Cmd {
@@ -123,7 +123,7 @@ func (s *screen) updates() tea.Cmd {
 		gone = left(shown)
 		rows := make([][]string, 0, len(shown)+len(gone)+len(acts))
 		for _, skill := range shown {
-			state := render.Dim("Checking…", t)
+			state := render.Dim("Checking...", t)
 			if loaded {
 				state = s.checkState(recordOf[skill.GetName()].GetStatus())
 			}
@@ -238,7 +238,7 @@ func (s *screen) checkState(status string) string {
 // files, then runs then
 func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Remove the record of " + name + "? " + files, Verb: "Remove"}, func() tea.Cmd {
-		s.hub.Busy("Removing the record of " + name + "…")
+		s.hub.Busy("Removing the record of " + name + "...")
 		request := &skillsv1.UninstallRequest{Scope: s.scope(), Name: name}
 		return tui.Call(s.hub, func() (*skillsv1.UninstallResponse, error) {
 			return s.service.Uninstall(s.kit.Env.Ctx, request)

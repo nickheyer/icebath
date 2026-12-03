@@ -113,6 +113,7 @@ func (m *Model) CycleTab(d int) tea.Cmd {
 		return m.nudge()
 	}
 	e.dirty = true
+	m.reshape()
 	return tea.Batch(g.cycle(d), m.wake())
 }
 
@@ -152,6 +153,7 @@ func (m *Model) closeTab(e *entry, g *Tabs, c Card) tea.Cmd {
 		e.card = g.cards[0]
 	}
 	e.dirty = true
+	m.reshape()
 	if e.ws != nil && e.ws.focus == e && e.ws == m.Active() {
 		cmds = append(cmds, m.send(e, FocusMsg{Focused: true}))
 	}

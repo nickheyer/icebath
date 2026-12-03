@@ -380,9 +380,13 @@ func scanCached(path, source, sourceURL, cacheDir string) (Result, provenance, e
 	}
 	result := scanSkill(path, source)
 	prov := attest(result, "sha256:"+digest, sourceURL)
+	// A scan is kept for the digest only when the folder still holds it after the scan: one changed while the scan ran answers for no
+	// content but what the scan read
 	if file != "" {
-		if data, err := json.MarshalIndent(prov, "", "  "); err == nil {
-			fsx.Write(file, append(data, '\n'), 0o644)
+		if after, err := contentDigest(path); err == nil && after == digest {
+			if data, err := json.MarshalIndent(prov, "", "  "); err == nil {
+				fsx.Write(file, append(data, '\n'), 0o644)
+			}
 		}
 	}
 	return result, prov, nil

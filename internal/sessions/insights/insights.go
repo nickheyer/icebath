@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// Model of a session or a call that names none, and place of a session that names none
-const Unknown = "unknown"
+// Unknown is the empty key that groups the sessions with no model or no place.
+// Its cells show nothing.
+const Unknown = ""
 
 // How the cost of a session's calls was known, as its record says
 const (

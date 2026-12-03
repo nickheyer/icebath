@@ -203,7 +203,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 		r.told(Served{Profile: profile, Dialect: name, Outcome: "denied"})
 		return
 	}
-	route, made, shown, err := r.resolve(cfg, client, model)
+	route, made, shown, err := r.resolve(request.Context(), cfg, client, model)
 	if err != nil {
 		d.fail(w, failed(err))
 		r.count(cfg, client.Name, nil, 0, true)
@@ -301,8 +301,8 @@ func (r *Relay) offered(cfg *config.Config, client Client) []provider.Instance {
 }
 
 // The route and the client of the transport that answer the model a request names: provider/model goes to that provider, a model alone
-// to the provider of new chats where it is offered, else to the first provider offered; the model as answers name it
-func (r *Relay) resolve(cfg *config.Config, client Client, asked string) (provider.Route, provider.Client, string, error) {
+// to the provider of new sessions where it is offered, else to the first provider offered; the model as answers name it
+func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, asked string) (provider.Route, provider.Client, string, error) {
 	offered := r.offered(cfg, client)
 	if len(offered) == 0 {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusForbidden, Kind: "permission",
@@ -324,14 +324,14 @@ func (r *Relay) resolve(cfg *config.Config, client Client, asked string) (provid
 			}
 		}
 	}
-	if model == "" {
-		model = chosen.Spec.DefaultModel
+	if model == "" && r.models.Host() != nil {
+		model = r.models.Host().DefaultModel(cfg, chosen)
 	}
 	if model == "" {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadRequest, Kind: "invalid_request",
 			Message: "The request names no model, and " + chosen.Label() + " has no default one. Name one, such as " + chosen.ID + "/<model>."}
 	}
-	route, err := r.credentials.Route(chosen, model)
+	route, err := r.credentials.Route(ctx, chosen, model, nil)
 	if err != nil {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadGateway, Kind: "api_error",
 			Message: chosen.Label() + " can't be reached: " + strs.Full(err.Error())}
@@ -356,7 +356,7 @@ type Offered struct {
 func (r *Relay) Models(ctx context.Context, cfg *config.Config, client Client) []Offered {
 	var out []Offered
 	for _, instance := range r.offered(cfg, client) {
-		route, err := r.credentials.Route(instance, instance.Spec.DefaultModel)
+		route, err := r.credentials.Route(ctx, instance, instance.Spec.DefaultModel, nil)
 		if err != nil || route.Mode == provider.ModeACP || r.models.Host() == nil {
 			continue
 		}

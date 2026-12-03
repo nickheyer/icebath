@@ -71,9 +71,12 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(firecrawlconfig.APIKey))
 }
 
-// Address of a self hosted instance, empty for the cloud
+// address returns the self-hosted server's address. The cloud returns an empty address.
 func address(cfg *config.Config) string {
-	return strings.TrimRight(strings.TrimSpace(cfg.GetString(firecrawlconfig.APIURL)), "/")
+	if set := strings.TrimRight(strings.TrimSpace(cfg.GetString(firecrawlconfig.APIURL)), "/"); set != cloud {
+		return set
+	}
+	return ""
 }
 
 // Whether calls go to the free ring: neither a key nor an address is set, and the free plan applies

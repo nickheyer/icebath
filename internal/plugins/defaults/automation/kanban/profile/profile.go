@@ -3,7 +3,6 @@ package profile
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/spf13/cast"
 
@@ -93,21 +92,8 @@ func settle(cfg *config.Config, name, renamed string) error {
 		}
 		errs = append(errs, cfg.Set(key, value))
 	}
-	allowed := cast.ToStringSlice(cfg.Written(kanbanconfig.Profiles))
-	if !slices.Contains(allowed, name) {
-		return errors.Join(errs...)
-	}
-	var kept []string
-	for _, each := range allowed {
-		switch {
-		case each != name:
-			kept = append(kept, each)
-		case renamed != "":
-			kept = append(kept, renamed)
-		}
-	}
-	if len(kept) > 0 {
-		errs = append(errs, cfg.Set(kanbanconfig.Profiles, strs.Unique(kept)))
+	if kept, named := cfg.Replaced(kanbanconfig.Profiles, name, renamed); named && len(kept) > 0 {
+		errs = append(errs, cfg.Set(kanbanconfig.Profiles, kept))
 	}
 	return errors.Join(errs...)
 }

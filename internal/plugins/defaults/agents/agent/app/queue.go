@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of the messages the person sent that the agent has not read yet in a chat's session
+// Page of the messages the person sent that the agent has not read yet in a window's session
 const queueScreen = "queue"
 
 // Messages the queue dock lists at most before it says how many more wait
@@ -116,9 +116,12 @@ func (c *chat) queue(argument string) (tea.Cmd, bool) {
 
 // Sends the prompt's text as the new text of the waiting message being changed
 func (c *chat) requeued(text string) tea.Cmd {
+	if c.readOnly() {
+		return nil
+	}
 	message, id, on := c.requeue, c.id, c.on()
 	c.requeue, c.composer.Hint = "", c.hint()
-	changing := c.await("Changing the waiting message…")
+	changing := c.await("Changing the waiting message...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.agents.EditQueued(c.kit.Env.Ctx, &agentv1.EditQueuedRequest{SessionId: id, Id: message, Text: text, Profile: on})
 		return func() tea.Cmd {
@@ -133,7 +136,7 @@ func (c *chat) requeued(text string) tea.Cmd {
 	})
 }
 
-// Page of the messages the person sent that the agent has not read yet in a chat's session: each one to change, take out, move, add to the
+// Page of the messages the person sent that the agent has not read yet in a window's session: each one to change, take out, move, add to the
 // reply running or send now, and all of them to take out
 type queueBoard struct {
 	chat    *chat
@@ -165,7 +168,7 @@ func (b *queueBoard) open() tea.Cmd {
 		refresh: func() tea.Cmd { return b.load() },
 	})
 	b.hub = kit.Hub(queueScreen, b.list)
-	// The chat keeps the page to the queue while it shows alone, and lets go of it once it closed
+	// The window keeps the page to the queue while it shows alone, and lets go of it once it closed
 	b.hub.OnClose(func() tea.Cmd {
 		if b.chat.board == b {
 			b.chat.board = nil
@@ -213,7 +216,7 @@ type queueChange struct {
 
 // Runs a change of the queue off the app's loop, the page showing the messages that wait after it
 func (b *queueBoard) change(call func() (queueChange, error)) tea.Cmd {
-	b.hub.Busy("Saving…")
+	b.hub.Busy("Saving...")
 	return tui.Call(b.hub, call, func(changed queueChange) tea.Cmd {
 		b.waiting = changed.waiting
 		b.list.Refresh()
@@ -292,7 +295,7 @@ func (b *queueBoard) rows() []pageRow {
 			row.hints = append([]wm.Hint{{Action: "hub.use", Label: "choose"}}, row.hints...)
 			choices := []tui.Choice{{ID: queueEdit, Title: "Change", Detail: "Give it new text"}}
 			if b.chat.log.busy && p.GetState() == agentv1.PendingState_PENDING_STATE_QUEUED {
-				choices = append(choices, tui.Choice{ID: queueSteer, Title: "Add to this reply", Detail: "The agent reads it at its next step"})
+				choices = append(choices, tui.Choice{ID: queueSteer, Title: "Steer", Detail: "The agent reads it at its next step"})
 			}
 			if p.GetState() == agentv1.PendingState_PENDING_STATE_HELD {
 				choices = append(choices, tui.Choice{ID: queueSend, Title: "Send now", Detail: "Every held message goes, in its order"})

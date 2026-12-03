@@ -25,12 +25,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often the app servers are looked at for one that served nothing for too long, and how long icebath waits on its way out for the
-// programs it ended to be gone
-const (
-	sweepEvery = time.Minute
-	goneWait   = 5 * time.Second
-)
+// goneWait bounds the wait on the way out for ended programs to be gone.
+const goneWait = 5 * time.Second
 
 // The Codex app: the Codex program's app server doing the agent's work for the sessions whose provider's request format names it, one
 // app server and one Codex thread for each session, kept while the session works and ended once it served nothing for a while or icebath
@@ -62,6 +58,8 @@ type Codex struct {
 	// Starts the look at idle app servers once the first one starts, and ends it as icebath goes
 	sweeping sync.Once
 	stop     chan struct{}
+	// idled wakes the look at idle app servers as one stops serving.
+	idled chan struct{}
 }
 
 // What happened to an app server or a turn of one, as the measures of the install count it
@@ -83,21 +81,21 @@ const (
 	Exited = "exited"
 )
 
-// Release of a program as it was looked at, with the program's modification time it was read for
+// Release of a program as it was looked at, with the version of the program's file it was read for (fsx.Version)
 type checked struct {
 	version appserver.Version
 	failure error
 	at      time.Time
-	stamp   time.Time
+	stamp   string
 }
 
-// Makes the Codex app and registers it as the transport of its request format, the keeper of its sessions' conversations, and a
+// Makes the Codex app and registers it as the transport of its request format, the keeper of its sessions' messages, and a
 // registrant of the server, which closes it as icebath goes so no app server outlives icebath. A session closed or deleted ends its app
 // server, and the threads of sessions deleted go from Codex's folder, those deleted while icebath was not running once it starts
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry,
 	pk *packages.Registry, tm *terminal.Registry, served *server.Registry, listing *models.Registry) *Codex {
 	c := &Codex{config: cfg, providers: providers, transports: registry, sessions: stores, tools: toolset, packages: pk, terminal: tm,
-		threads: map[string]*thread{}, versions: map[string]checked{}, stop: make(chan struct{})}
+		threads: map[string]*thread{}, versions: map[string]checked{}, stop: make(chan struct{}), idled: make(chan struct{}, 1)}
 	registry.Register(c)
 	served.Register(c)
 	listing.Register(c)
@@ -129,7 +127,7 @@ func (c *Codex) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// A route of the Codex app keeps the conversation of its sessions in its Codex thread
+// A route of the Codex app keeps the messages of its sessions in its Codex thread
 func (c *Codex) Holds(route provider.Route) bool {
 	return route.Mode == provider.ModeCodexAppServer
 }
@@ -195,22 +193,82 @@ func (c *Codex) threadsOf(profile string) []*thread {
 	return out
 }
 
-// Ends the app servers that served nothing for longer than the settings of their profile allow, until icebath goes
+// sweep ends idle app servers, sleeping until one is due or something changes.
 func (c *Codex) sweep() {
-	ticker := time.NewTicker(sweepEvery)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-c.stop:
-			return
-		case <-ticker.C:
+	// Settings changes wake the sweep, for each profile with an app server running
+	follows := map[string]func(){}
+	defer func() {
+		for _, stop := range follows {
+			stop()
 		}
-		for _, t := range c.threadsOf("") {
-			idle := c.config.In(t.profile).GetDuration(codexappconfig.Idle)
-			if idle > 0 && t.idleFor() > idle {
-				t.retire("")
+	}()
+	for {
+		next, running := c.retireIdle()
+		for profile, stop := range follows {
+			if !running[profile] {
+				stop()
+				delete(follows, profile)
 			}
 		}
+		followed := false
+		for profile := range running {
+			if follows[profile] == nil {
+				follows[profile] = c.config.In(profile).Follow(c.poke)
+				followed = true
+			}
+		}
+		// A change between the pass and the follow is caught by one more pass
+		if followed {
+			c.poke()
+		}
+		var timer *time.Timer
+		var due <-chan time.Time
+		if !next.IsZero() {
+			timer = time.NewTimer(time.Until(next))
+			due = timer.C
+		}
+		stopped := false
+		select {
+		case <-c.stop:
+			stopped = true
+		case <-due:
+		case <-c.idled:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if stopped {
+			return
+		}
+	}
+}
+
+// retireIdle ends the app servers past their idle limit, and returns the next due time.
+func (c *Codex) retireIdle() (time.Time, map[string]bool) {
+	var next time.Time
+	running := map[string]bool{}
+	for _, t := range c.threadsOf("") {
+		at, runs := t.idleEnd(c.config.In(t.profile).GetDuration(codexappconfig.Idle))
+		if !runs {
+			continue
+		}
+		if !at.IsZero() && !at.After(time.Now()) {
+			t.retire("")
+			continue
+		}
+		running[t.profile] = true
+		if !at.IsZero() && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next, running
+}
+
+// poke wakes the sweep, as an app server stopped serving or a setting changed.
+func (c *Codex) poke() {
+	select {
+	case c.idled <- struct{}{}:
+	default:
 	}
 }
 

@@ -112,12 +112,16 @@ func shellPoint(name string) bool {
 }
 
 // What the files of the hook folders say of themselves now: the HOOK.yaml of each folder of both folders of hook folders, and every other
-// file the commands of those read last named, each by its size and time of change
+// file the commands of those read last named, each by its version (fsx.Settled). While one changed a moment ago, as a change right after
+// it may keep its version, the fingerprint ends in the time of the look, so no two looks then are taken for the same files and the folders
+// are read again: a hook changed since it was allowed must never run on what was read of it before
 func looked(cfg *config.Config, last []Folder) string {
 	var b strings.Builder
+	settled := true
 	note := func(path string) {
-		if info, err := os.Stat(path); err == nil {
-			fmt.Fprintf(&b, "%s\x00%d\x00%d\x00", path, info.Size(), info.ModTime().UnixNano())
+		if version, still := fsx.Settled(path); version != "" {
+			fmt.Fprintf(&b, "%s\x00%s\x00", path, version)
+			settled = settled && still
 		}
 	}
 	for _, root := range roots(cfg) {
@@ -133,6 +137,9 @@ func looked(cfg *config.Config, last []Folder) string {
 		for _, file := range f.Folder.Files[min(1, len(f.Folder.Files)):] {
 			note(file)
 		}
+	}
+	if !settled {
+		fmt.Fprintf(&b, "\x01%d", time.Now().UnixNano())
 	}
 	return b.String()
 }

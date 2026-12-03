@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/spf13/cast"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
@@ -126,21 +124,9 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 // that was the only one named stays, as a list that names none lets a room seat every profile. The setting is changed as it is written: a
 // profile named by a reference to a variable is the variable's to change, so the reference stays as it is written
 func settle(cfg *config.Config, name, renamed string) error {
-	allowed := cast.ToStringSlice(cfg.Written(roomsconfig.Profiles))
-	if !slices.Contains(allowed, name) {
+	kept, named := cfg.Replaced(roomsconfig.Profiles, name, renamed)
+	if !named || len(kept) == 0 {
 		return nil
 	}
-	var kept []string
-	for _, each := range allowed {
-		switch {
-		case each != name:
-			kept = append(kept, each)
-		case renamed != "":
-			kept = append(kept, renamed)
-		}
-	}
-	if len(kept) == 0 {
-		return nil
-	}
-	return cfg.Set(roomsconfig.Profiles, strs.Unique(kept))
+	return cfg.Set(roomsconfig.Profiles, kept)
 }

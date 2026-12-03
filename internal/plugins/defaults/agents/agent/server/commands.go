@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cast"
-
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
@@ -69,8 +67,9 @@ func (a *Agent) Retry(id string) error {
 		return err
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.busy {
+	busy := r.busy
+	r.mu.Unlock()
+	if busy {
 		return errors.New(replyRunning)
 	}
 	sent, err := a.sent(r)
@@ -84,6 +83,8 @@ func (a *Agent) Retry(id string) error {
 	if err := a.takeBack(r, last); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	// The message sent again was sent before anything that waits, so it goes first, and what was held behind it goes after it
 	again := resent(last).admitted(a.admit(r, last.GetText()))
 	again.seq = r.next()
@@ -119,19 +120,20 @@ func (a *Agent) Undo(id string, count int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	r.mu.Lock()
 	since, err := a.rewind(r, count)
-	r.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
 	return a.undoHint(r, since), nil
 }
 
-// Takes back the count's last messages the user sent and everything after the earliest of them, r.mu held: when the undone span began,
-// the time of that message or of the newest message kept when that is later
+// Takes back the count's last messages the user sent and everything after the earliest of them, called outside the run's lock: when the
+// undone span began, the time of that message or of the newest message kept when that is later
 func (a *Agent) rewind(r *run, count int) (time.Time, error) {
-	if r.busy {
+	r.mu.Lock()
+	busy := r.busy
+	r.mu.Unlock()
+	if busy {
 		return time.Time{}, errors.New(replyRunning)
 	}
 	sent, err := a.sent(r)
@@ -201,7 +203,7 @@ func (a *Agent) undoHint(r *run, since time.Time) string {
 	return "Your files keep the changes those replies made: " + strs.AndMore(files, undoHintFiles+1) + ". To undo them, type /rollback and restore a checkpoint."
 }
 
-// Messages the user sent in the session that the model sees, oldest first, r.mu held
+// Messages the user sent in the session that the model sees, oldest first, read outside the run's lock
 func (a *Agent) sent(r *run) ([]*sessionsv1.Message, error) {
 	store, err := a.store()
 	if err != nil {
@@ -220,29 +222,33 @@ func (a *Agent) sent(r *run) ([]*sessionsv1.Message, error) {
 	return sent, nil
 }
 
-// Takes back the user's message and everything after it, telling the watchers how many of the shown messages are kept, r.mu held. A
-// message a compaction merged its summary into leaves the summary behind for the model
+// Takes back the user's message and everything after it, telling the watchers how many of the shown messages are kept, called outside the
+// run's lock. A message a compaction merged its summary into leaves the summary behind for the model
 func (a *Agent) takeBack(r *run, target *sessionsv1.Message) error {
 	store, err := a.store()
 	if err != nil {
 		return err
 	}
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	if _, err := store.Rewind(a.ctx, r.sessionID(), target.GetId()); err != nil {
 		return err
 	}
 	if target.GetSummary() && target.GetRole() == sessionsv1.Role_ROLE_USER {
 		if handoff := contexts.HandoffOnly(contexts.Text(target)); handoff != "" {
 			kept := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: handoff, Summary: true, ModelOnly: true, Display: "hidden"}
-			if err := store.Append(a.ctx, r.sessionID(), sessions.Guard{}, kept); err != nil {
+			if err := store.Append(a.ctx, r.sessionID(), kept); err != nil {
 				return err
 			}
 		}
 	}
-	keep, err := sessions.ShownCount(a.ctx, store, r.sessionID())
+	keep, err := store.Shown(a.ctx, r.sessionID())
 	if err != nil {
 		return err
 	}
-	r.forget(keep)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.forget(target.GetId() - 1)
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Rewind{Rewind: &agentv1.Rewind{Messages: uint32(keep)}}})
 	return nil
 }
@@ -273,7 +279,7 @@ func (a *Agent) Deny(id string, answer approvals.Answer) (int, error) {
 	return count, nil
 }
 
-// Flips Skip approvals in this chat for the session, through the one function of that switch, with the note it gives
+// Flips Skip approvals in this session for the session, through the one function of that switch, with the note it gives
 func (a *Agent) Yolo(id string) (string, error) {
 	if _, err := a.run(id); err != nil {
 		return "", err
@@ -305,7 +311,7 @@ func (a *Agent) Confirm(ctx context.Context, id, command, detail string) (bool, 
 	if err != nil {
 		return false, "", err
 	}
-	ok, note := a.approvals.Confirm(ctx, approvals.Context{Session: id, Config: a.settings(r), Source: session.GetSource()}, command, detail)
+	ok, note := a.approvals.Confirm(ctx, approvals.Context{Session: id, Config: a.settings(r), Source: surfaceOf(session)}, command, detail)
 	return ok, note, nil
 }
 
@@ -319,8 +325,8 @@ func (a *Agent) EffortNow(id string) (string, error) {
 	if a.ownEffort(r) != "" {
 		said += ", " + a.effortSaid(r) + ","
 	}
-	return said + " in this chat. You can choose " + efforts() + ", or reset for the effort of new chats; with --model the effort is " +
-		"set for this model in every chat.", nil
+	return said + " in this session. You can choose " + efforts() + ", or reset for the effort of new sessions; with --model the effort " +
+		"is set for this model in every session.", nil
 }
 
 // What /busy alone says outside this app: what enter does while the agent works in the session
@@ -329,7 +335,7 @@ func (a *Agent) BusyNow(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "Enter while busy is " + a.shownBusy(r) + " in this chat.", nil
+	return "Enter while busy is " + a.shownBusy(r) + " in this session.", nil
 }
 
 // What /model alone says outside this app: the model in effect for the session and the models its provider offers
@@ -338,19 +344,19 @@ func (a *Agent) ModelNow(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	instance, route, err := a.route(r)
+	instance, route, err := a.routeBy(r, a.settings(r), a.viewing(r))
 	if err != nil {
 		return "", err
 	}
 	var out strings.Builder
 	switch level := a.ownEffort(r); {
 	case route.Model == "":
-		fmt.Fprintf(&out, "No model is set for %s in this chat.", a.providerTitle(a.settings(r), route.Provider))
+		fmt.Fprintf(&out, "No model is set for %s in this session.", a.providerTitle(a.settings(r), route.Provider))
 	case level != "":
-		fmt.Fprintf(&out, "This chat uses `%s` · %s, with %s reasoning effort.", a.shownRoute(r, instance, route),
+		fmt.Fprintf(&out, "This session uses `%s` · %s, with %s reasoning effort.", a.shownRoute(r, instance, route),
 			a.providerTitle(a.settings(r), route.Provider), strings.ToLower(a.shownEffort(r)))
 	default:
-		fmt.Fprintf(&out, "This chat uses `%s` · %s.", a.shownRoute(r, instance, route), a.providerTitle(a.settings(r), route.Provider))
+		fmt.Fprintf(&out, "This session uses `%s` · %s.", a.shownRoute(r, instance, route), a.providerTitle(a.settings(r), route.Provider))
 	}
 	out.WriteString(a.modelInfo(a.settings(r), route))
 	if ids := a.models.Host().Catalog(ctx, a.settings(r), route, false).IDs; len(ids) > 0 {
@@ -369,13 +375,13 @@ func (a *Agent) checkModel(ctx context.Context, r *run, name, model string) mode
 	instance, ok := a.provider(settings, name)
 	if name == "" {
 		var err error
-		instance, _, err = a.route(r)
+		instance, _, err = a.routeBy(r, settings, a.viewing(r))
 		ok = err == nil
 	}
 	if !ok {
 		return models.Verdict{Accepted: true}
 	}
-	route, err := a.credentials.Route(instance, model)
+	route, err := a.viewing(r)(instance, model)
 	if err != nil {
 		return models.Verdict{Accepted: true}
 	}
@@ -396,17 +402,17 @@ func (a *Agent) shownRoute(r *run, instance provider.Instance, route provider.Ro
 
 // Model of a fallback route as the fallback models of the settings write it, every ${NAME} kept; as it is when none of them names it
 func (a *Agent) shownFallback(settings *config.Config, route provider.Route) string {
-	written := cast.ToStringSlice(settings.Written(agentconfig.Fallbacks))
-	for i, entry := range settings.GetStringSlice(agentconfig.Fallbacks) {
-		name, model, ok := strings.Cut(strings.TrimSpace(entry), ":")
-		if !ok || strings.TrimSpace(model) != route.Model || i >= len(written) {
-			continue
-		}
-		if instance, found := a.provider(settings, strings.TrimSpace(name)); !found || instance.ID != route.Provider {
-			continue
-		}
-		if _, as, cut := strings.Cut(strings.TrimSpace(written[i]), ":"); cut {
-			return strings.TrimSpace(as)
+	resolver := a.resolver()
+	for _, item := range settings.Items(agentconfig.Fallbacks) {
+		for _, entry := range item.Used {
+			id, model := resolver.Split(settings, entry)
+			if id != route.Provider || model != route.Model {
+				continue
+			}
+			// The item names the model alone where it reads as that one entry, and as written a reference to several names none
+			if _, as, cut := strings.Cut(strings.TrimSpace(item.Written), ":"); cut && len(item.Used) == 1 {
+				return strings.TrimSpace(as)
+			}
 		}
 	}
 	return route.Model
@@ -429,12 +435,16 @@ func (a *Agent) Status(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	instance, route, routeErr := a.route(r)
+	instance, route, routeErr := a.routeBy(r, a.settings(r), a.viewing(r))
 	r.mu.Lock()
 	busy, waiting := r.busy, len(r.queue)
 	r.mu.Unlock()
 	var out strings.Builder
-	fmt.Fprintf(&out, "- **Session** `%s`\n- **Title** %s\n- **Folder** `%s`\n", session.GetId(), cmp.Or(session.GetTitle(), "None"), session.GetDirectory())
+	fmt.Fprintf(&out, "- **Session** `%s`\n", session.GetId())
+	if title := session.GetTitle(); title != "" {
+		fmt.Fprintf(&out, "- **Title** %s\n", title)
+	}
+	fmt.Fprintf(&out, "- **Folder** `%s`\n", session.GetDirectory())
 	if a.projects != nil {
 		if project, ok := a.projects.Of(session.GetDirectory()); ok {
 			fmt.Fprintf(&out, "- **Project** %s (`%s`)\n", project.Title(), project.Slug)
@@ -491,7 +501,7 @@ func (a *Agent) Status(id string) (string, error) {
 }
 
 // /approvals as the server runs it, for chat apps and icebath chat: alone it says When to ask and how the session stands against it; a mode
-// is the shortcut to When to ask, and with --session, or --session alone, to Skip approvals in this chat. Each goes through the one function
+// is the shortcut to When to ask, and with --session, or --session alone, to Skip approvals in this session. Each goes through the one function
 // of its control and answers with its note
 func (a *Agent) Approvals(id, argument string) (string, error) {
 	r, err := a.run(id)

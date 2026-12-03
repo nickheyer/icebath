@@ -57,7 +57,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Doctor",
 		Short:   "Check this install of icebath and repair what is wrong",
 		Slash:   []string{"doctor"},
-		Usage:   "[fix] [live] [offline] [area or check…] [@profile]",
+		Usage:   "[fix] [live] [offline] [area or check...] [@profile]",
 		Actions: doctorKeys,
 		Where:   map[string]string{doctorContext: "the doctor"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -200,7 +200,7 @@ func (p *page) open(words string) tea.Cmd {
 			"doctor.repairall": func(*cards.List, int) tea.Cmd {
 				request := p.again()
 				request.Repair = true
-				return p.start(request, "Repairing what can be repaired…")
+				return p.start(request, "Repairing what can be repaired...")
 			},
 			"doctor.dismiss": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(p.rows) || !wrong(p.rows[i].finding) {
@@ -211,14 +211,14 @@ func (p *page) open(words string) tea.Cmd {
 			"doctor.live": func(*cards.List, int) tea.Cmd {
 				request := p.again()
 				request.Live = !p.request.GetLive()
-				return p.start(request, "Checking…")
+				return p.start(request, "Checking...")
 			},
 			"doctor.fine": func(*cards.List, int) tea.Cmd {
 				p.fine = !p.fine
 				p.remake()
 				return nil
 			},
-			"hub.refresh": func(*cards.List, int) tea.Cmd { return p.start(p.again(), "Checking…") },
+			"hub.refresh": func(*cards.List, int) tea.Cmd { return p.start(p.again(), "Checking...") },
 		},
 	})
 	p.list.ToggleDetail()
@@ -226,7 +226,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	// A run ends with the page leaving the screen, and every check still going with it
 	p.while = p.kit.While(hub)
-	return tea.Batch(cmd, p.start(asked(p.profile, words), "Checking…"))
+	return tea.Batch(cmd, p.start(asked(p.profile, words), "Checking..."))
 }
 
 // The run the words after /doctor ask for: fix, live and offline as they say, every other word an area, a check or the start of one
@@ -400,7 +400,7 @@ func (p *page) cells() [][]string {
 		case r.quiet:
 			cells[i] = []string{render.Good("✓", t), title, render.Dim("Nothing to say", t)}
 		case r.finding == nil:
-			cells[i] = []string{render.Dim("…", t), title, render.Dim("Checking…", t)}
+			cells[i] = []string{render.Dim("...", t), title, render.Dim("Checking...", t)}
 		default:
 			text := r.finding.GetText()
 			if r.finding.GetDismissed() {
@@ -508,15 +508,15 @@ func (p *page) repairOne(f *doctorv1.Finding) tea.Cmd {
 	request := p.again()
 	request.Finding = f.GetRef()
 	request.Only = nil
-	return p.start(request, "Repairing…")
+	return p.start(request, "Repairing...")
 }
 
 // Dismisses the finding, or counts it again, then reads the checks again so the counts follow
 func (p *page) dismiss(f *doctorv1.Finding) tea.Cmd {
 	restore := f.GetDismissed()
-	verb := "Dismissing…"
+	verb := "Dismissing..."
 	if restore {
-		verb = "Counting it again…"
+		verb = "Counting it again..."
 	}
 	p.hub.Busy(verb)
 	return tui.Call(p.hub, func() (*doctorv1.DismissResponse, error) {
@@ -526,6 +526,6 @@ func (p *page) dismiss(f *doctorv1.Finding) tea.Cmd {
 		if restore {
 			note = "The doctor counts it again."
 		}
-		return tea.Batch(p.hub.Done(note), p.start(p.again(), "Checking…"))
+		return tea.Batch(p.hub.Done(note), p.start(p.again(), "Checking..."))
 	})
 }

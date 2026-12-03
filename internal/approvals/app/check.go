@@ -17,7 +17,7 @@ import (
 // Asks for a command and the place it runs, where this profile runs commands unless another is chosen, then shows what the approval rules
 // do with it there, the command never run
 func (p *page) check() tea.Cmd {
-	p.hub.Busy("Reading where commands run…")
+	p.hub.Busy("Reading where commands run...")
 	return tui.Call(p.hub, func() (*terminalv1.BackendsResponse, error) {
 		return p.backends.Backends(p.kit.Env.Ctx, &terminalv1.BackendsRequest{Profile: p.profile})
 	}, func(listed *terminalv1.BackendsResponse) tea.Cmd {
@@ -29,7 +29,7 @@ func (p *page) check() tea.Cmd {
 				place.Value = backend.GetName()
 			}
 		}
-		fields := []cards.Field{{ID: "command", Label: "Command", Required: true, Help: "The command to check, such as git push origin main. It is not run."}}
+		fields := []cards.Field{{ID: "command", Label: "Command", Required: true, Help: "The command to check. It is not run."}}
 		if len(place.Choices) > 1 {
 			fields = append(fields, place)
 		}
@@ -50,7 +50,7 @@ func (p *page) check() tea.Cmd {
 
 // Shows what the approval rules do with the command of the request as the next step of the check, so going back asks again
 func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
-	p.hub.Busy("Checking…")
+	p.hub.Busy("Checking...")
 	return tui.Call(p.hub, func() (*approvalsv1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, request)
 	}, func(v *approvalsv1.TestResponse) tea.Cmd {

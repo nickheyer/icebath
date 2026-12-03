@@ -24,7 +24,8 @@ const (
 // Cells of the row of tool search: its title and how it stands for a new session of the profile
 func (c *catalog) searchCells() []string {
 	s := c.searching
-	state := "Automatic"
+	// On Automatic and off, the tools fit under the size that turns it on
+	state := "Off, the tools fit"
 	switch {
 	case s.GetFound() == 0 && s.GetWhen() != toolsconfig.SearchOff:
 		state = "Not needed"
@@ -49,7 +50,7 @@ func (c *catalog) searchDetail() []string {
 		default:
 			lines = append(lines, "The agent is told the names of the tools search finds while the list of them fits its size.")
 		}
-		lines = append(lines, "See what the agent would find with /tools search, such as /tools search github create issue.")
+		lines = append(lines, "/tools search and your words show what the agent would find.")
 	}
 	return lines
 }
@@ -73,7 +74,7 @@ func (c *catalog) searchSettings() tea.Cmd {
 
 // Shows over the page what tool search finds for the words, as the agent's tool_search answers them
 func (c *catalog) search(words string) tea.Cmd {
-	c.hub.Busy("Searching the tools…")
+	c.hub.Busy("Searching the tools...")
 	return tui.Call(c.hub, func() (*toolsv1.SearchResponse, error) {
 		return c.service.Search(c.kit.Env.Ctx, &toolsv1.SearchRequest{Profile: c.profile, Queries: []string{words}})
 	}, func(r *toolsv1.SearchResponse) tea.Cmd {
@@ -106,7 +107,7 @@ func (c *catalog) results(words string, found []*toolsv1.Found) *cards.List {
 			return []string{strs.Full(strings.Join(strings.Fields(found[i].GetDescription()), " "))}
 		},
 		Empty: func() string {
-			return "Tool search finds nothing for “" + words + "”. Name the service and what to do, such as github create issue."
+			return "Tool search finds nothing for “" + words + "”. Name the service and what to do."
 		},
 	})
 }

@@ -16,13 +16,13 @@ import (
 const (
 	// Id of the one question a command asks
 	pickQuestion = "pick"
-	// What a person picks, or writes, to have the session take the setting of new chats again, as the commands take it
+	// What a person picks, or writes, to have the session take the setting of new sessions again, as the commands take it
 	resetPick = "reset"
-	// Most models of one provider a chat offers to pick from; any other is written as the answer
+	// Most models of one provider a session offers to pick from; any other is written as the answer
 	pickedModels = 50
 )
 
-// One thing a person may pick from the question a command asks: what the chat shows, and what the command takes for it
+// One thing a person may pick from the question a command asks: what the session shows, and what the command takes for it
 type offer struct {
 	label, value string
 }
@@ -98,11 +98,11 @@ func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 	settings := a.settings(r)
 	var ready []provider.Instance
 	for _, instance := range a.providers.Instances(settings) {
-		if _, _, err := a.credentials.Ready(instance, a.transports.Factories()); err == nil {
+		if _, err := a.credentials.View(instance, "", "", a.transports.Factories()); err == nil {
 			ready = append(ready, instance)
 		}
 	}
-	current, route, _ := a.route(r)
+	current, route, _ := a.routeBy(r, settings, a.viewing(r))
 	// The model in use, marked among those of its own provider alone
 	now := func(instance provider.Instance) string {
 		if instance.ID != current.ID {
@@ -123,15 +123,15 @@ func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 	for i, instance := range ready {
 		offers[i] = offer{label: marked(instance.Label(), instance.ID == current.ID), value: instance.ID}
 	}
-	text := "Pick the provider that answers in this chat, then one of its models."
+	text := "Pick the provider that answers in this session, then one of its models."
 	if route.Model != "" {
-		text = fmt.Sprintf("This chat uses `%s` · %s. Pick the provider that answers here, then one of its models.", a.shownRoute(r, current, route),
-			a.providerTitle(settings, route.Provider))
+		text = fmt.Sprintf("This session uses `%s` · %s. Pick the provider that answers here, then one of its models.",
+			a.shownRoute(r, current, route), a.providerTitle(settings, route.Provider))
 	}
 	if !a.choose(r, text, offers, func(ctx context.Context, value string) (string, error) {
 		instance, ok := a.providers.Instance(a.settings(r), value)
 		if !ok {
-			return "", fmt.Errorf("The profile has no provider named %s. Type /model to pick one.", value)
+			return "", fmt.Errorf("%s is no longer in the profile. Type /model to pick another.", value)
 		}
 		note, _ := a.pickModel(ctx, r, instance, now(instance))
 		return note, nil
@@ -148,7 +148,7 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 	// The models picked for the provider, each labelled as its settings write it, else those it offers as its list was last read
 	ids, labels := instance.Models, instance.Listed
 	if len(ids) == 0 {
-		if route, err := a.credentials.Route(instance, ""); err == nil {
+		if route, err := a.viewing(r)(instance, ""); err == nil {
 			ids = a.models.Host().Catalog(ctx, settings, route, false).IDs
 			labels = ids
 		}
@@ -165,7 +165,7 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 		}
 		offers = append(offers, offer{label: marked(label, model == now), value: model})
 	}
-	text := "Pick the model of " + instance.Label() + " that answers in this chat."
+	text := "Pick the model of " + instance.Label() + " that answers in this session."
 	if len(ids) > pickedModels {
 		text += fmt.Sprintf(" %d more are not listed: type /model with the name of one and --provider %s to have it.", len(ids)-pickedModels,
 			instance.ID)
@@ -175,7 +175,7 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 		return a.pickReach(ctx, r, instance.ID, value)
 	})
 	if !asked {
-		return "Answer the question that waits in this chat first, then type /model again.", false
+		return "Answer the question that waits in this session first, then type /model again.", false
 	}
 	return "", true
 }
@@ -192,9 +192,9 @@ func (a *Agent) PickEffort(ctx context.Context, id string) (string, error) {
 	for _, level := range provider.EffortOptions(config.Option{})[1:] {
 		offers = append(offers, offer{label: marked(level.Title, level.Value == now), value: level.Value})
 	}
-	offers = append(offers, offer{label: marked("The effort of new chats", now == ""), value: resetPick},
-		offer{label: "This model in every chat…", value: modelPick})
-	text := "Reasoning effort is " + a.shownEffort(r) + " in this chat. Pick how hard the model thinks."
+	offers = append(offers, offer{label: marked("The effort of new sessions", now == ""), value: resetPick},
+		offer{label: "This model in every session...", value: modelPick})
+	text := "Reasoning effort is " + a.shownEffort(r) + " in this session. Pick how hard the model thinks."
 	if !a.choose(r, text, offers, func(ctx context.Context, value string) (string, error) {
 		if value == modelPick {
 			return a.pickModelEffort(r), nil
@@ -206,25 +206,25 @@ func (a *Agent) PickEffort(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// What a person picks to set the effort of the model in use in every chat of the profile, which no effort's word can be
+// What a person picks to set the effort of the model in use in every session of the profile, which no effort's word can be
 const modelPick = ":model"
 
-// Asks how hard the model the session runs on thinks in every chat of the profile, each level of the ladder and the profile's Reasoning
+// Asks how hard the model the session runs on thinks in every session of the profile, each level of the ladder and the profile's Reasoning
 // effort among the choices, and sets the one picked; what to say instead where a question waits already
 func (a *Agent) pickModelEffort(r *run) string {
 	model, now := a.effortModel(r, false), a.modelEffort(r)
 	if model == "" {
-		return "This chat has no model yet, so there is no model to set the effort of. Pick one with /model."
+		return "This session has no model yet, so there is no model to set the effort of. Pick one with /model."
 	}
 	var offers []offer
 	for _, level := range provider.LadderOptions() {
 		offers = append(offers, offer{label: marked(level.Title, level.Value == now), value: level.Value})
 	}
-	offers = append(offers, offer{label: marked("As Reasoning effort says", now == ""), value: resetPick})
-	if !a.choose(r, "Pick how hard "+model+" thinks in every chat of the profile.", offers, func(ctx context.Context, value string) (string, error) {
+	offers = append(offers, offer{label: marked("Follow Reasoning effort", now == ""), value: resetPick})
+	if !a.choose(r, "Pick how hard "+model+" thinks in every session of the profile.", offers, func(ctx context.Context, value string) (string, error) {
 		return a.SetModelEffort(ctx, r.sessionID(), value, value == resetPick)
 	}) {
-		return "Answer the question that waits in this chat first, then type /reasoning --model with a level."
+		return "Answer the question that waits in this session first, then type /reasoning --model with a level."
 	}
 	return ""
 }
@@ -238,16 +238,16 @@ func (a *Agent) PickSpeed(ctx context.Context, id string) (string, error) {
 	}
 	now, _ := a.speedOf(r)
 	var offers []offer
-	for _, speed := range agentconfig.SpeedChoices() {
-		if speed.Value == agentconfig.SpeedNormal || a.offers(r, speed.Value) {
+	for _, speed := range provider.SpeedChoices() {
+		if speed.Value == provider.SpeedNormal || a.offers(r, speed.Value) {
 			offers = append(offers, offer{label: marked(speed.Title, speed.Value == now), value: speed.Value})
 		}
 	}
 	if len(offers) < 2 {
 		return a.SpeedNow(id)
 	}
-	offers = append(offers, offer{label: "The speed of new chats", value: resetPick})
-	if !a.choose(r, "This chat runs at "+now+" speed. Pick how fast the model answers.", offers,
+	offers = append(offers, offer{label: "The speed of new sessions", value: resetPick})
+	if !a.choose(r, "This session runs at "+now+" speed. Pick how fast the model answers.", offers,
 		func(ctx context.Context, value string) (string, error) {
 			return a.SetSpeed(ctx, r.sessionID(), value, value == resetPick)
 		}) {
@@ -265,7 +265,7 @@ func (a *Agent) PickPersonality(ctx context.Context, id string) (string, error) 
 	}
 	settings := a.settings(r)
 	now := strings.ToLower(strings.TrimSpace(settings.GetString(agentconfig.Personality)))
-	offers := []offer{{label: marked("None", now == ""), value: "none"}}
+	offers := []offer{{label: marked("No personality", now == ""), value: "none"}}
 	for _, personality := range agentprompt.Personalities(settings) {
 		offers = append(offers, offer{label: marked(personality.Name, personality.Name == now), value: personality.Name})
 	}

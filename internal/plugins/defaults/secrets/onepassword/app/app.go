@@ -48,7 +48,7 @@ func (stores) Stores(conn *connect.Client) []secretsapp.Store {
 func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	// The accounts come as a list over the view that asked for them, unless the person left that view while op was asked
 	asking := hub.Top()
-	hub.Busy("Reading the accounts of op…")
+	hub.Busy("Reading the accounts of op...")
 	return tui.Call(hub, func() (*onepasswordv1.AccountsResponse, error) {
 		return o.service.Accounts(kit.Env.Ctx, &onepasswordv1.AccountsRequest{Profile: ask.Profile})
 	}, func(listed *onepasswordv1.AccountsResponse) tea.Cmd {
@@ -68,7 +68,7 @@ func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea
 		_ = yaml.Unmarshal([]byte(ask.Values[ask.Key]), &held)
 		held = strings.TrimSpace(held)
 		choices := withHeld(slices.Clone(ask.First), listed.GetAccounts(), held)
-		return kit.PickFrom(hub, ask.Title, ask.Intro, "choose", choices, held, func(choice tui.Choice) tea.Cmd {
+		return kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, held, func(choice tui.Choice) tea.Cmd {
 			if choice.ID == "" {
 				return ask.Done(map[string]string{ask.Key: "null"})
 			}
@@ -104,8 +104,8 @@ func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cm
 		return o.tokenStep(p, f, source)
 	}
 	ways := []tui.Choice{
-		{ID: byToken, Title: "A service account token", Detail: "Made at 1Password.com and kept in your keys file"},
-		{ID: byAccount, Title: "Your account on this computer", Detail: "The sign-in of the 1Password app, through op"},
+		{ID: byToken, Title: "Service account token", Detail: "Made at 1Password.com and kept in your keys file"},
+		{ID: byAccount, Title: "Desktop app sign-in", Detail: "The sign-in of the 1Password app, through op"},
 	}
 	return f.Pick("How 1Password signs in.", ways, "", func(choice tui.Choice) tea.Cmd {
 		if choice.ID == byToken {
@@ -119,9 +119,6 @@ func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cm
 func (o *onepassword) tokenStep(p *secretsapp.Page, f *tui.Flow, source *secretsv1.Source) tea.Cmd {
 	field := cards.Field{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: !source.GetTokenSet(),
 		Help: tokenHelp + " It is kept in your keys file as " + source.GetTokenEnv() + "."}
-	if source.GetTokenSet() {
-		field.Help += " Leave it empty to keep the one kept now."
-	}
 	return f.Ask("", []cards.Field{field}, "Set up", func(values map[string]string) tea.Cmd {
 		return o.run(p, f, &onepasswordv1.SetupRequest{Token: strings.TrimSpace(values["token"])}, true)
 	})
@@ -133,12 +130,11 @@ type known struct {
 	held   string
 }
 
-// Reads the accounts op knows and the account the settings name now, then asks which one op signs in to: the one it uses by default first,
-// the one in use in hand, as the settings write it, so the setup keeps it as it is written
+// accountStep asks which known account op signs in to.
 func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 	// The accounts come as the next step of the job, unless the person left the job while op was asked
 	asking := p.Hub.Top()
-	p.Hub.Busy("Reading the accounts of op…")
+	p.Hub.Busy("Reading the accounts of op...")
 	return tui.Call(p.Hub, func() (known, error) {
 		listed, err := o.service.Accounts(p.Kit.Env.Ctx, &onepasswordv1.AccountsRequest{Profile: p.Profile})
 		if err != nil {
@@ -166,8 +162,7 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 		if p.Hub.Top() != asking {
 			return nil
 		}
-		first := []tui.Choice{{ID: "", Title: "The account op uses by default", Detail: "The one op signs in to when none is named"}}
-		choices := withHeld(first, listed.GetAccounts(), found.held)
+		choices := withHeld(nil, listed.GetAccounts(), found.held)
 		return f.PickVerb("Which account op signs in to.", choices, strings.TrimSpace(found.held), "Set up", func(choice tui.Choice) tea.Cmd {
 			return o.run(p, f, &onepasswordv1.SetupRequest{Account: choice.ID}, false)
 		})
@@ -177,7 +172,7 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 // Sets 1Password up as the steps asked, ending the job once op signed in; a refusal is said and the job stays on its last step
 func (o *onepassword) run(p *secretsapp.Page, f *tui.Flow, request *onepasswordv1.SetupRequest, token bool) tea.Cmd {
 	request.Profile = p.Profile
-	p.Hub.Busy("Setting up 1Password…")
+	p.Hub.Busy("Setting up 1Password...")
 	return tui.Call(p.Hub, func() (*onepasswordv1.SetupResponse, error) {
 		return o.service.Setup(p.Kit.Env.Ctx, request)
 	}, func(set *onepasswordv1.SetupResponse) tea.Cmd {
@@ -198,7 +193,7 @@ func (o *onepassword) token(p *secretsapp.Page, source *secretsv1.Source) tea.Cm
 	field := cards.Field{Label: "Token", Kind: cards.FieldSecret,
 		Help: tokenHelp + " It takes the place of the one in " + source.GetTokenEnv() + " once 1Password takes it."}
 	return p.Kit.Ask(p.Hub, "Replace the token", field, "Replace", func(token string) tea.Cmd {
-		p.Hub.Busy("Checking the token with 1Password…")
+		p.Hub.Busy("Checking the token with 1Password...")
 		return tui.Call(p.Hub, func() (*onepasswordv1.TokenResponse, error) {
 			return o.service.Token(p.Kit.Env.Ctx, &onepasswordv1.TokenRequest{Profile: p.Profile, Token: token, Verify: true})
 		}, func(rotated *onepasswordv1.TokenResponse) tea.Cmd {

@@ -17,7 +17,7 @@ type checks struct {
 	logs *logs.Logs
 }
 
-// What makes the logs unsafe: logs others can read, which hold what the agent did, the chats it answered and the ends of keys
+// What makes the logs unsafe: logs others can read, which hold what the agent did, the messages it answered and the ends of keys
 func Register(host *security.Security, lg *logs.Logs) {
 	host.Register(checks{logs: lg})
 }
@@ -73,7 +73,7 @@ func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) 
 	}
 	return []security.Finding{{Key: dir, Severity: severity, Title: reach.Subject() + " can read " + what,
 		About: strs.Count(len(open), "file or folder") + " of " + fsx.Tilde(dir) + " let " + strs.Lower(reach.Subject()) + " read them. The " +
-			"logs hold what the agent did, the chats it answered and the ends of keys.",
+			"logs hold what the agent did, the messages it answered and the ends of keys.",
 		Fix: "Let only you read " + dir + " and what is in it.", Repairs: "Makes " + dir + " and every log in it yours alone.",
 		Repair: func(context.Context) (string, error) {
 			for _, at := range open {

@@ -15,7 +15,7 @@ var Shape = access.Shape{Env: "BUZZ", Groups: true, Mentions: true, ID: "an npub
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: RelayURL, Title: "Relay", About: "The address of your Buzz community.",
-			Help: "It looks like https://yours.communities.buzz.xyz. The buzz program has to be installed on this computer.", Default: "",
+			Help: "The buzz program has to be installed on this computer.", Default: "",
 			Starts: []string{"https://", "http://", "wss://", "ws://"}, Env: []string{"BUZZ_RELAY_URL"}},
 		{Key: PrivateKey, Title: "Private key", About: "The key of the account, as an nsec or as 64 hex digits.", Default: "", Secret: true,
 			Env: []string{"BUZZ_PRIVATE_KEY"}},

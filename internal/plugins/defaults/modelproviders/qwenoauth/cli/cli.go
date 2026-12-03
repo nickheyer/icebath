@@ -12,7 +12,7 @@ func Register(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The Qwen sign-ins auth add runs: the device code, or the Qwen CLI's own login
+// The Qwen sign-ins auth add runs: the device code, or the Qwen CLI's own sign-in
 func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{qwencredentials.SignIn, qwencredentials.QwenCLI}
 }

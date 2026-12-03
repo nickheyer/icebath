@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -236,7 +235,7 @@ func list(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Long:  "Lists every program icebath can install on this computer, under the feature that needs it, with how each stands.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			listed, err := service.List(cmd.Context(), &packagesv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+			listed, err := service.List(cmd.Context(), &packagesv1.ListRequest{})
 			if err != nil {
 				return err
 			}
@@ -266,7 +265,7 @@ func install(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Example: "  icebath pm install\n  icebath pm install chromium",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceInstallClientStream, error) {
-				return service.Install(cmd.Context(), &packagesv1.InstallRequest{Profile: picked.Picked(cmd.Context()), Terminal: t, Names: args})
+				return service.Install(cmd.Context(), &packagesv1.InstallRequest{Terminal: t, Names: args})
 			})
 		},
 	}
@@ -281,7 +280,7 @@ func remove(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceRemoveClientStream, error) {
-				return service.Remove(cmd.Context(), &packagesv1.RemoveRequest{Profile: picked.Picked(cmd.Context()), Terminal: t, Names: args})
+				return service.Remove(cmd.Context(), &packagesv1.RemoveRequest{Terminal: t, Names: args})
 			})
 		},
 	}
@@ -296,7 +295,7 @@ func check(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Example: "  icebath pm check\n  icebath pm check chromium",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceCheckClientStream, error) {
-				return service.Check(cmd.Context(), &packagesv1.CheckRequest{Profile: picked.Picked(cmd.Context()), Terminal: t, Names: args})
+				return service.Check(cmd.Context(), &packagesv1.CheckRequest{Terminal: t, Names: args})
 			})
 		},
 	}
@@ -317,7 +316,7 @@ func update(service packagesv1connect.PackageServiceClient) *cobra.Command {
 				return updates(cmd, service, args)
 			}
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceUpdateClientStream, error) {
-				return service.Update(cmd.Context(), &packagesv1.UpdateRequest{Profile: picked.Picked(cmd.Context()), Terminal: t, Names: args})
+				return service.Update(cmd.Context(), &packagesv1.UpdateRequest{Terminal: t, Names: args})
 			})
 		},
 	}
@@ -327,7 +326,7 @@ func update(service packagesv1connect.PackageServiceClient) *cobra.Command {
 
 // Prints what an update would change
 func updates(cmd *cobra.Command, service packagesv1connect.PackageServiceClient, names []string) error {
-	plan, err := service.Updates(cmd.Context(), &packagesv1.UpdatesRequest{Profile: picked.Picked(cmd.Context()), Names: names})
+	plan, err := service.Updates(cmd.Context(), &packagesv1.UpdatesRequest{Names: names})
 	if err != nil {
 		return err
 	}
@@ -341,7 +340,11 @@ func updates(cmd *cobra.Command, service packagesv1connect.PackageServiceClient,
 		case p.GetRebuilt():
 			fmt.Fprintf(out, "  %s %s takes newer downloads\n", p.GetName(), p.GetNewest())
 		default:
-			fmt.Fprintf(out, "  %s %s → %s\n", p.GetName(), cmp.Or(p.GetPinned(), "none"), p.GetNewest())
+			if pinned := p.GetPinned(); pinned != "" {
+				fmt.Fprintf(out, "  %s %s → %s\n", p.GetName(), pinned, p.GetNewest())
+			} else {
+				fmt.Fprintf(out, "  %s → %s\n", p.GetName(), p.GetNewest())
+			}
 		}
 	}
 	for _, group := range []struct {
@@ -368,7 +371,7 @@ func pin(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Example: "  icebath pm pin chromium 131.0.6778.85\n  icebath pm pin chromium",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			request := &packagesv1.PinRequest{Profile: picked.Picked(cmd.Context()), Name: args[0]}
+			request := &packagesv1.PinRequest{Name: args[0]}
 			if len(args) > 1 {
 				request.Version = args[1]
 			}
@@ -388,7 +391,7 @@ func clean(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceCleanClientStream, error) {
-				return service.Clean(cmd.Context(), &packagesv1.CleanRequest{Profile: picked.Picked(cmd.Context()), Terminal: t})
+				return service.Clean(cmd.Context(), &packagesv1.CleanRequest{Terminal: t})
 			})
 		},
 	}
@@ -421,7 +424,7 @@ func history(service packagesv1connect.PackageServiceClient) *cobra.Command {
 		Long:  "Prints what each past run of the profile did, newest first: each step, any warning or refusal, and how it ended.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.History(cmd.Context(), &packagesv1.HistoryRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.History(cmd.Context(), &packagesv1.HistoryRequest{})
 			if err != nil {
 				return err
 			}

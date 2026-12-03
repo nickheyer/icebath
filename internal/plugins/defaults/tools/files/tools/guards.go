@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -45,8 +46,8 @@ var protectedSubpaths = []string{"sessions.db", "sessions.db-wal", "sessions.db-
 // Folders of icebath's folders the file tools never read, with what a read of the folder and of a file in it is told
 var readDenied = []struct{ dir, folder, file string }{
 	{"mcp-tokens", "is the icebath MCP token directory and cannot be read directly.", "is an icebath MCP token file and cannot be read directly."},
-	{"browser-profile", "is the icebath real-profile browser snapshot directory (copied cookies/logins) and cannot be read directly.",
-		"is inside the icebath real-profile browser snapshot (copied cookies/logins) and cannot be read directly."},
+	{"browser-profile", "is the icebath real-profile browser snapshot directory (copied cookies and sign-ins) and cannot be read directly.",
+		"is inside the icebath real-profile browser snapshot (copied cookies and sign-ins) and cannot be read directly."},
 	{"vault", "is the icebath credential vault directory and cannot be read directly (secrets are filled server-side by browser_vault).",
 		"is inside the icebath credential vault (encrypted secrets + local key) and cannot be read directly (browser_vault resolves them server-side)."},
 	{"webapp", "is the icebath Webapp sign-in directory and cannot be read directly.",
@@ -271,16 +272,82 @@ func (o *ops) homes(raw string) []string {
 	return slices.Compact(out)
 }
 
-// Folders writes are kept to, the write safe root setting, empty for none
+// bounded reports whether the Writable setting has any text, an unset variable included.
+// Entries that are not full paths still bound writes, to the session's folder and scratch alone.
+func (o *ops) bounded() bool {
+	if o.writableText() != "" {
+		return true
+	}
+	_, setting, ok := o.cfg.Setting(filesconfig.WriteSafeRoot)
+	return ok && o.cfg.Invalid(setting)
+}
+
+// writableText returns the Writable setting's text, a variable's first, with its references read.
+// The base reads a list with a misshapen entry as empty, so the text comes from where it is written.
+func (o *ops) writableText() string {
+	if text := strings.TrimSpace(o.cfg.GetString(filesconfig.WriteSafeRoot)); text != "" {
+		return text
+	}
+	_, setting, _ := o.cfg.Setting(filesconfig.WriteSafeRoot)
+	for _, variable := range setting.Env {
+		if text := strings.TrimSpace(o.cfg.Getenv(variable)); text != "" {
+			return text
+		}
+	}
+	text, _ := o.cfg.Expanded(o.cfg.Stored(filesconfig.WriteSafeRoot)).(string)
+	return strings.TrimSpace(text)
+}
+
+// safeRoots returns the folders the writable setting lists that are full paths.
 func (o *ops) safeRoots() []string {
 	var roots []string
-	for _, p := range strings.Split(o.cfg.GetString(filesconfig.WriteSafeRoot), string(os.PathListSeparator)) {
-		if p != "" {
-			roots = append(roots, fsx.Resolved(o.hostTilde(p)))
+	for _, p := range strings.Split(o.writableText(), string(os.PathListSeparator)) {
+		p = o.hostTilde(strings.TrimSpace(p))
+		// A folder that is not a full path would widen the fence to the folder icebath started in
+		if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
+			roots = append(roots, fsx.Resolved(p))
 		}
 	}
 	slices.Sort(roots)
 	return roots
+}
+
+// scratchDir returns the profile's scratch folder when the files are local, and "" for a remote backend.
+func (o *ops) scratchDir() string {
+	if !o.host {
+		return ""
+	}
+	return terminal.Scratch(o.cfg.ProfileDir(o.cfg.Profile()))
+}
+
+// unbounded refuses a change outside a set Writable list and the session's folder, unless Edit approval asks about it.
+// Other plugins' writes have no call and cannot ask, so the list always bounds them.
+func (o *ops) unbounded(p, verb string) string {
+	// An Edit approval the settings can't read refuses every change, because its default may ask less than what was written
+	if err := tools.Unusable(o.cfg, toolsconfig.EditApproval); err != nil {
+		return verb + " denied: " + err.Error()
+	}
+	if !o.bounded() {
+		return ""
+	}
+	if o.call != nil {
+		switch o.cfg.GetString(toolsconfig.EditApproval) {
+		case toolsconfig.EditsAsk, toolsconfig.EditsWorkspace:
+			return ""
+		}
+	}
+	target := o.canonical(p)
+	if slices.ContainsFunc(o.writableRoots(), func(root string) bool { return root != "" && fsx.Within(target, fsx.Resolved(root)) }) {
+		return ""
+	}
+	said := verb + " denied: " + p + " is outside the Writable folders."
+	// The fence leaves out an entry that is not a full path, and the refusal names that entry
+	if _, setting, ok := o.cfg.Setting(filesconfig.WriteSafeRoot); ok {
+		if words := o.cfg.Unusable(setting); words != "" {
+			said += " " + strings.TrimSuffix(words, ".") + "."
+		}
+	}
+	return said
 }
 
 var (
@@ -324,7 +391,7 @@ func protectedBinary(p string, entry bool) bool {
 	return fold(filepath.Join(fsx.Resolved(parent), leaf)) == binary
 }
 
-// Kind of refusal of a write to a resolved path: credential, safe_root or none
+// denial returns "credential" for a protected resolved path and "" for any other path.
 func (o *ops) denial(homes []string, p string) string {
 	for _, home := range homes {
 		if p == fsx.Resolved(filepath.Join(home, ".ssh", "config")) {
@@ -365,14 +432,11 @@ func (o *ops) denial(homes []string, p string) string {
 			}
 		}
 	}
-	if roots := o.safeRoots(); len(roots) > 0 && !slices.ContainsFunc(roots, func(root string) bool { return fsx.Within(p, root) }) {
-		return "safe_root"
-	}
 	return ""
 }
 
-// Refusal of a write, delete or move of the path: icebath's binary and credential stores, the system's credential files, the folders
-// outside the write safe root, and NT namespace paths; entry keeps a link as the path itself, as a delete or move acts on the link
+// denied refuses changes to icebath's binary, credential files and NT namespace paths.
+// With entry set, a link is checked as itself because delete and move act on the link.
 func (o *ops) denied(p, verb string, entry bool) string {
 	if refusal := ntRefusal(p, verb); refusal != "" {
 		return refusal
@@ -392,12 +456,8 @@ func (o *ops) denied(p, verb string, entry bool) string {
 		}
 		kind = o.denial(homes, filepath.Join(o.canonical(parent), leaf))
 	}
-	switch kind {
-	case "":
-		return ""
-	case "safe_root":
-		return verb + " denied: '" + p + "' is outside " + filesconfig.WriteSafeRoot + " (" + strings.Join(o.safeRoots(), string(os.PathListSeparator)) +
-			"). Clear the setting or add this path's directory prefix."
+	if kind == "" {
+		return o.unbounded(p, verb)
 	}
 	return verb + " denied: '" + p + "' is a protected system/credential file."
 }

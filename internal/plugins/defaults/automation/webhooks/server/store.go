@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,12 +29,6 @@ type Coalesce struct {
 	MaxWait float64 `json:"max_wait_seconds,omitempty"`
 }
 
-// Default timing of a coalesced group, in seconds
-const (
-	coalesceWindow  = 30.0
-	coalesceMaxWait = 300.0
-)
-
 // One webhook: an address services post events to, and what each event does
 type Hook struct {
 	Name        string   `json:"-"`
@@ -47,9 +42,11 @@ type Hook struct {
 	Previous      string    `json:"previous_secret,omitempty"`
 	PreviousUntil time.Time `json:"previous_until,omitzero"`
 	// It takes events with no signature, which only a listener of this computer alone may
-	Unsigned    bool     `json:"unsigned,omitempty"`
-	Prompt      string   `json:"prompt,omitempty"`
-	Skills      []string `json:"skills,omitempty"`
+	Unsigned bool     `json:"unsigned,omitempty"`
+	Prompt   string   `json:"prompt,omitempty"`
+	Skills   []string `json:"skills,omitempty"`
+	// Writable lists the folders its runs change without asking, besides the session's folder.
+	Writable    []string `json:"writable,omitempty"`
 	Deliver     string   `json:"deliver,omitempty"`
 	DeliverOnly bool     `json:"deliver_only,omitempty"`
 	CronJob     string   `json:"cron_job,omitempty"`
@@ -128,12 +125,20 @@ func (s *Store) Change(ctx context.Context, change func(hooks map[string]*Hook) 
 	if err != nil {
 		return err
 	}
+	before, err := json.MarshalIndent(hooks, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := change(hooks); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(hooks, "", "  ")
 	if err != nil {
 		return err
+	}
+	// Only a changed list is written, and a file is made only once a profile has a webhook
+	if bytes.Equal(before, data) || len(hooks) == 0 && !fsx.Exists(s.path()) {
+		return nil
 	}
 	return fsx.Replace(s.path(), append(data, '\n'), 0o600)
 }

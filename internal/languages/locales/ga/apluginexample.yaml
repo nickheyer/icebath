@@ -1,6 +1,6 @@
 # Irish words of the example plugin, the template every feature's translation follows
 "Example plugin": "Breiseán samplach"
-"Asking the example plugin for its greeting…": "Ag iarraidh a bheannachta ar an mbreiseán samplach…"
+"Asking the example plugin for its greeting...": "Ag iarraidh a bheannachta ar an mbreiseán samplach..."
 "The example plugin did not answer. %s": "Níor fhreagair an breiseán samplach. %s"
 "Greeting": "Beannacht"
 "Shows how a plugin adds settings of its own": "Taispeánann sé conas a chuireann breiseán a shocruithe féin leis"

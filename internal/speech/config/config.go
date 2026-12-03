@@ -1,5 +1,7 @@
 package config
 
+import "time"
+
 // Talking to the agent and hearing its replies
 const (
 	Voice              = "voice"
@@ -62,6 +64,8 @@ const (
 	LocalCommandEnv = "ICEBATH_LOCAL_STT_COMMAND"
 	// Name of the engine of this machine, which a launch may ask for
 	LocalRecognizer = "local"
+	// AutoRecognizer picks the first recognizer that is ready, those on this computer first.
+	AutoRecognizer = "auto"
 )
 
 // Wake word
@@ -96,8 +100,15 @@ const (
 	VoiceChat = "voice_chat"
 )
 
-// Words of the value of a service that follows the value kept for every service until it holds its own
-const SameAsVoice = "Same as Voice"
+// SpeakWait, HearWait and SpeakLimit are a speech program's default limits.
+const (
+	SpeakWait  = 2 * time.Minute
+	HearWait   = 5 * time.Minute
+	SpeakLimit = 5000
+)
+
+// DefaultFill is the share of a chat app's largest file that a speech file fills.
+const DefaultFill = 0.85
 
 // Keys every service keeps under its own section
 const (

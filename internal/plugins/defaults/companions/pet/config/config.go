@@ -1,5 +1,10 @@
 package config
 
+import "time"
+
+// DefaultSleep is how long nothing happens before the pet falls asleep, unless Sleep says otherwise.
+const DefaultSleep = 10 * time.Minute
+
 const (
 	Key = "pet"
 	// The pet shows, which installed pet it is, how it is drawn, how large and how wide in text blocks, how long nothing happens before it

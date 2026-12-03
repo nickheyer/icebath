@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -21,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/runner"
@@ -33,18 +35,9 @@ import (
 // Board every folder of boards has, which can't be removed
 const Default = "default"
 
-// Folder the boards of this computer are kept in: the one the settings name, else kanban in the folder every profile shares
+// Home returns the absolute folder the boards of this computer are kept in.
 func Home(cfg *config.Config) string {
-	folder := strings.TrimSpace(cfg.GetString(kanbanconfig.Folder))
-	if folder == "" {
-		return filepath.Join(cfg.Dir(), "kanban")
-	}
-	folder = fsx.ExpandHome(folder)
-	if !filepath.IsAbs(folder) {
-		// A relative folder, which only the variable of the setting can give, lies in the shared folder, never where this process runs
-		folder = filepath.Join(cfg.Dir(), folder)
-	}
-	return filepath.Clean(folder)
+	return cfg.GetPath(kanbanconfig.Folder)
 }
 
 // What a board is, as its board.json keeps it
@@ -60,6 +53,8 @@ type Board struct {
 	Project  string `json:"project_id,omitempty"`
 	Created  int64  `json:"created_at"`
 	Archived bool   `json:"archived"`
+	// Writable lists the folders its workers change without asking when a task names none.
+	Writable []string `json:"writable,omitempty"`
 }
 
 // Fields of a board to set, nil keeping what it holds
@@ -67,6 +62,8 @@ type BoardSpec struct {
 	Name, Description, Icon, Color, Workdir *string
 	// Project by its id, slug or name; empty, none or - for none
 	Project *string
+	// Writable replaces the board's default Writable folders.
+	Writable *[]string
 }
 
 // The boards of this computer: their folders, their open stores, and the hosts the board works through
@@ -98,11 +95,107 @@ type Boards struct {
 	// Profiles of this computer as last listed, and the folder of profiles as it was then
 	profiles     []string
 	profilesSeen stamp
+	// born closes when a board store opens, and is then replaced.
+	born chan struct{}
+	// watchOnce adds watchedFolders to the runner's watch, and awaiting counts the services in Await.
+	watchOnce sync.Once
+	awaiting  atomic.Int32
+	// stirred closes when a store here commits a write, and is then replaced. stirMu alone guards it, because a write may run under mu.
+	stirMu  sync.Mutex
+	stirred chan struct{}
 }
 
 func New(cfg *config.Config, points *hooks.Hooks, host *runner.Runner, trees *worktrees.Worktrees, places *projects.Projects) *Boards {
 	return &Boards{config: cfg, points: points, host: host, trees: trees, projects: places, stores: map[string]*Store{},
-		warned: map[string]bool{}, refused: map[string]damaged{}, boardFiles: map[string]readFile{}}
+		warned: map[string]bool{}, refused: map[string]damaged{}, boardFiles: map[string]readFile{}, born: make(chan struct{}),
+		stirred: make(chan struct{})}
+}
+
+// Stirred returns a channel that closes when a store here next commits a write.
+func (b *Boards) Stirred() <-chan struct{} {
+	b.stirMu.Lock()
+	defer b.stirMu.Unlock()
+	return b.stirred
+}
+
+// stir closes the channel from Stirred once a write commits.
+func (b *Boards) stir() {
+	b.stirMu.Lock()
+	defer b.stirMu.Unlock()
+	close(b.stirred)
+	b.stirred = make(chan struct{})
+}
+
+// DataFiles returns each made board's database and log file, which another icebath's write changes.
+func (b *Boards) DataFiles() []string {
+	boards := filepath.Join(b.root(), "boards")
+	entries, _ := os.ReadDir(boards)
+	var files []string
+	for _, entry := range entries {
+		if entry.IsDir() && slugPattern.MatchString(entry.Name()) && b.Made(entry.Name()) {
+			db := filepath.Join(boards, entry.Name(), "kanban.db")
+			files = append(files, db, db+"-wal")
+		}
+	}
+	return files
+}
+
+// Born returns a channel that closes when this process next opens or makes a board.
+func (b *Boards) Born() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.born
+}
+
+// Await returns true once a live board exists, and false when the context ends first.
+// A board this process opens wakes it through Born, and one another icebath makes through the runner's watch.
+func (b *Boards) Await(ctx context.Context) bool {
+	b.watchOnce.Do(func() { b.host.Watch(b.watchedFolders) })
+	b.awaiting.Add(1)
+	defer b.awaiting.Add(-1)
+	for {
+		// Both channels are taken before the look, so a board made between the two still wakes the wait
+		born, shifted := b.Born(), b.host.Shifted()
+		if b.Any() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-born:
+		case <-shifted:
+		}
+	}
+}
+
+// watchedFolders returns the boards folder and the default board's folder, and while a service awaits a board, every board's folder.
+func (b *Boards) watchedFolders() []string {
+	boards := filepath.Join(b.root(), "boards")
+	folders := []string{boards, b.Folder(Default)}
+	if b.awaiting.Load() == 0 {
+		return folders
+	}
+	entries, _ := os.ReadDir(boards)
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != Default {
+			folders = append(folders, filepath.Join(boards, entry.Name()))
+		}
+	}
+	return folders
+}
+
+// Any reports whether a live board has its file or database in the boards folder.
+func (b *Boards) Any() bool {
+	if b.Made(Default) && b.live(Default) {
+		return true
+	}
+	entries, _ := os.ReadDir(filepath.Join(b.root(), "boards"))
+	for _, entry := range entries {
+		if slug := entry.Name(); entry.IsDir() && slugPattern.MatchString(slug) && b.Made(slug) && b.live(slug) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -171,22 +264,15 @@ func readBoard(path string) (Board, error) {
 	return board, nil
 }
 
-// How long after a change of a file its size and time of change may still not tell it from a change right after it, as a file system may
-// keep the time of change to the second or two
-const settle = 2 * time.Second
-
-// What tells whether a file or a folder changed since it was read: the one read, its size and time of change then, and when it was read
+// What tells whether a file or a folder changed since it was read: its version just before it was read (fsx.Settled), kept only from one
+// settled then, as one changed a moment ago may change again without its version moving
 type stamp struct {
-	file os.FileInfo
-	read time.Time
+	version string
 }
 
-// Whether the facts are those of the one read and unchanged since: the same file of the same size and time of change, read long enough
-// after that change that no later one could keep its time. One read within that time, or before its time of change as a clock set back has
-// it, is read again
-func (s stamp) same(info os.FileInfo) bool {
-	return s.file != nil && os.SameFile(s.file, info) && info.Size() == s.file.Size() && info.ModTime().Equal(s.file.ModTime()) &&
-		s.read.Sub(s.file.ModTime()) >= settle
+// Whether the one at the path is the one read and unchanged since: the version taken now, settled, is the one kept
+func (s stamp) same(version string, settled bool) bool {
+	return settled && s.version != "" && s.version == version
 }
 
 // Most board.json files kept as read at once, past which they are all let go
@@ -200,28 +286,27 @@ type readFile struct {
 
 // Board a board.json holds as readBoard reads it, read again only once the file changed
 func (b *Boards) boardFile(path string) (Board, error) {
-	read := time.Now()
-	info, err := os.Stat(path)
+	version, settled := fsx.Settled(path)
 	b.files.Lock()
 	kept, ok := b.boardFiles[path]
-	if err != nil {
+	if version == "" {
 		delete(b.boardFiles, path)
 	}
 	b.files.Unlock()
-	if err == nil && ok && kept.stamp.same(info) {
+	if ok && kept.stamp.same(version, settled) {
 		return kept.board, nil
 	}
 	board, err := readBoard(path)
 	b.files.Lock()
 	defer b.files.Unlock()
-	if err != nil || info == nil {
+	if err != nil || version == "" || !settled {
 		delete(b.boardFiles, path)
 		return board, err
 	}
 	if len(b.boardFiles) >= keptBoards {
 		clear(b.boardFiles)
 	}
-	b.boardFiles[path] = readFile{stamp: stamp{file: info, read: read}, board: board}
+	b.boardFiles[path] = readFile{stamp: stamp{version: version}, board: board}
 	return board, nil
 }
 
@@ -253,6 +338,12 @@ func (b *Boards) meta(slug string) (Board, bool) {
 func (b *Boards) live(slug string) bool {
 	board, ok := b.meta(slug)
 	return ok && !board.Archived
+}
+
+// Made reports whether the board's folder holds its board file or its database.
+func (b *Boards) Made(slug string) bool {
+	folder := b.Folder(slug)
+	return fsx.Exists(filepath.Join(folder, "board.json")) || fsx.Exists(filepath.Join(folder, "kanban.db"))
 }
 
 // Writes board.json of the board, its time of making set the first time
@@ -297,6 +388,13 @@ func (spec BoardSpec) apply(board *Board) error {
 	}
 	if spec.Name != nil {
 		board.Name = cmp.Or(strings.TrimSpace(*spec.Name), named(board.Slug))
+	}
+	if spec.Writable != nil {
+		folders, err := filesconfig.JobFolders(*spec.Writable)
+		if err != nil {
+			return err
+		}
+		board.Writable = folders
 	}
 	for _, field := range []struct {
 		to   *string
@@ -653,6 +751,8 @@ func (b *Boards) opened(slug string) (*Store, error) {
 		return nil, err
 	}
 	b.stores[slug] = s
+	close(b.born)
+	b.born = make(chan struct{})
 	return s, nil
 }
 
@@ -746,24 +846,21 @@ func (b *Boards) Profiles() []string {
 }
 
 // Profiles of this computer as profile.Names lists them, listed again only once their folder changed: a profile made, removed or renamed
-// adds or takes away an entry of the folder, which moves the folder's time of change
+// adds or takes away an entry of the folder, which moves the folder's version; listed on each call while it changed a moment ago
 func (b *Boards) profileNames() ([]string, error) {
-	read := time.Now()
-	info, err := os.Stat(filepath.Dir(b.config.ProfileDir(profile.Default)))
-	if err == nil {
-		b.files.Lock()
-		names, seen := b.profiles, b.profilesSeen
-		b.files.Unlock()
-		if seen.same(info) {
-			return slices.Clone(names), nil
-		}
+	version, settled := fsx.Settled(filepath.Dir(b.config.ProfileDir(profile.Default)))
+	b.files.Lock()
+	names, seen := b.profiles, b.profilesSeen
+	b.files.Unlock()
+	if seen.same(version, settled) {
+		return slices.Clone(names), nil
 	}
 	names, err := profile.Names(b.config)
-	if err != nil || info == nil {
+	if err != nil || version == "" || !settled {
 		return names, err
 	}
 	b.files.Lock()
-	b.profiles, b.profilesSeen = slices.Clone(names), stamp{file: info, read: read}
+	b.profiles, b.profilesSeen = slices.Clone(names), stamp{version: version}
 	b.files.Unlock()
 	return names, nil
 }

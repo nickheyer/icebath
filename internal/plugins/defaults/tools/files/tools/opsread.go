@@ -109,6 +109,8 @@ func (o *ops) readProbe(path string, offset, end int, mark string) string {
 // Read straight from this machine's file with the page semantics of the command form, and the version it saw attached
 func (o *ops) readNative(path string, offset, limit int) *readResult {
 	full := o.full(path)
+	// The version the read is known by is the one the file had before it was read
+	meta, _ := metadata(full)
 	st, err := os.Stat(full)
 	if err != nil {
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
@@ -205,7 +207,7 @@ func (o *ops) readNative(path string, offset, limit int) *readResult {
 		newline = &ends
 	}
 	result := o.assemble(clean(decode(page.Bytes())), offset, end, total, size, newline)
-	v := &fileVersion{meta: metaOf(st)}
+	v := &fileVersion{meta: meta}
 	copy(v.digest[:], h.Sum(nil))
 	result.version = v
 	return result

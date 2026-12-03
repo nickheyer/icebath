@@ -21,7 +21,7 @@ func (r *Registry) Billing(route Route) Billing {
 		}
 		return false
 	}
-	own, _ := r.Spec(route.Spec)
+	own, _ := r.RouteSpec(route)
 	for _, entry := range own.Billing {
 		if len(entry.Hosts) == 0 || matches(own, entry) {
 			return entry

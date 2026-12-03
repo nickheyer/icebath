@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// What happened last in the session a chat shows, which what reacts to the chat reads
+// What happened last in the session a window shows, which what reacts to the window reads
 type doings struct {
 	// When the reply under way began, whether it was stopped, and when a reply last ended well, when one failed, when the person last sent
 	// the session a message and when anything last happened in it
@@ -33,7 +33,7 @@ type doings struct {
 // How long after the composer last changed the person counts as typing
 const typingFor = 2500 * time.Millisecond
 
-// What the session the chat shows does now and what last happened in it, as its transcript has it, and where on the screen it shows
+// What the session the window shows does now and what last happened in it, as its transcript has it, and where on the screen it shows
 func (c *chat) Doing() tui.Activity {
 	t := &c.log
 	a := tui.Activity{Busy: t.busy, Waiting: len(t.approvals) > 0 || t.questions != nil, Tool: t.busy && len(t.waiting) > 0,
@@ -43,9 +43,9 @@ func (c *chat) Doing() tui.Activity {
 	return a
 }
 
-// Cell of the screen where what the session does shows, as the chat was last drawn: the middle of the approval or the question that
+// Cell of the screen where what the session does shows, as the window was last drawn: the middle of the approval or the question that
 // waits, else the cursor of the composer while the person types, else the end of the newest line in view while a reply is under way;
-// false for none, or for a chat not drawn yet. Notes the composer's text as it reads it, so typing is known by its changes
+// false for none, or for a window not drawn yet. Notes the composer's text as it reads it, so typing is known by its changes
 func (c *chat) spot(waiting bool) (image.Point, bool) {
 	now := time.Now()
 	if draft := c.composer.Value(); draft != c.did.draft {
@@ -90,7 +90,7 @@ func (c *chat) noted(response *agentv1.WatchResponse, replay, busy bool) {
 	}
 }
 
-// Notes a message the person sent the session from this chat; a slash word is no message
+// Notes a message the person sent the session from this window; a slash word is no message
 func (c *chat) wrote(text string) {
 	if text = strings.TrimSpace(text); text == "" || strings.HasPrefix(text, "/") {
 		return

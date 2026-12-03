@@ -239,7 +239,7 @@ type Form int
 const (
 	// Read by the person on their own computer: each secret by its first and last four characters
 	Ends Form = iota
-	// Pasted or read in a chat: each secret only as set
+	// Pasted or read in a chat app: each secret only as set
 	Set
 )
 

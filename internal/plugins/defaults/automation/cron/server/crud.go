@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -46,6 +47,8 @@ type Spec struct {
 	Pinned *bool
 	// How fast its provider serves its runs: normal, slow, fast or ultrafast, or empty for Speed of the jobs settings
 	Speed *string
+	// Writable lists the folders its runs change without asking, besides the session's folder.
+	Writable *[]string
 }
 
 // Most jobs a profile holds
@@ -174,6 +177,13 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	}
 	if spec.Skills != nil {
 		job.Skills = strs.Unique(strs.List(*spec.Skills))
+	}
+	if spec.Writable != nil {
+		folders, err := filesconfig.JobFolders(*spec.Writable)
+		if err != nil {
+			return err
+		}
+		job.Writable = folders
 	}
 	if spec.Model != nil {
 		job.Model = trimmed(spec.Model)

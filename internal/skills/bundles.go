@@ -34,12 +34,9 @@ type Bundle struct {
 	Instruction string
 }
 
-// Folder of the profile's bundles
+// BundlesDir returns the absolute folder of the profile's skill bundles.
 func (s *Scope) BundlesDir() string {
-	if dir := strings.TrimSpace(s.Config.GetString(skillsconfig.BundlesDir)); dir != "" {
-		return fsx.ExpandHome(s.expandVars(dir))
-	}
-	return filepath.Join(s.Home(), "skill-bundles")
+	return s.expandVars(s.Config.GetPath(skillsconfig.BundlesDir))
 }
 
 // Bundle files of the folder: the .yaml ones, then the .yml ones, each sorted

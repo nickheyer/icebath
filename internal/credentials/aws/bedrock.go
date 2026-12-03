@@ -183,7 +183,7 @@ func (p *Profiles) Resolve(ctx context.Context, client *http.Client, model, regi
 	if control != nil {
 		found, err := control(region)
 		if err != nil {
-			log.Debug().Str("profile", model).Err(err).Msg("Inference profile resolution skipped")
+			log.Debug().Str("inference_profile", model).Err(err).Msg("Inference profile resolution skipped")
 			return model
 		}
 		base = found
@@ -191,7 +191,7 @@ func (p *Profiles) Resolve(ctx context.Context, client *http.Client, model, regi
 	address := strings.TrimRight(base, "/") + "/inference-profiles/" + strings.TrimPrefix(ModelPath(model, ""), "/model/")
 	address = strings.TrimSuffix(address, "/")
 	if err := Call(ctx, client, "GetInferenceProfile", http.MethodGet, address, nil, sign, bearer, &answer); err != nil {
-		log.Debug().Str("profile", model).Err(err).Msg("Inference profile resolution skipped")
+		log.Debug().Str("inference_profile", model).Err(err).Msg("Inference profile resolution skipped")
 	} else {
 		for _, m := range answer.Models {
 			if m.ModelArn != "" {

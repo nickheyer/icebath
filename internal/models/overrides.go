@@ -19,25 +19,15 @@ func unknownBase() map[string]any {
 	return map[string]any{"limit": map[string]any{"context": float64(200_000)}, "tool_call": true}
 }
 
-// Section of the overrides for the route's provider, under its name in the profile, its kind, its models.dev id, or a kind of that id
+// Section of the overrides for the route's provider, under its id in the profile alone: what a person sets for one provider never
+// applies to another of the same kind
 func (m *Models) section(cfg *config.Config, route provider.Route) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
-	if len(overrides) == 0 {
+	if len(overrides) == 0 || route.Provider == "" {
 		return nil
 	}
-	id := m.devID(cfg, route)
-	candidates := []string{route.Provider, route.Spec, id}
-	for _, spec := range m.providers.Specs() {
-		if id != "" && spec.ModelsDevID == id {
-			candidates = append(candidates, spec.Name)
-		}
-	}
-	for _, name := range candidates {
-		if section, ok := overrides[strings.ToLower(name)].(map[string]any); ok && name != "" {
-			return section
-		}
-	}
-	return nil
+	section, _ := overrides[strings.ToLower(route.Provider)].(map[string]any)
+	return section
 }
 
 // Override of the route's model by its id, exactly then ignoring case
@@ -59,11 +49,14 @@ func (m *Models) explicit(cfg *config.Config, route provider.Route) map[string]a
 	return nil
 }
 
-// Override filling what nothing knows of a model: the provider's _default, else the one for every provider
-func (m *Models) fallback(cfg *config.Config, route provider.Route) map[string]any {
-	if entry, ok := m.section(cfg, route)[modelsconfig.EveryModel].(map[string]any); ok {
-		return entry
-	}
+// Override of every model of the route's provider, its _default, which the model's own override sets over
+func (m *Models) every(cfg *config.Config, route provider.Route) map[string]any {
+	entry, _ := m.section(cfg, route)[modelsconfig.EveryModel].(map[string]any)
+	return entry
+}
+
+// Override filling what nothing knows of a model the provider sets nothing for: the _default for every provider
+func (m *Models) fallback(cfg *config.Config) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
 	entry, _ := overrides[modelsconfig.EveryModel].(map[string]any)
 	return entry
@@ -144,7 +137,8 @@ func (m *Models) builtin(route provider.Route) map[string]any {
 }
 
 // Registry entry of the route's model, or the kind's own row of it, patched by what the kind declares of the model and then by the
-// profile's overrides: the model's own, else _default for a model nothing knows. Nil when nothing knows the model at all
+// profile's overrides: the provider's _default, then the model's own; the _default for every provider only for a model nothing knows and
+// the provider sets nothing for. Nil when nothing knows the model at all
 func (m *Models) patched(cfg *config.Config, route provider.Route, entry map[string]any) map[string]any {
 	spec := m.Spec(route)
 	base := entry
@@ -157,21 +151,24 @@ func (m *Models) patched(cfg *config.Config, route provider.Route, entry map[str
 		}
 		base = m.merge(cfg, base, declared)
 	}
-	override := m.explicit(cfg, route)
-	if override == nil && base == nil {
-		override = m.fallback(cfg, route)
+	overrides := []map[string]any{m.every(cfg, route), m.explicit(cfg, route)}
+	if base == nil && overrides[0] == nil && overrides[1] == nil {
+		overrides = []map[string]any{m.fallback(cfg)}
 	}
 	if base == nil && spec.VisionMarked && strings.Contains(strings.ToLower(route.Model), "-vision") {
 		base = unknownBase()
 		base["modalities"] = map[string]any{"input": []any{"text", "image"}, "output": []any{"text"}}
 	}
-	if override == nil {
-		return base
+	for _, override := range overrides {
+		if override == nil {
+			continue
+		}
+		if base == nil {
+			base = unknownBase()
+		}
+		base = m.merge(cfg, base, override)
 	}
-	if base == nil {
-		base = unknownBase()
-	}
-	return m.merge(cfg, base, override)
+	return base
 }
 
 // Entry with an override laid over it: its context into the limits, its abilities as the registry names them, and vision added to or taken

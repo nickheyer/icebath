@@ -38,7 +38,7 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 	if reach.Open() {
 		path := where.Path
 		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can read the key of the vault",
-			About:   reach.Subject() + " may " + reach.Said() + " " + path + ", and with it open every login the vault keeps.",
+			About:   reach.Subject() + " may " + reach.Said() + " " + path + ", and with it open every account the vault keeps.",
 			Fix:     "Let only you read " + path + ", or move the key to the keychain in /vault.",
 			Repairs: "Lets only you read and change " + path + ".",
 			Repair: func(context.Context) (string, error) {
@@ -49,7 +49,7 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 			}})
 	}
 	out = append(out, security.Finding{Key: "beside", Severity: security.Low, Title: "The key of the vault is kept beside it",
-		About: "The key is a file in the folder of the profile next to the logins it encrypts, so a backup or a copy of the folder opens them " +
+		About: "The key is a file in the folder of the profile next to the accounts it encrypts, so a backup or a copy of the folder opens them " +
 			"for whoever holds it.",
 		Fix:     "Move the key to the keychain of this computer in /vault.",
 		Repairs: "Moves the key of the vault to " + where.Keychain + ".",

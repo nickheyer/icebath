@@ -195,10 +195,8 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 	if err != nil {
 		return true, err
 	}
-	for field, value := range renewed.fields() {
-		if err := account.Fields.Set(field, value); err != nil {
-			return true, err
-		}
+	if err := account.Rewrite(renewed.fields()); err != nil {
+		return true, err
 	}
 	// The Qwen CLI holding the same refresh token would replay the one just spent
 	if cli.Refresh != "" && cli.Refresh == own.Refresh {

@@ -36,7 +36,7 @@ type left struct {
 	presence *install.Presence
 }
 
-// The ending of the other windows and servers an uninstall takes, which asks them through the presence of this process
+// The ending of the other terminals and servers an uninstall takes, which asks them through the presence of this process
 type Others struct {
 	left *left
 }
@@ -47,15 +47,15 @@ func Register(host *uninstall.Uninstall, tm *terminal.Terminal) Others {
 	return Others{left: l}
 }
 
-// Hands over this process's place in the record of the icebath processes, through which an uninstall asks the other windows and servers to
-// finish what is under way and end
+// Hands over this process's place in the record of the icebath processes, through which an uninstall asks the other terminals and servers
+// to finish what is under way and end
 func (o Others) Presence(p *install.Presence) {
 	o.left.mu.Lock()
 	defer o.left.mu.Unlock()
 	o.left.presence = p
 }
 
-// What installing and running this icebath put on the computer: the other windows and servers the uninstall ends, the program and the
+// What installing and running this icebath put on the computer: the other terminals and servers the uninstall ends, the program and the
 // folder an installer made for it, the commands on the PATH that run it, the lines of shell startup files and the Windows environment that
 // put it there, the Apps and Features entry, its shell completions and what macOS keeps for it
 func (l *left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
@@ -138,25 +138,25 @@ func (l *left) processes(ctx context.Context, cfg *config.Config) []uninstall.Le
 	if len(going) == 0 {
 		return nil
 	}
-	return []uninstall.Leftover{{Title: "Other windows and servers of icebath", Where: described(going), Part: part, Runs: true,
+	return []uninstall.Leftover{{Title: "Other terminals and servers of icebath", Where: described(going), Part: part, Runs: true,
 		Remove: func(ctx context.Context) error { return l.end(ctx, cfg, going) }}}
 }
 
-// The processes as a person reads them: how many windows and servers, and their process numbers
+// The processes as a person reads them: how many terminals and servers, and their process numbers
 func described(processes []install.Process) string {
-	servers, windows := 0, 0
+	servers, terminals := 0, 0
 	pids := make([]string, len(processes))
 	for i, p := range processes {
 		if p.Purpose == install.Server {
 			servers++
 		} else {
-			windows++
+			terminals++
 		}
 		pids[i] = strconv.Itoa(p.PID)
 	}
 	var kinds []string
-	if windows > 0 {
-		kinds = append(kinds, strs.Count(windows, "window"))
+	if terminals > 0 {
+		kinds = append(kinds, strs.Count(terminals, "terminal"))
 	}
 	if servers > 0 {
 		kinds = append(kinds, strs.Count(servers, "server"))
@@ -208,7 +208,7 @@ func (l *left) end(ctx context.Context, cfg *config.Config, processes []install.
 // a folder that holds the settings folder keeps all but the program and its stamp
 func program(cfg *config.Config, in install.Install) []uninstall.Leftover {
 	if in.Program == "" {
-		return []uninstall.Leftover{{Title: "The icebath program", Where: "Unknown", Part: uninstall.Program,
+		return []uninstall.Leftover{{Title: "The icebath program", Part: uninstall.Program,
 			Kept: "This computer does not say where the program of icebath is, so remove it yourself."}}
 	}
 	if !in.Owned() {
@@ -322,7 +322,7 @@ func shellLines(in install.Install) []uninstall.Leftover {
 		}
 		// The file the install script made in /etc/profile.d for an install for everyone goes whole once only its lines are in it
 		if rc == install.ProfileScript && install.OnlyMarked(rc) {
-			out = append(out, uninstall.Leftover{Title: "Login script that puts icebath on PATH", Where: rc, Part: uninstall.Program,
+			out = append(out, uninstall.Leftover{Title: "Startup script that puts icebath on PATH", Where: rc, Part: uninstall.Program,
 				Paths: []string{rc}})
 			continue
 		}

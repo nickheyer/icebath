@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	defaultModel  = "krea-2-medium"
+	defaultModel  = kreaconfig.DefaultModel
 	resolution    = "1K"
 	styleStrength = 0.6
 	maxStyleRefs  = 10
@@ -390,7 +390,11 @@ func poll(ctx context.Context, env httpx.Env, token, id string, fail func(text, 
 			return job, nil
 		}
 		if expired {
-			return quit(fmt.Sprintf("Krea job %s did not complete within %ds (last status: %s)", id, int(pollFor.Seconds()), strs.Filled(last, "unknown")), "timeout",
+			said := fmt.Sprintf("Krea job %s did not complete within %ds", id, int(pollFor.Seconds()))
+			if last != "" {
+				said += " (last status: " + last + ")"
+			}
+			return quit(said, "timeout",
 				fmt.Sprintf("Krea enhance job %s did not finish in %ds", id, int(pollFor.Seconds())))
 		}
 	}

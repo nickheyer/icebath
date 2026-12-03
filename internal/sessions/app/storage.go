@@ -13,8 +13,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -58,11 +61,14 @@ func storageScreen(service sessionsv1connect.SessionServiceClient, settings conf
 		Usage: "[@profile]",
 		Area:  sessionsconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
-			name, _ := profile.Split(argument)
-			return (&storage{kit: kit, service: service, settings: settings, profile: name}).open()
+			name, job := profile.Split(argument)
+			return (&storage{kit: kit, service: service, settings: settings, profile: name}).open(strings.TrimSpace(job))
 		},
 	}
 }
+
+// Argument of Session storage that opens its delete job over the page, as the sessions list's "delete old" does
+const StorageDelete = "delete"
 
 // The page of the area for one profile, whose sessions every job on it takes
 type storage struct {
@@ -106,7 +112,8 @@ type job struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-func (s *storage) open() tea.Cmd {
+// Opens the page, and over it the job the argument names, the delete job for StorageDelete
+func (s *storage) open(job string) tea.Cmd {
 	t := s.kit.Env.Theme
 	title := "Session storage"
 	if s.profile != "" {
@@ -118,7 +125,6 @@ func (s *storage) open() tea.Cmd {
 		Key:     Storage,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Search:  "Search session storage",
 		Intro:   s.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -178,6 +184,10 @@ func (s *storage) open() tea.Cmd {
 	s.options = configapp.NewRows(s.kit, s.hub, s.settings, s.profile)
 	s.options.Watch(s.list)
 	s.jobs = s.jobRows()
+	if job == StorageDelete {
+		s.hub.Direct()
+		return tea.Batch(cmd, s.read(true), s.bulk(true))
+	}
 	return tea.Batch(cmd, s.read(true))
 }
 
@@ -274,7 +284,7 @@ func (s *storage) load() tea.Cmd { return s.read(false) }
 // shows a spinner under the rows until it is done; one that fails says why
 func (s *storage) read(busy bool) tea.Cmd {
 	if busy {
-		s.hub.Busy("Reading session storage…")
+		s.hub.Busy("Reading session storage...")
 	}
 	reading := tui.Async(func() func() tea.Cmd {
 		stats, err := s.service.Stats(s.kit.Env.Ctx, &sessionsv1.StatsRequest{Profile: s.profile})
@@ -313,15 +323,15 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 
 func (s *storage) cleanJobs() []*job {
 	return []*job{
-		{title: "Delete", about: "Delete the ended sessions that match the conditions you name", verb: "choose",
+		{title: "Delete", about: "Delete the sessions that match the conditions you name", verb: "choose",
 			run: func(*cards.List) tea.Cmd { return s.bulk(true) }},
-		{title: "Archive", about: "Hide the ended sessions that match the conditions you name from lists, keeping them whole", verb: "choose",
+		{title: "Archive", about: "Hide the sessions that match the conditions you name from lists, keeping them whole", verb: "choose",
 			run: func(*cards.List) tea.Cmd { return s.bulk(false) }},
 		{title: "Free space", about: "Tidy the search index and compact the database, changing no session", verb: "free",
 			run: func(*cards.List) tea.Cmd {
 				return s.maintain("Freeing space", &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_OPTIMIZE})
 			}},
-		{title: "Clear tool markers", about: "Clear bare markers such as [memory] that some local models save as replies", verb: "clear",
+		{title: "Clear tool markers", about: "Clear the bare bracketed markers some local models save as replies", verb: "clear",
 			run: func(*cards.List) tea.Cmd { return s.markers() }},
 	}
 }
@@ -345,7 +355,7 @@ func (s *storage) upkeepJobs() []*job {
 			run: func(*cards.List) tea.Cmd { return s.rescue() }},
 		{title: "Journal mode", about: "Switch how the database writes changes, with a write-ahead log or without", verb: "choose",
 			run: func(*cards.List) tea.Cmd { return s.journal() }},
-		{title: "Rebuild prompts", about: "Have sessions build their system prompt again, such as after you edit SOUL.md", verb: "choose",
+		{title: "Rebuild prompts", about: "Have sessions build their system prompt again, after you edit the files it is built from", verb: "choose",
 			run: func(*cards.List) tea.Cmd { return s.refresh() }},
 		{title: "Fix prompts", about: "Find system prompts missing what their tools need, and clear them", verb: "find",
 			run: func(*cards.List) tea.Cmd { return s.prompts() }},
@@ -419,21 +429,48 @@ var backups = []tui.Choice{
 	{ID: "none", Title: "No backup", Detail: "Changes the database as it is"},
 }
 
-// Asks which ended sessions of the profile to delete or archive, lists those that match and asks again before it acts. Pinned sessions are
-// never archived, so only a delete offers them
+// Asks which sessions of the profile to delete or archive, lists those that match and asks again before it acts. Pinned sessions are
+// never archived, so only a delete offers them; a session a live process runs is never deleted or archived, and the list says how many
+// it left alone
 func (s *storage) bulk(prune bool) tea.Cmd {
-	verb, idle := "Archive", "14"
+	if !prune {
+		return s.conditions(false, "14")
+	}
+	// A delete starts at the days Session storage keeps unused sessions for, read as in use, so days written as ${NAME} are its variable's
+	s.hub.Busy("Reading how long your sessions are kept...")
+	return tui.Call(s.hub, func() (string, error) {
+		return app.Used(s.kit.Env.Ctx, s.settings, sessionsconfig.RetentionDays, s.profile)
+	}, func(value string) tea.Cmd {
+		s.hub.Quiet()
+		idle := "90"
+		if days, ok := wholeDays(value); ok && days > 0 {
+			idle = strconv.Itoa(days)
+		}
+		return s.conditions(true, idle)
+	})
+}
+
+// Whole days a setting of a length of time counted in days holds, false when its value reads as none
+func wholeDays(value string) (int, bool) {
+	var decoded any
+	if yaml.Unmarshal([]byte(value), &decoded) != nil || decoded == nil {
+		return 0, false
+	}
+	length, ok := config.Length(decoded, 24*time.Hour)
+	return int(length / (24 * time.Hour)), ok
+}
+
+// Asks the conditions of a delete or an archive, the idle one starting at the days given, then lists the sessions that match
+func (s *storage) conditions(prune bool, idle string) tea.Cmd {
+	verb := "Archive"
 	if prune {
-		verb, idle = "Delete", "90"
+		verb = "Delete"
 	}
 	fields := conditions(idle)
 	if prune {
 		fields = append(fields,
 			cards.Field{ID: "archived", Label: "Archived", Kind: cards.FieldBool, Value: "false", More: true, Help: "Delete archived sessions too."},
 			cards.Field{ID: "pinned", Label: "Pinned", Kind: cards.FieldBool, Value: "false", More: true, Help: "Delete pinned sessions too."})
-	} else {
-		fields = append(fields, cards.Field{ID: "open", Label: "Open", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Archive sessions that never ended too."})
 	}
 	f := s.kit.Flow(s.hub, verb)
 	return f.Ask("", fields, "Find", func(values map[string]string) tea.Cmd {
@@ -441,10 +478,9 @@ func (s *storage) bulk(prune bool) tea.Cmd {
 		if err != nil {
 			return s.hub.Fail(err.Error())
 		}
-		filter.IncludeArchived, filter.IncludePinned, filter.IncludeOpen = values["archived"] == "true", values["pinned"] == "true",
-			values["open"] == "true"
+		filter.IncludeArchived, filter.IncludePinned = values["archived"] == "true", values["pinned"] == "true"
 		if !prune && !narrowed {
-			return s.hub.Fail("Name a condition besides Idle too, so archiving never takes every ended session.")
+			return s.hub.Fail("Name a condition besides Idle too, so archiving never takes every session.")
 		}
 		return s.preview(f, filter, prune, verb)
 	})
@@ -452,20 +488,20 @@ func (s *storage) bulk(prune bool) tea.Cmd {
 
 // Lists the sessions a delete or an archive would take, then asks before it goes ahead
 func (s *storage) preview(f *tui.Flow, filter *sessionsv1.Filter, prune bool, verb string) tea.Cmd {
-	s.hub.Busy("Finding sessions…")
+	s.hub.Busy("Finding sessions...")
 	return tui.Async(func() func() tea.Cmd {
 		var matches []*sessionsv1.Session
-		var pinned, open int32
+		var pinned, owned int32
 		var err error
 		if prune {
 			var r *sessionsv1.PruneResponse
 			if r, err = s.service.Prune(s.kit.Env.Ctx, &sessionsv1.PruneRequest{Filter: filter, DryRun: true}); err == nil {
-				matches, pinned, open = r.GetSessions(), r.GetPinned(), r.GetOpen()
+				matches, pinned, owned = r.GetSessions(), r.GetPinned(), r.GetOwned()
 			}
 		} else {
 			var r *sessionsv1.ArchiveResponse
 			if r, err = s.service.Archive(s.kit.Env.Ctx, &sessionsv1.ArchiveRequest{Filter: filter, DryRun: true}); err == nil {
-				matches, pinned, open = r.GetSessions(), r.GetPinned(), r.GetOpen()
+				matches, pinned, owned = r.GetSessions(), r.GetPinned(), r.GetOwned()
 			}
 		}
 		return func() tea.Cmd {
@@ -473,14 +509,14 @@ func (s *storage) preview(f *tui.Flow, filter *sessionsv1.Filter, prune bool, ve
 			if err != nil {
 				return s.hub.Fail(tui.Reason(err))
 			}
-			return f.Show(s.matches(f, filter, matches, pinned, open, prune, verb))
+			return f.Show(s.matches(f, filter, matches, pinned, owned, prune, verb))
 		}
 	})
 }
 
 // The view of the sessions a delete or an archive takes, with the question before it acts. Its rows, as many as the sessions that match,
 // are made once for each look and day, a session of today showing its time and one of another day its date
-func (s *storage) matches(f *tui.Flow, filter *sessionsv1.Filter, matches []*sessionsv1.Session, pinned, open int32, prune bool, verb string) wm.Card {
+func (s *storage) matches(f *tui.Flow, filter *sessionsv1.Filter, matches []*sessionsv1.Session, pinned, owned int32, prune bool, verb string) wm.Card {
 	t := s.kit.Env.Theme
 	var rows [][]string
 	var look theme.ID
@@ -495,12 +531,8 @@ func (s *storage) matches(f *tui.Flow, filter *sessionsv1.Filter, matches []*ses
 		if pinned > 0 && !filter.GetIncludePinned() {
 			lines = append(lines, render.Dim(strs.Count(int(pinned), "pinned session")+" also match and stay, because they are pinned.", t))
 		}
-		if open > 0 {
-			stay := "they never ended"
-			if !prune {
-				stay = "they are still open"
-			}
-			lines = append(lines, render.Dim(strs.Count(int(open), "open session")+" also match and stay, because "+stay+".", t))
+		if owned > 0 {
+			lines = append(lines, render.Dim(strs.Count(int(owned), "session")+" also match and stay, because a terminal or the server runs them.", t))
 		}
 		return lines
 	}
@@ -553,29 +585,29 @@ func dayOf(at time.Time) int { return at.Year()*1000 + at.YearDay() }
 
 // Cells of a session in a list of them
 func sessionRow(m *sessionsv1.Session, t theme.Theme) []string {
-	return []string{cmp.Or(render.When(m.GetUpdated().AsTime()), "unknown"), cmp.Or(m.GetSource(), "unknown"),
-		cmp.Or(m.GetTitle(), render.Dim("Untitled", t))}
+	return []string{render.When(m.GetUpdated().AsTime()), m.GetSource(), m.GetTitle()}
 }
 
 // Deletes or archives what the filter matches and says how many; a delete other icebaths hold up asks whether to go on anyway
 func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, prune, force bool) tea.Cmd {
-	s.hub.Busy("Working…")
+	s.hub.Busy("Working...")
 	return tui.Async(func() func() tea.Cmd {
 		var note string
 		var err error
+		var owned int32
 		if prune {
 			var r *sessionsv1.PruneResponse
 			if r, err = s.service.Prune(s.kit.Env.Ctx, &sessionsv1.PruneRequest{Filter: filter, Force: force}); err == nil {
-				note = "Deleted " + strs.Count(int(r.GetDeleted()), "session") + "."
-				if r.GetBusy() > 0 {
-					note += " " + strs.Count(int(r.GetBusy()), "session") + " in the middle of a reply stayed."
-				}
+				note, owned = "Deleted "+strs.Count(int(r.GetDeleted()), "session")+".", r.GetOwned()
 			}
 		} else {
 			var r *sessionsv1.ArchiveResponse
 			if r, err = s.service.Archive(s.kit.Env.Ctx, &sessionsv1.ArchiveRequest{Filter: filter}); err == nil {
-				note = "Archived " + strs.Count(int(r.GetArchived()), "session") + "."
+				note, owned = "Archived "+strs.Count(int(r.GetArchived()), "session")+".", r.GetOwned()
 			}
+		}
+		if owned > 0 {
+			note += " Skipped " + strs.Count(int(owned), "session") + " that a terminal or the server runs."
 		}
 		return func() tea.Cmd {
 			s.hub.Quiet()
@@ -594,7 +626,7 @@ func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, p
 
 // Says which replies of the profile a clearing of markers would change, then clears them with a backup first or without one, as picked
 func (s *storage) markers() tea.Cmd {
-	s.hub.Busy("Counting…")
+	s.hub.Busy("Counting...")
 	return tui.Async(func() func() tea.Cmd {
 		lines, outcome, _, unneeded := s.lines(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: true,
 			Profile: s.profile})
@@ -616,7 +648,7 @@ func (s *storage) markers() tea.Cmd {
 // Says what a rebuild of the search index would do, then asks how to rebuild it: with the database compacted after, or, when the disk
 // lacks the room for that, without
 func (s *storage) reindex() tea.Cmd {
-	s.hub.Busy("Looking at the search index…")
+	s.hub.Busy("Looking at the search index...")
 	return tui.Async(func() func() tea.Cmd {
 		dry := func(keep bool) ([]string, tui.Outcome, bool, bool) {
 			return s.lines(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_OPTIMIZE_STORAGE, DryRun: true, NoVacuum: keep, Profile: s.profile})
@@ -665,15 +697,13 @@ func (s *storage) rescue() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Rescue")
 	return f.Ask("icebath reads a copy of the damaged database and never changes it, nor swaps the new one in for you.", []cards.Field{
 		{ID: "source", Label: "Damaged", Value: source, Required: true, Path: cards.PathFile,
-			Help: "The session database or the backup to read, such as " + cmp.Or(source, "sessions.db") + "."},
-		{ID: "output", Label: "Output", Path: cards.PathFile,
-			Help: "The new database the rescue writes. Leave it empty to only see which parts can be read."},
+			Help: "The session database or the backup to read."},
+		{ID: "output", Label: "Output", Path: cards.PathFile, Help: "The new database the rescue writes."},
 		{ID: "partial", Label: "Partial", Kind: cards.FieldBool, Value: "false",
 			Help: "Rescue what can be read past damaged rows, noting every range it skips."},
 		{ID: "report", Label: "Report", Path: cards.PathFile, More: true,
-			Help: "The file the full account of the rescue goes to, beside the new database when empty."},
-		{ID: "scratch", Label: "Scratch", Path: cards.PathFolder, More: true,
-			Help: "The folder the copy of the damaged files is made in, the folder of the new database when empty."},
+			Help: "The file the full account of the rescue goes to."},
+		{ID: "scratch", Label: "Scratch", Path: cards.PathFolder, More: true, Help: "The folder the damaged files are copied to."},
 		{ID: "batch", Label: "Batch", Kind: cards.FieldNumber, Value: strconv.Itoa(rescueBatch), More: true, Check: positive,
 			Help: "Rows saved at a time. Fewer rows lose less to a damaged batch."},
 	}, "Rescue", func(values map[string]string) tea.Cmd {
@@ -719,15 +749,10 @@ func (s *storage) journal() tea.Cmd {
 	if strings.EqualFold(s.stats.GetJournalMode(), "wal") {
 		other = "delete"
 	}
-	database := ""
-	if path := s.stats.GetPath(); path != "" {
-		database = fsx.Tilde(path)
-	}
 	f := s.kit.Flow(s.hub, "Journal mode")
 	return f.Ask("Quit every other icebath first. The switch refuses while another one holds the file.", []cards.Field{
 		{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Value: other, Choices: journalModes, Help: "How the database writes changes."},
-		{ID: "file", Label: "File", Path: cards.PathFile, More: true, Placeholder: database,
-			Help: "Another SQLite file of icebath to switch. The session database when empty."},
+		{ID: "file", Label: "File", Path: cards.PathFile, More: true, Help: "Another SQLite file of icebath to switch."},
 	}, "Switch", func(values map[string]string) tea.Cmd {
 		title := "Switching the journal mode"
 		for _, mode := range journalModes {
@@ -742,15 +767,15 @@ func (s *storage) journal() tea.Cmd {
 
 // Field naming one session of the profile, every one of them when it is left empty
 func oneSession(help string) []cards.Field {
-	return []cards.Field{{ID: "session", Label: "Session", Help: "One session by its title or id. " + help}}
+	return []cards.Field{{ID: "session", Label: "Session", Help: strings.TrimSpace("One session by its title or id. " + help)}}
 }
 
 // Has the session named, else every session of the profile, build its system prompt again on its next message
 func (s *storage) refresh() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Rebuild prompts")
-	return f.Ask("", oneSession("Every session of this profile when empty."), "Rebuild", func(values map[string]string) tea.Cmd {
+	return f.Ask("", oneSession(""), "Rebuild", func(values map[string]string) tea.Cmd {
 		named := strings.TrimSpace(values["session"])
-		s.hub.Busy("Asking the sessions…")
+		s.hub.Busy("Asking the sessions...")
 		return tui.Call(s.hub, func() (*sessionsv1.RefreshPromptsResponse, error) {
 			return s.service.RefreshPrompts(s.kit.Env.Ctx, &sessionsv1.RefreshPromptsRequest{SessionId: named, Profile: s.profile})
 		}, func(r *sessionsv1.RefreshPromptsResponse) tea.Cmd {
@@ -773,10 +798,10 @@ func (s *storage) refresh() tea.Cmd {
 // clearing them. A session named has its prompt cleared even when it is whole
 func (s *storage) prompts() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Fix prompts")
-	return f.Ask("", oneSession("Its prompt is cleared even when whole. Every session of this profile is checked when empty."), "Find",
+	return f.Ask("", oneSession("Its prompt is cleared even when whole."), "Find",
 		func(values map[string]string) tea.Cmd {
 			named := strings.TrimSpace(values["session"])
-			s.hub.Busy("Reading system prompts…")
+			s.hub.Busy("Reading system prompts...")
 			return tui.Call(s.hub, func() (*sessionsv1.RepairPromptsResponse, error) {
 				return s.service.RepairPrompts(s.kit.Env.Ctx, &sessionsv1.RepairPromptsRequest{SessionId: named, Profile: s.profile})
 			}, func(r *sessionsv1.RepairPromptsResponse) tea.Cmd {
@@ -803,7 +828,7 @@ func (s *storage) prompts() tea.Cmd {
 				}
 				choices := []tui.Choice{{ID: "clear", Title: "Clear", Detail: "Each builds a whole prompt on its next message, missing the prompt cache once"}}
 				return f.PickVerb(said, choices, "", "Clear", func(tui.Choice) tea.Cmd {
-					s.hub.Busy("Clearing…")
+					s.hub.Busy("Clearing...")
 					return tui.Call(s.hub, func() (*sessionsv1.RepairPromptsResponse, error) {
 						return s.service.RepairPrompts(s.kit.Env.Ctx, &sessionsv1.RepairPromptsRequest{SessionId: r.GetSessionId(), Apply: true,
 							Profile: s.profile})

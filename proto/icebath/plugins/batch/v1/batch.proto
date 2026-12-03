@@ -57,6 +57,8 @@ message Options {
   bool compress = 18;
   // How fast the provider serves the rows: normal, slow, fast or ultrafast; empty for Speed of the batch settings
   string speed = 19;
+  // Folders its rows change without asking, besides each row's folder
+  repeated string writable = 20;
 }
 
 // Tokens and money a batch or a row took

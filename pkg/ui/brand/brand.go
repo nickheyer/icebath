@@ -1,4 +1,4 @@
-// Package brand draws the backdrop of a new chat in terminal cells: the icebath banner from the art the README shows, the bather in the
+// Package brand draws the backdrop of a new session in terminal cells: the icebath banner from the art the README shows, the bather in the
 // tub with the wordmark in the open space over the left end of the tub, or the pictures a person put in place of the art and the logo
 package brand
 

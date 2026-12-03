@@ -1,19 +1,25 @@
 package app
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
+	"github.com/spf13/cast"
+	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/words"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	googlemeetv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1/googlemeetv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -55,6 +61,7 @@ func Register(registry *app.Registry) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := googlemeetv1connect.NewMeetServiceClient(conn)
+	values := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
 		Group:   tui.GroupAbilities,
@@ -67,7 +74,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Where:   map[string]string{pageContext: "Google Meet"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
-			return (&page{kit: kit, service: service, profile: name}).open(strings.TrimSpace(rest))
+			return (&page{kit: kit, service: service, values: values, profile: name}).open(strings.TrimSpace(rest))
 		},
 	}}
 }
@@ -76,6 +83,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 type page struct {
 	kit     *tui.Kit
 	service googlemeetv1connect.MeetServiceClient
+	values  configv1connect.ConfigServiceClient
 	// Profile the page was opened on, the one in use when empty
 	profile string
 	// Peer the call the page follows runs on, as a join or /meet @peer named it, this computer when empty
@@ -196,7 +204,7 @@ func (p *page) view(w int) []string {
 	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how the bot's call stands…", p.asked, t)}
+		return []string{cards.Spinning("Reading how the bot's call stands...", p.asked, t)}
 	case p.err != nil && p.status == nil:
 		return wrap(render.Bad("How the bot's call stands could not be read. "+tui.Reason(p.err), t))
 	}
@@ -430,34 +438,52 @@ func (p *page) text(title string, lines []string) *cards.Page {
 	}})
 }
 
-// Asks for the call to join: its address, whether the bot speaks, how long it stays, where the summary goes and the peer it runs on
+// join reads the profile's mode, longest call and summary places, then asks for the call to join.
 func (p *page) join() tea.Cmd {
 	if p.live() {
 		return p.hub.Fail("The bot is in a call already. Have it leave first, with l.")
 	}
+	p.hub.Busy("Reading the Google Meet settings...")
+	return tui.Call(p.hub, func() (map[string]string, error) {
+		read := map[string]string{}
+		for _, key := range []string{meetconfig.Mode, meetconfig.Duration, meetconfig.Deliver} {
+			got, err := p.values.Get(p.kit.Env.Ctx, &configv1.GetRequest{Key: key, Profile: p.profile})
+			if err != nil {
+				return nil, err
+			}
+			var held any
+			yaml.Unmarshal([]byte(got.GetSetting().GetValue()), &held)
+			read[key] = strings.TrimSpace(cast.ToString(held))
+		}
+		return read, nil
+	}, func(read map[string]string) tea.Cmd {
+		p.hub.Quiet()
+		return p.joinForm(read)
+	})
+}
+
+// joinForm asks for the call's address, mode, longest stay, summary places and peer.
+func (p *page) joinForm(read map[string]string) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Join a call",
 		Intro: []string{"The bot joins under its name and writes down what everyone says from the call's captions. As it is let in it " +
 			"says in the call's chat who it is, unless the settings turn that off; tell the people in the call either way."},
 		Fields: []cards.Field{
-			{ID: "url", Label: "Address", Required: true, Placeholder: "https://meet.google.com/abc-defg-hij",
-				Help: "The whole address of the Google Meet call."},
-			{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Choices: []cards.Choice{
-				{Value: "", Label: "As the settings say"},
+			{ID: "url", Label: "Address", Required: true, Help: "The whole address of the Google Meet call."},
+			{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Value: read[meetconfig.Mode], Choices: []cards.Choice{
 				{Value: meetconfig.Transcribe, Label: "Listen", Meaning: "Writes down what is said, its microphone off"},
 				{Value: meetconfig.Speak, Label: "Listen and speak", Meaning: "Also says what it is asked, in the profile's voice"}}},
-			{ID: "duration", Label: "Stays at most", Placeholder: "as the settings say", Help: "Such as 30m or 2h, or none for no limit."},
-			{ID: "deliver", Label: "Summary to", Placeholder: "as the settings say", More: true,
-				Help: "Places the summary goes, such as telegram or file:~/notes/meet.md."},
-			{ID: "node", Label: "Peer", Placeholder: "this computer", More: true,
-				Help: "A peer to run the bot on, as /peers names it, or auto."},
+			{ID: "duration", Label: "Stays at most", Value: spelled(read[meetconfig.Duration]), Help: "A number with s, m or h."},
+			{ID: "deliver", Label: "Summary to", Value: read[meetconfig.Deliver], More: true, Help: "Places as scheduled jobs name them."},
+			{ID: "node", Label: "Peer", More: true, Help: "A peer to run the bot on, as /peers names it, or auto."},
 		},
 		Submit: "Join",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
+			// The field starts at the setting's length, so a cleared field asks for an unlimited stay.
 			request := &googlemeetv1.JoinRequest{Profile: p.profile, Url: strings.TrimSpace(values["url"]), Mode: values["mode"],
-				Duration: strings.TrimSpace(values["duration"]), Deliver: strings.TrimSpace(values["deliver"]),
+				Duration: cmp.Or(strings.TrimSpace(values["duration"]), "none"), Deliver: strings.TrimSpace(values["deliver"]),
 				Node: strings.TrimSpace(values["node"])}
-			p.hub.Busy("Asking the bot to join…")
+			p.hub.Busy("Asking the bot to join...")
 			return send(p.hub, f, func() (*googlemeetv1.CallResponse, error) {
 				return p.service.Join(p.kit.Env.Ctx, request)
 			}, func(joined *googlemeetv1.CallResponse) tea.Cmd {
@@ -475,6 +501,21 @@ func (p *page) join() tea.Cmd {
 		},
 	})
 	return p.hub.Push(form)
+}
+
+// spelled writes a stored length of time as 1h30m, and 0 as empty.
+func spelled(stored string) string {
+	length, ok := config.Length(stored, time.Second)
+	if !ok || length <= 0 {
+		return ""
+	}
+	out := length.String()
+	for _, zero := range []string{"0s", "0m"} {
+		if trimmed := strings.TrimSuffix(out, zero); trimmed != out && (strings.HasSuffix(trimmed, "m") || strings.HasSuffix(trimmed, "h")) {
+			out = trimmed
+		}
+	}
+	return out
 }
 
 // Sends what a form asked, the form busy until the answer came: what the answer does, or the failure said along the bottom
@@ -519,7 +560,7 @@ func (p *page) leave(card *cards.Page) tea.Cmd {
 		return p.hub.Fail("The bot is in no call.")
 	}
 	card.Confirm(cards.Question{Text: "Have the bot leave " + p.call().GetUrl() + "?", Verb: "Leave"}, func() tea.Cmd {
-		p.hub.Busy("Leaving…")
+		p.hub.Busy("Leaving...")
 		request := &googlemeetv1.NodeRequest{Profile: p.profile, Node: p.status.GetNode()}
 		return tui.Call(p.hub, func() (*googlemeetv1.CallResponse, error) {
 			return p.service.Leave(p.kit.Env.Ctx, request)
@@ -581,7 +622,7 @@ func (p *page) calls() tea.Cmd {
 
 // Opens the bot's own browser to sign in to Google
 func (p *page) signin() tea.Cmd {
-	p.hub.Busy("Opening a browser…")
+	p.hub.Busy("Opening a browser...")
 	return tui.Call(p.hub, func() (*googlemeetv1.SignInResponse, error) {
 		return p.service.SignIn(p.kit.Env.Ctx, &googlemeetv1.ProfileRequest{Profile: p.profile})
 	}, func(signing *googlemeetv1.SignInResponse) tea.Cmd {
@@ -594,7 +635,7 @@ func (p *page) signin() tea.Cmd {
 
 // Closes the browser signed in with and says whether it holds a Google sign-in
 func (p *page) signed() tea.Cmd {
-	p.hub.Busy("Looking at the sign-in…")
+	p.hub.Busy("Looking at the sign-in...")
 	return tui.Call(p.hub, func() (*googlemeetv1.SignInResponse, error) {
 		return p.service.SignedIn(p.kit.Env.Ctx, &googlemeetv1.ProfileRequest{Profile: p.profile})
 	}, func(signed *googlemeetv1.SignInResponse) tea.Cmd {
@@ -612,7 +653,7 @@ func (p *page) signed() tea.Cmd {
 func (p *page) signout(card *cards.Page) tea.Cmd {
 	card.Confirm(cards.Question{Text: "Forget the bot's Google sign-in? It joins calls as a guest from then on.", Verb: "Sign out",
 		Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Signing out…")
+		p.hub.Busy("Signing out...")
 		return tui.Call(p.hub, func() (*googlemeetv1.SignInResponse, error) {
 			return p.service.SignOut(p.kit.Env.Ctx, &googlemeetv1.ProfileRequest{Profile: p.profile})
 		}, func(out *googlemeetv1.SignInResponse) tea.Cmd {

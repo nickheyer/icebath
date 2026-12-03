@@ -13,10 +13,9 @@ func Register(cfg *config.Config, rules func() []config.Option) {
 		Group: config.GroupSafety,
 		Order: 60,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Warn of dangerous code", About: "Hand the agent guidance when a file it writes holds a known dangerous pattern.",
-				Help:    "Such as eval of input, shell commands built from strings or pickle loads. SECURITY_GUIDANCE_DISABLE=1 turns it off.",
-				Default: true},
-			{Key: Mode, Title: "On a dangerous write", About: "What happens to a write that brings a dangerous pattern into a file.",
+			{Key: Enabled, Title: "Dangerous code", About: "Hand the agent guidance when a file it writes holds a known dangerous pattern.",
+				Help: "SECURITY_GUIDANCE_DISABLE=1 turns it off.", Default: true},
+			{Key: Mode, Title: "Dangerous writes", About: "What happens to a write that brings a dangerous pattern into a file.",
 				Help: "SECURITY_GUIDANCE_BLOCK=1 refuses every such write whatever is chosen here.", Default: "warn", Options: config.Options(
 					config.Option{Value: "warn", Title: "Warn", About: "The write goes through, and the agent reads the guidance"},
 					config.Option{Value: "first", Title: "Refuse once", About: "The first such write of a file is refused, the same write again goes"},

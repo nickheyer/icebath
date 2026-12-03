@@ -26,7 +26,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after /logs as words of the session or chat they were typed in: the terminal app reads every log of the profile and of the
+// Runs the words after /logs as words of the session they were typed in: the terminal app reads every log of the profile and of the
 // icebath folder; anywhere else the command admins read those of the profile alone, as the settings let them. A usage error is the answer
 // itself
 func (c commands) logs(ctx context.Context, call *slash.Call) (string, error) {

@@ -183,7 +183,7 @@ func (p *page) open(target string) tea.Cmd {
 					if p.state.GetChosen() == "" {
 						return nil
 					}
-					return p.choose("")
+					return p.choose(generationconfig.Auto)
 				case r.service != nil && ready(r.service) && !r.service.GetChosen():
 					return p.choose(r.service.GetName())
 				case r.service != nil:
@@ -213,7 +213,7 @@ func (p *page) open(target string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the services…")
+				p.hub.Busy("Reading the services...")
 				read := p.load(true, nil)
 				p.asked = p.reads
 				return read
@@ -431,7 +431,7 @@ func (p *page) find(name string) *generatev1.Service {
 
 // Uses a service, its model kept, or Automatic for none, saying what makes them now, and tells the screens that follow the settings
 func (p *page) choose(name string) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*generatev1.ChooseResponse, error) {
 		return p.service.Choose(p.kit.Env.Ctx, &generatev1.ChooseRequest{Profile: p.profile, Kind: p.kind.proto, Service: name})
 	}, func(response *generatev1.ChooseResponse) tea.Cmd {
@@ -441,7 +441,7 @@ func (p *page) choose(name string) tea.Cmd {
 
 // Turns the making of videos on or off
 func (p *page) makeVideos(on bool) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*generatev1.ChooseResponse, error) {
 		return p.service.Videos(p.kit.Env.Ctx, &generatev1.VideosRequest{Profile: p.profile, On: on})
 	}, func(response *generatev1.ChooseResponse) tea.Cmd {

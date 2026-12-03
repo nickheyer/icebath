@@ -1,72 +1,73 @@
 package app
 
 import (
-	"cmp"
-	"encoding/json"
-	"os"
 	"path/filepath"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/state"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// File in icebath's own folder of the windows the app had on each profile as it was last quit, by the name of the profile, which the next
-// start on that profile opens again while Reopen windows says so; this computer's alone, as backgroundsFile is
-const windowsFile = "windows.json"
+// File in the settings folder with the window layout of each start profile, reopened while Reopen windows is on
+const layoutsFile = "layouts.json"
 
-// The file of the windows, empty where icebath has no folder
-func windowsPath() string {
-	root, _, err := profile.Home()
-	if err != nil {
-		return ""
+// Path of the layouts file
+func (a *App) layoutsPath() string {
+	return filepath.Join(a.config.Dir(), layoutsFile)
+}
+
+// Key of this terminal's layout: the profile it started on, prefixed with the server address when it started on another computer's
+// server. It stays the same when the terminal connects to another server
+func (a *App) layoutKey() string {
+	if a.started == "" {
+		return a.home
 	}
-	return filepath.Join(root, windowsFile)
+	return state.Address(a.started) + " " + a.home
 }
 
-// The windows of every profile as the file keeps them, none for a file that is not there or does not read
-func readWindows(path string) map[string]wm.Layout {
-	kept := map[string]wm.Layout{}
-	if data, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(data, &kept)
-	}
-	return kept
-}
-
-// Profile the windows are kept under: the one the window works on, else this process's
-func (a *App) windowsProfile() string {
-	return cmp.Or(a.window.Profile(), a.config.Profile())
-}
-
-// The windows the app had on its profile as it was last quit, nil for none
+// Layout saved for this terminal's key, nil for none
 func (a *App) windows() *wm.Layout {
-	path := windowsPath()
-	if path == "" {
+	kept, err := fsx.ReadJSON[map[string]wm.Layout](a.layoutsPath())
+	if err != nil {
+		log.Warn().Err(err).Msg("The windows of the last run could not be read")
 		return nil
 	}
-	kept, ok := readWindows(path)[a.windowsProfile()]
+	layout, ok := kept[a.layoutKey()]
 	if !ok {
 		return nil
 	}
-	return &kept
+	return &layout
 }
 
-// Keeps the windows the app has as it quits for the next start on the profile it works on then, the other profiles' left as they are;
-// a file that can't be written is said in the log
+// Saves the layout under this terminal's key, leaving the others; called on every change and at quit
 func (a *App) keepWindows(layout wm.Layout) {
-	path := windowsPath()
-	if path == "" {
-		return
-	}
-	kept := readWindows(path)
-	kept[a.windowsProfile()] = layout
-	data, err := json.Marshal(kept)
-	if err == nil {
-		err = fsx.Write(path, data, 0o600)
-	}
+	err := fsx.UpdateJSON(a.layoutsPath(), 0o600, func(kept *map[string]wm.Layout) error {
+		if *kept == nil {
+			*kept = map[string]wm.Layout{}
+		}
+		(*kept)[a.layoutKey()] = layout
+		return nil
+	})
 	if err != nil {
 		log.Warn().Err(err).Msg("The windows of the app were not kept for the next start")
 	}
+}
+
+// Saves the layout and hands it to the next run after a reconnect, whatever Reopen windows says
+func (a *App) carry(layout wm.Layout) {
+	a.keepWindows(layout)
+	a.mu.Lock()
+	a.carried = &layout
+	a.mu.Unlock()
+}
+
+// Takes the layout carried over from a reconnect, nil for none
+func (a *App) takeCarried() *wm.Layout {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	carried := a.carried
+	a.carried = nil
+	return carried
 }

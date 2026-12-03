@@ -39,7 +39,7 @@ func (p *page) addHook() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a hook")
 	return f.Pick("When it runs.", p.eventChoices(p.listing.GetEvents()), "", func(choice tui.Choice) tea.Cmd {
 		command := cards.Field{ID: "command", Label: "Command", Path: cards.PathFile, Check: required("Give the command that runs."),
-			Help: "The command or script that runs, such as ~/hooks/check.sh. It reads what happened as JSON on its input."}
+			Help: "It reads what happened as JSON on its input."}
 		return f.Ask("", []cards.Field{command}, "Add", func(values map[string]string) tea.Cmd {
 			typed := strings.TrimSpace(values["command"])
 			send := func(ctx context.Context) (*hooksv1.ChangeResponse, error) {
@@ -71,7 +71,7 @@ func web(typed string) string {
 		return ""
 	}
 	if !strings.HasPrefix(typed, "https://") && !strings.HasPrefix(typed, "http://") || len(typed) <= len("https://") {
-		return "A web address starts with https:// or http://, such as https://example.com/hooks."
+		return "Write a web address that starts with https:// or http://."
 	}
 	return ""
 }
@@ -80,8 +80,8 @@ func web(typed string) string {
 // last step succeeds; the webhook is then in hand and the note says what was made. Going back keeps what was typed and ticked
 func (p *page) addWebhook() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a webhook")
-	address := cards.Field{ID: "url", Label: "Address", Check: web, Help: "The web address that events are posted to, such as " +
-		"https://example.com/hooks.\nAn address that holds a key, as one of Slack does, can be ${NAME} of a variable that holds it."}
+	address := cards.Field{ID: "url", Label: "Address", Check: web,
+		Help: "An address that holds a key can be ${NAME} of a variable that holds it."}
 	ticked := map[string]bool{}
 	return f.Ask("", []cards.Field{address}, "Next", func(values map[string]string) tea.Cmd {
 		url := strings.TrimSpace(values["url"])
@@ -89,7 +89,7 @@ func (p *page) addWebhook() tea.Cmd {
 			if len(events) == 0 {
 				return p.hub.Fail("Tick at least one event to post.")
 			}
-			p.hub.Busy("Saving…")
+			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
 				return p.service.AddWebhook(p.kit.Env.Ctx, &hooksv1.AddWebhookRequest{Profile: p.profile, Url: url, Events: events})
 			}, func(response *hooksv1.ChangeResponse) tea.Cmd {
@@ -130,7 +130,7 @@ func (p *page) eventTicks(ticked map[string]bool, add func(events []string) tea.
 				if ticked[choice.ID] {
 					box = "[x]"
 				}
-				rows[i] = []string{box, choice.Title, render.Dim(choice.Detail, t)}
+				rows[i] = []string{box, choice.Title, ""}
 			}
 			return append(rows, []string{"", "Add the webhook", render.Dim(strs.Count(len(chosen()), "event")+" ticked", t)})
 		},
@@ -141,7 +141,7 @@ func (p *page) eventTicks(ticked map[string]bool, add func(events []string) tea.
 			return ""
 		},
 		Detail: func(i int) []string {
-			if i >= len(choices) || list.Shows(2) {
+			if i >= len(choices) {
 				return nil
 			}
 			return []string{choices[i].Detail + "."}

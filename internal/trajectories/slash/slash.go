@@ -24,7 +24,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 }
 
 // Runs the words after /trajectory on the trajectories of the profile of the session they were typed in; a person a chat app limits to
-// some of its commands runs only the verbs that read. A usage error is the answer itself, so the chat shows it as it is
+// some of its commands runs only the verbs that read. A usage error is the answer itself, so the session shows it as it is
 func (c commands) trajectory(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, trajectoriesserver.From{Config: call.Config, Limited: call.Commands != nil}, call.Argument))
 }

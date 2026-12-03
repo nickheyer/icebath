@@ -13,9 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Address of DeepInfra's OpenAI compatible API
-const defaultBase = "https://api.deepinfra.com/v1/openai"
-
 func Register(registry *speech.Registry, catalog *models.Models) {
 	d := &deepinfra{catalog: catalog}
 	setup := speech.Setup{Keys: []string{deepinfraconfig.KeyEnv}, SignIn: deepinfraconfig.Name, Link: deepinfraconfig.Link, Badge: "paid"}
@@ -26,7 +23,7 @@ func Register(registry *speech.Registry, catalog *models.Models) {
 			Synthesize: d.synthesize,
 			Setup:      setup,
 			Choices: []speech.Choices{speech.Listed(deepinfraconfig.TTSModel, func(ctx context.Context, job *speech.Job) []string {
-				return d.models(ctx, job, "tts")
+				return d.models(ctx, job, "tts", deepinfraconfig.TTSBaseURL)
 			})},
 		}},
 		Recognizing: []speech.Recognizer{{
@@ -44,7 +41,7 @@ func Register(registry *speech.Registry, catalog *models.Models) {
 			Transcribe: d.transcribe,
 			Setup:      setup,
 			Choices: []speech.Choices{speech.Listed(deepinfraconfig.STTModel, func(ctx context.Context, job *speech.Job) []string {
-				return d.models(ctx, job, "stt")
+				return d.models(ctx, job, "stt", deepinfraconfig.STTBaseURL)
 			})},
 		}},
 	})
@@ -56,14 +53,14 @@ type deepinfra struct {
 
 func key(job *speech.Job) string { return job.Key(deepinfraconfig.KeyEnv, deepinfraconfig.Name) }
 
-// Address of a service: its setting, else DEEPINFRA_BASE_URL, else DeepInfra's
+// base returns a surface's Address setting without its trailing slash.
 func base(job *speech.Job, setting string) string {
-	return strings.TrimRight(strs.Filled(job.Text(setting, ""), strs.Filled(job.Getenv(deepinfraconfig.BaseURLEnv), defaultBase)), "/")
+	return strings.TrimRight(job.Text(setting, ""), "/")
 }
 
-// Models of a surface DeepInfra's catalog tags, in its order
-func (d *deepinfra) models(ctx context.Context, job *speech.Job, tag string) []string {
-	route := provider.Route{Provider: deepinfraconfig.Name, Spec: deepinfraconfig.Name, BaseURL: base(job, ""), APIKey: key(job)}
+// models returns the models DeepInfra's catalog tags for a surface, in its order, read at that surface's address.
+func (d *deepinfra) models(ctx context.Context, job *speech.Job, tag, setting string) []string {
+	route := provider.Route{Provider: deepinfraconfig.Name, Spec: deepinfraconfig.Name, BaseURL: base(job, setting), APIKey: key(job)}
 	return d.catalog.TaggedIDs(ctx, job.Config, route, tag)
 }
 
@@ -75,7 +72,7 @@ func (d *deepinfra) synthesize(ctx context.Context, job *speech.Job, request spe
 	}
 	model := job.Text(deepinfraconfig.TTSModel, "")
 	if model == "" {
-		candidates := d.models(ctx, job, "tts")
+		candidates := d.models(ctx, job, "tts", deepinfraconfig.TTSBaseURL)
 		if len(candidates) == 0 {
 			return "", speech.Misconfigured("No DeepInfra TTS model available. Pin one in config.yaml under tts.deepinfra.model, or check connectivity to " +
 				"api.deepinfra.com so the live catalog can be fetched.")
@@ -96,7 +93,7 @@ func (d *deepinfra) transcribe(ctx context.Context, job *speech.Job, path string
 	}
 	model := hints.Model
 	if model == "" {
-		if candidates := d.models(ctx, job, "stt"); len(candidates) > 0 {
+		if candidates := d.models(ctx, job, "stt", deepinfraconfig.STTBaseURL); len(candidates) > 0 {
 			model = candidates[0]
 		}
 	}

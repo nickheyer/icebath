@@ -40,7 +40,7 @@ type Step struct {
 	Setting string `protobuf:"bytes,8,opt,name=setting,proto3" json:"setting,omitempty"`
 	Area    string `protobuf:"bytes,9,opt,name=area,proto3" json:"area,omitempty"`
 	Slash   string `protobuf:"bytes,10,opt,name=slash,proto3" json:"slash,omitempty"`
-	// Of the computer the window runs on, read by the window
+	// Of the computer the terminal runs on, read by the terminal
 	Here bool `protobuf:"varint,11,opt,name=here,proto3" json:"here,omitempty"`
 	// It can be tried
 	Proves        bool   `protobuf:"varint,12,opt,name=proves,proto3" json:"proves,omitempty"`

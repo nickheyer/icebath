@@ -15,6 +15,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/hookroutes"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -33,11 +35,21 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 		return nil
 	}
 	posted := func(kind string) bool { return s.of(&Hook{Kind: kind}).Posted }
+	// A shared secret that names an unset variable gives no secret, so each route that takes it says why
+	unshared := tools.Unusable(cfg, webhooksconfig.Secret)
 	var out []*Hook
 	for _, r := range hookroutes.Parse(webhooksconfig.Routes, table, cfg.GetString(webhooksconfig.Secret), posted) {
+		folders, err := filesconfig.JobFolders(r.Writable)
+		if err != nil {
+			r.Problems = append(r.Problems, r.Key+".writable: "+err.Error())
+		}
+		if r.Shared && unshared != nil {
+			r.Problems = append(r.Problems, r.Key+": "+unshared.Error())
+		}
 		hook := &Hook{Name: r.Name, Description: r.Description, Events: r.Events, Secret: r.Secret, Scheme: r.Scheme, Unsigned: r.Unsigned,
 			Prompt: r.Prompt, Skills: r.Skills, Deliver: r.Deliver, DeliverOnly: r.DeliverOnly, CronJob: r.CronJob, Script: r.Script,
-			Disabled: !r.Enabled, Kind: r.Kind, Resources: r.Resources, Changes: r.Changes, Data: r.ResourceData, Declared: true, Setting: r.Key}
+			Disabled: !r.Enabled, Kind: r.Kind, Resources: r.Resources, Changes: r.Changes, Data: r.ResourceData, Declared: true, Setting: r.Key,
+			Writable: folders}
 		if r.Filters != "" {
 			hook.Filters = json.RawMessage(r.Filters)
 		}

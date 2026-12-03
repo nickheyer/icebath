@@ -10,12 +10,13 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Loops",
-		About: "Prompts that come back to a chat on their own, set with /loop and /heartbeat",
+		About: "Prompts that come back to a session on their own, set with /loop and /heartbeat",
 		Group: config.GroupSessions,
 		Order: 45,
 		Settings: []config.Setting{
 			{Key: MaxTicks, Title: "Wakeups", About: "How many wakeups a loop makes before it pauses, when it names no number.",
-				Help: "A loop given a number of runs of its own makes that many and ends.", Default: 100, Zero: "No limit", Counts: "wakeups"},
+				Help: "A loop given a number of runs of its own makes that many and ends.", Default: 100, Empty: true, Counts: "wakeups",
+				Least: config.Num(1)},
 			{Key: MinInterval, Title: "Minimum", About: "The shortest time a loop with an interval waits between wakeups.",
 				Help: "A shorter interval asked for is raised to this.", Default: 30 * time.Second, Min: config.Bound(5 * time.Second),
 				Advanced: true},

@@ -69,7 +69,7 @@ func (t *Tools) Standings(cfg *config.Config) []Standing {
 	return t.standings(cfg, defs, off, lacks)
 }
 
-// Every tool of every profile in the order the registrants give them, so a chat of any profile can name the tools it calls, with what each
+// Every tool of every profile in the order the registrants give them, so a session of any profile can name the tools it calls, with what each
 // lacks to run for the profile by its place, and how every group of the profile's own tools stands as Standings tells: each tool's check run
 // once for both, the checks side by side and sharing their answers, a tool of the profile's that runs code held back as its sessions hold it
 func (t *Tools) Listing(cfg *config.Config) (standings []Standing, defs []Def, lacks []string) {

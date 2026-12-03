@@ -15,7 +15,7 @@ var Shape = access.Shape{Env: "WHATSAPP", Groups: true, Mentions: true, ID: "a p
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: PhoneNumber, Title: "Number", About: "The phone number of the WhatsApp account that is linked.",
-			Help: "With the country code, such as +15551234567. Once it is set, icebath shows a code to type under Linked devices in " +
+			Help: "With a plus sign and the country code. Once it is set, icebath shows a code to type under Linked devices in " +
 				"WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},
 		{Key: Mode, Title: "Account", About: "Whose account is linked, which decides whose messages are answered.", Default: ModeBot,
 			Env: []string{"WHATSAPP_MODE"}, Options: config.Options(
@@ -28,7 +28,7 @@ func Register(cfg *config.Config) {
 	settings = append(settings,
 		config.Setting{Key: ReplyPrefix, Title: "Answer heading", About: "A line put before each answer in the chat with yourself.",
 			Help:    "It tells the agent's words from your own, as both come from your account. Write \\n in it to start a new line.",
-			Default: DefaultHeading, Zero: "None", Env: []string{"WHATSAPP_REPLY_PREFIX"}},
+			Default: DefaultHeading, Empty: true, Env: []string{"WHATSAPP_REPLY_PREFIX"}},
 		config.Setting{Key: Owner, Title: "Your own messages", About: "Hand what you type on the phone of the account to the agent too.",
 			Help: "Only on an account of the agent's own, in direct chats with people who may write to it. The agent reads it marked as " +
 				"yours.", Default: false, Env: []string{"WHATSAPP_FORWARD_OWNER_MESSAGES"}},
@@ -41,7 +41,7 @@ func Register(cfg *config.Config) {
 			Advanced: true},
 		config.Setting{Key: SendGap, Title: "Send gap", About: "The least time between two messages that the account sends.",
 			Help:    "WhatsApp may shut out an account that sends fast, so the parts of a long reply keep this far apart.",
-			Default: 300 * time.Millisecond, Unit: time.Millisecond, Zero: "None", Min: config.Bound(0),
+			Default: 300 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0),
 			Env: []string{"WHATSAPP_CHUNK_DELAY_MS"}, Advanced: true},
 		config.Setting{Key: SendTimeout, Title: "Send timeout", About: "How long sending one message may take before it counts as failed.",
 			Help: "A message that failed is sent again later. Sending a large file takes longer.", Default: 2 * time.Minute,

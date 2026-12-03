@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
@@ -161,13 +162,24 @@ type checkpointEntry struct {
 	Unit      string    `json:"systemd_unit,omitempty"`
 }
 
-func checkpointPath(cfg *config.Config) string {
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "processes.json")
+// Folder of the checkpoints of the profile's background jobs, one file for each process that runs some, named by the key of its record
+func checkpointsDir(cfg *config.Config) string {
+	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "jobs")
 }
 
-// Writes the running jobs of the profile to its checkpoint
+// Checkpoint of the jobs the process of the key runs for the profile
+func checkpointPath(cfg *config.Config, key string) string {
+	return filepath.Join(checkpointsDir(cfg), key+".json")
+}
+
+// Writes the running jobs of the profile this process runs to its own checkpoint, which no other process writes; nothing for a process
+// that has no record, whose jobs no other process could tell from a live one's
 func (r *Jobs) checkpoint(cfg *config.Config) {
 	if cfg == nil {
+		return
+	}
+	key := self.Load().Key()
+	if key == "" {
 		return
 	}
 	r.saving.Lock()
@@ -188,17 +200,17 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 	}
 	entries = append(entries, r.unresolved[cfg.Profile()]...)
 	r.mu.Unlock()
-	path := checkpointPath(cfg)
+	path := checkpointPath(cfg, key)
+	if len(entries) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Debug().Err(err).Msg("Failed to remove an empty checkpoint file")
+		}
+		return
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		log.Debug().Err(err).Msg("Failed to write checkpoint file")
 		return
 	}
-	unlock, err := fsx.Lock(context.Background(), path+".lock", 10*time.Second)
-	if err != nil {
-		log.Debug().Err(err).Msg("Failed to write checkpoint file")
-		return
-	}
-	defer unlock()
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err == nil {
 		err = fsx.Write(path, data, 0o600)
@@ -223,15 +235,41 @@ func (t *Terminal) Outlive() {
 	}
 }
 
-// Takes up the jobs the profile's checkpoint names whose process still runs
+// Takes up the jobs of the profile that processes which are gone left running, from each one's checkpoint: a live process's jobs stay its
+// own. The checkpoint of a gone process is read and removed under its lock, so two processes starting at once never take the same jobs
 func (r *Jobs) recover(cfg *config.Config) {
-	data, err := os.ReadFile(checkpointPath(cfg))
+	files, err := filepath.Glob(filepath.Join(checkpointsDir(cfg), "*.json"))
+	if err != nil {
+		return
+	}
+	mine := self.Load().Key()
+	for _, path := range files {
+		key := strings.TrimSuffix(filepath.Base(path), ".json")
+		if key == mine || running.Live(r.t.config.Dir(), key) {
+			continue
+		}
+		r.adopt(cfg, path)
+	}
+	r.checkpoint(cfg)
+}
+
+// Takes up the jobs the checkpoint of a gone process names whose process still runs, removing the checkpoint once they are this process's
+func (r *Jobs) adopt(cfg *config.Config, path string) {
+	unlock, err := fsx.Lock(context.Background(), path+".lock", 10*time.Second)
+	if err != nil {
+		return
+	}
+	defer func() {
+		unlock()
+		os.Remove(path + ".lock")
+	}()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
 	var entries []checkpointEntry
 	if err := json.Unmarshal(data, &entries); err != nil {
-		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("The process checkpoint is unreadable, so no background process is recovered")
+		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("A process checkpoint is unreadable, so its background processes are not recovered")
 		return
 	}
 	var unresolved []checkpointEntry
@@ -276,7 +314,11 @@ func (r *Jobs) recover(cfg *config.Config) {
 		log.Info().Msgf("Recovered detached process: %s (pid=%d)", strs.Head(command, 60), entry.Pid)
 	}
 	r.mu.Lock()
-	r.unresolved[cfg.Profile()] = unresolved
+	r.unresolved[cfg.Profile()] = append(r.unresolved[cfg.Profile()], unresolved...)
 	r.mu.Unlock()
+	// The jobs are this process's now, kept in its own checkpoint before the gone process's goes
 	r.checkpoint(cfg)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		log.Debug().Err(err).Msg("Failed to remove the checkpoint of a process that is gone")
+	}
 }

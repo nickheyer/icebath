@@ -59,7 +59,6 @@ type Manager struct {
 	config  *config.Config
 	catalog *mcp.Registry
 	helpers Helpers
-	learned *auxiliary.State
 	owner   mcp.Owner
 	// Sign ins in progress, by id
 	logins sync.Map
@@ -78,7 +77,7 @@ type Manager struct {
 }
 
 func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
-	m := &Manager{config: cfg, catalog: catalog, helpers: helpers, learned: auxiliary.NewState(), owner: owner, pools: map[string]*pool{},
+	m := &Manager{config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
 		lent: map[string]*pool{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}}}
 	m.ops = newOperations(m)
 	return m
@@ -109,6 +108,8 @@ type pool struct {
 	bundled []mcp.Entry
 	// What a pool of lent servers is of, nil for the pool of a profile's own servers
 	loan *loan
+	// asker is the latest preparing session's install consent, which a server's runtime install asks through.
+	asker packages.Consent
 
 	// Tools of every server, built again once something changed, and how many tools each server offered before a name two servers map to
 	// went to the first
@@ -257,6 +258,13 @@ func (p *pool) spec(name string) (*spec, bool) {
 }
 
 // Starts a discovery pass of every enabled server not yet connected, unless one runs; the pass that runs or ran last
+// ask keeps the session's install consent for the servers this pool connects next.
+func (p *pool) ask(consent packages.Consent) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asker = consent
+}
+
 func (p *pool) discover(workspace string) *discovery {
 	p.mu.Lock()
 	if p.workspace == "" && workspace != "" {
@@ -283,9 +291,13 @@ func (p *pool) discover(workspace string) *discovery {
 		return p.run
 	}
 	p.run = run
+	ctx := context.Background()
+	if p.asker != nil {
+		ctx = packages.WithConsent(ctx, p.asker)
+	}
 	go func() {
 		defer close(run.done)
-		p.connectAll(context.Background(), awaiting)
+		p.connectAll(ctx, awaiting)
 	}()
 	return run
 }
@@ -340,6 +352,12 @@ func (p *pool) connectAll(ctx context.Context, specs map[string]*spec) {
 
 // Connects one server within its connect timeout, keeping a task that parked by itself so it comes back when it can
 func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
+	if err := s.unreached(); err != nil {
+		p.mu.Lock()
+		p.failures[s.Name] = err.Error()
+		p.mu.Unlock()
+		return nil, err
+	}
 	srv := newServer(p, s)
 	p.mu.Lock()
 	if p.m.closed {

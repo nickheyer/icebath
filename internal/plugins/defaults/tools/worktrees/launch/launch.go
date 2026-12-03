@@ -2,6 +2,7 @@ package launch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/launch"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
@@ -40,14 +40,14 @@ type Trees struct {
 	created []*worktreesv1.Tree
 }
 
-// Notes a tree /worktree new made, the one the window works in from now on
+// Notes a tree /worktree new made, the one the terminal works in from now on
 func (t *Trees) Made(tree *worktreesv1.Tree) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.created = append(t.created, tree)
 }
 
-// Tree the window works in: the newest /worktree new made, else the launch's own; nil for none
+// Tree the terminal works in: the newest /worktree new made, else the launch's own; nil for none
 func (t *Trees) Active() *worktreesv1.Tree {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -89,24 +89,22 @@ func say(lines []string) {
 	}
 }
 
+// Runs the launch in the folder of its tree: the process keeps its own working folder, and the session works in the tree's
 func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launch.Given, run launch.Run) error {
 	service := worktreesv1connect.NewWorktreeServiceClient(conn)
 	want := given.Has("-w") || own(ctx, configv1connect.NewConfigServiceClient(conn))
-	start, err := os.Getwd()
-	if err != nil {
-		return err
+	start := launch.Folder(ctx)
+	if start == "" {
+		return errors.New("The folder this launch works in could not be read.")
 	}
 	if id := sessions.Resumed(ctx); id != "" && !want {
 		if recreated, err := service.Recreate(ctx, &worktreesv1.RecreateRequest{SessionId: id}); err == nil && recreated.GetPath() != "" {
 			fmt.Println("Made the worktree of this session again at " + recreated.GetPath() + ".")
-			if err := os.Chdir(recreated.GetPath()); err != nil {
-				fmt.Printf("⚠ Could not open the worktree of this session at %s: %v.\n", recreated.GetPath(), err)
-			}
+			ctx = launch.WithFolder(ctx, recreated.GetPath())
 		}
 	}
 	if want {
-		created, err := service.Create(ctx, &worktreesv1.CreateRequest{Directory: start, Pid: int64(os.Getpid()), Launch: true,
-			Profile: picked.Picked(ctx)})
+		created, err := service.Create(ctx, &worktreesv1.CreateRequest{Directory: start, Pid: int64(os.Getpid()), Launch: true})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "✗ Could not make the worktree. "+strs.Full(tui.Reason(err)))
 			return exit(1)
@@ -115,16 +113,13 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 		if created.GetTree() == nil {
 			return exit(1)
 		}
-		if err := os.Chdir(created.GetTree().GetPath()); err != nil {
-			return err
-		}
+		ctx = launch.WithFolder(ctx, created.GetTree().GetPath())
 		l.trees.mu.Lock()
 		l.trees.launch = created.GetTree()
 		l.trees.mu.Unlock()
 	}
-	err = run(ctx)
+	err := run(ctx)
 	ctx = context.WithoutCancel(ctx)
-	os.Chdir(start)
 	l.settleMade(ctx, service)
 	l.trees.mu.Lock()
 	tree := l.trees.launch
@@ -135,8 +130,8 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 		if err == nil {
 			choice = ask(ctx, service, tree)
 		}
-		if settled, settleErr := service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Choice: choice, Launch: true, Pid: int64(os.Getpid()),
-			Profile: picked.Picked(ctx)}); settleErr == nil {
+		if settled, settleErr := service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Choice: choice, Launch: true,
+			Pid: int64(os.Getpid())}); settleErr == nil {
 			say(settled.GetLines())
 		} else {
 			fmt.Fprintln(os.Stderr, "✗ Could not tidy up the worktree "+tree.GetPath()+". "+strs.Full(tui.Reason(settleErr)))
@@ -145,7 +140,7 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 	return err
 }
 
-// Settles the trees /worktree new made, newest first, asking what to do with the one the window worked in last
+// Settles the trees /worktree new made, newest first, asking what to do with the one the terminal worked in last
 func (l *launcher) settleMade(ctx context.Context, service worktreesv1connect.WorktreeServiceClient) {
 	l.trees.mu.Lock()
 	created := slices.Clone(l.trees.created)
@@ -156,8 +151,7 @@ func (l *launcher) settleMade(ctx context.Context, service worktreesv1connect.Wo
 		if i == len(created)-1 {
 			choice = ask(ctx, service, tree)
 		}
-		if settled, err := service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Choice: choice, Pid: int64(os.Getpid()),
-			Profile: picked.Picked(ctx)}); err == nil {
+		if settled, err := service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Choice: choice, Pid: int64(os.Getpid())}); err == nil {
 			say(settled.GetLines())
 		} else {
 			fmt.Fprintln(os.Stderr, "✗ Could not tidy up the worktree "+tree.GetPath()+". "+strs.Full(tui.Reason(err)))

@@ -17,50 +17,46 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// How a range of counts is typed, said where one is asked for
-const rangeHelp = "A range such as 10-200, 10+ for at least 10, -200 for at most 200, or one number."
+// rangeTakes refuses a range typed wrong with the forms a range takes.
+const rangeTakes = "10-200, 10+, -200 or 10"
 
-// Why sessions ended, as the filter of a cleanup or an export offers them
+// endings lists why sessions ended, for the Delete, Archive and Export filters.
+// A filter without one takes every ending.
 var endings = []cards.Choice{
-	{Value: "", Label: "Any", Meaning: "Whatever ended them"},
 	{Value: sessions.EndNewSession, Label: "New", Meaning: "Left for a new session"},
 	{Value: sessions.EndCompression, Label: "Summarized", Meaning: "Went on in a session that holds their summary"},
-	{Value: sessions.EndUserClosed, Label: "Closed", Meaning: "Closed by you on the sessions screen"},
-	{Value: sessions.EndClosed, Label: "Evicted", Meaning: "Closed by the server to stay under its limit, or as it stopped"},
-	{Value: sessions.EndOrphan, Label: "Crashed", Meaning: "Left open by a process that died"},
-	{Value: sessions.EndDisconnected, Label: "Abandoned", Meaning: "Left idle after their last window went away"},
-	{Value: sessions.EndReset, Label: "Reset", Meaning: "Their chat was reset"},
-	{Value: sessions.EndSwitch, Label: "Switched", Meaning: "Their chat moved to another session"},
-	{Value: sessions.EndIdle, Label: "Idle", Meaning: "Their chat sat idle too long"},
-	{Value: sessions.EndDaily, Label: "Daily", Meaning: "Their chat started over for the day"},
-	{Value: sessions.EndSuspended, Label: "Suspended", Meaning: "Their chat was suspended"},
-	{Value: sessions.EndResumeExpired, Label: "Expired", Meaning: "Their resume waited too long"},
+	{Value: sessions.EndReset, Label: "Reset", Meaning: "Reset in a chat app"},
+	{Value: sessions.EndSwitch, Label: "Switched", Meaning: "Left for another session in a chat app"},
+	{Value: sessions.EndIdle, Label: "Idle", Meaning: "Sat idle too long in a chat app"},
+	{Value: sessions.EndDaily, Label: "Daily", Meaning: "Started over for the day in a chat app"},
+	{Value: sessions.EndSuspended, Label: "Suspended", Meaning: "Suspended in a chat app"},
+	{Value: sessions.EndResumeExpired, Label: "Expired", Meaning: "Waited too long to be resumed"},
 	{Value: sessions.EndImported, Label: "Imported", Meaning: "Brought in from another agent"},
 }
 
 // Fields of the conditions that pick sessions, the idle one starting at the days given: the everyday ones first and the rest behind the
 // more row, as Delete, Archive and Export ask them
 func conditions(idle string) []cards.Field {
-	moment := " " + sessions.MomentHelp
 	return []cards.Field{
-		{ID: "idle", Label: "Idle", Value: idle, Help: "Only sessions last used longer ago than this." + moment},
-		{ID: "title", Label: "Title", Help: "Only sessions whose title holds these words, such as scratch."},
-		{ID: "source", Label: "From", Help: "Only sessions from this place, such as cli or telegram."},
+		{ID: "idle", Label: "Idle", Value: idle, Help: "Only sessions last used longer ago than this."},
+		{ID: "title", Label: "Title", Help: "Only sessions whose title holds these words."},
+		{ID: "source", Label: "From", Help: "Only sessions from this place."},
 		{ID: "folder", Label: "Folder", Path: cards.PathFolder, Help: "Only sessions that worked in this folder or one inside it."},
-		{ID: "recent", Label: "Recent", More: true, Help: "Only sessions used within this time, or since this date." + moment},
-		{ID: "after", Label: "After", More: true, Help: "Only sessions started within this time, or since this date." + moment},
-		{ID: "before", Label: "Before", More: true, Help: "Only sessions started longer ago than this, or before this date." + moment},
-		{ID: "model", Label: "Model", More: true, Help: "Only sessions whose model name holds these words, such as sonnet."},
-		{ID: "provider", Label: "Provider", More: true, Help: "Only sessions billed through this provider, such as openrouter."},
+		{ID: "recent", Label: "Recent", More: true, Help: "Only sessions used within this time, or since this date."},
+		{ID: "after", Label: "After", More: true, Help: "Only sessions started within this time, or since this date."},
+		{ID: "before", Label: "Before", More: true, Help: "Only sessions started longer ago than this, or before this date."},
+		{ID: "model", Label: "Model", More: true, Help: "Only sessions whose model name holds these words."},
+		{ID: "provider", Label: "Provider", More: true, Help: "Only sessions billed through this provider."},
 		{ID: "branch", Label: "Branch", More: true, Help: "Only sessions whose git branch holds these words."},
-		{ID: "ended", Label: "Ended", Kind: cards.FieldChoice, Choices: endings, More: true, Help: "Only sessions that ended this way."},
+		{ID: "ended", Label: "Ended", Kind: cards.FieldChoice, Choices: endings, Unset: true, More: true,
+			Help: "Only sessions that ended this way."},
 		{ID: "user", Label: "User", More: true, Help: "Only sessions of this user id on a chat platform."},
 		{ID: "chat", Label: "Chat", More: true, Help: "Only sessions of this chat or channel id on a chat platform."},
-		{ID: "kind", Label: "Kind", More: true, Help: "Only sessions of this kind of chat, such as dm or group."},
-		{ID: "messages", Label: "Messages", More: true, Check: whole, Help: "Only sessions with this many messages. " + rangeHelp},
-		{ID: "tokens", Label: "Tokens", More: true, Check: whole, Help: "Only sessions with this many tokens in and out. " + rangeHelp},
-		{ID: "calls", Label: "Calls", More: true, Check: whole, Help: "Only sessions with this many tool calls. " + rangeHelp},
-		{ID: "cost", Label: "Cost", More: true, Check: spent, Help: "Only sessions that cost this many US dollars. " + rangeHelp},
+		{ID: "kind", Label: "Kind", More: true, Help: "Only sessions of this kind of chat."},
+		{ID: "messages", Label: "Messages", More: true, Check: whole, Help: "Only sessions with this many messages, or a range of them."},
+		{ID: "tokens", Label: "Tokens", More: true, Check: whole, Help: "Only sessions with this many tokens in and out, or a range of them."},
+		{ID: "calls", Label: "Calls", More: true, Check: whole, Help: "Only sessions with this many tool calls, or a range of them."},
+		{ID: "cost", Label: "Cost", More: true, Check: spent, Unit: "US dollars", Help: "Only sessions that cost this much, or a range of it."},
 	}
 }
 
@@ -156,7 +152,7 @@ func whole(text string) string {
 		}
 	}
 	if !ok {
-		return "Type a range of whole numbers. " + rangeHelp
+		return rangeTakes
 	}
 	return ""
 }
@@ -164,7 +160,7 @@ func whole(text string) string {
 // Why the text is no range of dollars, empty when it is one or empty
 func spent(text string) string {
 	if _, _, ok := span(text); !ok {
-		return "Type a range of dollars. " + rangeHelp
+		return rangeTakes
 	}
 	return ""
 }

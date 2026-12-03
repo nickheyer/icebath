@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
@@ -395,6 +397,14 @@ func (a *attempt) settings() map[string]any {
 	if len(kept) != len(disabled) {
 		values[toolsconfig.Disabled] = strs.List(kept)
 	}
+	// The task's own Writable folders, else the board's
+	folders := a.task.Writable
+	if len(folders) == 0 {
+		if owner, err := a.dispatcher.boards.Board(a.slug); err == nil {
+			folders = owner.Writable
+		}
+	}
+	maps.Copy(values, filesconfig.JobSettings(folders))
 	if a.task.MaxRuntime > 0 {
 		raised := max(a.task.MaxRuntime-board.TerminalGrace, time.Second)
 		for _, key := range []string{terminalconfig.Timeout, toolsconfig.MaxForeground} {

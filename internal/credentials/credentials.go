@@ -2,6 +2,8 @@ package credentials
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 // Where a credential was found
@@ -73,15 +76,47 @@ type Registry struct {
 	registrants []Registrant
 	// What every registry of the host shares, nil for a registry of its own
 	pool *pool
+	// Registry this one was registered into, which holds what it registers; nil for the host's own
+	into *Registry
 }
 
+// Adds a source of credentials to the host's one list. A registry registered into another hands over its sources once, and from then on
+// registers into the host and answers as the host does, so no list is nested in another
 func (r *Registry) Register(registrant Registrant) {
-	r.registrants = append(r.registrants, registrant)
+	root := r.root()
+	if nested, ok := registrant.(*Registry); ok {
+		if nested.root() == root {
+			return
+		}
+		held := nested.registrants
+		nested.registrants, nested.into = nil, root
+		if nested.pool == nil {
+			nested.pool = root.pool
+		}
+		root.registrants = append(root.registrants, held...)
+		return
+	}
+	root.registrants = append(root.registrants, registrant)
+}
+
+// The registry that holds every source: the host's own, which every registry registered into it answers through
+func (r *Registry) root() *Registry {
+	for r.into != nil {
+		r = r.into
+	}
+	return r
 }
 
 func (r *Registry) Credential(account Account) (Credential, bool) {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if credential, ok := registrant.Credential(account); ok {
+			// Its key and the secrets of its headers reach the logs before anything uses them, as a key another program's sign-in holds or
+			// one a renewal minted comes from nowhere the settings keep
+			secrets := []string{credential.APIKey}
+			for name, value := range credential.Headers {
+				secrets = append(secrets, redact.Carried(map[string][]string{name: {value}})...)
+			}
+			redact.Got(account.Provider.Settings.Profile(), secrets...)
 			return credential, true
 		}
 	}
@@ -237,15 +272,28 @@ func New() *Credentials {
 }
 
 // Renews the credentials of the config's profiles under its folder's locks, reading the config again before each renewal so that what
-// another process renewed is seen
+// another process renewed is seen, and keeps what it learns of their accounts in each profile's state folder
 func (c *Credentials) Keep(cfg *config.Config) {
 	c.pool.config = cfg
 }
 
-// Ends the renewals made behind a glance, and starts none after, as the server that serves the credentials stops
+// Nothing runs behind the credentials, so closing them ends nothing
 func (c *Credentials) Close() error {
-	c.pool.stop()
 	return nil
+}
+
+// Writes the fields given into the account in one write of its whole entry, a nil value taking a field away, so no reader sees part of
+// the change, such as a renewed token without its refresh token
+func (a Account) Rewrite(fields map[string]any) error {
+	if a.Name == "" {
+		return errors.New("There is no account to keep a sign-in in.")
+	}
+	// Read and written under one hold of the settings file, so a change another process or a person made to the account meanwhile is kept
+	err := a.Fields.Merge(fields)
+	if errors.Is(err, config.ErrGone) {
+		return fmt.Errorf("The account %s is gone, so its sign-in was not kept.", a.Name)
+	}
+	return err
 }
 
 // Adds a registrant, a nested registry sharing what the host keeps of its accounts

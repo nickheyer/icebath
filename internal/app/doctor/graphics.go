@@ -23,7 +23,7 @@ const drawnWithin = 30 * 24 * time.Hour
 // tmux, which passes kitty's images on to kitty and Ghostty only while its allow-passthrough option is on; a protocol a terminal refused;
 // Images set to a way a terminal does not draw; and a terminal that did not answer what it draws
 func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	drawn := app.Drawn()
+	drawn := app.Drawn(cfg.Dir())
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))
 	if mode == gfx.ModeOff {
 		return []doctor.Finding{{Status: doctor.Note, Text: "Images are set off, so no window draws one", Key: "off"}}, nil

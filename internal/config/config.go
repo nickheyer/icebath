@@ -104,11 +104,14 @@ type Setting struct {
 	Apply Apply
 	// Command that changes it as well, without its slash
 	Slash string
-	// What is in effect while it holds its zero value, shown in place of that value, such as No limit: the zero value is 0, empty text, an
-	// empty list or an empty table
-	Zero string
-	// Value Zero speaks of when it is not the zero value of the kind, such as -1
-	ZeroValue any
+	// Its zero value is the empty value: the field shows nothing and an empty input stores it
+	Empty bool
+	// Nullable lets a number or a length be unset, which differs from 0. Its default is unset, and an empty input unsets it.
+	// Least, Most, Min and Max bound a set value. Present tells a reader whether it is set.
+	Nullable bool
+	// Follows is the key an unset value comes from, or a fact's key such as FollowsCores, FollowsHost, FollowsHome and FollowsTemp.
+	// Empty follows nothing. An Empty setting follows at its zero value. Any other follows while unset, and only a set value.
+	Follows string
 	// What a number counts, in the plural, shown after it: tokens, characters, MB. A count of bytes is shown in the largest unit that fits,
 	// a share as a percentage and a number that names a thing digit for digit
 	Counts string
@@ -118,7 +121,7 @@ type Setting struct {
 	Need bool
 	// What text must start with, one of them, such as https:// for an address; any text when empty
 	Starts []string
-	// Least and most a number may be, no bound when nil; the value Zero speaks of is taken whatever they are
+	// Least and most a number may be, no bound when nil; the zero value of an Empty setting is taken whatever they are
 	Least, Most *float64
 	// What one entry of a table holds, nil for a table whose entries are free. On a list whose default is a list of anything, what one
 	// record of the list holds
@@ -134,16 +137,34 @@ type Setting struct {
 	Path *Path
 	// A list whose order matters, such as models tried one after another: its items move up and down where it is changed
 	Ordered bool
+	// How a list written as one text splits into its items when the text is no JSON list: SplitWords, the zero value, SplitCommas,
+	// SplitLines or SplitArgs
+	Split Split
 	// Unit a length of time is kept in, as a number of it: a second when zero
 	Unit time.Duration
 	// Least and most a length of time may be, no bound when nil
 	Min, Max *time.Duration
-	// A stored length of time under the least gives way to the default rather than to the least
+	// DefaultBelow changes nothing any more: every length outside its bounds reads the default, by the rule in judge
 	DefaultBelow bool
-	// What a length of time left unset means, such as no limit, when it has no default: the setting then holds nothing until one is written
-	Null string
 	// Values its text may name as ${NAME} beyond the variables of the profile, nil for a setting read with those alone
 	Supplies *Supply
+	// ShownWhen shows the row only while another setting reads a listed value. A nil ShownWhen shows it always.
+	// Lists, search and the status leave the row out at other times, and keep its value.
+	ShownWhen *When
+}
+
+// When gives a top-level setting's key and the values that show a row.
+type When struct {
+	Key string
+	Is  []string
+}
+
+// Shown reports whether the setting's row shows now, by its ShownWhen.
+func (c *Config) Shown(setting Setting) bool {
+	if setting.ShownWhen == nil {
+		return true
+	}
+	return slices.Contains(setting.ShownWhen.Is, fmt.Sprint(c.Get(setting.ShownWhen.Key)))
 }
 
 // When a change of a setting takes hold
@@ -159,6 +180,9 @@ const (
 	// Once icebath is started again
 	Restart
 )
+
+// Tag a value that follows a fact of this computer shows after it
+const followsComputer = "computer"
 
 // What a number counts that is not shown as it is counted
 const (
@@ -362,6 +386,112 @@ func (s Setting) option(value string) bool {
 	return s.Options == nil || slices.ContainsFunc(s.Options(), func(option Option) bool { return option.Value == value })
 }
 
+// blankUnset reports whether a blank text counts as not set for the setting.
+// That holds for a text, a path or a choice that is not Empty and has a default that is not blank.
+func (s Setting) blankUnset(text string) bool {
+	if s.Empty || strings.TrimSpace(text) != "" || Referencing(text) {
+		return false
+	}
+	if kind := s.Kind(); kind != Text && kind != Choice {
+		return false
+	}
+	def, _ := s.Default.(string)
+	return strings.TrimSpace(def) != ""
+}
+
+// dangling reports whether the text refers to an unset or blank variable, or to a secret store, and nothing supplies it.
+// Such a reference never reaches a reader, because the value counts as not set.
+func (c *Config) dangling(setting Setting, text string) bool {
+	if !Referencing(text) {
+		return false
+	}
+	for _, raw := range reference.FindAllString(text, -1) {
+		name := referenced(strings.TrimSpace(raw[2 : len(raw)-1]))
+		switch {
+		case name == "":
+			return true
+		case setting.Supplies != nil && setting.Supplies.Has != nil && setting.Supplies.Has(c, name):
+		default:
+			if value, ok := c.LookupEnv(name); !ok || strings.TrimSpace(value) == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// danglingFields copies the records and reads each dangling field text as not set.
+func (c *Config) danglingFields(setting Setting, value any) any {
+	if setting.Entry == nil || len(setting.Entry.Fields) == 0 {
+		return value
+	}
+	record := func(item any) any {
+		fields, ok := item.(map[string]any)
+		if !ok {
+			return item
+		}
+		var out map[string]any
+		for _, field := range setting.Entry.Fields {
+			text, isText := fields[field.Key].(string)
+			if field.Supplies == nil {
+				field.Supplies = setting.Supplies
+			}
+			if !isText || !c.dangling(field, text) {
+				continue
+			}
+			if out == nil {
+				out = maps.Clone(fields)
+			}
+			out[field.Key] = field.DefaultValue()
+		}
+		if out == nil {
+			return item
+		}
+		return out
+	}
+	switch records := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(records))
+		for name, item := range records {
+			out[name] = record(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(records))
+		for i, item := range records {
+			out[i] = record(item)
+		}
+		return out
+	}
+	return value
+}
+
+// danglingDropped returns the list without its dangling texts.
+func (c *Config) danglingDropped(setting Setting, items []any) []any {
+	kept := make([]any, 0, len(items))
+	for _, item := range items {
+		if text, ok := item.(string); ok && c.dangling(setting, text) {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept
+}
+
+// zeroHeld reports whether the setting can hold its zero as a value without Empty.
+// Toggles, lists and tables hold their zero. Numbers and lengths hold it unless their least is above 0.
+func (s Setting) zeroHeld() bool {
+	switch s.Kind() {
+	case Toggle, List, Table:
+		return true
+	case Number:
+		return s.Least == nil || *s.Least <= 0
+	case Duration:
+		return s.Min == nil || *s.Min <= 0
+	}
+	return false
+}
+
 func (s Setting) allowed() string {
 	var values []string
 	for _, option := range s.Options() {
@@ -396,6 +526,10 @@ func (s Setting) checked(value any, written bool) (any, error) {
 		}
 		return nil, fmt.Errorf("%s takes on or off.", s.Title)
 	case Number:
+		// An empty input of an Empty setting stores its zero value
+		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" && s.Empty {
+			return s.Zeroed(), nil
+		}
 		var number any
 		switch n := value.(type) {
 		case int:
@@ -403,9 +537,10 @@ func (s Setting) checked(value any, written bool) (any, error) {
 		case int64:
 			number = int(n)
 		case float64:
+			// A whole number past what an int holds is no value of the setting, as converting it would wrap around
 			if _, fraction := s.Default.(float64); fraction {
 				number = n
-			} else if n == math.Trunc(n) {
+			} else if n == math.Trunc(n) && math.Abs(n) < math.MaxInt {
 				number = int(n)
 			}
 		}
@@ -429,7 +564,7 @@ func (s Setting) checked(value any, written bool) (any, error) {
 		default:
 			return nil, fmt.Errorf("%s must be text.", s.Title)
 		}
-		if !s.option(text) {
+		if !s.option(text) && !(s.Empty && strings.TrimSpace(text) == "") {
 			return nil, fmt.Errorf("%s must be one of: %s.", s.Title, s.allowed())
 		}
 		if err := s.started(text); err != nil {
@@ -561,8 +696,10 @@ type core struct {
 	// Registry as it stood when a section was last registered, with its fixed sections indexed, made the first time a reading asks for it
 	// after that
 	indexed *Registry
-	dir     string
-	mu      sync.RWMutex
+	// Registrations so far, which a follower of the settings compares, as a section registered changes what keys are read as
+	registered int
+	dir        string
+	mu         sync.RWMutex
 	// Top keys of the sections every profile shares
 	global map[string]bool
 	// config.yaml at the top of the config folder
@@ -585,14 +722,17 @@ type core struct {
 	admin   map[string]adminFile
 	// Remote Config of the profiles whose settings its plane holds
 	plane *remote.Backend
-	// Notices given, each told once
+	// Notices given, each told once, and what tells the person of a settings file that does not read, nil for the terminal
 	toldMu sync.Mutex
 	told   map[string]bool
+	teller func(text string)
 	// Names of the variables that start a program of icebath's, which the .env writer refuses, nil before the provider host tells them
 	launching func() []string
 	// Owners of the keys under each prefix, which take the writes a person asks for of them
 	guardMu sync.RWMutex
 	guards  map[string]Guard
+	// What follows the settings, and the one look a second that serves them all (follow.go)
+	follows follows
 }
 
 // Whether the notice is given for the first time, which tells it
@@ -625,6 +765,8 @@ type Config struct {
 	// Sections of the reading these settings were handed to the makers of, which keys read through them are found in once all are made
 	// rather than made again; nil for settings handed to no reading's makers
 	handed *handed
+	// Writes made as one with these settings, nil for writes made each on its own (batch.go)
+	batch *batch
 }
 
 // The same settings for one reading of many keys, such as a listing of every setting, which answers every key as the settings stood when
@@ -744,7 +886,7 @@ func (c *Config) unwritten() bool {
 
 // Settings that the sections that come and go are made from
 func (c *Config) makingSections() *Config {
-	return &Config{core: c.core, profile: c.profile, plain: c.plain, session: c.session, making: true}
+	return &Config{core: c.core, profile: c.profile, plain: c.plain, session: c.session, making: true, batch: c.batch}
 }
 
 func New(dir string) *Config {
@@ -761,25 +903,20 @@ func (c *Config) Close() error {
 	return nil
 }
 
-// Backend every profile's settings come from: file, or remote; an error naming the variable when it names neither. The variable is read from
-// this process, the administrator's .env and the .env files of the profile in use, once that profile is known, as a deployment is chosen once
-// for the process
+// Backend every profile's settings come from: file, or remote; an error naming the variable when it names neither. It is a property of the
+// settings folder: the administrator's .env, else the variable this process was started with, else Kept in of the settings every profile
+// shares, never a profile's own .env. Read once for the process, as a deployment is chosen once
 func (c *Config) Backend() (string, error) {
 	c.mu.RLock()
-	name, active := c.backend, cmp.Or(c.active, c.profile)
+	name := c.backend
 	c.mu.RUnlock()
 	if name == "" {
-		if active != "" {
-			name = strings.ToLower(strings.TrimSpace(c.In(active).Plain().Getenv(BackendEnv)))
-		} else {
-			name = strings.ToLower(strings.TrimSpace(cmp.Or(c.loadedAdminEnv()[BackendEnv], os.Getenv(BackendEnv))))
-		}
+		name = strings.ToLower(strings.TrimSpace(cmp.Or(c.loadedAdminEnv()[BackendEnv], os.Getenv(BackendEnv),
+			cast.ToString(c.shared.get(registered(BackendKey))))))
 		name = cmp.Or(name, "file")
-		if active != "" {
-			c.mu.Lock()
-			c.backend = name
-			c.mu.Unlock()
-		}
+		c.mu.Lock()
+		c.backend = name
+		c.mu.Unlock()
 	}
 	switch name {
 	case "file", "remote":
@@ -806,7 +943,7 @@ func (c *Config) remote() bool {
 
 // Settings of the profile with the name, the one in use for no name. They share everything with these but the profile
 func (c *Config) In(profile string) *Config {
-	return &Config{core: c.core, profile: profile, plain: c.plain, making: c.making}
+	return &Config{core: c.core, profile: profile, plain: c.plain, making: c.making, batch: c.batch}
 }
 
 // Settings of the profile with the name, the one in use for no name, an error saying so when there is no profile of the name
@@ -878,6 +1015,8 @@ func (c *Config) Use(name string) error {
 		return err
 	}
 	defer c.readAgain()
+	// The profile in use changed, so its followers read another profile now
+	defer c.core.follows.poke()
 	c.mu.Lock()
 	c.active = name
 	c.mu.Unlock()
@@ -885,7 +1024,7 @@ func (c *Config) Use(name string) error {
 	if path := c.ignoredPins(); path != "" && c.once("ignored", path) {
 		message := path + " has no effect. While ICEBATH_CONFIG_BACKEND is remote, settings and locks come only from the remote settings. Remove " +
 			"the file."
-		tell("⚠ "+message, message, path)
+		c.tell("⚠ "+message, message, path)
 	}
 	return nil
 }
@@ -893,6 +1032,7 @@ func (c *Config) Use(name string) error {
 // Forgets the settings read of a profile, once it is deleted or renamed
 func (c *Config) Forget(name string) {
 	defer c.readAgain()
+	defer c.core.follows.poke()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.profiles, name)
@@ -973,7 +1113,10 @@ func (c *Config) Files() (shared, own string) {
 func (c *Config) Register(registrant Registrant) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// The followers count the settings registered, so they look again
+	defer c.core.follows.poke()
 	c.indexed = nil
+	c.registered++
 	fixed, ok := registrant.(Sections)
 	if !ok {
 		c.registry.Register(registrant)
@@ -1018,11 +1161,120 @@ func (c *Config) check(section Section) Section {
 				}
 			}
 		}
+		if problem := c.followsCheck(setting, section.Settings); problem != "" {
+			panic("config: setting " + setting.Key + " " + problem)
+		}
+		if setting.Nullable && (setting.Empty || setting.Kind() != Number && setting.Kind() != Duration) {
+			panic("config: setting " + setting.Key + " is Nullable, which only a number or a length without Empty can be")
+		}
+		if when := setting.ShownWhen; when != nil && (when.Key == "" || len(when.Is) == 0) {
+			panic("config: setting " + setting.Key + " has a ShownWhen without a key or without values")
+		}
+		if setting.Entry != nil {
+			for _, field := range setting.Entry.Fields {
+				if problem := c.followsCheck(field, nil); problem != "" {
+					panic("config: field " + field.Key + " of " + setting.Key + " " + problem)
+				}
+			}
+		}
 	}
 	if section.Global {
 		c.global[key] = true
 	}
 	return section
+}
+
+// Why a setting that follows another can't be registered, said after its key: a fact of this computer icebath does not know, itself, or a
+// chain through the settings registered so far and those of its own section that comes back to it, with the keys; empty when it can. A
+// key registered later is looked for as the setting is read
+func (c *Config) followsCheck(setting Setting, batch []Setting) string {
+	follows := setting.Follows
+	switch {
+	case follows == "":
+		return ""
+	case !setting.Empty && setting.IsZero(setting.DefaultValue()) && !setting.zeroHeld():
+		return "follows " + follows + ", but its default is a zero it can't hold, so it needs Empty"
+	case strings.HasPrefix(follows, "@") && !setting.Empty:
+		return "follows " + follows + " but is not Empty"
+	case strings.HasPrefix(follows, "@"):
+		// A fact may be registered after the setting, so CheckFollows looks for it at start
+		return ""
+	case strings.EqualFold(follows, setting.Key):
+		return "follows itself"
+	}
+	for range len(batch) + 64 {
+		var next Setting
+		ok := false
+		for _, in := range batch {
+			if same(in.Key, follows, spelled) {
+				next, ok = in, true
+				break
+			}
+		}
+		for _, registrant := range c.registry.registrants {
+			if fixed, isFixed := registrant.(Sections); isFixed && !ok {
+				_, next, ok = find(fixed, follows, spelled)
+			}
+		}
+		switch {
+		case !ok || next.Follows == "" || strings.HasPrefix(next.Follows, "@"):
+			return ""
+		case strings.EqualFold(next.Follows, setting.Key):
+			return "follows " + setting.Follows + ", which follows it back through " + next.Key
+		}
+		follows = next.Follows
+	}
+	return "follows " + setting.Follows + " in a chain that does not end"
+}
+
+// CheckFollows returns an error naming both keys for each unknown or cyclic Follows.
+// The start calls it once every registrant is in.
+func (c *Config) CheckFollows() error {
+	var errs []error
+	check := func(owner, follows string) {
+		seen := map[string]bool{owner: true}
+		for key := follows; key != ""; {
+			if strings.HasPrefix(key, "@") {
+				if _, known := facts.Load(key); !known {
+					errs = append(errs, fmt.Errorf("config: %s follows %s, which no Fact registered", owner, key))
+				}
+				return
+			}
+			_, next, ok := c.Setting(key)
+			switch {
+			case !ok:
+				errs = append(errs, fmt.Errorf("config: %s follows %s, which no setting has", owner, key))
+				return
+			case seen[next.Key]:
+				errs = append(errs, fmt.Errorf("config: %s follows %s, which leads back to %s", owner, follows, next.Key))
+				return
+			}
+			seen[next.Key] = true
+			key = next.Follows
+		}
+	}
+	for _, section := range c.Sections() {
+		for _, setting := range section.Settings {
+			check(setting.Key, setting.Follows)
+			if when := setting.ShownWhen; when != nil {
+				_, shows, ok := c.Setting(when.Key)
+				switch {
+				case !ok:
+					errs = append(errs, fmt.Errorf("config: %s shows when %s holds a value, and no setting has that key", setting.Key, when.Key))
+				case shows.ShownWhen != nil:
+					errs = append(errs, fmt.Errorf("config: %s shows when %s holds a value, and that row shows only at times itself",
+						setting.Key, when.Key))
+				}
+			}
+			if setting.Entry == nil {
+				continue
+			}
+			for _, field := range setting.Entry.Fields {
+				check(setting.Key+"."+field.Key, field.Follows)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Fixed section with the key in any case
@@ -1178,11 +1430,10 @@ func (c *Config) Source(setting Setting) (Source, string) {
 	if _, pinned := c.pinnedAt(path); pinned {
 		return FromManaged, ""
 	}
+	// The first variable that is not blank decides the setting, also when the setting can't take its text
 	for _, variable := range setting.Env {
 		if value := c.Getenv(variable); strings.TrimSpace(value) != "" {
-			if _, ok := c.fromEnv(setting, variable, value); ok {
-				return FromEnvironment, variable
-			}
+			return FromEnvironment, variable
 		}
 	}
 	if value, ok := c.layered(setting.Key); ok {
@@ -1304,12 +1555,135 @@ func (c *Config) Expanded(value any) any {
 	return c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
 }
 
-// Value of the key: what the administrator pins, else the first environment variable of its setting set to more than spaces, else the file
-// with the variables its text references read from the profile's environment, else the default of its setting. A pin of keys below a table
-// setting adds them to the value the rest gives; a key below a table setting is the part of the table's value under it. A length of time is
-// the number of its unit it comes to, its default for a value that spells none
+// Get returns the key's value in force, with Follows resolved by Followed.
+// Every typed getter reads through it, on Config and on View.
 func (c *Config) Get(key string) any {
+	return c.inForce(key, c.Raw(key))
+}
+
+// Present reports whether the key's value in force is set. A Nullable setting can be unset.
+func (c *Config) Present(key string) bool {
+	return c.Get(key) != nil
+}
+
+// Raw returns the key's own value, with no Follows resolved.
+// An administrator's pin wins, then a set variable, then the file, then the default. A length is a count of its unit.
+// A key below a table returns that part of the table. A pin below a table setting adds its keys to the table.
+func (c *Config) Raw(key string) any {
 	return c.get(key, c.standing(), true)
+}
+
+// inForce resolves Follows on the value and on the fields of a table's records.
+func (c *Config) inForce(key string, value any) any {
+	_, setting, known := c.Setting(key)
+	if !known {
+		// A key below a table is the part of the table in force under it
+		if table, rest, under := c.Under(key); under && followsInFields(table) {
+			return table.dig(c.Get(table.Key), rest)
+		}
+		return value
+	}
+	if setting.Follows != "" {
+		value, _ = c.Followed(setting, value)
+	}
+	if followsInFields(setting) {
+		value = c.followFields(setting, value)
+	}
+	return value
+}
+
+// followsInFields reports whether any record field of the setting follows, has a blank or bounded value to read as unset, or is a list of
+// text that may be written as one text.
+func followsInFields(setting Setting) bool {
+	// A text field may hold a reference a pin left, which counts as not set
+	return setting.Entry != nil && slices.ContainsFunc(setting.Entry.Fields, func(field Setting) bool {
+		_, records := field.Default.([]any)
+		return field.Follows != "" || field.Kind() == Text || field.Kind() == Choice ||
+			field.Kind() == Number && (field.Least != nil || field.Counts == Share) || field.Kind() == List && !records
+	})
+}
+
+// followFields fills each record's fields with the values in force, by each field's own rules.
+// A blank text that counts as unset takes the field's default. A record leaves a non-Empty field out to follow, and an Empty field follows
+// at its zero value.
+func (c *Config) followFields(setting Setting, value any) any {
+	fill := func(record any) {
+		fields, ok := record.(map[string]any)
+		if !ok {
+			return
+		}
+		for _, field := range setting.Entry.Fields {
+			if field.Key == "" {
+				continue
+			}
+			if text, isText := fields[field.Key].(string); isText && field.blankUnset(text) {
+				fields[field.Key] = field.DefaultValue()
+			}
+			// A reference left in a field, from a pin, refers to an unset variable, so the field counts as not set
+			if text, isText := fields[field.Key].(string); isText && Referencing(text) {
+				if field.Supplies == nil {
+					field.Supplies = setting.Supplies
+				}
+				if c.dangling(field, text) {
+					fields[field.Key] = field.DefaultValue()
+				}
+			}
+			// A list of text written as one text holds the items it splits into by the field's Split, as a setting's list does, kept as the
+			// items of a list the record writes are; a text that starts with [ and is no JSON list reads the field's default
+			if text, isText := fields[field.Key].(string); isText && field.Kind() == List && strings.TrimSpace(text) != "" {
+				if _, records := field.Default.([]any); !records {
+					if items, ok := field.Listed(text); ok {
+						fields[field.Key] = items
+					} else {
+						fields[field.Key] = field.DefaultValue()
+					}
+				}
+			}
+			// An unusable path shape sets nothing
+			if text, isText := fields[field.Key].(string); isText && field.pathsUnusable(text) {
+				fields[field.Key] = field.DefaultValue()
+			}
+			// A number is read by the rule in judge, as a setting's number is: outside its bounds it reads the field's default
+			if held, present := fields[field.Key]; present && held != nil && field.Kind() == Number {
+				if taken, ok := field.taken(held, false); ok {
+					fields[field.Key] = taken
+				} else {
+					fields[field.Key] = field.DefaultValue()
+				}
+			}
+			if field.Follows == "" {
+				continue
+			}
+			held, present := fields[field.Key]
+			if field.Empty && present && !field.IsZero(held) || !field.Empty && present {
+				continue
+			}
+			if fact, isFact := computerFact(field.Follows); isFact {
+				fields[field.Key] = fact
+				continue
+			}
+			if _, followed, ok := c.Setting(field.Follows); ok && (field.Empty || c.sourceOf(followed) != FromDefault) {
+				fields[field.Key] = c.Get(followed.Key)
+			}
+		}
+	}
+	switch records := value.(type) {
+	case map[string]any:
+		for _, record := range records {
+			fill(record)
+		}
+	case []any:
+		for _, record := range records {
+			fill(record)
+		}
+	}
+	return value
+}
+
+// sourceOf returns where the setting's own value comes from.
+func (c *Config) sourceOf(setting Setting) Source {
+	source, _ := c.Source(setting)
+	return source
 }
 
 // Value of the key as a person wrote it: what Get gives, but the text the session's layer or the settings file holds read as it is written,
@@ -1349,7 +1723,7 @@ func (c *Config) get(key string, kept *keeps, expand bool) any {
 	if pinned && !partial {
 		// As written, a pinned value is the text the administrator's file writes, whenever the value it reads as is one the setting takes
 		if !expand {
-			if _, err := setting.checked(read.canon(pin), false); !known || err == nil {
+			if _, ok := setting.taken(read.canon(pin), false); !known || ok {
 				written, _ := c.writtenPinAt(read.path)
 				return read.canon(written)
 			}
@@ -1358,36 +1732,41 @@ func (c *Config) get(key string, kept *keeps, expand bool) any {
 	}
 	value := func() any {
 		if known {
+			// The first variable that is not blank decides, by the rule in judge. A variable is not expanded
 			for _, variable := range setting.Env {
-				if value := c.Getenv(variable); strings.TrimSpace(value) != "" {
-					if typed, ok := c.fromEnv(setting, variable, value); ok {
+				if text := c.Getenv(variable); strings.TrimSpace(text) != "" {
+					if typed, ok := c.fromEnv(setting, variable, text); ok {
 						return typed
 					}
+					return setting.DefaultValue()
 				}
 			}
 		}
 		if value := c.stored(read.path); value != nil {
-			if expand {
-				value = c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
-			}
-			text, isText := value.(string)
-			switch {
-			case known && setting.Kind() == Number:
-				return setting.readNumber(value)
-			case known && setting.Kind() == Toggle && expand && isText:
-				// A toggle written as text, such as a reference to a variable that holds on or off, reads as the toggle it says
-				if on, ok := toggleWords[strings.ToLower(strings.TrimSpace(text))]; ok {
-					return on
+			if !known {
+				if expand {
+					value = c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
 				}
 				return value
-			case !known || setting.Kind() != Duration:
-				return value
-			case !expand && referencing(value):
-				// A length of time written as a reference is the reference until it is read for use
-				return value
 			}
-			if length, ok := setting.readLength(value); ok {
-				return length
+			if expand {
+				// A reference to an unset or blank variable sets nothing, so the default applies
+				if text, isText := value.(string); isText && c.dangling(setting, text) {
+					return setting.DefaultValue()
+				}
+				switch {
+				case setting.Entry != nil:
+					value = c.danglingFields(setting, value)
+				case setting.Kind() == List:
+					if items, isList := value.([]any); isList {
+						value = c.danglingDropped(setting, items)
+					}
+				}
+				value = c.expand(value, c.LookupEnv, func() string { return fsx.Tilde(c.EnvPath()) })
+			}
+			// Every kind passes through the one rule. Read as written, a text that holds a reference is kept as the reference
+			if taken, ok := setting.taken(value, !expand); ok {
+				return taken
 			}
 		}
 		if known {
@@ -1418,38 +1797,16 @@ func (c *Config) table(kept *keeps, key string, expand bool) any {
 var toggleWords = map[string]bool{"1": true, "on": true, "true": true, "yes": true, "y": true, "enable": true, "enabled": true,
 	"0": false, "off": false, "false": false, "no": false, "n": false, "disable": false, "disabled": false}
 
-// Value of a variable as the setting takes it: a toggle's on or off, a number's number, a length of time's number of its unit, any other's
-// text. One the setting can't take is told once and ignored, so the file or the default applies
+// fromEnv returns the value that the setting takes from a variable's text, by the rule in judge.
+// A variable is not expanded, so a reference in one sets nothing. Text that the setting can't take is logged once, and the default applies.
 func (c *Config) fromEnv(setting Setting, variable, text string) (any, bool) {
-	word := strings.ToLower(strings.TrimSpace(text))
-	takes := ""
-	switch setting.Kind() {
-	case Toggle:
-		if on, ok := toggleWords[word]; ok {
-			return on, true
+	if !Referencing(text) {
+		if taken, ok := setting.taken(text, false); ok {
+			return taken, true
 		}
-		takes = "takes on or off"
-	case Number:
-		if _, fraction := setting.Default.(float64); fraction {
-			if f, err := strconv.ParseFloat(word, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-				return setting.readNumber(f), true
-			}
-			takes = "takes a number"
-		} else if n, err := strconv.Atoi(word); err == nil {
-			return setting.readNumber(n), true
-		} else {
-			takes = "takes a whole number"
-		}
-	case Duration:
-		if length, ok := setting.readLength(text); ok {
-			return length, true
-		}
-		takes = "takes a length of time such as 30s or 5m"
-	default:
-		return text, true
 	}
 	if c.once("env", variable, text) {
-		log.Warn().Msgf("The %s environment variable is set to %q, but %s %s. It is ignored.", variable, text, setting.Key, takes)
+		log.Warn().Msgf("The %s environment variable is set to %q, which %s can't take. The default applies.", variable, text, setting.Key)
 	}
 	return nil, false
 }
@@ -1476,6 +1833,45 @@ func (c *Config) GetDuration(key string) time.Duration {
 	_, setting, _ := c.Setting(key)
 	length, _ := Length(c.Get(key), setting.unit())
 	return length
+}
+
+// GetPath returns the key's value as an absolute path, or "" for empty text.
+func (c *Config) GetPath(key string) string {
+	_, setting, _ := c.Setting(key)
+	return c.PathOf(setting, c.GetString(key))
+}
+
+// PathOf returns the text of a path setting or an entry's path field as an absolute path, by GetPath's one rule.
+// A reader of a path field in a record calls it with that field.
+func (c *Config) PathOf(setting Setting, text string) string {
+	path, _ := c.inProfile(setting, text).(string)
+	return path
+}
+
+// inProfile expands ~ and joins a relative InProfile or InSettings path below its base folder.
+func (c *Config) inProfile(setting Setting, value any) any {
+	text, ok := value.(string)
+	if !ok || setting.Path == nil {
+		return value
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	path := fsx.ExpandHome(text)
+	switch {
+	case filepath.IsAbs(path):
+		return filepath.Clean(path)
+	case Referencing(text), setting.Path.Kind == PathProgram && !strings.ContainsAny(text, `/\~`):
+		// A reference left in the text, or a program's bare name, which the reader looks up on PATH
+		return text
+	case setting.Path.InProfile && filepath.IsLocal(path):
+		return filepath.Join(c.ProfileDir(c.Profile()), path)
+	case setting.Path.InSettings && filepath.IsLocal(path):
+		return filepath.Join(c.Dir(), path)
+	}
+	// Any other relative path resolves in the folder icebath started in, so it reads as empty
+	return ""
 }
 
 // Whether a value decoded from YAML or JSON counts as given: true, a number other than zero, a text, list or map that is not empty, and
@@ -1526,6 +1922,63 @@ func (c *Config) SetNamed(key string, value any, names ...string) error {
 	return c.write("", key, value, names...)
 }
 
+// Saves every value under its key in the settings of its scope as one write, nil removing a key: refused as Set refuses any of them, and
+// then nothing is written. The files they reach are held from the first write to the last, so no other write, here or in another process,
+// lands between them; a write that fails halfway puts back what the earlier ones replaced
+func (c *Config) SetAll(values map[string]any) error {
+	keys := slices.Sorted(maps.Keys(values))
+	for _, key := range keys {
+		if err := c.refusal(key, values[key]); err != nil {
+			return err
+		}
+	}
+	joined, end := c.together()
+	defer end()
+	// Every file the values go to is held first, in the order of their paths, so what is read below is what the writes replace and two
+	// processes writing the same files never hold one each while waiting for the other's
+	if err := joined.holdAll(keys); err != nil {
+		return err
+	}
+	before := make(map[string]any, len(keys))
+	for _, key := range keys {
+		// What the file holds, without the administrator's pins over it, so putting it back writes no pin into the file
+		before[key] = joined.stored(joined.planner().path(key))
+	}
+	for i, key := range keys {
+		if err := joined.Set(key, values[key]); err != nil {
+			// What was written already is put back, and a key that could not be put back is said beside the refusal
+			for _, done := range keys[:i] {
+				err = errors.Join(err, joined.Set(done, before[done]))
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Why Set would refuse the value under the key, nil when it would save it: a key no setting can be written under, one something above the
+// person decides, a value that would replace keys the administrator pins below it, or a config.yaml of its scope that does not read or parse
+func (c *Config) refusal(key string, value any) error {
+	look := c.planner()
+	path := look.path(key)
+	if err := writableKey(path); err != nil {
+		return err
+	}
+	if locked := c.lock(look, path); locked != nil {
+		return locked
+	}
+	if _, below := c.pinnedAt(path); below && value != nil {
+		if _, mapping := value.(map[string]any); !mapping {
+			return c.pinLock(path.String(), false)
+		}
+	}
+	store, err := c.store(path.String())
+	if err != nil {
+		return err
+	}
+	return store.writable()
+}
+
 // Layer that writes a key only while a table above it is kept, checked in the same write, and spells as declared every name the schema
 // declares as it writes
 type amender interface {
@@ -1558,6 +2011,11 @@ func (c *Config) write(within, key string, value any, names ...string) error {
 	if err != nil {
 		return err
 	}
+	release, err := c.holding(store)
+	if err != nil {
+		return err
+	}
+	defer release()
 	var kept keyPath
 	if within != "" {
 		kept = look.path(within)
@@ -1599,6 +2057,11 @@ func (c *Config) Drop(global bool, key string) error {
 		}
 		store = own
 	}
+	release, err := c.holding(store)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return store.set(c.planner().path(key), nil)
 }
 
@@ -1732,6 +2195,19 @@ func (v View) Get(name string) any {
 	return v.config.Get(v.Key(name))
 }
 
+// Present reports whether the name's value in force is set.
+func (v View) Present(name string) bool {
+	return v.Get(name) != nil
+}
+
+// Raw returns the name's own value, with no Follows resolved.
+func (v View) Raw(name string) any {
+	if v.config == nil || v.bare {
+		return nil
+	}
+	return v.config.Raw(v.Key(name))
+}
+
 // Value under the name as a person wrote it, every ${NAME} kept as it is, as Config.Written reads it: what a view shows a person and what a
 // change of a part of it starts from, so no variable's value is shown or written back for a reference to it. A view of nothing holds
 // nothing
@@ -1768,6 +2244,14 @@ func (v View) GetDuration(name string) time.Duration {
 		return 0
 	}
 	return v.config.GetDuration(v.Key(name))
+}
+
+// Path the setting under the name holds, as Config.GetPath writes it out for the profile of the view; empty when the view holds nothing
+func (v View) GetPath(name string) string {
+	if v.config == nil || v.bare {
+		return ""
+	}
+	return v.config.GetPath(v.Key(name))
 }
 
 func (v View) Set(name string, value any) error {

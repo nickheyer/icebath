@@ -18,19 +18,19 @@ func Register(cfg *config.Config) {
 		{Key: AuthToken, Title: "Token", About: "The auth token of your Twilio account.", Default: "", Secret: true,
 			Env: []string{"TWILIO_AUTH_TOKEN"}},
 		{Key: PhoneNumber, Title: "Number", About: "The Twilio number that text messages are sent from.",
-			Help: "With a plus sign and the country code, such as +15551234567.", Default: "", Starts: []string{"+"},
+			Help: "With a plus sign and the country code.", Default: "", Starts: []string{"+"},
 			Env: []string{"TWILIO_PHONE_NUMBER"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "SMS", gatewayconfig.Has{Tier: gatewayconfig.TierMinimal})...)
 	settings = append(settings,
 		config.Setting{Key: WebhookURL, Title: "Webhook", About: "The public address that Twilio posts your text messages to.",
 			Help: "Type the same address into A message comes in on the page of your number in the Twilio console. Twilio signs each post " +
-				"over this address.", Default: "", Zero: "Address posted to", Starts: []string{"http://", "https://"},
+				"over this address.", Default: "", Empty: true, Starts: []string{"http://", "https://"},
 			Env: []string{"SMS_WEBHOOK_URL"}},
 		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes Twilio's posts.",
 			Help: "Twilio reaches only public addresses, so a tunnel or a proxy forwards to this one. With none, the API takes the posts " +
 				"at /api/platforms/sms/events.",
-			Default: "127.0.0.1:8647", Zero: "None", Env: []string{"SMS_WEBHOOK_LISTEN"}, Advanced: true},
+			Default: "127.0.0.1:8647", Empty: true, Env: []string{"SMS_WEBHOOK_LISTEN"}, Advanced: true},
 		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that Twilio posts to.",
 			Default: "/sms/webhook", Starts: []string{"/"}, Env: []string{"SMS_WEBHOOK_PATH"}, Advanced: true},
 		config.Setting{Key: BaseURL, Title: "Address", About: "The address of Twilio's API.", Default: DefaultBaseURL,

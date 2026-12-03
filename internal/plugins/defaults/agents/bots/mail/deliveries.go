@@ -99,8 +99,8 @@ func (m Mail) check() error {
 }
 
 // Admits the delivery under its id, which a sender that got no answer sends again: the one kept already when the id came with the same
-// payload, replayed, and ErrTaken for another. A message of a bot into a Bot Chat whose loop guard refuses them now is kept as refused,
-// and one that brings more messages of bots within the window than the guard lets in pauses that Bot Chat and is refused too
+// payload, replayed, and ErrTaken for another. A message of a bot into a Bot Session whose loop guard refuses them now is kept as refused,
+// and one that brings more messages of bots within the window than the guard lets in pauses that Bot Session and is refused too
 func (s *Store) Admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool, error) {
 	if err := mail.check(); err != nil {
 		return Delivery{}, false, err
@@ -155,14 +155,14 @@ func (t *tx) admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool,
 	return kept, false, err
 }
 
-// Whether the loop guard of the Bot Chat counts the delivery: a message or an answer of a bot, of this icebath or another, into a Bot
-// Chat of this icebath whose guard is on
+// Whether the loop guard of the Bot Session counts the delivery: a message or an answer of a bot, of this icebath or another, into a Bot
+// Session of this icebath whose guard is on
 func guarded(mail Mail, guard Guard) bool {
 	return guard.On && mail.Target != "" && (mail.Author.Kind == FromBot || mail.Author.Kind == FromPeer) &&
 		(mail.Category == Message || mail.Category == Answer)
 }
 
-// Why the loop guard of the Bot Chat of the target refuses one more message of a bot now, empty when it lets it in: a pause holds, or
+// Why the loop guard of the Bot Session of the target refuses one more message of a bot now, empty when it lets it in: a pause holds, or
 // this one brings more messages of bots within the window than the guard lets in, which starts the pause
 func (t *tx) guard(ctx context.Context, target string, guard Guard) (string, error) {
 	var until int64
@@ -190,7 +190,7 @@ func (t *tx) guard(ctx context.Context, target string, guard Guard) (string, err
 		return "", err
 	}
 	return "Bots sent this bot more messages than its loop guard lets in, so it refuses the messages of bots until " + resume.Format("15:04") +
-		". Send it again after that, or say what the bots should do in its Bot Chat.", nil
+		". Send it again after that, or say what the bots should do in its Bot Session.", nil
 }
 
 // The delivery of the id as it stands; ErrNoDelivery when there is none
@@ -247,7 +247,7 @@ func (s *Store) List(ctx context.Context, filter Filter) ([]Delivery, error) {
 	return out, err
 }
 
-// How the deliveries into the Bot Chat of the profile stand: how many wait and are being answered, the pause of its loop guard, and the
+// How the deliveries into the Bot Session of the profile stand: how many wait and are being answered, the pause of its loop guard, and the
 // newest delivery sent to it or by it
 func (s *Store) Standing(ctx context.Context, profile string) (Standing, error) {
 	var out Standing
@@ -295,7 +295,7 @@ func (s *Store) Standing(ctx context.Context, profile string) (Standing, error) 
 	return out, err
 }
 
-// Lifts the pause of the loop guard of the Bot Chat of the profile, so the messages of bots are let in again; whether one held
+// Lifts the pause of the loop guard of the Bot Session of the profile, so the messages of bots are let in again; whether one held
 func (s *Store) Unpause(ctx context.Context, profile string) (bool, error) {
 	var lifted bool
 	err := s.write(ctx, func(t *tx) error {

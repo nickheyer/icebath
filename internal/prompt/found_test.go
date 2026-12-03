@@ -22,9 +22,9 @@ func TestTheNoticeOfAFinding(t *testing.T) {
 	}
 	for found, want := range map[*Found]string{
 		{From: "the result of Web search", Threats: []string{"prompt_injection", "deception_hide"}, Did: DidFence,
-			See: "Open the call's result in the chat to read it."}: "⚠ The result of Web search was flagged as high risk: prompt_injection, " +
+			See: "Open the call's result in the session to read it."}: "⚠ The result of Web search was flagged as high risk: prompt_injection, " +
 			"deception_hide. It holds text that looks like instructions slipped in by someone else, so the agent was given it fenced off as data " +
-			"only. Open the call's result in the chat to read it.",
+			"only. Open the call's result in the session to read it.",
 		{From: "the project file AGENTS.md", Threats: []string{"role_hijack"}, Did: DidRemove, See: "Open the file to read it."}: "⚠ The " +
 			"project file AGENTS.md was flagged as high risk: role_hijack. It holds text that looks like instructions slipped in by someone " +
 			"else, so it was left out. Open the file to read it.",

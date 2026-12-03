@@ -26,7 +26,7 @@ type Services struct {
 }
 
 func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) *Services {
-	s := &Services{providers: providers, creds: creds, live: generation.Catalogs[catalog]{Fresh: liveTTL, Retry: generation.Retry}}
+	s := &Services{providers: providers, creds: creds, live: generation.Catalogs[catalog]{Retry: generation.Retry}}
 	registry.Register(s)
 	return s
 }
@@ -42,9 +42,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 			Section: xaiconfig.ImageKey,
 			Model:   xaiconfig.ImageModel,
 			Models:  s.imageModels,
-			Default: func(ctx context.Context, cfg *config.Config) string {
-				return s.catalog(ctx, cfg).order[0]
-			},
+			Default: func(context.Context, *config.Config) string { return xaiconfig.DefaultImageModel },
 			Takes: func(cfg *config.Config) generation.ImageTakes {
 				return generation.ImageTakes{Edits: true, References: maxSources, Notes: notes(storageOf(cfg, xaiconfig.ImageKey).notice("image_gen"))}
 			},
@@ -70,15 +68,15 @@ func (s *Services) Services(*config.Config) []generation.Service {
 	}}
 }
 
-// Bearer of direct calls to xAI, the Grok sign-in first
-func (s *Services) bearer(cfg *config.Config) (web.XAI, bool) {
-	return web.XAIBearer(s.providers, s.creds, cfg, false)
+// Bearer of direct calls to xAI under the context given, the Grok sign-in first
+func (s *Services) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
+	return web.XAIBearer(ctx, s.providers, s.creds, cfg, false)
 }
 
 // Whether the profile has xAI's key or Grok sign-in, for the pages and the checks of tools that show whether xAI can be used: the bearer
-// glanced at, nothing renewed while they wait and what is due done behind
+// read as it is kept, nothing renewed while they wait
 func (s *Services) Ready(cfg *config.Config) bool {
-	_, ok := web.GlanceXAIBearer(s.providers, s.creds, cfg, false)
+	_, ok := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
 	return ok
 }
 
@@ -122,8 +120,12 @@ func (st storage) notice(section string) string {
 	if st.expires > 0 {
 		retention = "for about " + strs.Counted(float64(st.expires)/(24*60*60), "days")
 	}
-	return fmt.Sprintf("xAI Imagine storage is enabled so generated media gets a reusable public URL %s. xAI may bill for stored files and public URL hosting. "+
-		"Disable this with `%s.xai.storage.enabled: false` or set `expires_after` to change the retention.", retention, section)
+	kept, billed := "a reusable link", "stored files"
+	if st.public {
+		kept, billed = "a reusable public URL", "stored files and public URL hosting"
+	}
+	return fmt.Sprintf("xAI Imagine storage is enabled so generated media gets %s %s. xAI may bill for %s. "+
+		"Disable this with `%s.xai.storage.enabled: false` or set `expires_after` to change the retention.", kept, retention, billed, section)
 }
 
 // The notice the first time the profile stores media of the section, empty after that

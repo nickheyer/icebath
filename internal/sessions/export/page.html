@@ -86,7 +86,7 @@ footer { color: var(--muted); font-size: 0.8rem; text-align: center; padding: 32
 <div class="main-content">
 {{range .Sessions}}<div class="session-view{{if not $.Multi}} active{{end}}" id="view-{{.ID}}">
 <header class="fade-in"><h1>{{.Title}}</h1>
-<div class="meta"><span><strong>ID:</strong> {{.ID}}</span><span><strong>Model:</strong> {{.Model}}</span><span><strong>Started:</strong> {{.Started}}</span></div></header>
+<div class="meta"><span><strong>ID:</strong> {{.ID}}</span>{{if .Model}}<span><strong>Model:</strong> {{.Model}}</span>{{end}}{{if .Started}}<span><strong>Started:</strong> {{.Started}}</span>{{end}}</div></header>
 {{if .Prompt}}<div class="system-prompt-section active"><div class="system-prompt-header">{{template "chevron"}}{{template "icon" "shield"}} System Prompt (Persona)</div><div class="system-prompt-content"><div class="content">{{.Prompt}}</div></div></div>{{end}}
 <main>
 {{range .Messages}}<div class="message {{.Class}} active"{{if .Delay}} style="animation-delay: {{.Delay}}"{{end}}>

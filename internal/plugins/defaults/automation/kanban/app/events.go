@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -20,6 +21,15 @@ import (
 
 // How often an events page in view reads the new events
 const eventsEvery = time.Second
+
+// eventKinds returns the kinds of event a task records, each said in words, for the events to be narrowed to.
+func eventKinds() []cards.Choice {
+	choices := make([]cards.Choice, len(kanbanconfig.EventKinds))
+	for i, kind := range kanbanconfig.EventKinds {
+		choices[i] = cards.Choice{Value: kind, Label: strs.Capital(strings.ReplaceAll(kind, "_", " "))}
+	}
+	return choices
+}
 
 // Most events an events page keeps, the oldest dropped first
 const eventsKept = 1000
@@ -136,7 +146,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		round++
 		events, rows, details, cursor, reading, loaded, failed = nil, nil, nil, 0, false, false, nil
 		list.Refresh()
-		p.hub.Busy("Reading the events…")
+		p.hub.Busy("Reading the events...")
 		return read()
 	}
 	// Reads the new events each little while the page is the view on top. Only the tick ends the chain and lets the flag go, so a page that
@@ -171,27 +181,23 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		return strings.Join(parts, " · ")
 	}
 	narrow := func() tea.Cmd {
-		people := []cards.Choice{{Value: "", Label: "anyone"}}
+		var people []cards.Choice
 		for _, name := range p.assignees(assignee) {
 			people = append(people, cards.Choice{Value: name, Label: name})
 		}
 		form := cards.NewForm(p.kit.Env, cards.FormSpec{
 			Title: "Which events",
 			Fields: []cards.Field{
-				{ID: "assignee", Label: "Assigned to", Kind: cards.FieldChoice, Value: assignee, Choices: people},
-				{ID: "tenant", Label: "Tenant", Value: tenant, Help: "Only tasks of this tenant; empty shows every tenant"},
-				{ID: "kinds", Label: "Kinds of event", Value: strings.Join(kinds, ", "),
-					Help: "Comma-separated, such as completed, blocked, crashed; empty shows every kind"},
+				{ID: "assignee", Label: "Assigned to", Kind: cards.FieldChoice, Value: assignee, Choices: people, Unset: true},
+				{ID: "tenant", Label: "Tenant", Value: tenant},
+				{ID: "kinds", Label: "Kinds of event", Kind: cards.FieldList, Value: cards.ItemsValue(kinds), Choices: eventKinds(),
+					Help: "Every kind when none is picked."},
 			},
 			Submit: "Show",
 			Pick:   p.choose,
 			Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
-				assignee, tenant, kinds = strings.TrimSpace(values["assignee"]), strings.TrimSpace(values["tenant"]), nil
-				for _, kind := range strings.Split(values["kinds"], ",") {
-					if kind = strings.TrimSpace(kind); kind != "" {
-						kinds = append(kinds, kind)
-					}
-				}
+				assignee, tenant = strings.TrimSpace(values["assignee"]), strings.TrimSpace(values["tenant"])
+				kinds = cards.ItemsOf(values["kinds"])
 				return tea.Batch(p.hub.PopTo(list), restart())
 			},
 		})
@@ -275,7 +281,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 		},
 	})
 	list.ToggleDetail()
-	p.hub.Busy("Reading the events…")
+	p.hub.Busy("Reading the events...")
 	return p.hub.Push(list)
 }
 

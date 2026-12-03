@@ -17,7 +17,7 @@ import (
 // Name of the service
 const Name = "teams-pipeline"
 
-// How often the service looks for jobs that are due, and how long one run of a job may take, here or as a person asks for it
+// How soon the service looks again after jobs ran or another icebath holds them, and how long one run of a job may take
 const (
 	look     = time.Minute
 	RunLimit = 30 * time.Minute
@@ -32,18 +32,27 @@ func (p *Pipeline) Service() runner.Service {
 		Limit: 30 * time.Second}
 }
 
-// Runs the jobs that are due every minute, and at once when a notification made one, until the context ends; a job it stops is taken up
-// again at the next start. The subscriptions are kept by the keeper of Microsoft Graph
+// Start runs the due jobs, then sleeps until a retry comes due or a notification or a lifted stop wakes it. With no job waiting it sets no
+// timer. A job it stops is taken up again at the next start, and the keeper of Microsoft Graph keeps the subscriptions.
 func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
-	ticker := time.NewTicker(look)
-	defer ticker.Stop()
 	for {
-		p.pass(ctx)
+		next := p.pass(ctx)
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if !next.IsZero() {
+			timer = time.NewTimer(max(time.Until(next), 0))
+			tick = timer.C
+		}
 		select {
 		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
+		case <-tick:
 		case <-p.wake:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return nil
 		}
 	}
 }
@@ -85,15 +94,20 @@ func due(job *Job) bool {
 	return false
 }
 
-// One pass over the profiles: the jobs that are due run in turn
-func (p *Pipeline) pass(ctx context.Context) {
+// pass runs the due jobs of every profile in turn. It returns when the next pass is due, zero when no job waits for a time.
+func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
+	soon := func(at time.Time) {
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
 	names, err := profile.Names(p.config)
 	if err != nil {
-		return
+		return next
 	}
 	for _, name := range names {
 		if ctx.Err() != nil {
-			return
+			return next
 		}
 		cfg := p.config.In(name)
 		state, err := Load(cfg)
@@ -102,19 +116,26 @@ func (p *Pipeline) pass(ctx context.Context) {
 		}
 		var jobs []*Job
 		for _, job := range state.Sorted() {
-			if due(job) {
+			switch {
+			case due(job):
 				jobs = append(jobs, job)
+			case job.Status == Retrying:
+				soon(job.Next)
 			}
 		}
 		// The jobs of a profile a stop of icebath holds wait, kept as they are, until it is lifted; its subscriptions are still looked after by
-		// the keeper of Microsoft Graph, so no meeting is missed meanwhile
+		// the keeper of Microsoft Graph, so no meeting is missed meanwhile. The lift wakes the service
 		if p.host.Held(name) != "" || len(jobs) == 0 {
 			continue
 		}
 		release, free, err := fsx.TryLock(runLock(cfg))
 		if err != nil || !free {
+			// Another icebath runs them, and a look in a while takes them over should it end
+			soon(time.Now().Add(look))
 			continue
 		}
+		// What the runs leave for later is read at the next pass
+		soon(time.Now().Add(look))
 		slices.Reverse(jobs)
 		for _, job := range jobs {
 			if ctx.Err() != nil {
@@ -128,4 +149,5 @@ func (p *Pipeline) pass(ctx context.Context) {
 		}
 		release()
 	}
+	return next
 }

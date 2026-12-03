@@ -185,7 +185,7 @@ func (i Install) Said() string {
 }
 
 // What the command of a package manager of Windows waits for, as Windows keeps a running program from being replaced or removed
-const closed = "once every icebath window and server is closed."
+const closed = "once every icebath terminal and server is closed."
 
 // Where the command of a package manager runs for a program it installed for every user of the computer: a terminal of an administrator;
 // nothing for a program of the user alone

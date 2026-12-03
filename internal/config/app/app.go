@@ -37,7 +37,8 @@ const (
 const fieldContext = "settings.field"
 
 var actions = []keys.Action{
-	{ID: "settings.default", Context: fieldContext, Label: "use default", Doc: "Put the setting back to its default", Default: []string{"ctrl+d"}},
+	// The field types text, which uses ctrl+d
+	{ID: "settings.default", Context: fieldContext, Label: "use default", Doc: "Put the setting back to its default", Default: []string{"ctrl+r"}},
 }
 
 // Group the row of the settings files is listed in among the areas
@@ -45,9 +46,6 @@ const filesGroup = string(config.GroupApp)
 
 // Id of the row of the settings files among the areas, one no section key can be
 const filesArea = ":files"
-
-// What the search field over the areas says while nothing is typed into it
-const searchWords = "Search settings"
 
 // Cells a value takes in a row before it is cut, the whole of it then shown under the list
 const valueRoom = 48
@@ -170,6 +168,8 @@ type listing struct {
 	index
 	// Areas as the kit was last told them
 	told []tui.Area
+	// Profile the settings were last read for, which every pane names
+	profile string
 	// Pages inside the areas whose pages are screens, by the key of the area, as each screen last answered, and the revision of them,
 	// moving each time a screen answers with other pages than it did
 	pages    map[string][]tui.Page
@@ -334,7 +334,6 @@ func (s *settings) build() {
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     true,
-		Search:  searchWords,
 		// The pages inside the areas are read when the menu opens, so a search lists them at once, and again as a search starts once the
 		// settings were read or changed since, as a change may add or rename one
 		Searched: func(l *cards.List, query string) tea.Cmd {
@@ -390,7 +389,7 @@ func (s *settings) build() {
 		// While a search waits on screens whose pages are not read yet, it says so quietly
 		Status: func() string {
 			if list.Query() != "" && s.pagesWaiting() {
-				return "Looking for pages…"
+				return "Looking for pages..."
 			}
 			return ""
 		},
@@ -472,8 +471,8 @@ func (s *settings) inHand() string {
 	return ""
 }
 
-// Columns the areas take down the left of the menu: their longest name or heading, or the words of the empty search field, with the mark
-// of the row in hand before and a margin after
+// Columns the areas take down the left of the menu: their longest name or heading, with the mark of the row in hand before and a margin
+// after
 func (s *settings) rail() int {
 	s.home(false)
 	return s.kept.home.rail
@@ -481,7 +480,7 @@ func (s *settings) rail() int {
 
 // Columns the rows of the areas take down the left of the menu
 func (s *settings) railOf(rows []row) int {
-	n := ansi.StringWidth(searchWords)
+	n := 0
 	for _, r := range rows {
 		n = max(n, ansi.StringWidth(s.name(r)), ansi.StringWidth(strings.ToUpper(s.groupOf(r))))
 	}
@@ -671,6 +670,8 @@ func (s *settings) readPages() tea.Cmd {
 		l.pagesRead, l.pagesSince = map[string]bool{}, time.Now()
 	}
 	l.pagesWanted = map[string]bool{}
+	// Closed once every screen answered this reading, which ends the wait for a slow one early
+	answered := make(chan struct{})
 	var cmds []tea.Cmd
 	for _, screen := range kit.Screens() {
 		if screen.Area == "" || screen.Pages == nil {
@@ -687,6 +688,9 @@ func (s *settings) readPages() tea.Cmd {
 				l.pagesPending--
 				l.pagesRead[screen.Area] = true
 				s.takePages(screen.Area, pages)
+				if l.pagesPending == 0 {
+					close(answered)
+				}
 				if l.pagesPending == 0 && l.pagesAgain {
 					return s.readPages()
 				}
@@ -698,10 +702,13 @@ func (s *settings) readPages() tea.Cmd {
 		return nil
 	}
 	// A screen that has not answered once the wait is over is waited for no longer: the line that says a search waits goes, and a reading
-	// asked for meanwhile starts. Its answer is still taken should it come before the next reading starts
+	// asked for meanwhile starts. Its answer is still taken should it come before the next reading starts. A reading every screen answered
+	// ends the wait at once
 	cmds = append(cmds, tui.Async(func() func() tea.Cmd {
 		select {
 		case <-time.After(pagesWait):
+		case <-answered:
+			return nil
 		case <-kit.Env.Ctx.Done():
 		}
 		return func() tea.Cmd {
@@ -1071,7 +1078,7 @@ func (s *settings) learn() tea.Cmd {
 
 // Keeps what the service listed, works out of it what the rows are drawn from, and tells the kit the areas
 func (s *settings) take(response *configv1.ListResponse) {
-	s.groups, s.sections, s.all = response.GetGroups(), response.GetSections(), response.GetSettings()
+	s.groups, s.sections, s.all, s.profile = response.GetGroups(), response.GetSections(), response.GetSettings(), response.GetProfile()
 	s.reindex()
 	s.tell()
 }

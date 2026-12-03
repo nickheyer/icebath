@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,17 +13,17 @@ import (
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
 
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/client"
+	launching "github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
-// How the app is launched from the command line: on a new chat, or on a session to resume or continue
+// How the app is launched from the command line: on a new session, or on a session to resume or continue
 type launch struct {
 	resume     string
 	continuing bool
@@ -69,7 +68,7 @@ func parseLaunch(args []string) (launch, bool, error) {
 	return l, true, nil
 }
 
-// Opens the app for the command line when it is a launch of it: a new chat, or the session it resumes or continues; the app says on its
+// Opens the app for the command line when it is a launch of it: a new session, or the session it resumes or continues; the app says on its
 // way out how to come back to the sessions written to. False for any other command line
 func Launch(ctx context.Context, conn *connect.Client, dir string, args []string, app App) (bool, error) {
 	l, ok, err := parseLaunch(args)
@@ -77,28 +76,26 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 		return ok, err
 	}
 	service := sessionsv1connect.NewSessionServiceClient(conn)
-	out := os.Stdout
 	id := ""
+	// The session opens in its own folder; the folder of the process stays as it is
 	switch {
 	case l.resume != "":
-		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Profile: picked.Picked(ctx), Ref: l.resume, Tip: true})
+		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: l.resume, Tip: true})
 		if err != nil {
 			return true, fmt.Errorf("No session matches “%s”. Run icebath sessions list to see your sessions.", l.resume)
 		}
 		id = response.GetSession().GetId()
-		restore(out, response.GetSession(), l.keepCwd)
 	case l.continuing:
 		session, err := continued(ctx, conn, service, dir, l.name)
 		if err != nil {
 			return true, err
 		}
 		id = session.GetId()
-		restore(out, session, l.keepCwd)
 	}
 	return true, openApp(ctx, conn, app, id)
 }
 
-// Runs the app on the session, a new chat when none, then prints what icebath has to tell the person that nothing showed yet
+// Runs the app on the session, a new session when none, then prints what icebath has to tell the person that nothing showed yet
 func openApp(ctx context.Context, conn *connect.Client, app App, id string) error {
 	if id != "" {
 		ctx = sessions.WithResume(ctx, id)
@@ -141,28 +138,28 @@ func followsTerminal(ctx context.Context, settings configv1connect.ConfigService
 // latest one of that profile made here or anywhere
 func continued(ctx context.Context, conn *connect.Client, service sessionsv1connect.SessionServiceClient, dir, name string) (*sessionsv1.Session, error) {
 	if name != "" {
-		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Profile: picked.Picked(ctx), Ref: name, Tip: true})
+		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: name, Tip: true})
 		if err != nil {
 			return nil, fmt.Errorf("No session matches “%s”. Run icebath sessions list to see your sessions.", name)
 		}
 		return response.GetSession(), nil
 	}
 	// The breadcrumb of the terminal is of any profile run in it, and a resolve finds only a session of the profile of this run
-	if crumb, ok := sessions.Remembered(dir); ok && followsTerminal(ctx, configv1connect.NewConfigServiceClient(conn), picked.Picked(ctx)) {
-		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Profile: picked.Picked(ctx), Ref: crumb.SessionID, Tip: true})
+	if crumb, ok := sessions.Remembered(dir); ok && followsTerminal(ctx, configv1connect.NewConfigServiceClient(conn), client.WindowOf(ctx).Profile()) {
+		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: crumb.SessionID, Tip: true})
 		if err == nil {
 			return response.GetSession(), nil
 		}
 	}
-	cwd, _ := os.Getwd()
-	for _, directory := range []string{cwd, ""} {
+	// The folder the launch works in, which the process's own folder never stands in for
+	for _, directory := range []string{launching.Folder(ctx), ""} {
 		listed, err := service.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: 1, Directory: directory,
-			ExcludeSources: []string{"tool", "cron", "subagent", "kanban"}, Profile: picked.Picked(ctx)}})
+			ExcludeSources: []string{"cron", "subagent", "kanban"}}})
 		if err != nil {
 			return nil, err
 		}
 		if found := listed.GetSessions(); len(found) > 0 {
-			response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Profile: picked.Picked(ctx), Ref: found[0].GetId(), Tip: true})
+			response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: found[0].GetId(), Tip: true})
 			if err != nil {
 				return found[0], nil
 			}
@@ -170,22 +167,4 @@ func continued(ctx context.Context, conn *connect.Client, service sessionsv1conn
 		}
 	}
 	return nil, errors.New("There is no session to continue yet. Run icebath to start one, or icebath sessions list to see your sessions.")
-}
-
-// Moves into the session's working directory, as resuming it puts the person back where it ran, unless asked not to
-func restore(out io.Writer, session *sessionsv1.Session, keep bool) {
-	directory := session.GetDirectory()
-	current, _ := os.Getwd()
-	if keep || directory == "" || filepath.Clean(directory) == filepath.Clean(current) {
-		return
-	}
-	if !fsx.IsDir(directory) {
-		fmt.Fprintf(out, "⚠ The folder of the session, %s, is gone, so icebath stays in %s.\n", directory, current)
-		return
-	}
-	if err := os.Chdir(directory); err != nil {
-		fmt.Fprintf(out, "⚠ icebath could not go into the folder of the session, %s: %v.\n", directory, err)
-		return
-	}
-	fmt.Fprintf(out, "Working in the folder of the session, %s.\n", directory)
 }

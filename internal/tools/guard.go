@@ -2,8 +2,7 @@ package tools
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Registrant that guards paths of this machine, which the tools of other plugins that write or read a file of the model's choosing ask too,
-// such as text_to_speech writing its audio: the file tools' credential stores, system files and write safe root
+// Guard refuses other plugins' reads and writes of credential stores and system files.
 type Guard interface {
 	// Why a write to the path is refused or must be approved, empty when it may go ahead
 	Unwritable(cfg *config.Config, path string) string

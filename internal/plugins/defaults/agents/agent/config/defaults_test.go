@@ -29,7 +29,7 @@ func settings(t *testing.T) (*config.Config, string) {
 	return cfg, dir
 }
 
-// How the chats show, what they do while the agent works and how a chat run prints are kept once for every profile, in the file every
+// How session windows show, what they do while the agent works and how a command line session prints are kept once for every profile, in the file every
 // profile shares; the agent's own settings are kept by each profile
 func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	cfg, dir := settings(t)
@@ -70,7 +70,7 @@ func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	if got := cfg.GetString(agentconfig.Markup); got != agentconfig.MarkupRaw {
 		t.Errorf("another profile reads markup %q", got)
 	}
-	if got := cfg.GetInt(agentconfig.MaxTurns); got != 0 {
+	if got := cfg.GetInt(agentconfig.MaxTurns); got != agentconfig.Steps {
 		t.Errorf("another profile reads max_turns %d", got)
 	}
 }

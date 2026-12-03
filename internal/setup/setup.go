@@ -43,7 +43,7 @@ type Step struct {
 	firstrun.Step
 	// Reads what this computer and the profile have of the step, sending nothing anywhere; nil for a step that finds nothing
 	Look func(ctx context.Context, cfg *config.Config) firstrun.Found
-	// Tries the step once the person asks, such as the model of new chats asked for one word; nil for a step with no try
+	// Tries the step once the person asks, such as the model of new sessions asked for one word; nil for a step with no try
 	Prove func(ctx context.Context, cfg *config.Config) (Proof, error)
 }
 
@@ -388,8 +388,8 @@ func (s *Setup) Unset(ctx context.Context, cfg *config.Config) []firstrun.Step {
 	return s.Plan(ctx, cfg).Needs
 }
 
-// Says in the log, once a server nobody may watch starts, what the profile it serves first has not set up that icebath needs: no screen
-// asks it there, so the log and the doctor say it in words. In the background, as looking may take a few seconds
+// Logs what each profile still needs to set up, as a server starts with nobody watching; runs in the background since it can take a few
+// seconds
 func (s *Setup) Unattended(ctx context.Context) {
 	go func() {
 		defer func() {
@@ -397,20 +397,37 @@ func (s *Setup) Unattended(ctx context.Context) {
 				log.Error().Any("panic", r).Msg("Looking at what is not set up failed")
 			}
 		}()
-		var named []string
-		for _, step := range s.Unset(ctx, s.config) {
-			line := step.Title
-			if step.Found.Said != "" {
-				line += ": " + strings.TrimSuffix(step.Found.Said, ".")
-			}
-			named = append(named, line)
-		}
-		if len(named) == 0 {
+		entries, err := os.ReadDir(filepath.Dir(s.config.ProfileDir("default")))
+		if err != nil {
+			log.Warn().Err(err).Msg("The profiles could not be listed to say what they have not set up")
 			return
 		}
-		log.Warn().Str("profile", s.config.Profile()).Strs("steps", named).Msg("icebath is not set up yet, so no reply can be made. Open " +
-			"icebath in a terminal and type /setup, or set it up in the settings; /doctor says what is missing.")
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if entry.IsDir() && config.Named(entry.Name()) {
+				s.unattended(ctx, s.config.In(entry.Name()))
+			}
+		}
 	}()
+}
+
+// Logs what the profile still needs to set up, nothing when it needs nothing
+func (s *Setup) unattended(ctx context.Context, cfg *config.Config) {
+	var named []string
+	for _, step := range s.Unset(ctx, cfg) {
+		line := step.Title
+		if step.Found.Said != "" {
+			line += ": " + strings.TrimSuffix(step.Found.Said, ".")
+		}
+		named = append(named, line)
+	}
+	if len(named) == 0 {
+		return
+	}
+	log.Warn().Str("profile", cfg.Profile()).Strs("steps", named).Msg("icebath is not set up yet for the profile, so no reply can be " +
+		"made on it. Open icebath in a terminal and type /setup, or set it up in the settings; /doctor says what is missing.")
 }
 
 // The host's own step: the blank slate, which turns off all but the basics as every feature says its part of them, so what it turns off is

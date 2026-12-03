@@ -328,7 +328,7 @@ func (v *Verbs) restoring(c *call, path string, r backup.Restoring) (string, err
 			strings.Join(outcome.Failed[:min(5, len(outcome.Failed))], "; ")+".")
 	}
 	if len(outcome.Kept) > 0 {
-		lines = append(lines, "Kept this computer's own of "+strs.Count(len(outcome.Kept), "file")+", such as locks.")
+		lines = append(lines, "Kept "+strs.Count(len(outcome.Kept), "local file")+".")
 	}
 	return strings.Join(lines, "\n"), nil
 }

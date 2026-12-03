@@ -78,7 +78,7 @@ func goalCounts(goal *agentv1.Goal) string {
 	return strings.Join(parts, " · ")
 }
 
-// The goal line of a chat as last drawn: the goal it shows, as the session's state last held it, with the width and the look it was drawn
+// The goal line of a window as last drawn: the goal it shows, as the session's state last held it, with the width and the look it was drawn
 // at
 type goalLine struct {
 	goal  *agentv1.Goal
@@ -92,13 +92,11 @@ type goalLine struct {
 func (c *chat) goalRow(w int) []string {
 	goal := c.log.state.GetGoal()
 	if goal == nil {
-		if _, kept := c.desk.goalLines[c]; kept {
-			delete(c.desk.goalLines, c)
-		}
+		c.goalRows = nil
 		return nil
 	}
 	t := c.kit.Env.Theme
-	if kept, ok := c.desk.goalLines[c]; ok && kept.goal == goal && kept.width == w && kept.look == t.ID() {
+	if kept := c.goalRows; kept != nil && kept.goal == goal && kept.width == w && kept.look == t.ID() {
 		return kept.rows
 	}
 	line := goalWord(goal) + " goal · " + goalCounts(goal)
@@ -109,12 +107,12 @@ func (c *chat) goalRow(w int) []string {
 		line += " · " + goal.GetPausedReason()
 	}
 	rows := []string{"  " + render.Truncate(render.Cool(t.Glyphs.Bullet+" "+line+" · ", t)+strs.Line(goal.GetText()), max(w-2, 8), t)}
-	c.desk.goalLines[c] = goalLine{goal: goal, width: w, look: t.ID(), rows: rows}
+	c.goalRows = &goalLine{goal: goal, width: w, look: t.ID(), rows: rows}
 	return rows
 }
 
 // The Goals screen: every standing goal of the profile's sessions, each opening a page to see it whole, change it, pause, resume or clear
-// it, change its subgoals and gates, and open its chat
+// it, change its subgoals and gates, and open its session
 func (d *desk) goalList() tui.Screen {
 	return tui.Screen{
 		ID:    goalScreen,
@@ -142,9 +140,11 @@ type goalBoard struct {
 	hub     *cards.Hub
 	list    *cards.List
 	goals   []*agentv1.Goal
-	all     bool
-	loaded  bool
-	failed  error
+	// Process that runs the session of each goal, as the session store names it, read with the goals
+	owners map[string]*sessionsv1.Owner
+	all    bool
+	loaded bool
+	failed error
 	// Count that moves with every change of what the rows show, and of the reads asked for, an answer to an older read dropped
 	moved uint64
 	asked int
@@ -181,20 +181,31 @@ func (b *goalBoard) open() tea.Cmd {
 			return rows
 		},
 		empty: func() string {
-			return tui.Waiting(b.loaded, b.failed, "No goals yet. Type /goal followed by what the agent should achieve in a chat.")
+			return tui.Waiting(b.loaded, b.failed, "No goals yet. Type /goal followed by what the agent should achieve in a session.")
 		},
 		refresh: b.reread,
-		made:    func() uint64 { return b.moved },
+		made:    func() uint64 { return b.moved + b.desk.registry.version },
 	})
 	b.hub = kit.Hub(goalScreen, b.list)
+	// Who runs each session follows what the server runs while the screen shows
+	unwatch := b.desk.registry.watch(func() tea.Cmd { return kit.WM.Touch(b.hub) })
+	b.hub.OnClose(func() tea.Cmd {
+		unwatch()
+		return nil
+	})
 	return tea.Batch(kit.WM.ShowOverlay(b.hub), b.load())
 }
 
 // Reads the goals again at the person's asking, the note under the list saying so until they are in
 func (b *goalBoard) reread() tea.Cmd {
-	b.hub.Busy("Reading the goals…")
+	b.hub.Busy("Reading the goals...")
 	b.noted = true
 	return b.load()
+}
+
+// Who runs the goal's session when this terminal may not write it, empty when it may
+func (b *goalBoard) runBy(goal *agentv1.Goal) string {
+	return b.desk.runByOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
 }
 
 func (b *goalBoard) load() tea.Cmd {
@@ -204,6 +215,21 @@ func (b *goalBoard) load() tea.Cmd {
 	asked := b.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := b.desk.agents.Goals(kit.Env.Ctx, &agentv1.GoalsRequest{Profile: profile, All: all})
+		// The processes that run the sessions of the goals, which a store that can't be read leaves unsaid
+		owners := map[string]*sessionsv1.Owner{}
+		var ids []string
+		for _, goal := range response.GetGoals() {
+			ids = append(ids, goal.GetSessionId())
+		}
+		if len(ids) > 0 {
+			listed, failed := b.desk.sessions.List(kit.Env.Ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: ids, Profile: profile,
+				IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true}})
+			if failed == nil {
+				for _, session := range listed.GetSessions() {
+					owners[session.GetId()] = session.GetOwner()
+				}
+			}
+		}
 		return func() tea.Cmd {
 			// A read asked for since, such as with past goals switched, answers in its place
 			if asked != b.asked {
@@ -223,7 +249,7 @@ func (b *goalBoard) load() tea.Cmd {
 			}
 			b.loaded, b.failed = err == nil, err
 			if err == nil {
-				b.goals = response.GetGoals()
+				b.goals, b.owners = response.GetGoals(), owners
 			}
 			b.list.Refresh()
 			return nil
@@ -253,7 +279,12 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 			detail = append(detail, line)
 		}
 	}
-	return pageRow{group: group, cells: []string{strs.Line(goal.GetText()), goalWord(goal), goalSession(goal)}, detail: detail,
+	session := goalSession(goal)
+	if said := b.runBy(goal); said != "" {
+		detail = append(detail, render.Warm(said+" You can view it or clone it.", b.desk.kit.Env.Theme))
+		session += ", " + b.desk.runnerOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
+	}
+	return pageRow{group: group, cells: []string{strs.Line(goal.GetText()), goalWord(goal), session}, detail: detail,
 		words: goal.GetText() + " " + goal.GetSessionTitle(), hints: []wm.Hint{{Action: "hub.use", Label: "open"}},
 		use: func(*cards.List) tea.Cmd { return b.hub.Push(b.page(goal)) }}
 }
@@ -274,7 +305,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	var moved uint64
 	// Runs a change of the goal off the app's loop, the page showing the goal as it stands after
 	change := func(call func() (goalChange, error)) tea.Cmd {
-		b.hub.Busy("Saving…")
+		b.hub.Busy("Saving...")
 		return tui.Call(b.hub, call, func(changed goalChange) tea.Cmd {
 			if changed.goal != nil {
 				goal = changed.goal
@@ -292,10 +323,17 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	list = pageList(kit, pageSpec{
 		title: strs.Line(goal.GetText()),
 		key:   goalScreen + ":" + id,
-		intro: func() []string { return []string{goal.GetText()} },
-		made:  func() uint64 { return moved },
+		intro: func() []string {
+			if said := b.runBy(goal); said != "" {
+				return []string{goal.GetText(), render.Warm(said+" Its goal can be read here, and changed in a clone of the session.", kit.Env.Theme)}
+			}
+			return []string{goal.GetText()}
+		},
+		made: func() uint64 { return moved + b.desk.registry.version },
 		rows: func() []pageRow {
-			held := goalHeld(goal)
+			// A goal of a session this terminal may not write is read, and its session viewed or cloned, never changed
+			fixed := b.runBy(goal) != ""
+			held := goalHeld(goal) && !fixed
 			state := []string{goalState(goal)}
 			for _, line := range []string{goalJudged(goal), goalTimes(goal)} {
 				if line != "" {
@@ -347,13 +385,19 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				}
 				rows = append(rows, row)
 			}
-			rows = append(rows, openRow(kit, "Chat", "", "Open the session that works toward this goal.", func() tea.Cmd {
-				return tea.Batch(b.hub.Leave(), b.desk.open(&sessionsv1.Session{Id: id, Profile: on}))
-			}))
+			session := openRow(kit, "Session", "", "Open the session that works toward this goal.", func() tea.Cmd {
+				return tea.Batch(b.hub.Leave(), b.desk.openSession(on, id))
+			})
 			action := func(label, verb, about string, use func(*cards.List) tea.Cmd) pageRow {
 				return pageRow{group: "Actions", cells: []string{label, "", ""}, detail: []string{about}, words: about,
 					hints: []wm.Hint{{Action: "hub.use", Label: verb}}, use: use}
 			}
+			if fixed {
+				session.detail, session.hints = []string{"View the session that works toward this goal."}, []wm.Hint{{Action: "hub.use", Label: "view"}}
+				return append(rows, session, action("Clone", "clone", "Clone the session into a new session of this terminal, its goal with it.",
+					func(*cards.List) tea.Cmd { return tea.Batch(b.hub.Leave(), b.desk.cloneSession(on, id)) }))
+			}
+			rows = append(rows, session)
 			switch goal.GetStatus() {
 			case agentconfig.GoalActive:
 				rows = append(rows, action("Pause", "pause", "Stop working toward the goal for now.", func(*cards.List) tea.Cmd {
@@ -402,7 +446,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						})
 					}),
 				action("Subgoal", "add", "Add a criterion the goal must also meet.", func(*cards.List) tea.Cmd {
-					return ask("Subgoal", "Criterion", "", "Such as the docs mention the new flag.", func(text string) func() (goalChange, error) {
+					return ask("Subgoal", "Criterion", "", "", func(text string) func() (goalChange, error) {
 						return func() (goalChange, error) {
 							response, err := agents.AddSubgoal(ctx, &agentv1.AddSubgoalRequest{SessionId: id, Text: text, Profile: on})
 							return goalChange{response.GetSaid(), response.GetGoal()}, err
@@ -410,7 +454,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					})
 				}),
 				action("Gate", "add", "Add a command that must pass before the goal counts as done.", func(*cards.List) tea.Cmd {
-					return ask("Gate", "Command", "", "Such as go test ./... It runs where the session's commands run.",
+					return ask("Gate", "Command", "", "It runs where the session's commands run.",
 						func(text string) func() (goalChange, error) {
 							return func() (goalChange, error) {
 								response, err := agents.AddGate(ctx, &agentv1.AddGateRequest{SessionId: id, Command: text, Profile: on})

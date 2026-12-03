@@ -184,7 +184,7 @@ func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error)
 		if time.Since(exit.Found) > lately {
 			continue
 		}
-		said := "icebath " + exit.Purpose + " " + exit.Version + " that started " + exit.Started.Local().Format(time.DateTime)
+		said := "icebath " + exit.Kind() + " " + exit.Version + " that started " + exit.Started.Local().Format(time.DateTime)
 		if exit.Crashed {
 			crashed = append(crashed, said)
 		} else {

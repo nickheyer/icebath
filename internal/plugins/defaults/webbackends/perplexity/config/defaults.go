@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 			{Key: APIKey, Title: "API key", About: "Your Perplexity API key.", Help: "Get one at perplexity.ai/account/api.", Default: "",
 				Env: []string{"PERPLEXITY_API_KEY"}, Secret: true},
 			{Key: BaseURL, Title: "Address", About: "The address of the Perplexity API.", Help: "Change the address only to go through a proxy.",
-				Default: DefaultBaseURL, Zero: "The standard address", Env: []string{"PERPLEXITY_BASE_URL"}, Advanced: true},
+				Default: DefaultBaseURL, Env: []string{"PERPLEXITY_BASE_URL"}, Advanced: true},
 		},
 	}})
 }

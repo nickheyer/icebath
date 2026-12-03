@@ -1,39 +1,34 @@
 package config
 
+import "time"
+
 const (
 	Key = "delegation"
 	// Backend that routes each task to where its subagent runs, and the settings of each backend by its name
 	Backend  = Key + ".backend"
 	Backends = Key + ".backends"
-	// Where subagents run when the default backend routes them: model, provider, an endpoint of their own with its key and request format,
-	// extra request fields, how hard they think, how fast the provider serves them and the models they fall back to
+	// Where subagents run when the default backend routes them: provider of the profile by its id, model, extra request fields, how hard
+	// they think, how fast the provider serves them and the models they fall back to
 	Model            = Key + ".model"
 	Provider         = Key + ".provider"
-	BaseURL          = Key + ".base_url"
-	APIKey           = Key + ".api_key"
-	APIMode          = Key + ".api_mode"
 	RequestOverrides = Key + ".request_overrides"
 	ReasoningEffort  = Key + ".reasoning_effort"
 	ServiceTier      = Key + ".service_tier"
 	Fallbacks        = Key + ".fallback_providers"
-	// Program of this computer that answers for subagents in place of a provider, one that speaks the Agent Client Protocol on its
-	// standard streams, and the arguments it is started with
-	Command = Key + ".command"
-	Args    = Key + ".args"
-	// How many run at once, how deep they nest, whether children may lead children, how many turns each takes and how many one one-shot
-	// session may start
-	MaxConcurrent       = Key + ".max_concurrent_children"
-	MaxSpawnDepth       = Key + ".max_spawn_depth"
-	OrchestratorEnabled = Key + ".orchestrator_enabled"
-	MaxIterations       = Key + ".max_iterations"
-	OneshotMaxChildren  = Key + ".oneshot_max_children"
+	// FallbackSource picks the fallback models subagents try.
+	FallbackSource = Key + ".fallback_source"
+	// How many run at once, how deep they nest, how many turns each takes and how many one one-shot session may start
+	MaxConcurrent      = Key + ".max_concurrent_children"
+	MaxSpawnDepth      = Key + ".max_spawn_depth"
+	MaxIterations      = Key + ".max_iterations"
+	OneshotMaxChildren = Key + ".oneshot_max_children"
 	// Seconds a subagent may sit without any progress before it is stopped
 	ChildTimeout = Key + ".child_timeout_seconds"
-	// Tokens at which a subagent compresses its chat, below the share of the window its main model would compress at
+	// Tokens at which a subagent compresses its session, below the share of the window its main model would compress at
 	CompressionThreshold = Key + ".compression_threshold_tokens"
 	// Longest report of a subagent handed back whole, the rest saved to a file
 	MaxSummaryChars = Key + ".max_summary_chars"
-	// Whether chat sessions wait for their subagents inside the turn, and whether background ones report one by one
+	// Whether the sessions of chat apps wait for their subagents inside the turn, and whether background ones report one by one
 	GatewayMode            = Key + ".gateway_mode"
 	IndependentCompletions = Key + ".independent_completions"
 	// Each subagent in a git worktree of its own
@@ -46,12 +41,28 @@ const (
 	SurfaceChildProcessNotifications = Key + ".surface_child_process_notifications"
 )
 
+// Values of fallback_source
+const (
+	FallbacksSession = "session"
+	FallbacksThese   = "these"
+	FallbacksNone    = "none"
+)
+
 // Values of gateway_mode
 const (
 	GatewayAuto       = "auto"
 	GatewayInline     = "inline"
 	GatewayBackground = "background"
 )
+
+// Steps is the default step limit for a subagent, whose task is bounded.
+const Steps = 90
+
+// Concurrency is how many subagents one call runs at once by default.
+const Concurrency = 3
+
+// IdleLimit is the default idle limit for joined and background subagents.
+const IdleLimit = 450 * time.Second
 
 // Kind of thing Method names, a way subagents are run, by the name the Subagents page registers its picker under: the methods that can run,
 // each opening its own settings

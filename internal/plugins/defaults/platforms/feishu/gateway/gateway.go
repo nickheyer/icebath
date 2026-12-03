@@ -122,7 +122,7 @@ type bot struct {
 // Signs the bot in, which says whether the platform takes the app's secret, and starts hearing the way the settings say
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	b := &bot{link: link, domain: strings.TrimRight(strs.Filled(cfg.GetString(feishuconfig.Domain), feishuconfig.FeishuDomain), "/"),
+	b := &bot{link: link, domain: strings.TrimRight(cfg.GetString(feishuconfig.Domain), "/"),
 		app: strings.TrimSpace(cfg.GetString(feishuconfig.AppID)), secret: strings.TrimSpace(cfg.GetString(feishuconfig.AppSecret)),
 		encryptKey:   strings.TrimSpace(cfg.GetString(feishuconfig.EncryptKey)),
 		verification: strings.TrimSpace(cfg.GetString(feishuconfig.VerificationToken)), client: link.Client(0),
@@ -153,7 +153,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		}
 		mux := http.NewServeMux()
 		b.hooked = true
-		mux.HandleFunc(strs.Filled(cfg.GetString(feishuconfig.WebhookPath), "/feishu/webhook"), b.Posted)
+		mux.HandleFunc(cfg.GetString(feishuconfig.WebhookPath), b.Posted)
 		var err error
 		if b.address, err = link.Serve(cfg.GetString(feishuconfig.WebhookListen), link.Written(feishuconfig.WebhookListen),
 			mux); err != nil {

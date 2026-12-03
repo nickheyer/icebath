@@ -308,14 +308,46 @@ func (t *Terminal) Register(registrant Registrant) {
 	t.Registry.Register(registrant)
 }
 
-// Backend the profile picked, not isolated when its settings hand the sandbox folders of the host, or an error naming every one there is
+// placeKeys are the terminal settings that say where commands run and what they may use and reach.
+var placeKeys = []string{terminalconfig.Backend, terminalconfig.Cwd, terminalconfig.HomeMode, terminalconfig.SudoPassword,
+	terminalconfig.EnvPassthrough, terminalconfig.ClientEnvPassthrough, terminalconfig.CredentialFiles, terminalconfig.ContainerCPU,
+	terminalconfig.ContainerMemory, terminalconfig.ContainerDisk, terminalconfig.LocalMemoryMax, terminalconfig.TempDir,
+	terminalconfig.SandboxDir, terminalconfig.ContainerProgram}
+
+// Configured returns the backend the profile picked, or an error that lists the backends there are.
+// Settings that give the sandbox the host's folders take its isolation away.
+// It refuses a place setting that holds a value it can't take, because its default would run commands somewhere nobody chose.
 func (t *Terminal) Configured(cfg *config.Config) (Backend, error) {
-	name := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
-	if backend, ok := t.Named(cfg, name); ok {
-		return backend, nil
+	if err := tools.Unusable(cfg, terminalconfig.Backend); err != nil {
+		return Backend{}, err
 	}
-	return Backend{}, fmt.Errorf("icebath has no place to run commands named %q. Choose one of %s in /sandbox.",
-		Written(cfg, terminalconfig.Backend), t.titles(cfg))
+	name := strings.ToLower(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)))
+	backend, ok := t.Named(cfg, name)
+	if !ok {
+		return Backend{}, fmt.Errorf("icebath has no place to run commands named %q. Choose one of %s in /sandbox.",
+			Written(cfg, terminalconfig.Backend), t.titles(cfg))
+	}
+	if err := unusable(cfg, backend); err != nil {
+		return Backend{}, err
+	}
+	return backend, nil
+}
+
+// unusable refuses the first place or backend setting that holds a value it can't take.
+func unusable(cfg *config.Config, backend Backend) error {
+	// A relative folder would depend on wherever commands happen to start
+	if cwd := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); cwd != "" && !strings.HasPrefix(cwd, "/") && !strings.HasPrefix(cwd, "~") &&
+		!filepath.IsAbs(cwd) {
+		return fmt.Errorf("Folder %q is not a full path. Set a path starting with / or ~, or empty it.", cwd)
+	}
+	keys := slices.Clone(placeKeys)
+	// The backend's own settings hold its target, image, mounts, resources and credentials
+	if section, ok := cfg.Section(terminalconfig.Key + "." + backend.Name); ok {
+		for _, setting := range section.Settings {
+			keys = append(keys, setting.Key)
+		}
+	}
+	return tools.Unusable(cfg, keys...)
 }
 
 // Titles of every backend of the profile of the settings as one list, the last after "or"
@@ -577,7 +609,7 @@ func (t *Terminal) plan(cfg *config.Config, backend Backend, session, dir string
 	cwd := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd))
 	// The folder as the settings write it while it is the one they name, which is what a log says of it
 	shown := ""
-	if Placeholder(cwd) {
+	if cwd == "" {
 		cwd = fallback
 	} else {
 		cwd, shown = inPlace(cwd, backend), Written(cfg, terminalconfig.Cwd)
@@ -894,6 +926,14 @@ func (t *Terminal) startReaper() {
 		defer close(reaped)
 		for {
 			t.reap()
+			// The reaper ends with the last environment, and the next environment made starts it again
+			t.mu.Lock()
+			if len(t.kept) == 0 && t.stop == stop {
+				t.reaping, t.stop, t.reaped = false, nil, nil
+				t.mu.Unlock()
+				return
+			}
+			t.mu.Unlock()
 			select {
 			case <-stop:
 				return

@@ -24,8 +24,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
+
+// Longest a request waits for another process that renews the same sign-in
+const refreshWait = 30 * time.Second
 
 // OAuth failure of the flow itself: state, issuer, a missing code
 type OAuthFlowError struct{ Msg string }
@@ -88,7 +92,7 @@ type OAuthConfig struct {
 	Timeout time.Duration
 }
 
-// Settings of an oauth block, the defaults for what it leaves out
+// ParseOAuthConfig reads an oauth block that its caller filled from the declared sign-in fields.
 func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 	text := func(key string) string {
 		if v, ok := block[key]; ok && v != nil {
@@ -97,13 +101,14 @@ func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 		return ""
 	}
 	c := OAuthConfig{ClientID: text("client_id"), ClientSecret: text("client_secret"), ClientName: text("client_name"), Scope: text("scope"),
-		RedirectURI: text("redirect_uri"), RedirectHost: cmp.Or(text("redirect_host"), "127.0.0.1"), AuthMethod: text("token_endpoint_auth_method"),
-		ApplicationType: cmp.Or(text("application_type"), "native"), UserAgent: text("user_agent"), MetadataURL: cmp.Or(text("client_metadata_url"), cimdURL),
-		CIMD: block["cimd"] != false, Flow: cmp.Or(strings.ToLower(text("flow")), "browser"), Timeout: 300 * time.Second}
+		RedirectURI: text("redirect_uri"), RedirectHost: text("redirect_host"), AuthMethod: text("token_endpoint_auth_method"),
+		ApplicationType: text("application_type"), UserAgent: text("user_agent"), MetadataURL: text("client_metadata_url"),
+		CIMD: block["cimd"] != false, Flow: strings.ToLower(text("flow"))}
+	// A port of 0 is an empty field, which takes any free port
 	if port := text("redirect_port"); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 0 || n > 65535 {
-			return c, fmt.Errorf("Port under Advanced, then Sign-in, must be a number from 0 to 65,535, not “%s”.", port)
+			return c, fmt.Errorf("Port under Advanced, then Sign-in, must be a number from 1 to 65,535, not “%s”.", port)
 		}
 		c.RedirectPort = n
 	}
@@ -117,7 +122,7 @@ func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 	if c.Flow != "browser" && c.Flow != "device" {
 		return c, errors.New("Approval under Advanced, then Sign-in, must be Browser or Code.")
 	}
-	if c.AuthMethod == "" {
+	if c.AuthMethod == "" || c.AuthMethod == "auto" {
 		c.AuthMethod = "none"
 		if c.ClientSecret != "" {
 			c.AuthMethod = "client_secret_post"
@@ -338,8 +343,8 @@ func parseResourceMetadata(data []byte) (*ResourceMetadata, error) {
 	return prm, nil
 }
 
-// Published client ID metadata document, on an origin that never redirects as CIMD fetchers require
-const cimdURL = "https://icebath.app/oauth/client-metadata.json"
+// CIMDURL is the published client metadata document, on an origin that never redirects.
+const CIMDURL = "https://icebath.app/oauth/client-metadata.json"
 
 // Loopback callback ports and hosts the published document declares
 var (
@@ -347,7 +352,7 @@ var (
 	cimdHosts = map[string]bool{"127.0.0.1": true, "localhost": true}
 )
 
-// The client ID metadata document icebath.app publishes at cimdURL: this client as a native one without a secret, which signs in with
+// The client ID metadata document icebath.app publishes at CIMDURL: this client as a native one without a secret, which signs in with
 // an authorization code on every loopback callback it may present the document with
 func ClientMetadata() []byte {
 	var redirects []string
@@ -357,7 +362,7 @@ func ClientMetadata() []byte {
 		}
 	}
 	document := map[string]any{
-		"client_id":                  cimdURL,
+		"client_id":                  CIMDURL,
 		"client_name":                "icebath",
 		"client_uri":                 "https://icebath.app",
 		"logo_uri":                   "https://icebath.app/icon.png",
@@ -555,7 +560,7 @@ func (p *Provider) unlock() { <-p.sem }
 // Reads the tokens and registration again when another process changed them since they were read
 func (p *Provider) load() {
 	stamp := p.store.Stamp()
-	if p.loaded && stamp == p.stamp {
+	if p.loaded && p.stamp.Holds(stamp) {
 		return
 	}
 	p.tokens, p.info, p.loaded, p.stamp = p.store.Tokens(), p.store.Client(), true, stamp
@@ -603,7 +608,17 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 	p.load()
 	p.protocol = req.Header.Get("MCP-Protocol-Version")
 	if !p.tokens.Valid() && p.tokens != nil && p.tokens.RefreshToken != "" && p.info != nil {
-		if err := p.refresh(ctx); err != nil {
+		// One process at a time spends the refresh token: what another process renewed while this one waited is read and used as it is
+		release, err := fsx.Lock(ctx, p.store.TokensPath()+".lock", refreshWait)
+		if err != nil {
+			return err
+		}
+		p.load()
+		if !p.tokens.Valid() && p.tokens != nil && p.tokens.RefreshToken != "" && p.info != nil {
+			err = p.refresh(ctx)
+		}
+		release()
+		if err != nil {
 			return err
 		}
 	}
@@ -635,8 +650,10 @@ func (p *Provider) refresh(ctx context.Context) error {
 	if resp.status < 200 || resp.status >= 300 {
 		log.Warn().Str("server", p.server).Int("status", resp.status).Msg("MCP OAuth token refresh refused")
 		p.inspect(resp)
+		// The stamp is taken before the file is read, so a write after the read moves it
+		stamp := p.store.Stamp()
 		if disk := p.store.Tokens(); disk != nil && disk.RefreshToken != p.tokens.RefreshToken && disk.Valid() {
-			p.tokens, p.stamp = disk, p.store.Stamp()
+			p.tokens, p.stamp = disk, stamp
 			return nil
 		}
 		p.tokens = nil
@@ -671,7 +688,8 @@ func (p *Provider) keep(t *Token) error {
 	if err := p.store.SetTokens(t); err != nil {
 		return err
 	}
-	p.stamp = p.store.Stamp()
+	// The files are read again at the next look: a write of another process right after this one would keep its version under these tokens
+	p.stamp = Stamp{}
 	return nil
 }
 
@@ -1198,8 +1216,11 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 		return "", "", &OAuthFlowError{"Authorization failed: " + cmp.Or(back.Get("error_description"), failure)}
 	}
 	returned := back.Get("state")
-	if returned == "" || subtle.ConstantTimeCompare([]byte(returned), []byte(state)) != 1 {
-		return "", "", &OAuthFlowError{fmt.Sprintf("The browser came back from a different sign-in, with state %s instead of %s, so this one stopped.", cmp.Or(returned, "None"), state)}
+	if returned == "" {
+		return "", "", &OAuthFlowError{"The browser came back with no state, so this sign-in stopped. Sign in again."}
+	}
+	if subtle.ConstantTimeCompare([]byte(returned), []byte(state)) != 1 {
+		return "", "", &OAuthFlowError{fmt.Sprintf("The browser came back from a different sign-in, with state %s instead of %s, so this one stopped.", returned, state)}
 	}
 	iss := back.Get("iss")
 	if iss == "" && issOmitting[p.issuer()] && back.Get("code") != "" {
@@ -1218,11 +1239,10 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 // Checks the RFC 9207 iss of the redirect against the issuer, required when the server advertises it
 func (p *Provider) checkIss(iss string) error {
 	if iss != "" {
-		expected := "None"
-		if p.asm != nil {
-			expected = p.asm.Issuer
+		if p.asm == nil {
+			return &OAuthFlowError{fmt.Sprintf("The browser came back from the sign-in server %s, which this sign-in never asked, so it stopped.", iss)}
 		}
-		if iss != expected {
+		if expected := p.asm.Issuer; iss != expected {
 			return &OAuthFlowError{fmt.Sprintf("The browser came back from the sign-in server %s instead of %s, so the sign-in stopped.", iss, expected)}
 		}
 		return nil

@@ -6,7 +6,7 @@ const (
 	StopAsked = "stop_command"
 	// A message sent while it ran stopped it to be answered next, as the session's settings have a message do
 	StopInterrupted = "interrupt_message"
-	// The window or the chat left the session for a new one
+	// The window or the chat app left the session for a new one
 	StopNewSession = "new_command"
 	// The session was closed while it ran
 	StopClosed = "session_closed"

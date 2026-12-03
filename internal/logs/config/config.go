@@ -19,7 +19,7 @@ const (
 	Chats = Key + ".chats"
 )
 
-// Values of Level, and of Terminal with Off and the empty one, the level that keeps the most first
+// Values of Level, and of Terminal with Off and Auto, the level that keeps the most first
 const (
 	// Each step, and the finer ones written below those, as the libraries icebath is built on write theirs
 	Trace = "trace"
@@ -30,6 +30,8 @@ const (
 	// Only what stopped icebath or a part of it
 	Critical = "critical"
 	Off      = "off"
+	// Auto shows the whole log at Debug or finer. Otherwise it shows a server's warnings and errors.
+	Auto = "auto"
 )
 
 // Values of Chats

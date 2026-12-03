@@ -125,7 +125,7 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 }
 
 // Refuses a session that is not of the profile the request names, its window's for a request that names none, else the one in use, so a
-// window on a shared server never reads or changes whether a chat of another profile asks
+// window on a shared server never reads or changes whether a session of another profile asks
 func (s *service) owned(ctx context.Context, named, id string) error {
 	cfg, err := server.Profile(ctx, s.config, named)
 	if err != nil {
@@ -133,7 +133,7 @@ func (s *service) owned(ctx context.Context, named, id string) error {
 	}
 	of, err := s.sessions.Profile(ctx, cfg, id)
 	if err != nil || of.Profile() != cfg.Profile() {
-		return connect.NewError(connect.CodeNotFound, "There is no chat "+id+" in the profile "+cfg.Profile()+".")
+		return connect.NewError(connect.CodeNotFound, "There is no session "+id+" in the profile "+cfg.Profile()+".")
 	}
 	return nil
 }

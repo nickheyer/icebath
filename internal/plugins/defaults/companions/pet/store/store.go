@@ -169,13 +169,15 @@ func (s *Store) Sheet(name string) ([]byte, Installed, error) {
 	return data, found, err
 }
 
-// Mark that changes whenever the sheet of the pet changes: when it was written and its size
+// Mark that changes whenever the sheet of the pet changes, as fsx.Version stamps it: when it was written, its size and what tells a sheet
+// put in its place apart. A sheet that changed too lately for its version to tell a later write in place (fsx.Settled) is marked apart
+// until it settles, so what was read of it meanwhile is read again then
 func Revision(p pet.Pet) string {
-	info, err := os.Stat(p.Sheet)
-	if err != nil {
-		return ""
+	version, settled := fsx.Settled(p.Sheet)
+	if !settled {
+		return version + ":changing"
 	}
-	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
+	return version
 }
 
 // Removes the pet of the name and what the record keeps of it, false when none was installed

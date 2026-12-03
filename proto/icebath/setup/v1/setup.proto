@@ -11,7 +11,7 @@ service SetupService {
   rpc Plan(PlanRequest) returns (PlanResponse);
   // Records what the person did of the first run, and gives the steps and the progress as they stand after it
   rpc Mark(MarkRequest) returns (PlanResponse);
-  // Tries a step that proves itself, such as the model of new chats asked for one word, once the person asked
+  // Tries a step that proves itself, such as the model of new sessions asked for one word, once the person asked
   rpc Prove(ProveRequest) returns (ProveResponse);
   // What the blank slate turns off, and turns it off when asked
   rpc Blank(BlankRequest) returns (BlankResponse);
@@ -34,7 +34,7 @@ message Step {
   string setting = 8;
   string area = 9;
   string slash = 10;
-  // Of the computer the window runs on, read by the window
+  // Of the computer the terminal runs on, read by the terminal
   bool here = 11;
   // It can be tried
   bool proves = 12;

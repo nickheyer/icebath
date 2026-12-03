@@ -230,10 +230,7 @@ func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	r.mu.Lock()
-	err = a.blocked(ctx, r)
-	r.mu.Unlock()
-	if err != nil {
+	if err := a.blocked(ctx, r); err != nil {
 		return "", err
 	}
 	if a.steerAll(ctx, r, text, false, "") {

@@ -383,8 +383,20 @@ func (e *Engine) AddServer(cfg *config.Config, s Server) (provider.Instance, err
 		}
 	}
 	if kind == "" {
-		return provider.Instance{}, fmt.Errorf("No kind of provider takes a %s server here.", s.Kind)
+		server := "this server"
+		if s.Kind != "" {
+			server = "this " + s.Kind + " server"
+		}
+		return provider.Instance{}, fmt.Errorf("No kind of provider takes %s.", server)
 	}
-	title := cmp.Or(s.Kind, "Server") + " " + s.Where()
+	// An unknown server takes the name of the provider kind that serves it
+	named := s.Kind
+	if named == "" {
+		named = kind
+		if spec, ok := e.providers.Spec(kind); ok {
+			named = cmp.Or(spec.DisplayName, spec.Name)
+		}
+	}
+	title := named + " " + s.Where()
 	return e.providers.Add(cfg, kind, "", title, s.Address)
 }

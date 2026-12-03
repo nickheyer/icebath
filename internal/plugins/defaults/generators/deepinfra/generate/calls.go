@@ -83,7 +83,7 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 		call.Prompt = ""
 		return call.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
 	}
-	route, ok := s.route(cfg)
+	route, ok := s.route(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: deepinfraconfig.Name, Aspect: aspect}.Fail("DEEPINFRA_API_KEY not set. The user connects DeepInfra in /providers, or picks "+
 			"another image service with /images.", "auth_required")
@@ -122,7 +122,7 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 	if strings.TrimSpace(request.Prompt) == "" {
 		return call.Fail("prompt is required", "invalid_request")
 	}
-	route, ok := s.route(cfg)
+	route, ok := s.route(ctx, cfg)
 	if !ok {
 		return call.Fail("DEEPINFRA_API_KEY is not set", "missing_credentials")
 	}

@@ -76,7 +76,15 @@ func (r *Registry) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Hand
 
 type Server struct {
 	Registry
-	config *config.Config
+	// The windows that reach this server, and what it has to tell the person on each profile
+	Windows *Windows
+	Notices *Notices
+	config  *config.Config
+	// The services, made once every feature registered, the first time they are asked for
+	services     *connect.Server
+	servicesOnce sync.Once
+	// Profiles whose key of the HTTP API was made or checked this run, by name
+	keys sync.Map
 	// Address this process listens at as the server and since when, empty while it does not serve
 	mu    sync.Mutex
 	at    string
@@ -106,38 +114,40 @@ func Routed(ctx context.Context) *config.Config {
 	return cfg
 }
 
-// Makes the key of the HTTP API for the profile the server runs on and keeps it in the profile's .env, unless the environment
-// supplies one: its .env, a secret store of its settings, or the variables the server was started with, such as a container's. An empty
-// line of the .env that would hide the key the server was started with is taken out first; a key set in both is said in the log, as is
-// one too short to guard anything
-func (s *Server) keep() {
+// Makes the profile's HTTP API key once per run, the first time the API is asked for the profile, and saves it in the profile's .env,
+// unless the environment already supplies one. An empty .env line that would hide the server's own key is removed first; a key set in
+// both places, or one too short, is logged
+func (s *Server) keep(cfg *config.Config) {
+	if _, done := s.keys.LoadOrStore(cfg.Profile(), true); done {
+		return
+	}
 	given, started := os.LookupEnv(serverconfig.APIKeyVariable)
-	written, kept := s.config.Dotenv()[serverconfig.APIKeyVariable]
+	written, kept := cfg.Dotenv()[serverconfig.APIKeyVariable]
 	switch {
 	case !started || given == "" || !kept:
 		// The server was given no key, or the .env sets none: nothing stands between them
 	case written == "":
 		// An empty line of the .env, such as one a template left, would hide the key the server was started with
-		if _, err := s.config.RemoveEnv(serverconfig.APIKeyVariable); err != nil {
-			log.Warn().Err(err).Msg("An empty " + serverconfig.APIKeyVariable + " line of the profile's .env hides the key the server was " +
-				"started with, and it could not be taken out")
+		if _, err := cfg.RemoveEnv(serverconfig.APIKeyVariable); err != nil {
+			log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line of the profile's .env " +
+				"hides the key the server was started with, and it could not be taken out")
 		} else {
-			log.Info().Msg("An empty " + serverconfig.APIKeyVariable + " line of the profile's .env, which hid the key the server was started " +
-				"with, was taken out")
+			log.Info().Str("profile", cfg.Profile()).Msg("An empty " + serverconfig.APIKeyVariable + " line of the profile's .env, which " +
+				"hid the key the server was started with, was taken out")
 		}
 	case written != given:
-		log.Warn().Msg(serverconfig.APIKeyVariable + " is set both where the server was started and in the profile's .env, and the .env " +
-			"wins")
+		log.Warn().Str("profile", cfg.Profile()).Msg(serverconfig.APIKeyVariable + " is set both where the server was started and in the " +
+			"profile's .env, and the .env wins")
 	}
-	if key := s.config.Getenv(serverconfig.APIKeyVariable); key != "" {
+	if key := cfg.Getenv(serverconfig.APIKeyVariable); key != "" {
 		if len(key) < serverconfig.APIKeyLength {
-			log.Warn().Msgf("The key of the HTTP API is shorter than %d characters, so the API answers nobody until %s holds a longer one",
-				serverconfig.APIKeyLength, serverconfig.APIKeyVariable)
+			log.Warn().Str("profile", cfg.Profile()).Msgf("The key of the HTTP API is shorter than %d characters, so the API answers "+
+				"nobody until %s holds a longer one", serverconfig.APIKeyLength, serverconfig.APIKeyVariable)
 		}
 		return
 	}
-	if err := s.config.SaveEnv(serverconfig.APIKeyVariable, strs.Random(32)); err != nil {
-		log.Warn().Err(err).
+	if err := cfg.SaveEnv(serverconfig.APIKeyVariable, strs.Random(32)); err != nil {
+		log.Warn().Err(err).Str("profile", cfg.Profile()).
 			Msg("The key of the HTTP API could not be kept, so the API answers nobody until " + serverconfig.APIKeyVariable + " is set")
 	}
 }
@@ -153,8 +163,8 @@ func refuse(w http.ResponseWriter, status int, code, message string) {
 	w.Write(body)
 }
 
-// Lets a request through to the handler only when it carries the key of the profile it names: the profile of its path where the path
-// names one, else the profile the server runs on. A profile with no key, or one too short to guard anything, answers nobody
+// Lets a request through only with the key of the profile it names (the path's profile, else the server's start profile). The first
+// request for a profile makes its key; a profile whose key is missing or too short answers nobody
 func (s *Server) keyed(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.config
@@ -166,6 +176,7 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 			}
 			cfg = found
 		}
+		s.keep(cfg)
 		key := cfg.Getenv(serverconfig.APIKeyVariable)
 		if len(key) < serverconfig.APIKeyLength {
 			refuse(w, http.StatusUnauthorized, "api_key_unset", "The profile "+cfg.Profile()+" has no key for the API. Set "+
@@ -190,11 +201,11 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 
 func New(cfg *config.Config) *Server {
 	serverconfig.Register(cfg)
-	return &Server{config: cfg}
+	return &Server{config: cfg, Windows: newWindows(), Notices: newNotices()}
 }
 
-// Settings of the profile a request names; when it names none, the one its window works on, else the one in use. A profile that is not there
-// is not found
+// Settings of the profile a request names; when it names none, the one its window is on, else the one the process started on. A profile
+// that is not there is not found
 func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Config, error) {
 	found, err := cfg.Of(cmp.Or(strings.TrimSpace(name), Window(ctx)))
 	if err != nil {
@@ -203,10 +214,14 @@ func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Conf
 	return found, nil
 }
 
+// The services every feature registered, made the first time they are asked for and the same from then on; asked for only once every
+// feature registered
 func (s *Server) Services() *connect.Server {
-	services := connect.NewServer(s.spoken, public, windowed)
-	s.Mount(services)
-	return services
+	s.servicesOnce.Do(func() {
+		s.services = connect.NewServer(s.spoken, public, windowed)
+		s.Mount(s.services)
+	})
+	return s.services
 }
 
 // Says the error of a failed request in the language of the request: a refusal whose cause holds messages says them in it, any other
@@ -229,14 +244,17 @@ func public(next connect.ServerFunc) connect.ServerFunc {
 func (s *Server) handler(token string) http.Handler {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, s.Services())
-	// What other programs speak to the agent in is served beside the services, each request of it under the key of its profile: the key
-	// of the profile the server runs on is made once a route asks for what checks it
+	// The HTTP API is served beside the services, each request under the key of its profile. When the server has API routes, the key of the
+	// profile it started on is made now; every other profile's key is made the first time a request names that profile
 	routes := http.NewServeMux()
-	keep := sync.OnceFunc(s.keep)
+	served := false
 	s.Routes(routes, func(next http.Handler) http.Handler {
-		keep()
+		served = true
 		return s.keyed(next)
 	})
+	if served {
+		s.keep(s.config)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == HealthPath || r.URL.Path == LivePath {
 			s.probe(w, r, token)

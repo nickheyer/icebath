@@ -28,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 	ironpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/packages"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -83,9 +84,8 @@ var headered = []provider{
 // Credentials no header swap can stand in for: signed requests and service account files
 var Uncoverable = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
 
-// Networks the proxy refuses to connect to unless the settings name others, whatever the allowed hosts resolve to
-var DefaultDenyCIDRs = []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
-	"::ffff:0:0/96", "100.64.0.0/10", "198.18.0.0/15"}
+// DefaultDenyCIDRs lists the ranges the proxy blocks by default, whatever the allowed hosts resolve to.
+var DefaultDenyCIDRs = ironconfig.DefaultDeny
 
 // Variables of the proxy's own process that would send its traffic through another proxy
 var recursion = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
@@ -133,22 +133,23 @@ type Egress struct {
 	mu       sync.Mutex
 	nonces   map[string]string
 	// What each program said of its version, by its path; the text each section of a proxy.yaml sets, and the tokens a mappings.json
-	// holds, by the path of the file. Each is kept with the size and time its file had when it was read, and read again once they changed
+	// holds, by the path of the file. Each is kept with the version its file had when it was read, only when that file was settled, and
+	// read again once it changed
 	versions map[string]stamped[string]
 	listens  map[string]stamped[map[string]map[string]string]
 	mapped   map[string]stamped[[]Mapping]
 }
 
-// What was read of a file, with the size and time the file had then
+// What was read of a file, with the version the file had just before (fsx.Settled)
 type stamped[T any] struct {
-	size  int64
-	stamp time.Time
-	held  T
+	version string
+	held    T
 }
 
-// Whether what was kept was read of the file as it stands
-func (k stamped[T]) of(info os.FileInfo) bool {
-	return k.size == info.Size() && k.stamp.Equal(info.ModTime())
+// Whether what was kept was read of the file as it stands: the same version, the file settled, as one changed a moment ago may change
+// again without its version moving
+func (k stamped[T]) of(version string, settled bool) bool {
+	return settled && version != "" && k.version == version
 }
 
 func newEgress(host *terminal.Terminal, pk *packages.Registry, sources *secrets.Registry) *Egress {
@@ -200,11 +201,11 @@ func (e *Egress) Install(ctx context.Context, cfg *config.Config) (string, error
 
 // What the program says of its version, kept by its path while the file there stays as it was; empty when it says nothing
 func (e *Egress) Version(ctx context.Context, binary string) string {
-	info, statErr := os.Stat(binary)
+	version, settled := fsx.Settled(binary)
 	e.mu.Lock()
 	known, ok := e.versions[binary]
 	e.mu.Unlock()
-	if ok && statErr == nil && known.of(info) {
+	if ok && known.of(version, settled) {
 		return known.held
 	}
 	out, err := secrets.Run(ctx, []string{binary, "--version"}, nil, runTimeout, "iron-proxy", "iron-proxy --version timed out", nil)
@@ -215,9 +216,9 @@ func (e *Egress) Version(ctx context.Context, binary string) string {
 	if text == "" {
 		text = strings.TrimSpace(out.Stderr)
 	}
-	if text != "" && statErr == nil {
+	if text != "" && settled && version != "" {
 		e.mu.Lock()
-		e.versions[binary] = stamped[string]{size: info.Size(), stamp: info.ModTime(), held: text}
+		e.versions[binary] = stamped[string]{version: version, held: text}
 		e.mu.Unlock()
 	}
 	return text
@@ -347,11 +348,11 @@ func (e *Egress) configListen(path, section string, keys ...string) (string, int
 	return "", 0, false
 }
 
-// Text each section of the proxy.yaml at the path sets, by section and key, read again only once the file's size or time changed; none
-// when it is missing or does not read
+// Text each section of the proxy.yaml at the path sets, by section and key, read again only once the file's version changed, and on each
+// read while it changed a moment ago; none when it is missing or does not read
 func (e *Egress) sections(path string) map[string]map[string]string {
-	info, err := os.Stat(path)
-	if err != nil {
+	version, settled := fsx.Settled(path)
+	if version == "" {
 		e.mu.Lock()
 		delete(e.listens, path)
 		e.mu.Unlock()
@@ -360,7 +361,7 @@ func (e *Egress) sections(path string) map[string]map[string]string {
 	e.mu.Lock()
 	known, ok := e.listens[path]
 	e.mu.Unlock()
-	if ok && known.of(info) {
+	if ok && known.of(version, settled) {
 		return known.held
 	}
 	data, err := os.ReadFile(path)
@@ -383,7 +384,11 @@ func (e *Egress) sections(path string) map[string]map[string]string {
 		sections[name] = texts
 	}
 	e.mu.Lock()
-	e.listens[path] = stamped[map[string]map[string]string]{size: info.Size(), stamp: info.ModTime(), held: sections}
+	if settled {
+		e.listens[path] = stamped[map[string]map[string]string]{version: version, held: sections}
+	} else {
+		delete(e.listens, path)
+	}
 	e.mu.Unlock()
 	return sections
 }
@@ -617,16 +622,16 @@ func (e *Egress) WriteMappings(cfg *config.Config, mappings []Mapping) (string, 
 	return path, fsx.Write(path, data, 0o600)
 }
 
-// Tokens of mappings.json, none when it can't be read: read again only once the file's size or time changed, each call given lists of
-// its own
+// Tokens of mappings.json, none when it can't be read: read again only once the file's version changed, and on each read while it changed
+// a moment ago, so a token taken out never maps on; each call given lists of its own
 func (e *Egress) Mappings(cfg *config.Config) []Mapping {
 	path := e.mappingsPath(cfg)
-	info, statErr := os.Stat(path)
-	if statErr == nil {
+	version, settled := fsx.Settled(path)
+	if version != "" {
 		e.mu.Lock()
 		known, ok := e.mapped[path]
 		e.mu.Unlock()
-		if ok && known.of(info) {
+		if ok && known.of(version, settled) {
 			return cloned(known.held)
 		}
 	} else {
@@ -659,11 +664,13 @@ func (e *Egress) Mappings(cfg *config.Config) []Mapping {
 		}
 		out = append(out, m)
 	}
-	if statErr == nil {
-		e.mu.Lock()
-		e.mapped[path] = stamped[[]Mapping]{size: info.Size(), stamp: info.ModTime(), held: cloned(out)}
-		e.mu.Unlock()
+	e.mu.Lock()
+	if settled && version != "" {
+		e.mapped[path] = stamped[[]Mapping]{version: version, held: cloned(out)}
+	} else {
+		delete(e.mapped, path)
 	}
+	e.mu.Unlock()
 	return out
 }
 

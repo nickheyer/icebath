@@ -1,6 +1,6 @@
 # Korean words of the example plugin, the template every feature's translation follows
 "Example plugin": "예제 플러그인"
-"Asking the example plugin for its greeting…": "예제 플러그인에 인사말을 묻는 중…"
+"Asking the example plugin for its greeting...": "예제 플러그인에 인사말을 묻는 중..."
 "The example plugin did not answer. %s": "예제 플러그인이 응답하지 않았습니다. %s"
 "Greeting": "인사말"
 "Shows how a plugin adds settings of its own": "플러그인이 자체 설정을 추가하는 방법을 보여 줍니다"

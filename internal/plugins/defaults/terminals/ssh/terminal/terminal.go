@@ -17,7 +17,7 @@ import (
 	sshconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/ssh/config"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -75,6 +75,10 @@ type target struct {
 }
 
 func targetOf(cfg *config.Config) (target, error) {
+	// A port or host the settings can't take would connect to their default in its place
+	if err := tools.Unusable(cfg, sshconfig.Host, sshconfig.User, sshconfig.Port, sshconfig.KeyFile); err != nil {
+		return target{}, err
+	}
 	written := func(key string) string { return strings.TrimSpace(cast.ToString(cfg.Written(key))) }
 	port, err := cast.ToIntE(cfg.Get(sshconfig.Port))
 	if err != nil {
@@ -92,9 +96,7 @@ func targetOf(cfg *config.Config) (target, error) {
 	}
 	t := target{host: strings.TrimSpace(cfg.GetString(sshconfig.Host)), user: strings.TrimSpace(cfg.GetString(sshconfig.User)), port: port,
 		shownHost: written(sshconfig.Host), shownUser: written(sshconfig.User), shownPort: written(sshconfig.Port)}
-	if key := strings.TrimSpace(cfg.GetString(sshconfig.KeyFile)); key != "" {
-		t.key = fsx.ExpandHome(key)
-	}
+	t.key = cfg.GetPath(sshconfig.KeyFile)
 	return t, nil
 }
 

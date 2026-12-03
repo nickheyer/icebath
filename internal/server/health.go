@@ -2,11 +2,16 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
+	"path/filepath"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Routes of the server that tell whether icebath is well, which ask no password: a container's health check and an orchestrator ask them.
@@ -15,6 +20,16 @@ const (
 	HealthPath = "/healthz"
 	LivePath   = "/livez"
 )
+
+// Header of the answers of health naming the settings folder the server serves, as Folder names it
+const FolderHeader = "Icebath-Folder"
+
+// Short name of a settings folder that tells two folders apart without saying their path: the start of the digest of the folder with
+// its links followed
+func Folder(dir string) string {
+	sum := sha256.Sum256([]byte(fsx.Resolved(filepath.Clean(dir))))
+	return hex.EncodeToString(sum[:8])
+}
 
 // Something of icebath that is not well
 type Problem struct {
@@ -93,6 +108,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request, token string) {
 		status, word = http.StatusServiceUnavailable, "unwell"
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(FolderHeader, Folder(s.config.Dir()))
 	if _, password, ok := r.BasicAuth(); ok && subtle.ConstantTimeCompare([]byte(password), []byte(token)) == 1 {
 		problems := make([]map[string]string, 0, len(health.Problems))
 		for _, problem := range health.Problems {

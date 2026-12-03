@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,10 @@ type Terminal struct {
 	focused   bool
 	hostFocus bool
 	locked    bool
+	// led is true when the last key a locked window sent on was the leader.
+	led bool
+	// ask is the question on the bottom row, or nil.
+	ask       *question
 	searching bool
 	// Text searched for, edited with the keys every field shares
 	query *field.Field
@@ -174,6 +179,15 @@ type termFitMsg struct {
 
 func (m termFitMsg) Addressee() wm.Card { return m.t }
 
+// termBusyMsg reports whether the window ran more than an idle shell at a restart.
+type termBusyMsg struct {
+	t    *Terminal
+	s    *term.Session
+	busy bool
+}
+
+func (m termBusyMsg) Addressee() wm.Card { return m.t }
+
 // Builds terminal number id starting its shell in dir, the agent shell directory when empty
 func NewTerminal(env *Env, id int, dir string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir}
@@ -213,20 +227,50 @@ func (t *Terminal) MinSize() (int, int) { return 20, 5 }
 func (t *Terminal) Selectable() bool    { return false }
 func (t *Terminal) Tracks() bool        { return true }
 
-// Takes every key as typed while the shell runs and neither the search bar nor reading mode is open
-func (t *Terminal) Raw() bool { return t.live() && !t.searching && !t.reading() }
+// Raw reports whether the terminal takes every key as typed.
+// It does while the shell runs and no search, reading mode or question is open.
+func (t *Terminal) Raw() bool { return t.ask == nil && t.live() && !t.searching && !t.reading() }
 
 // Whether reading mode holds the keys
 func (t *Terminal) reading() bool { return t.reader != nil && t.reader.Active() }
 
-// Lets the window manager have the leader key, and an alt or command key only while a global window key holds it, every other key going to
-// the program, so readline's meta keys reach the shell and the leader pressed twice reaches it as itself; nothing passes while the keys are
-// locked
+// Answers reports whether the terminal has a use for the action.
+// While the keys are locked, the shell gets every key the lock does not use.
+func (t *Terminal) Answers(action string) bool {
+	return !t.locked || !t.Raw() || action == "terminal.lock"
+}
+
+// CopySelection copies the rows read mode selected, or the cells the mouse selected.
+// A live shell with nothing selected gets the interrupt key instead. An ended one copies its screen.
+func (t *Terminal) CopySelection() (tea.Cmd, bool) {
+	if t.reading() {
+		return t.reader.CopySelection()
+	}
+	if t.sess == nil || t.sel == nil && t.live() {
+		return nil, false
+	}
+	t.dirty = true
+	return t.copy(), true
+}
+
+// SelectAll selects the screen and the scrollback.
+func (t *Terminal) SelectAll() {
+	t.selectAll()
+	t.dirty = true
+}
+
+// Passes reports whether the window manager takes the key: the leader, and an alt key a global key binds.
+// Every other key goes to the program, so readline's meta keys reach the shell.
+// While the keys are locked, no key passes, and the window reads the key after the leader.
 func (t *Terminal) Passes(k tea.KeyPressMsg) bool {
 	if t.locked {
 		return false
 	}
 	if t.env.Keys.Leads(k) {
+		return true
+	}
+	// The interrupt key copies a selection the window drew, and reaches the shell while nothing is selected
+	if t.sel != nil && slices.Contains(t.env.Keys.Lookup([]string{keys.Global}, k), "interrupt") {
 		return true
 	}
 	if k.Mod&(tea.ModAlt|tea.ModSuper|tea.ModHyper|tea.ModMeta) == 0 && !keys.OptionAlt(k) {
@@ -237,6 +281,9 @@ func (t *Terminal) Passes(k tea.KeyPressMsg) bool {
 
 // Keymap contexts, the search bar ahead of the terminal keys and the field keys after them while it is open
 func (t *Terminal) Contexts() []string {
+	if t.ask != nil {
+		return []string{keys.Confirm}
+	}
 	if t.reading() {
 		return t.reader.Contexts()
 	}
@@ -599,8 +646,17 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return t, tea.Batch(drained, ended, wm.Notify(lang.T("%s: %s", t.Title(), t.endedText()), level))
 		}
 		return t, tea.Batch(drained, ended, wm.Notify(lang.T("%s: %s", t.Title(), t.endedText()), level), wm.RequestClose(t))
+	case termBusyMsg:
+		return t, t.restartAsked(msg)
 	case wm.FocusMsg:
 		t.focused = msg.Focused
+		// A window that loses the focus drops its question and its held leader.
+		if !msg.Focused {
+			t.led = false
+			if t.ask != nil {
+				t.ask, t.dirty = nil, true
+			}
+		}
 		if t.live() {
 			t.sess.Input(t.sess.Emu.Focus(msg.Focused && t.hostFocus))
 		}
@@ -619,6 +675,13 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		return t, ended
 	case wm.ActionMsg:
+		if q := t.ask; q != nil {
+			t.ask = nil
+			if msg.ID == "confirm.yes" {
+				return t, q.yes()
+			}
+			return t, nil
+		}
 		return t, t.act(msg.ID)
 	case ReaderFound:
 		if t.reader != nil {
@@ -777,14 +840,28 @@ func (t *Terminal) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	// A locked window sends the leader on at once.
+	// The lock's key right after it unlocks the window instead of reaching the shell.
+	if t.locked {
+		if t.led && slices.Contains(t.env.Keys.After(msg).Targets, "terminal.lock") {
+			t.led = false
+			return t.act("terminal.lock")
+		}
+		t.led = t.env.Keys.Leads(msg)
+	}
+	t.sendKey(msg)
+	return nil
+}
+
+// sendKey sends a key to the shell as typed.
+func (t *Terminal) sendKey(msg tea.KeyPressMsg) {
 	b := t.sess.Emu.Key(keyOf(tea.Key(msg), false))
 	if len(b) == 0 {
-		return nil
+		return
 	}
 	t.sess.Input(b)
 	t.scroll = 0
 	t.sel = nil
-	return nil
 }
 
 // Hands pasted text to the shell, bracketed when it asked for that
@@ -852,7 +929,7 @@ func (t *Terminal) act(id string) tea.Cmd {
 	case "terminal.select.all":
 		t.selectAll()
 	case "terminal.lock":
-		t.locked = !t.locked
+		t.locked, t.led = !t.locked, false
 		if t.locked {
 			if key := t.env.key("terminal.lock"); key != "" {
 				return wm.Notify(lang.T("Every key now goes to the shell. %s gives them back.", key), wm.Info)
@@ -867,8 +944,26 @@ func (t *Terminal) act(id string) tea.Cmd {
 			t.find(false)
 		}
 	case "terminal.restart":
+		// A restart ends any program the shell runs, so the window may ask first.
+		if !t.live() {
+			return t.restart()
+		}
+		// A window started on a program always asks. Only an idle shell restarts at once.
+		s, program := t.sess, t.line != "" || len(t.argv) > 0
+		return func() tea.Msg { return termBusyMsg{t: t, s: s, busy: program || s.Busy()} }
+	}
+	return nil
+}
+
+// restartAsked restarts an idle shell at once and asks first for anything else.
+func (t *Terminal) restartAsked(msg termBusyMsg) tea.Cmd {
+	if msg.s != t.sess {
+		return nil
+	}
+	if !msg.busy {
 		return t.restart()
 	}
+	t.ask, t.dirty = &question{Question: Question{Text: lang.T("Restart %s?", t.Title()), Verb: lang.T("restart")}, yes: t.restart}, true
 	return nil
 }
 
@@ -1286,6 +1381,11 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	if t.exit != nil || t.err != nil {
 		t.paintText(buf, h-1, t.exitText())
 	}
+	// The question sits on the bottom row until it is answered.
+	if t.ask != nil {
+		base := lipgloss.NewStyle().Background(th.Steel)
+		t.paintText(buf, h-1, base.Foreground(th.Over(th.Steel, th.Text)).Render(" "+t.ask.Text+" "))
+	}
 	if t.searching {
 		t.paintSearch(buf)
 	}
@@ -1505,12 +1605,17 @@ func (t *Terminal) Status() string {
 // Buttons while the scrollback is read or the shell has ended. A running shell takes every key and shows none
 func (t *Terminal) Hints() []wm.Hint {
 	switch {
+	case t.ask != nil:
+		return t.ask.hints()
 	case t.reading():
 		return t.reader.Hints()
+	case t.live() && !t.searching && !t.locked && t.sel != nil:
+		// The interrupt key copies the selection, so its button shows only while one exists
+		return []wm.Hint{{Action: "interrupt", Label: lang.T("copy")}}
 	case t.searching || t.live():
 		return nil
 	}
-	return []wm.Hint{{Action: "terminal.restart"}, {Action: "terminal.copy"}}
+	return []wm.Hint{{Action: "terminal.restart"}, {Action: "interrupt", Label: lang.T("copy")}}
 }
 
 // Absolute row of the oldest row the scrollback keeps

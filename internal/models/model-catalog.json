@@ -3,7 +3,7 @@
   "updated_at": "2026-11-18T04:15:00Z",
   "metadata": {
     "source": "icebath",
-    "docs": "models.catalog settings of icebath: enabled, url, ttl_minutes, providers.<name>.url"
+    "docs": "Settings of icebath that read this catalog: models.catalog.enabled, models.catalog.url, models.catalog.providers.<name>.url and models.kept_for_minutes"
   },
   "providers": {
     "openrouter": {

@@ -90,11 +90,11 @@ func (o *ordered[K, V]) keys() []K {
 	return out
 }
 
-// Stat identity that tells whether a file changed between two looks
+// Stat identity that tells whether a file changed between two looks: its version (fsx.Version), which its time, size, file and time of
+// change make, and its mode
 type fileMeta struct {
-	size  int64
-	mtime int64
-	mode  os.FileMode
+	version string
+	mode    os.FileMode
 }
 
 // Bytes of a regular file at one moment: its stat identity and digest
@@ -105,24 +105,27 @@ type fileVersion struct {
 
 func (v fileVersion) sha() string { return hex.EncodeToString(v.digest[:]) }
 
-func metaOf(fi os.FileInfo) fileMeta {
-	return fileMeta{size: fi.Size(), mtime: fi.ModTime().UnixNano(), mode: fi.Mode()}
-}
-
+// Identity of the file at the path as a look finds it now, false when it is not there
 func metadata(path string) (fileMeta, bool) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return fileMeta{}, false
-	}
-	return metaOf(fi), true
+	meta, ok, _ := metadataSettled(path)
+	return meta, ok
 }
 
-func mtime(path string) (int64, bool) {
+// Identity of the file at the path, false when it is not there, and whether it was settled (fsx.Settled): one changed a moment ago may
+// change again without its version moving, so no read of it is answered as unchanged
+func metadataSettled(path string) (fileMeta, bool, bool) {
+	version, settled := fsx.Settled(path)
 	fi, err := os.Stat(path)
-	if err != nil {
-		return 0, false
+	if err != nil || version == "" {
+		return fileMeta{}, false, false
 	}
-	return fi.ModTime().UnixNano(), true
+	return fileMeta{version: version, mode: fi.Mode()}, true, settled
+}
+
+// Version of the file at the path (fsx.Version), false when it is not there
+func versionOf(path string) (string, bool) {
+	version := fsx.Version(path)
+	return version, version != ""
 }
 
 // Opens a regular file without blocking on a FIFO, nil and no error for a missing one
@@ -150,26 +153,25 @@ func openRegular(path string) (*os.File, error) {
 	return f, nil
 }
 
-// Version of a regular file whose stat identity held while it was hashed
+// Version of a regular file whose stat identity held while it was hashed: taken before the file is opened and again after it was read
 func readVersion(path string) (fileVersion, bool) {
+	before, ok := metadata(path)
+	if !ok {
+		return fileVersion{}, false
+	}
 	f, err := openRegular(path)
 	if err != nil || f == nil {
 		return fileVersion{}, false
 	}
 	defer f.Close()
-	before, err := f.Stat()
-	if err != nil {
-		return fileVersion{}, false
-	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return fileVersion{}, false
 	}
-	after, err := os.Stat(path)
-	if err != nil || metaOf(after) != metaOf(before) {
+	if after, ok := metadata(path); !ok || after != before {
 		return fileVersion{}, false
 	}
-	v := fileVersion{meta: metaOf(before)}
+	v := fileVersion{meta: before}
 	copy(v.digest[:], h.Sum(nil))
 	return v, true
 }
@@ -193,9 +195,9 @@ type coverage struct {
 	redacted bool
 }
 
-// When a session last read a path, the mtime it saw, and whether it saw only part of it
+// When a session last read a path, the version it saw (fsx.Version), and whether it saw only part of it
 type stamp struct {
-	mtime   int64
+	version string
 	at      time.Time
 	partial bool
 }
@@ -219,8 +221,8 @@ type track struct {
 	dedup  *ordered[dedupKey, fileMeta]
 	served *ordered[dedupKey, struct{}]
 	hits   *ordered[dedupKey, int]
-	// Mtime each path had when last read or written
-	stamps   *ordered[string, int64]
+	// Version each path had when last read or written
+	stamps   *ordered[string, string]
 	coverage *ordered[string, *coverage]
 	// Versions the session saw whole, which write_file may replace, and the sha256 a patch left a file at without one
 	baselines *ordered[string, fileVersion]
@@ -234,7 +236,7 @@ func newTrack(cfg *config.Config, session string) *track {
 	return &track{
 		cfg: cfg, session: session,
 		dedup: newOrdered[dedupKey, fileMeta](), served: newOrdered[dedupKey, struct{}](), hits: newOrdered[dedupKey, int](),
-		stamps: newOrdered[string, int64](), coverage: newOrdered[string, *coverage](), baselines: newOrdered[string, fileVersion](),
+		stamps: newOrdered[string, string](), coverage: newOrdered[string, *coverage](), baselines: newOrdered[string, fileVersion](),
 		blind: newOrdered[string, string](), missing: newOrdered[missingKey, missingEntry](), failures: newOrdered[string, int](),
 		reads: newOrdered[string, stamp](),
 	}
@@ -447,12 +449,40 @@ func (t *track) invalidate(path string) {
 	t.missing.del(missingKey{"search", path})
 }
 
-// Notes the mtime of a path the session just wrote or failed to, so its own edits never look stale
+// Forgets what the session holds of the paths as read, every path under the folder for none, after they changed under it from outside it:
+// no read of them is answered as unchanged and no write takes their content as known
+func (m *memory) outdated(t *track, folder string, paths []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	hit := func(path string) bool {
+		if len(paths) == 0 {
+			return fsx.Within(path, folder)
+		}
+		return slices.Contains(paths, path)
+	}
+	for _, k := range t.dedup.keys() {
+		if hit(k.path) {
+			t.dedup.del(k)
+		}
+	}
+	for _, path := range t.baselines.keys() {
+		if hit(path) {
+			t.baselines.del(path)
+		}
+	}
+	for _, path := range t.coverage.keys() {
+		if hit(path) {
+			t.coverage.del(path)
+		}
+	}
+}
+
+// Notes the version of a path the session just wrote or failed to, so its own edits never look stale
 func (m *memory) stamp(t *track, path string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t.invalidate(path)
-	if at, ok := mtime(path); ok {
+	if at, ok := versionOf(path); ok {
 		t.stamps.set(path, at)
 		t.trim()
 	}
@@ -466,7 +496,7 @@ func (m *memory) drifted(t *track, path string) bool {
 	if !ok {
 		return false
 	}
-	current, exists := mtime(path)
+	current, exists := versionOf(path)
 	return exists && current != seen
 }
 
@@ -631,21 +661,18 @@ func (m *memory) succeeded(t *track, paths []string) {
 	}
 }
 
-// Records that the session read the current content, partial for a windowed view
-func (m *memory) recordRead(t *track, path string, partial bool) {
-	at, ok := mtime(path)
-	if !ok {
-		return
-	}
+// Records that the session read the content the file held at the version, none when it did not hold one through the read, partial for a
+// windowed view
+func (m *memory) recordRead(t *track, path, version string, partial bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t.reads.set(path, stamp{at, time.Now(), partial})
+	t.reads.set(path, stamp{version, time.Now(), partial})
 	t.reads.cap(readsCap)
 }
 
 // Records the session as the last writer of the path, and the write as a whole read of it
 func (m *memory) noteWrite(t *track, path string) {
-	at, ok := mtime(path)
+	at, ok := versionOf(path)
 	if !ok {
 		return
 	}
@@ -713,7 +740,7 @@ func (m *memory) stale(t *track, path string) string {
 	if !read && last == nil {
 		return ""
 	}
-	current, ok := mtime(path)
+	current, ok := versionOf(path)
 	if !ok {
 		return ""
 	}
@@ -728,7 +755,7 @@ func (m *memory) stale(t *track, path string) string {
 		}
 	}
 	if read {
-		if current != seen.mtime {
+		if current != seen.version {
 			return path + " was modified since you last read it on disk (external edit or unrecorded writer). Re-read the file before writing."
 		}
 		if seen.partial {

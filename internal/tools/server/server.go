@@ -53,7 +53,7 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 		}
 		response.Groups = append(response.Groups, message)
 	}
-	// Every tool, those of other profiles too, so a chat of any profile can name the tools it calls
+	// Every tool, those of other profiles too, so a session of any profile can name the tools it calls
 	groups := tools.Groups(defs)
 	rows := make([]row, len(defs))
 	for i, def := range defs {

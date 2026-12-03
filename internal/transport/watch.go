@@ -104,11 +104,14 @@ func (w *Watch) emit(kind provider.EventKind, text string) {
 	}
 }
 
+// model returns the model's name for the middle of a sentence.
 func (w *Watch) model() string {
-	if w.Model == "" {
-		return "unknown"
-	}
-	return w.Model
+	return cmp.Or(w.Model, "the model")
+}
+
+// subject returns the model's name for the start of a sentence.
+func (w *Watch) subject() string {
+	return cmp.Or(w.Model, "The model")
 }
 
 // Records the kill that cuts the attempt, the first one winning unless a lifetime cut comes after
@@ -164,7 +167,7 @@ func window(d time.Duration) string {
 func (w *Watch) stalled(silence time.Duration) {
 	log.Warn().Msgf("Stream stale for %.0fs (threshold %.0fs) — no chunks received. model=%s context=~%s tokens. Killing connection.",
 		silence.Seconds(), w.Timeouts.Stale.Seconds(), w.model(), strs.Thousands(w.Tokens))
-	w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, with about %s tokens of session to read. Connecting again.", w.model(),
+	w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, with about %s tokens of session to read. Connecting again.", w.subject(),
 		strs.Span(seconds(silence)), strs.Thousands(w.Tokens)))
 	w.emit(provider.EventWait, fmt.Sprintf("Nothing from the provider for %s. Connecting again.", strs.Span(seconds(silence))))
 	w.emit(provider.EventActivity, fmt.Sprintf("connecting again after %s of silence", strs.Span(seconds(silence))))
@@ -175,7 +178,7 @@ func (w *Watch) Failed(ctx context.Context, cause error) error {
 	reason, elapsed := w.killed()
 	switch reason {
 	case "stale":
-		return &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: Seconds(elapsed), Model: w.model()}}
+		return &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: Seconds(elapsed), Model: w.Model}}
 	case "lifetime":
 		return &TimeoutError{Phase: PhaseRead, Err: &LifetimeError{Elapsed: Seconds(elapsed), Cap: w.Timeouts.Lifetime}}
 	case "read":
@@ -422,7 +425,7 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 			}
 			log.Warn().Msgf("Non-streaming API call stale for %.0fs (threshold %.0fs). model=%s context=~%s tokens. Killing connection.",
 				silence.Seconds(), w.Timeouts.Stale.Seconds(), w.model(), strs.Thousands(w.Tokens))
-			w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, so the request is stopped.", w.model(), strs.Span(seconds(silence))))
+			w.emit(provider.EventStatus, fmt.Sprintf("%s sent nothing for %s, so the request is stopped.", w.subject(), strs.Span(seconds(silence))))
 			w.emit(provider.EventActivity, fmt.Sprintf("stopped a request silent for %s", strs.Span(seconds(silence))))
 			cancel()
 			select {
@@ -432,7 +435,7 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 				}
 			case <-time.After(2 * time.Second):
 			}
-			return zero, &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: silence, Model: w.model(), Limit: w.Timeouts.Stale}}
+			return zero, &TimeoutError{Phase: PhaseRead, Err: &StallError{Silence: silence, Model: w.Model, Limit: w.Timeouts.Stale}}
 		}
 	}
 }

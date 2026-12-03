@@ -22,7 +22,7 @@ type Rotating interface {
 
 // Whether the account holds a sign-in its refresh token can renew only once
 func (r *Registry) Rotates(account Account) bool {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if rotating, ok := registrant.(Rotating); ok && rotating.Rotates(account) {
 			return true
 		}

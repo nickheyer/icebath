@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,28 +24,27 @@ import (
 // File of the state of a profile in its folder: the server its windows run on, with that server's password, which no export carries
 const file = "server.bin"
 
-// How long a check that the server this process was set to run on answers waits
+// How long a check that a server answers waits when the window's settings say nothing
 const reachWait = 5 * time.Second
 
-// What icebath keeps between runs for each profile apart from its settings: the server its apps run on, which each profile sets for itself
-// in a file of its folder only its user reads. A process reads the choice of its profile once as it starts and runs on that server until
-// it ends, so a choice changed meanwhile, by it or by any other window, is for the windows started after
+// What icebath keeps for each profile apart from its settings: the server the windows of this computer on it run on, which each profile sets
+// for itself in a file of its folder only its user reads. The terminal's window connects to the server its profile names as it starts and
+// again whenever it switches to a profile that names another, or the person sets another for its profile
 type State struct {
 	config *config.Config
 
 	mu sync.Mutex
-	// Profile this process is on now
-	profile string
-	// Server this process runs on, empty for its own, read once as it started
-	running string
-	started bool
-	// Why the server this process was set to run on did not answer or refused its password as it started, empty when it took it
+	// Profile the window of this terminal is on and the server it runs on now, empty for this terminal's own
+	profile, running string
+	// Why the server the window's profile names did not answer or refused its password as the window connected, empty when it took it
 	unreached string
-	// How long the check as the process starts waits for that server, as the window's settings say; nil until handed over
+	// How long the check as the window connects waits for that server, as the window's settings say; nil until handed over
 	wait func() time.Duration
+	// Told of each profile whose server is set, so a window on it connects again
+	changed []func(profile string)
 }
 
-// Takes how long the check that the server this process was set to run on answers waits as the process starts
+// Takes how long the check that a server answers waits as the window connects
 func (s *State) Waiting(wait func() time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -63,76 +63,61 @@ func (s *State) path(profile string) (string, error) {
 	return filepath.Join(s.config.ProfileDir(profile), file), nil
 }
 
-// Takes the profile in use from now on; the first, the profile this process starts on, names the server it runs on until it ends
-func (s *State) Use(profile string) error {
+// Says the window of this terminal is on the profile and runs on the server, empty for this terminal's own, and why the server its profile
+// names could not be used, empty when it could
+func (s *State) Connected(profile, running, unreached string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.profile = profile
-	if s.started {
-		return nil
-	}
-	backend, err := s.read(profile)
-	if err != nil {
-		return err
-	}
-	s.running, s.started = backend, true
-	return nil
+	s.profile, s.running, s.unreached = profile, running, unreached
 }
 
-// Profile this process is on now
+// Profile the window of this terminal is on, the one the process started on before the window connects
 func (s *State) Profile() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.profile == "" {
+		return s.config.Profile()
+	}
 	return s.profile
 }
 
-// Server this process runs on, empty for icebath's own
+// Server the window of this terminal runs on, empty for this terminal's own
 func (s *State) Running() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
 }
 
-// Why the server this process was set to run on could not be used as it started, empty when it could
+// Why the server the window's profile names could not be used as the window connected, empty when it could
 func (s *State) Unreached() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.unreached
 }
 
-// Checks that the server this process was set to run on answers and takes its password, keeping why when it does not
-func (s *State) Reach(ctx context.Context) error {
-	backend := s.Running()
-	if backend == "" {
-		return nil
-	}
+// Has fn told of each profile whose server is set from now on
+func (s *State) OnChange(fn func(profile string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.changed = append(s.changed, fn)
+}
+
+// Checks that the server at the address answers and takes its password within the wait the window's settings give, asked through the
+// proxy and with the authorities of the environment of the profile
+func (s *State) Reach(ctx context.Context, profile, backend string) error {
 	s.mu.Lock()
 	wait := reachWait
 	if s.wait != nil {
 		wait = max(s.wait(), time.Second)
 	}
 	s.mu.Unlock()
-	err := reach(ctx, backend, s.config.In(s.Profile()).Getenv, wait)
-	if err == nil {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.unreached = err.Error()
-	return err
+	return reach(ctx, backend, s.config.In(profile).Getenv, wait)
 }
 
 // Whether the server at the address answers and takes its password, asked through the proxy and with the authorities of the environment
 // of the profile of the settings
 func (s *State) Answers(ctx context.Context, cfg *config.Config, backend string) error {
 	return reach(ctx, backend, cfg.Getenv, reachWait)
-}
-
-// Leaves the server this process was set to run on for this run, which runs on icebath's own instead
-func (s *State) Leave() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.running = ""
 }
 
 // Whether the server answers and takes the password in its address within the wait, asked through the proxy and with the authorities of the
@@ -164,7 +149,7 @@ func reach(ctx context.Context, backend string, env httpx.Env, wait time.Duratio
 	return nil
 }
 
-// Server the profile's apps run on from their next start, empty for icebath's own; the profile in use when none is named
+// Server the windows of this computer on the profile run on, empty for each terminal's own; the window's profile when none is named
 func (s *State) Backend(profile string) (string, error) {
 	if profile == "" {
 		profile = s.Profile()
@@ -175,8 +160,8 @@ func (s *State) Backend(profile string) (string, error) {
 	return s.read(profile)
 }
 
-// Sets the server the profile's apps run on from their next start, empty for icebath's own; the profile in use when none is named. What this
-// process and the windows open now run on stays as it is
+// Sets the server the windows of this computer on the profile run on, empty for each terminal's own; the window's profile when none is
+// named. The window of this terminal connects again when it is on that profile
 func (s *State) SetBackend(profile, backend string) error {
 	if backend != "" {
 		if u, err := url.Parse(backend); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -188,7 +173,7 @@ func (s *State) SetBackend(profile, backend string) error {
 		profile = s.Profile()
 	}
 	if profile == "" {
-		return errors.New("No profile is in use, so icebath has nowhere to keep the server address.")
+		return errors.New("Pick a profile first. The server address is saved with the profile.")
 	}
 	if !s.config.Exists(profile) {
 		return fmt.Errorf("There is no profile named %s. Your profiles are in /profiles.", profile)
@@ -201,13 +186,22 @@ func (s *State) SetBackend(profile, backend string) error {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		return nil
+	} else {
+		var data bytes.Buffer
+		if err := gob.NewEncoder(&data).Encode(struct{ Backend string }{backend}); err != nil {
+			return err
+		}
+		if err := fsx.Write(path, data.Bytes(), 0o600); err != nil {
+			return err
+		}
 	}
-	var data bytes.Buffer
-	if err := gob.NewEncoder(&data).Encode(struct{ Backend string }{backend}); err != nil {
-		return err
+	s.mu.Lock()
+	changed := slices.Clone(s.changed)
+	s.mu.Unlock()
+	for _, fn := range changed {
+		fn(profile)
 	}
-	return fsx.Write(path, data.Bytes(), 0o600)
+	return nil
 }
 
 // Server the profile's file names, empty for none

@@ -319,9 +319,10 @@ type Catalog struct {
 	// File the catalog read from the site is kept in
 	file string
 	mu   sync.Mutex
-	// Models in use, the time of the file they came from, and when the site was last asked
+	// Models in use, the version of the file they came from (fsx.Settled), empty for none or one read while it changed a moment ago, and
+	// when the site was last asked
 	entries []Entry
-	from    time.Time
+	version string
 	asked   time.Time
 }
 
@@ -334,14 +335,18 @@ func New(dir string) *Catalog {
 	return &Catalog{file: filepath.Join(dir, "catalog.json"), entries: entries}
 }
 
-// Models of the catalog in use, the file kept read again once another icebath wrote it
+// Models of the catalog in use, the file kept read again once its version moved, as another icebath wrote it, and on each call while it
+// changed a moment ago, as a change right after it may keep its version
 func (c *Catalog) Entries() []Entry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if info, err := os.Stat(c.file); err == nil && info.ModTime().After(c.from) {
+	if version, settled := fsx.Settled(c.file); version != "" && (version != c.version || !settled) {
 		if data, err := os.ReadFile(c.file); err == nil {
 			if entries, err := Parse(data); err == nil {
-				c.entries, c.from = entries, info.ModTime()
+				c.entries, c.version = entries, ""
+				if settled {
+					c.version = version
+				}
 			}
 		}
 	}
@@ -409,9 +414,7 @@ func (c *Catalog) Refresh(ctx context.Context, env httpx.Env, force bool) (bool,
 	if err := fsx.Write(c.file, data, 0o644); err != nil {
 		return false, err
 	}
-	c.entries = entries
-	if info, err := os.Stat(c.file); err == nil {
-		c.from = info.ModTime()
-	}
+	// The file just written is read again until it settles, so a write of another icebath right after this one is never missed
+	c.entries, c.version = entries, ""
 	return !bytes.Equal(before, after), nil
 }

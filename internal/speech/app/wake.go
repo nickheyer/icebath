@@ -300,7 +300,7 @@ func elsewhere(w *speechv1.Wake) bool {
 
 // Whether the wake settings leave the listener to the automatic choice
 func auto(w *speechv1.Wake) bool {
-	return w.GetProvider() == "" || w.GetProvider() == speechconfig.AutoWake
+	return w.GetProvider() == speechconfig.AutoWake
 }
 
 // The phrase the profile set of its own, empty while it holds the default: read from the value of its setting once for each value
@@ -323,7 +323,7 @@ func (p *page) shownPhrase() string {
 
 // Asks for the wake phrase, empty putting back the one icebath gives it
 func (p *page) askPhrase() tea.Cmd {
-	help := "Such as hey computer. Leave it empty for hey icebath, or hey and the name of the profile while Routing is on."
+	help := "Empty listens for hey icebath, or hey and the profile's name while Routing is on."
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "Phrase",
@@ -421,7 +421,8 @@ func (p *page) listenersPage(open string) tea.Cmd {
 					}
 					return nil
 				case row.auto:
-					return p.write("The wake word now uses the listener that suits your phrase.", map[string]any{speechconfig.WakeProvider: nil})
+					return p.write("The wake word now uses the listener that suits your phrase.",
+						map[string]any{speechconfig.WakeProvider: speechconfig.AutoWake})
 				case p.listenerUsable(row.engine):
 					return p.write(row.engine.Title+" now hears the wake phrase.", map[string]any{speechconfig.WakeProvider: row.engine.Name})
 				}
@@ -601,9 +602,9 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 			run: func() tea.Cmd { return p.installHere(e.Title, e.Extra) }})
 	}
 	if e.Key {
-		value := "Set"
-		if strings.TrimSpace(w.GetAccessKey()) == "" {
-			value = render.Warm("Not set", t)
+		value := ""
+		if strings.TrimSpace(w.GetAccessKey()) != "" {
+			value = "Set"
 		}
 		steps = append(steps, step{title: "Access key", value: value, verb: "change", fixes: s.State == voice.NeedsAccessKey, run: func() tea.Cmd {
 			help := "Picovoice gives one free at https://console.picovoice.ai. Kept in your keys file as " + speechconfig.AccessKeyEnv + "."
@@ -653,7 +654,7 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 			case "":
 				return tea.Batch(p.hub.Close(form), p.write(setting.GetTitle()+" is back to its default.", map[string]any{setting.GetKey(): nil}))
 			}
-			p.hub.Busy("Looking for the " + what + "…")
+			p.hub.Busy("Looking for the " + what + "...")
 			form.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				missing := ""
@@ -756,17 +757,17 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			}
 			return []string{"The microphone the listener hears you with."}
 		},
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {
 			shown = choices()
 			cells := make([][]string, len(shown))
 			for i, c := range shown {
-				cells[i] = []string{kit.Mark(true, c.value == current), c.title, render.Dim(c.about, t)}
+				cells[i] = []string{kit.Mark(true, c.value == current), c.title}
 			}
 			return cells
 		},
 		Detail: func(i int) []string {
-			if list.Shows(2) || shown[i].about == "" {
+			if shown[i].about == "" {
 				return nil
 			}
 			return []string{shown[i].about}
@@ -816,5 +817,7 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			return nil
 		}
 	})
-	return tea.Batch(hub.Push(list), read)
+	pushed := hub.Push(list)
+	kit.Emptying(hub, list, ask, current)
+	return tea.Batch(pushed, read)
 }

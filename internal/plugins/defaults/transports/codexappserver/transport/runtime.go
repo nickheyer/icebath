@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -158,19 +159,24 @@ type thread struct {
 	warned map[string]bool
 }
 
-// How long the session's app server served nothing, zero while it serves a request or none runs. A turn that waits on icebath's tools
-// counts a quarter of its wait, as the agent may run them long
-func (t *thread) idleFor() time.Duration {
+// idleEnd returns when the app server outlives the limit, and whether one runs.
+func (t *thread) idleEnd(idle time.Duration) (time.Time, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.prog == nil || t.streaming || t.used.IsZero() {
-		return 0
+	if t.prog == nil {
+		return time.Time{}, false
 	}
-	idle := time.Since(t.used)
+	if idle <= 0 || t.streaming || t.used.IsZero() {
+		return time.Time{}, true
+	}
+	// Tools may run long, so a turn waiting on them counts a quarter of its wait
 	if t.turn != "" {
-		idle /= 4
+		if idle > math.MaxInt64/4 {
+			return time.Time{}, true
+		}
+		idle *= 4
 	}
-	return idle
+	return t.used.Add(idle), true
 }
 
 // Ends the session's app server, everything waiting on it answered as given up: the thread is taken up again by the next request. The
@@ -234,22 +240,24 @@ func (c *Codex) find(ctx context.Context, cfg *config.Config, install bool) (str
 	return "", errors.New("Codex is not on this computer. Install it in /codexapp, or turn on Install there.")
 }
 
-// Release of the program, read once while the program file stays the same; an error when it does not run, names no release or is older
-// than the runtime takes
+// Release of the program, read once while the program file stays the same, and on each look while it changed a moment ago, as an update
+// may put another file in its place with the same time; an error when it does not run, names no release or is older than the runtime takes
 func (c *Codex) release(ctx context.Context, cfg *config.Config, command string) (appserver.Version, error) {
-	info, err := os.Stat(command)
-	if err != nil {
+	if _, err := os.Stat(command); err != nil {
 		return appserver.Version{}, fmt.Errorf("The program %s can't be read: %v.", command, err)
 	}
+	stamp, settled := fsx.Settled(command)
 	c.mu.Lock()
 	seen, ok := c.versions[command]
 	c.mu.Unlock()
-	if !ok || !seen.stamp.Equal(info.ModTime()) || time.Since(seen.at) > versionKept {
+	if !ok || !settled || seen.stamp != stamp || time.Since(seen.at) > versionKept {
 		v, err := appserver.Check(ctx, command, c.terminal.Host().ChildEnv(cfg, nil))
-		seen = checked{version: v, failure: err, at: time.Now(), stamp: info.ModTime()}
-		c.mu.Lock()
-		c.versions[command] = seen
-		c.mu.Unlock()
+		seen = checked{version: v, failure: err, at: time.Now(), stamp: stamp}
+		if settled {
+			c.mu.Lock()
+			c.versions[command] = seen
+			c.mu.Unlock()
+		}
 	}
 	if seen.failure != nil {
 		return appserver.Version{}, seen.failure
@@ -329,7 +337,7 @@ func (c *Codex) reaching(cfg *config.Config, route provider.Route) (reach, error
 			"request format for it in /providers.", route.Provider)
 	}
 	native := provider.ModeForURL(route.BaseURL)
-	if spec, ok := c.providers.Spec(route.Spec); ok && native == "" {
+	if spec, ok := c.providers.RouteSpec(route); ok && native == "" {
 		native = spec.Mode
 	}
 	if format, refused := Unreachable(native); refused {

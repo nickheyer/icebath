@@ -26,5 +26,5 @@ const (
 var Kinds = []config.Option{
 	{Value: Downloads, Title: "Downloads", About: "Programs, model files and new versions fetched on their own"},
 	{Value: Indexing, Title: "Indexing", About: "Search indexes built and databases tidied"},
-	{Value: Upkeep, Title: "Upkeep", About: "What agents do on their own, such as the curator's runs"},
+	{Value: Upkeep, Title: "Upkeep", About: "What agents do on their own"},
 }

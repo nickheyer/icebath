@@ -93,9 +93,8 @@ type Palette struct {
 	w    int
 	rows int
 	// Row of the highlight, gliding after the selection
-	hl          anim.Value
-	glide       bool
-	Placeholder string
+	hl    anim.Value
+	glide bool
 	// Count of the times the matches were made, which what is drawn from them is kept by
 	made uint64
 	// Match lines before each line of the sheet, so the rows scrolled out of view are counted without walking every line
@@ -329,15 +328,12 @@ func (p *Palette) Tally() string {
 	return lang.N(len(p.matches), "%s found", "%s found", lang.Window().Number(len(p.matches)))
 }
 
-// Query in w columns scrolled to keep the caret in view, the placeholder while empty, with the caret column
+// Input returns the query in w columns, scrolled to keep the caret in view, and the caret's column.
 func (p *Palette) Input(w int, bg color.Color) (string, int) {
 	t := p.theme
 	base := lipgloss.NewStyle().Background(bg)
-	if w <= 0 {
+	if w <= 0 || p.input.Empty() {
 		return "", 0
-	}
-	if p.input.Empty() {
-		return base.Foreground(t.TextDim).Render(ansi.Truncate(p.Placeholder, w, t.Glyphs.Ellipsis)), 0
 	}
 	text, caret := p.input.Line(w)
 	if p.input.Whole() {
@@ -840,7 +836,7 @@ func (c Command) TitleText() string {
 }
 
 // Headings the palette lists the manager's own commands under, and the one over the commands used last. What the focused window
-// answers is listed under its kind, such as Chat
+// answers is listed under its kind, such as Session
 const (
 	GroupRecent  = "Recent"
 	GroupWindows = "Windows"
@@ -891,12 +887,12 @@ func (m *Model) ownCommands() []Command {
 		{ID: "window.zoom", Group: GroupWindows, Title: "Fullscreen", When: hasFocus, Run: m.ToggleZoom},
 		{ID: "window.float", Group: GroupWindows, Title: "Float", When: hasFocus, Run: m.ToggleFloat},
 		{ID: "window.close", Group: GroupWindows, Title: "Close", When: func() bool { e := m.focused(); return e != nil && closable(e.card) }, Run: m.CloseFocused},
-		{ID: "window.attention", Group: GroupWindows, Title: "Go to waiting window", When: m.needsYou, Run: m.FocusAttention},
-		{ID: "tabs.join", Group: GroupTabs, Title: "Merge into next window", When: func() bool {
+		{ID: "window.attention", Group: GroupWindows, Title: "Waiting window", When: m.needsYou, Run: m.FocusAttention},
+		{ID: "tabs.join", Group: GroupTabs, Title: "Merge into tab", When: func() bool {
 			e := m.focused()
 			return e != nil && !e.floating && besideTile(m.Active(), e) != nil
 		}, Run: m.JoinTab},
-		{ID: "tabs.split", Group: GroupTabs, Title: "Split into own window", When: hasGroup, Run: m.SplitTab},
+		{ID: "tabs.split", Group: GroupTabs, Title: "Split tab out", When: hasGroup, Run: m.SplitTab},
 		{ID: "tabs.cycle", Group: GroupTabs, Title: "Next tab", When: hasGroup, Run: func() tea.Cmd { return m.CycleTab(1) }},
 		{ID: "tabs.cycle.back", Group: GroupTabs, Title: "Previous tab", When: hasGroup, Run: func() tea.Cmd { return m.CycleTab(-1) }},
 		{ID: "panel.close", When: func() bool {
@@ -912,6 +908,7 @@ func (m *Model) ownCommands() []Command {
 		{ID: "layout.main.fewer", Group: GroupLayout, Title: "Fewer main windows", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Master && ws.MainCount() > 1 }, Run: func() tea.Cmd { return m.SetMainCount(-1) }},
 		{ID: "layout.split", Group: GroupLayout, Title: "Flip split", When: func() bool { ws := m.Active(); return ws != nil && ws.mode == Dwindle }, Run: m.FlipSplit},
 		{ID: "layout.master", Group: GroupLayout, Title: "Main column", When: func() bool { ws := m.Active(); return ws != nil && ws.mode != Master }, Run: func() tea.Cmd { return m.SetLayout(Master) }},
+		{ID: "select.all", Group: GroupWindows, Title: "Select all", Detail: "Select all the text of this window", When: m.selects, Run: m.selectAll},
 	}
 	for i := 1; i <= 9; i++ {
 		n := i
@@ -1080,7 +1077,7 @@ func (m *Model) OpenPalette() tea.Cmd {
 			if a, ok := m.keys.Action(id); ok && detail == "" {
 				detail = a.DocText()
 			}
-			it := Item{ID: id, Title: c.TitleText(), Detail: detail, Group: c.Group, Keys: m.keys.Display(id), Run: func() tea.Cmd { m.remember(id); return run() }}
+			it := Item{ID: id, Title: c.TitleText(), Detail: detail, Group: c.Group, Keys: m.keys.Reach(id), Run: func() tea.Cmd { m.remember(id); return run() }}
 			if c.Last {
 				last = append(last, it)
 				continue
@@ -1115,7 +1112,7 @@ func (m *Model) OpenPalette() tea.Cmd {
 			}
 			listed[a.ID] = true
 			id := a.ID
-			items = append(items, Item{ID: id, Title: strs.Capital(a.LabelText()), Detail: a.DocText(), Group: kind, Keys: m.keys.Display(id),
+			items = append(items, Item{ID: id, Title: strs.Capital(a.LabelText()), Detail: a.DocText(), Group: kind, Keys: m.keys.Reach(id),
 				Run: func() tea.Cmd { m.remember(id); return m.send(e, ActionMsg{ID: id}) }})
 		}
 	}
@@ -1128,9 +1125,7 @@ func (m *Model) OpenPalette() tea.Cmd {
 			recent = append(recent, again)
 		}
 	}
-	p := NewPalette(m.theme, append(recent, items...))
-	p.Placeholder = lang.T("Search commands")
-	return m.ShowOverlay(p)
+	return m.ShowOverlay(NewPalette(m.theme, append(recent, items...)))
 }
 
 // Card that shows in the place of c: the active tab of a tab group, c itself otherwise

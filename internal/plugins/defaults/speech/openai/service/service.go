@@ -84,7 +84,7 @@ func Register(registry *speech.Registry) {
 // when none is set
 func speakRoute(job *speech.Job) (string, string, error) {
 	if key := job.OpenAIKey(); key != "" {
-		return key, job.Text(config.TTSBaseURL, speech.OpenAIBase), nil
+		return key, job.Text(config.TTSBaseURL, ""), nil
 	}
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Text to speech"))
 }
@@ -161,7 +161,7 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 		log.Warn().Msgf("tts.openai.pcm_sample_rate %d is not a rate, so %d Hz is used", rate, config.DefaultRate)
 		rate = config.DefaultRate
 	}
-	base := strs.Filled(job.Text(config.TTSBaseURL, ""), job.Getenv("OPENAI_BASE_URL"))
+	base := job.Text(config.TTSBaseURL, "")
 	body := map[string]any{"model": job.Text(config.TTSModel, config.DefaultModel), "voice": job.Text(config.TTSVoice, config.DefaultVoice), "input": text,
 		"response_format": "pcm"}
 	for name, value := range Extra(job) {
@@ -205,14 +205,14 @@ func listenRoute(job *speech.Job) (string, string, error) {
 	base := job.Text(config.STTBaseURL, "")
 	switch key := job.Getenv(speech.OpenAIAudioKey); {
 	case key != "":
-		return key, strs.Filled(base, speech.OpenAIBase), nil
-	case base != "" && private(base):
+		return key, base, nil
+	case private(base):
 		return "not-needed", base, nil
 	}
 	if key := job.Key("OPENAI_API_KEY", "openai-api"); key != "" {
 		if _, setting, ok := job.Config.Setting(config.STTBaseURL); ok {
 			if source, _ := job.Config.Source(setting); source == configapi.FromEnvironment {
-				return key, strs.Filled(base, speech.OpenAIBase), nil
+				return key, base, nil
 			}
 		}
 		return key, speech.OpenAIBase, nil

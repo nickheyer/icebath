@@ -24,13 +24,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const (
-	// Seconds the first connection to a server may take
-	defaultConnect = 60.0
-	// Keepalive of remote servers, and the least one a setting may ask
-	defaultKeepalive = 180 * time.Second
-	minKeepalive     = 5 * time.Second
-)
+// defaultKeepalive applies to remote servers without a keepalive setting.
+const defaultKeepalive = 180 * time.Second
 
 // Trust a server's settings may give it: full runs its tools as they are, untrusted asks before each tool that may write
 const (
@@ -367,11 +362,12 @@ func parseLent(cfg *config.Config, name string, raw map[string]any, workspace st
 func parsed(r *renderer, name string, raw map[string]any) *spec {
 	cfg := r.config
 	rendered := r.render(raw, "").(map[string]any)
-	// A toggle of the server under its dotted path, warned of as it is written
-	toggle := func(path string, def bool) bool {
+	// toggle reads a server toggle at its dotted path and falls back to the declared field's default
+	toggle := func(path string) bool {
+		def, _ := mcpconfig.ServerField(path).Default.(bool)
 		return boolish(lookupPath(rendered, path), lookupPath(raw, path), def)
 	}
-	s := &spec{Name: name, Raw: raw, Enabled: toggle("enabled", true), Missed: r.missed, Unset: map[string]bool{}, resolved: r.resolved,
+	s := &spec{Name: name, Raw: raw, Enabled: toggle(mcpconfig.Enabled), Missed: r.missed, Unset: map[string]bool{}, resolved: r.resolved,
 		rendered: rendered}
 	s.Command = strings.TrimSpace(fmt.Sprint(orNil(rendered["command"])))
 	// Split as a shell splits the line first, so a value put in for ${NAME} stays one word
@@ -409,16 +405,16 @@ func parsed(r *renderer, name string, raw map[string]any) *spec {
 	} else if rendered["timeout"] != nil {
 		log.Warn().Str("server", name).Any("value", raw["timeout"]).Msg("MCP timeout must be a number of seconds, ignoring it")
 	}
-	s.ConnectTimeout = duration(defaultConnect)
+	s.ConnectTimeout = mcpconfig.ConnectWait
 	if f, ok := seconds(rendered["connect_timeout"]); ok && f > 0 {
 		s.ConnectTimeout = duration(f)
 	}
-	if f, ok := seconds(rendered["keepalive_interval"]); ok {
-		s.Keepalive = max(minKeepalive, duration(f))
+	if f, ok := seconds(rendered["keepalive_interval"]); ok && f > 0 {
+		s.Keepalive = max(mcpconfig.KeepaliveLeast, duration(f))
 	} else if s.remote() {
 		s.Keepalive = defaultKeepalive
 	}
-	s.Lazy = toggle("lazy", false)
+	s.Lazy = toggle("lazy")
 	limit := func(key string) time.Duration {
 		v := rendered[key]
 		f, ok := seconds(v)
@@ -438,7 +434,7 @@ func parsed(r *renderer, name string, raw map[string]any) *spec {
 		s.Include = stringList(filter["include"])
 	}
 	s.Exclude = stringList(filter["exclude"])
-	s.Resources, s.Prompts = toggle("tools.resources", true), toggle("tools.prompts", true)
+	s.Resources, s.Prompts = toggle(mcpconfig.Filter+".resources"), toggle(mcpconfig.Filter+".prompts")
 	s.Trust = TrustFull
 	if v := rendered["trust"]; v != nil {
 		switch word := strings.ToLower(strings.TrimSpace(fmt.Sprint(v))); word {
@@ -452,29 +448,29 @@ func parsed(r *renderer, name string, raw map[string]any) *spec {
 	}
 	s.Costs, s.CostErr = parseCosts(name, rendered)
 	s.Auth = strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(rendered["auth"]))))
-	s.OAuth, s.OAuthErr = mcp.ParseOAuthConfig(table(rendered["oauth"]))
-	sampling := table(rendered["sampling"])
-	s.Sampling = samplingConfig{Enabled: toggle("sampling.enabled", true), Model: fmt.Sprint(orNil(sampling["model"])),
+	s.OAuth, s.OAuthErr = mcp.ParseOAuthConfig(filled(table(rendered[mcpconfig.OAuth]), mcpconfig.OAuth))
+	sampling := table(rendered[mcpconfig.Sampling])
+	s.Sampling = samplingConfig{Enabled: toggle(mcpconfig.Sampling + ".enabled"), Model: fmt.Sprint(orNil(sampling["model"])),
 		Provider: strings.TrimSpace(fmt.Sprint(orNil(sampling["provider"]))), Allowed: stringList(sampling["allowed_models"]),
-		MaxRPM: atLeast(sampling["max_rpm"], 10, 1), Timeout: duration(atLeastF(sampling["timeout"], 30, 1)), MaxTokens: atLeast(sampling["max_tokens_cap"], 4096, 1),
-		MaxToolRounds: atLeast(sampling["max_tool_rounds"], 5, 0), Tools: toggle("sampling.expose_client_tools", false),
-		LogLevel: logLevel(sampling["log_level"])}
-	elicit := table(rendered["elicitation"])
-	s.Elicitation = elicitConfig{Enabled: toggle("elicitation.enabled", true), Timeout: duration(atLeastF(elicit["timeout"], 300, 1))}
-	s.Events = toggle("events", false)
+		MaxRPM: count(sampling, mcpconfig.Sampling, "max_rpm"), Timeout: span(sampling, mcpconfig.Sampling, "timeout"),
+		MaxTokens: count(sampling, mcpconfig.Sampling, "max_tokens_cap"), MaxToolRounds: count(sampling, mcpconfig.Sampling, "max_tool_rounds"),
+		Tools: toggle(mcpconfig.Sampling + ".expose_client_tools"), LogLevel: logLevel(sampling["log_level"])}
+	elicit := table(rendered[mcpconfig.Elicitation])
+	s.Elicitation = elicitConfig{Enabled: toggle(mcpconfig.Elicitation + ".enabled"), Timeout: span(elicit, mcpconfig.Elicitation, "timeout")}
+	s.Events = toggle("events")
 	// A person says the server's tools run commands or code the agent writes, so they go with the terminal
-	s.RunsCode = toggle("runs_code", false)
+	s.RunsCode = toggle("runs_code")
 	s.Protocol = strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(rendered["protocol"]))))
-	s.SkipPreflight = toggle("skip_preflight", false)
+	s.SkipPreflight = toggle("skip_preflight")
 	s.SSLVerify = true
 	if v, ok := rendered["ssl_verify"]; ok {
 		s.SSLVerify = v
 	}
 	s.ClientCert, s.ClientKey = rendered["client_cert"], rendered["client_key"]
 	s.Passphrase = fmt.Sprint(orNil(rendered["client_key_passphrase"]))
-	s.Strict = toggle("strict_redirect_headers", false)
+	s.Strict = toggle("strict_redirect_headers")
 	s.Identity = identity(name, cfg, table(rendered["identity_header"]), rendered["identity_header"] != nil)
-	s.Parallel = toggle("supports_parallel_tool_calls", false)
+	s.Parallel = toggle("supports_parallel_tool_calls")
 	return s
 }
 
@@ -485,23 +481,78 @@ func orNil(v any) any {
 	return v
 }
 
-func atLeast(v any, def, minimum int) int {
-	if v == nil {
-		return def
+// unreached refuses a server when its command, arguments, address or headers hold a variable that is not set.
+// The server would otherwise get the reference itself.
+func (s *spec) unreached() error {
+	for _, field := range []struct{ path, title string }{{".command", "Command"}, {".args", "Arguments"}, {".url", "Address"},
+		{".headers", "Headers"}} {
+		var names []string
+		for path := range s.Missed {
+			if path != field.path && !strings.HasPrefix(path, field.path+".") && !strings.HasPrefix(path, field.path+"[") {
+				continue
+			}
+			for _, m := range reference.FindAllStringSubmatch(fmt.Sprint(lookupPath(s.Raw, path)), -1) {
+				if _, set := s.resolved[m[0]]; !set && !slices.Contains(names, m[1]) {
+					names = append(names, m[1])
+				}
+			}
+		}
+		if len(names) > 0 {
+			slices.Sort(names)
+			verb := "is"
+			if len(names) > 1 {
+				verb = "are"
+			}
+			return fmt.Errorf("%s of the MCP server %s names %s, which %s not set. Set it, or change the server in /mcp.", field.title, s.Name,
+				strs.And(names), verb)
+		}
 	}
-	n, err := cast.ToIntE(v)
-	if err != nil {
-		return def
-	}
-	return max(n, minimum)
+	return nil
 }
 
-func atLeastF(v any, def, minimum float64) float64 {
-	f, ok := seconds(v)
-	if !ok {
+// filled returns a copy of the group's values with each field the entry leaves out at its declared Default.
+// A length of time goes in as seconds, the way an entry writes one.
+func filled(values map[string]any, group string) map[string]any {
+	out := maps.Clone(values)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for _, field := range mcpconfig.ServerFields() {
+		key, ok := strings.CutPrefix(field.Key, group+".")
+		if !ok || out[key] != nil {
+			continue
+		}
+		if length, isLength := field.Default.(time.Duration); isLength {
+			out[key] = length.Seconds()
+			continue
+		}
+		out[key] = field.Default
+	}
+	return out
+}
+
+// count returns the group's number under the key, by the declared field of group.key.
+// A number left out, unreadable or below the field's Least takes its Default, like a setting.
+func count(values map[string]any, group, key string) int {
+	field := mcpconfig.ServerField(group + "." + key)
+	def := cast.ToInt(field.Default)
+	n, err := cast.ToIntE(values[key])
+	if values[key] == nil || err != nil || field.Least != nil && float64(n) < *field.Least {
 		return def
 	}
-	return math.Max(f, minimum)
+	return n
+}
+
+// span returns the group's length of time under the key, by the declared field of group.key.
+// A length left out, unreadable or below the field's Min takes its Default, like a setting.
+func span(values map[string]any, group, key string) time.Duration {
+	field := mcpconfig.ServerField(group + "." + key)
+	def, _ := field.Default.(time.Duration)
+	length, ok := config.Length(values[key], time.Second)
+	if values[key] == nil || !ok || field.Min != nil && length < *field.Min {
+		return def
+	}
+	return length
 }
 
 func logLevel(v any) zerolog.Level {

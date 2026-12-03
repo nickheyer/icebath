@@ -1,6 +1,7 @@
 package status
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
@@ -25,7 +26,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	cfg := ask.Config
 	job := r.speech.Job(cfg)
-	name := strs.Filled(cfg.GetString(speechconfig.TTSProvider), speechconfig.DefaultVoice)
+	name := cfg.GetString(speechconfig.TTSProvider)
 	voice := status.Row{Label: "Voice", Value: name, Mark: status.Bad, Notes: []string{"This icebath has no voice of that name."}}
 	if found, ok := r.speech.Voice(cfg, name); ok {
 		voice = status.Row{Label: "Voice", Value: found.Title, Mark: status.Good}
@@ -39,22 +40,25 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	hearing := status.Row{Label: "Recognizer", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.STTEnabled) {
-		name := cfg.GetString(speechconfig.STTProvider)
-		hearing = status.Row{Label: "Recognizer", Value: name, Mark: status.Bad, Notes: []string{"This icebath has no recognizer of that name."}}
-		if found, ok := r.speech.Recognizer(cfg, name); ok {
-			hearing = status.Row{Label: "Recognizer", Value: found.Title, Mark: status.Good}
-			if found.Missing != nil {
-				if missing := found.Missing(ctx, job); missing != "" {
-					hearing.Mark, hearing.Notes = status.Warn, []string{strs.Full(missing)}
-				}
-			}
+		// The recognizer that hears now, Automatic resolved to the service it stands for
+		heard := job.Recognition(ctx)
+		switch h := heard.Hindrance; {
+		case h == nil:
+			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Good}
+		case heard.Recognizer.Name == "" && heard.Chosen != "":
+			hearing = status.Row{Label: "Recognizer", Value: heard.Chosen, Mark: status.Bad, Notes: []string{"This icebath has no recognizer of that name."}}
+		case heard.Recognizer.Name == "":
+			hearing = status.Row{Label: "Recognizer", Value: "None ready", Mark: status.Bad, Notes: []string{"Set one up in /voice."}}
+		default:
+			hearing = status.Row{Label: "Recognizer", Value: heard.Recognizer.Title, Mark: status.Warn,
+				Notes: []string{strs.Full(cmp.Or(heard.Standing.Missing, h.Sentence()))}}
 		}
 	}
 	wake := status.Row{Label: "Wake word", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.WakeEnabled) {
-		wake = status.Row{Label: "Wake word", Value: "“" + strs.Filled(cfg.GetString(speechconfig.WakePhrase), speechconfig.DefaultPhrase) + "”",
+		wake = status.Row{Label: "Wake word", Value: "“" + speech.WakePhrase(cfg) + "”",
 			Mark: status.Good}
-		if provider := cfg.GetString(speechconfig.WakeProvider); provider != "" && provider != speechconfig.AutoWake {
+		if provider := cfg.GetString(speechconfig.WakeProvider); provider != speechconfig.AutoWake {
 			if engine, ok := r.speech.Engine(cfg, provider); ok {
 				wake.Value += ", heard by " + engine.Title
 			}

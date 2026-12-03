@@ -23,24 +23,17 @@ type binding struct {
 	key, command, when, text *string
 }
 
-// Bindings the setup adds to an editor of the VS Code family, alpha's exactly: shift+enter, ctrl+enter and cmd+enter break a line, cmd+z
-// and shift+cmd+z undo and redo, and on macOS cmd+c copies the selection, first
-func bindingsFor(goos string) []binding {
+// bindingsFor returns the editor bindings that send shift+enter and ctrl+enter apart from enter.
+// Nothing is bound on cmd, which the editor keeps for itself.
+func bindingsFor() []binding {
 	send := func(key, when, text string) binding {
 		command := sendSequence
 		return binding{key: &key, command: &command, when: &when, text: &text}
 	}
-	base := []binding{
+	return []binding{
 		send("shift+enter", "terminalFocus", shiftEnter),
 		send("ctrl+enter", "terminalFocus", ctrlEnter),
-		send("cmd+enter", "terminalFocus", superEnter),
-		send("cmd+z", "terminalFocus", superZ),
-		send("shift+cmd+z", "terminalFocus", shiftSupZ),
 	}
-	if goos == "darwin" {
-		return append([]binding{send("cmd+c", "terminalFocus && terminalTextSelected", copyKey)}, base...)
-	}
-	return base
 }
 
 // Folder of the settings of an editor on the system, alpha's: Application Support on macOS, APPDATA on Windows, the XDG folder elsewhere;
@@ -211,7 +204,7 @@ func editorPlan(t Terminal, sys System) Plan {
 	}
 	var clash []string
 	var missing []binding
-	for _, target := range bindingsFor(sys.GOOS) {
+	for _, target := range bindingsFor() {
 		present := false
 		for _, b := range held {
 			if conflicts(b, target) {

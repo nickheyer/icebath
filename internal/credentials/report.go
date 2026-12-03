@@ -17,7 +17,7 @@ type Reporter interface {
 
 // What the account's registrant says of its sign-in beyond its credential
 func (r *Registry) Report(ctx context.Context, account Account) ([]Detail, bool) {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if reporter, ok := registrant.(Reporter); ok {
 			if details, ok := reporter.Report(ctx, account); ok {
 				return details, true

@@ -107,7 +107,7 @@ func (f *follow) stop(why string, busy, asked bool) {
 	}
 }
 
-// Has the bot answer the delivery here: in the session it goes into, the Bot Chat of its bot unless it is an answer going back to the
+// Has the bot answer the delivery here: in the session it goes into, the Bot Session of its bot unless it is an answer going back to the
 // session a message was sent from, as a run of the runner host, or as a note in that session; then follows the run to its end and settles
 // the delivery by what came of it
 func (f *follow) answer(ctx context.Context) {
@@ -170,7 +170,7 @@ func (f *follow) answer(ctx context.Context) {
 	f.conclude(ctx, run.Reply)
 }
 
-// Session the delivery goes into: the one it names, at its newest continuation, while it is a session of its profile; else the Bot Chat
+// Session the delivery goes into: the one it names, at its newest continuation, while it is a session of its profile; else the Bot Session
 // of its bot, made when it has none
 func (f *follow) session(ctx context.Context) (string, error) {
 	r := f.relay

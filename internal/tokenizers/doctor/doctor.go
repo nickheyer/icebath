@@ -53,12 +53,12 @@ func (c checks) files(_ context.Context, _ *config.Config) ([]doctor.Finding, er
 		Detail: strs.Count(len(kept), "tokenizer") + ", " + strs.Size(float64(c.tokenizers.Size()))}}, nil
 }
 
-// Whether tokenizers are downloaded when a model needs one, without which a model whose tokenizer is not here has its tokens estimated
+// Whether a session offers to download a tokenizer a model needs, without which a model whose tokenizer is not here has its tokens estimated
 func fetch(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if cfg.GetBool(tokenizersconfig.Fetch) {
 		return nil, nil
 	}
-	return []doctor.Finding{{Status: doctor.Note, Text: "Tokenizers are not downloaded",
-		Fix: "Turn Download when needed on under Tokenizers in /settings to count the tokens of every model exactly; until then a model " +
+	return []doctor.Finding{{Status: doctor.Note, Text: "Tokenizer downloads are not offered",
+		Fix: "Turn Offer downloads on under Tokenizers in /settings to count every model's tokens exactly. Until then a model " +
 			"whose tokenizer is not on this computer has its tokens estimated."}}, nil
 }

@@ -138,7 +138,7 @@ message Done {
   string undo = 6;
   // Stores that hold fewer records after a restore, each a sentence
   repeated string fewer = 7;
-  // Windows working on the profiles of a restore, which stopped it with nothing done until asked again with others
+  // Terminals working on the profiles of a restore, which stopped it with nothing done until asked again with others
   int32 windows = 8;
   // A restore stopped for who signed the backup, nothing done until asked again with trust: the key that signed it, empty for none
   bool untrusted = 9;
@@ -192,7 +192,7 @@ message RestoreRequest {
   string as = 5;
   // The person confirmed restoring a backup another installation signed, or none signed
   bool trust = 6;
-  // The windows working on the profiles may go on while their files are written over
+  // The terminals working on the profiles may go on while their files are written over
   bool others = 7;
   // Only what every profile shares is written back, no profile's folder
   bool common = 8;

@@ -83,9 +83,13 @@ func Attribution() map[string]string {
 	return map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent"}
 }
 
-// Model id as the kind names it
+// Model id as the kind names it, a short name the kind declares taken for the model it names
 func (s Spec) NativeModel(model string) string {
-	if model = strings.TrimSpace(model); model == "" || s.Native == nil {
+	model = strings.TrimSpace(model)
+	if named, ok := s.ModelAliases[model]; ok && strings.TrimSpace(named) != "" {
+		model = strings.TrimSpace(named)
+	}
+	if model == "" || s.Native == nil {
 		return model
 	}
 	return s.Native(s, model)

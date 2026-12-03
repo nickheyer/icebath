@@ -1,7 +1,6 @@
 package meet
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -316,8 +315,7 @@ func (b *bot) admitted() {
 
 // Says in the chat of the call who the bot is and that it takes notes, as the profile words it, and writes it into the transcript
 func (b *bot) announce() {
-	text := strings.ReplaceAll(cmp.Or(strings.TrimSpace(b.cfg.GetString(meetconfig.Announcement)), meetconfig.DefaultAnnouncement), "{name}",
-		b.ask.Name)
+	text := strings.ReplaceAll(strings.TrimSpace(b.cfg.GetString(meetconfig.Announcement)), "{name}", b.ask.Name)
 	for range 6 {
 		value, err := b.page.evaluate(chatJS)
 		found, _ := value.(map[string]any)
@@ -349,7 +347,7 @@ func (b *bot) captions() {
 		entry, _ := item.(map[string]any)
 		speaker, _ := entry["speaker"].(string)
 		text, _ := entry["text"].(string)
-		speaker, text = cmp.Or(strings.TrimSpace(speaker), "Unknown"), strings.TrimSpace(text)
+		speaker, text = strings.TrimSpace(speaker), strings.TrimSpace(text)
 		if text == "" {
 			continue
 		}
@@ -385,7 +383,11 @@ func human(speaker, name string) bool {
 
 // Writes one line of the transcript, once: when it was said, who said it and what
 func (b *bot) write(speaker, text string, at time.Time) {
-	said := speaker + ": " + text
+	// A caption without a speaker is written as it was said
+	said := text
+	if speaker != "" {
+		said = speaker + ": " + text
+	}
 	if b.seen[said] {
 		return
 	}

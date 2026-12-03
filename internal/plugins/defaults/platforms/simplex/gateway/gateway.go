@@ -808,6 +808,15 @@ func (c *client) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	for _, file := range out.Files {
 		pictured := file.Kind == gateway.Image || file.Kind == gateway.Sticker || file.Kind == gateway.Animation
 		path := file.Path
+		// The program reads a file after the message went, and the file a reply sends is a copy that goes once the post is done, so the
+		// program is handed a name of the file's own in the outbox
+		if path != "" {
+			kept, err := c.kept(path)
+			if err != nil {
+				return sent, err
+			}
+			path = kept
+		}
 		// The program sends files of this computer alone: a picture with an address is fetched to be sent as one, and any other file
 		// with an address, or a picture that could not be fetched, goes as that address under its caption
 		if path == "" && pictured {
@@ -843,7 +852,7 @@ func (c *client) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 }
 
 // Folder of the profile what is made to be sent is kept in, made when missing, with what was made longer ago than the program takes
-// to send it taken out
+// to send it taken out, a folder of a file kept under its own name with it
 func (c *client) outbox() (string, error) {
 	folder := filepath.Join(c.link.Folder(), "outbox")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -852,10 +861,45 @@ func (c *client) outbox() (string, error) {
 	entries, _ := os.ReadDir(folder)
 	for _, entry := range entries {
 		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > outboxKept {
-			os.Remove(filepath.Join(folder, entry.Name()))
+			os.RemoveAll(filepath.Join(folder, entry.Name()))
 		}
 	}
 	return folder, nil
+}
+
+// The file at the path under a name of its own in the outbox, kept there for as long as the program takes to send it, in a folder of its
+// own so it keeps its name, which is the one the chat is shown: another name of the same file where the disk lets one be given, else a copy
+func (c *client) kept(path string) (string, error) {
+	folder, err := c.outbox()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(folder, strs.Random(8))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	kept := filepath.Join(dir, filepath.Base(path))
+	if os.Link(path, kept) == nil {
+		return kept, nil
+	}
+	source, err := os.Open(path)
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	defer source.Close()
+	out, err := os.OpenFile(kept, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = io.Copy(out, source)
+		if closing := out.Close(); err == nil {
+			err = closing
+		}
+	}
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return kept, nil
 }
 
 // Reads a picture from its address into the outbox, where the program can send it from

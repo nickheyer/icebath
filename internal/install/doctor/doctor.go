@@ -52,7 +52,7 @@ func held(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	if disk.Version != running.Version || disk.Commit != running.Commit {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: h.By + " put icebath " + disk.Shown() + " in place, and this icebath still " +
 			"runs " + running.Shown(), Detail: in.Program, Key: "restart",
-			Fix: "Close every icebath window and open icebath again, and restart the icebath server, so they run the new program."})
+			Fix: "Close every icebath terminal and open icebath again, and restart the icebath server, so they run the new program."})
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: h.By + " keeps icebath " + disk.Shown(), Detail: h.Folder})

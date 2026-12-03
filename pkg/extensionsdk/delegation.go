@@ -19,7 +19,7 @@ import (
 // Way the agent's subagents run, which a person picks in /delegation as one of icebath's own. For each task the agent delegates it names
 // where the subagent runs: a model or provider of the profile, an address of its own, an agent program of this computer that speaks the
 // Agent Client Protocol (from an extension that runs as a program), or, with Runs, the extension itself, which then runs each turn of the
-// subagent its own way, such as on another agent program or a fleet of machines: it is handed the conversation, writes its answer, tells
+// subagent its own way, such as on another agent program or a fleet of machines: it is handed the session's messages, writes its answer, tells
 // each step it takes and what the steps do, takes the guidance the person sends meanwhile, asks the person's leave and questions through
 // the session, and ends with its answer and the tokens it took. Running the agent's subagents reads the tasks and context the agent hands
 // them, so the manifest grants the kind subagents, which the person agrees to as the extension installs:
@@ -73,7 +73,7 @@ type Delegation struct {
 	Route func(ctx context.Context, task DelegationTask) (DelegationPlace, error)
 	// Runs one turn of a subagent whose place said Runs, telling what it does through sub as it goes; nil for a way that only routes
 	Run func(ctx context.Context, turn SubagentTurn, sub *Subagent) (SubagentResult, error)
-	// Compacts the conversation the extension keeps for a subagent's session, saying what came of it in a sentence; nil for one that keeps
+	// Compacts the messages the extension keeps for a subagent's session, saying what came of it in a sentence; nil for one that keeps
 	// none, which is read whole from each turn's messages
 	Compact func(ctx context.Context, session string) (string, error)
 }
@@ -119,7 +119,7 @@ type DelegationPlace struct {
 }
 
 // One turn of a subagent the extension runs: the route of its own it runs on, as its place labelled it, the subagent's session, the model
-// asked for, the conversation so far, newest last, the folder of this computer the subagent works in, and the most tokens the reply may
+// asked for, the messages so far, newest last, the folder of this computer the subagent works in, and the most tokens the reply may
 // hold, none when zero
 type SubagentTurn struct {
 	Route     string
@@ -469,7 +469,7 @@ func (d Delegation) serve(ctx context.Context, held *turns, name string, request
 		return nil, nil
 	case *protocolv1.DelegationCompact:
 		if d.Compact == nil {
-			return &protocolv1.Text{Text: "The extension keeps no conversation of its own to compact."}, nil
+			return &protocolv1.Text{Text: "The extension keeps no messages of its own to compact."}, nil
 		}
 		said, err := d.Compact(ctx, asked.GetSession())
 		return &protocolv1.Text{Text: said}, err

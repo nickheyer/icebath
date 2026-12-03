@@ -455,12 +455,9 @@ func (g *engine) backing(answer func(f contexts.Engine) (bool, string)) func() (
 	return func() (bool, string) { return answer(g.fallback) }
 }
 
-// Longest a compression of the extension's engine may take: the time limit of a whole summary step
+// compressLimit returns the time limit of a whole summary step.
 func compressLimit(cfg *config.Config) time.Duration {
-	if limit := cfg.GetDuration(contextsconfig.TotalCeiling); limit > 0 {
-		return limit
-	}
-	return 10 * time.Minute
+	return cfg.GetDuration(contextsconfig.TotalCeiling)
 }
 
 // Tells the watchdog of a compression the extension's engine is alive while its call runs, until the function it answers runs

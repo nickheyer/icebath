@@ -26,7 +26,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if ask.Depth == status.Brief {
 			return nil
 		}
-		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "MCP servers", Value: "None", Mark: status.Off}}}}
+		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "MCP servers", Mark: status.Off}}}}
 	}
 	on, connected, failed := 0, 0, 0
 	for _, server := range servers {

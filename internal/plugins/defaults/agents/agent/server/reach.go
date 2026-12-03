@@ -21,7 +21,7 @@ type Switched struct {
 }
 
 // Reach of a pick that names none in the session's profile: the profile's where Save model switches is on or where the profile has no
-// model and no provider yet, else the chat's
+// model and no provider yet, else the session's
 func (a *Agent) reachOf(r *run) string {
 	profile := a.config.In(r.profileName())
 	unset := profile.GetString(agentconfig.Provider) == "" && profile.GetString(agentconfig.Model) == ""
@@ -35,11 +35,11 @@ func reaching(ctx context.Context, to string) context.Context {
 	return context.WithValue(ctx, pickingKey{}, how)
 }
 
-// Switches the session's model as far as the reach says, the reach of the profile's settings for none: the chat's, the profile's (new
-// chats and this chat, a confirmed pick counting as accepted for good), or the person's next reply alone, after which the chat goes back to
-// the model, provider and effort it held. The effort the pick comes with reaches as far, none leaving the effort as it is. Every reach is
+// Switches the session's model as far as the reach says, the reach of the profile's settings for none: the session's, the profile's (new
+// sessions and this session, a confirmed pick counting as accepted for good), or the person's next reply alone, after which the session goes
+// back to the model, provider and effort it held. The effort the pick comes with reaches as far, none leaving the effort as it is. Every reach is
 // weighed by the guards of the models host first, a pick for one reply as much as any. The note the control gives: what changed and how
-// far, what the guards had to say, and the summary the next message runs first where the new model's window can't hold what the chat holds
+// far, what the guards had to say, and the summary the next message runs first where the new model's window can't hold what the session holds
 func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -51,7 +51,7 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	switch to {
 	case reach.Session, reach.Global, reach.Once:
 	default:
-		return "", fmt.Errorf("A model is picked for the chat, for the profile or for the next reply alone, not %s.", to)
+		return "", fmt.Errorf("A model is picked for the session, for the profile or for the next reply alone, not %s.", to)
 	}
 	if effort != "" {
 		if effort, err = effortValue(effort); err != nil {
@@ -73,19 +73,21 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	settings := a.ownSettings(r)
 	named, _ := values[agentconfig.Provider].(string)
 	picked, _ := values[agentconfig.Model].(string)
-	_, route, routeErr := a.routeModel(settings, named, settings.GetString(agentconfig.Provider), picked)
+	_, route, routeErr := a.routeModelBy(settings, named, settings.GetString(agentconfig.Provider), picked, a.viewing(r))
 	before := a.modelWords(r)
-	_, was, _ := a.routeIn(r, settings)
+	_, was, _ := a.routeBy(r, settings, a.viewing(r))
 	change := reach.Pick(to, values, agentconfig.ModelOnce)
-	if to == reach.Global {
-		profile := a.config.In(r.profileName())
+	if to == reach.Global && len(change.Profile) > 0 {
+		// The provider and the model of the pick are one choice, written in one write so no session reads one without the other
+		kept := map[string]any{}
 		for key, value := range change.Profile {
 			if value == nil {
 				value = ""
 			}
-			if err := profile.Set(key, value); err != nil {
-				return "", err
-			}
+			kept[key] = value
+		}
+		if err := a.config.In(r.profileName()).SetAll(kept); err != nil {
+			return "", err
 		}
 	}
 	if err := a.keepOwn(ctx, r, change.Own); err != nil {
@@ -101,11 +103,11 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	var said string
 	switch to {
 	case reach.Global:
-		said = "Model is now " + a.modelWords(r) + " in new chats of the profile, and in this chat."
+		said = "Model is now " + a.modelWords(r) + " in new sessions of the profile, and in this session."
 	case reach.Once:
-		said = "Your next message is answered by " + a.pickedWords(r) + " alone. This chat goes back to " + before + " after that reply."
+		said = "Your next message is answered by " + a.pickedWords(r) + " alone. This session goes back to " + before + " after that reply."
 	default:
-		said = "Model is now " + a.modelWords(r) + " in this chat."
+		said = "Model is now " + a.modelWords(r) + " in this session."
 	}
 	if effort != "" {
 		said += " Reasoning effort " + effortWords(effort) + " goes with it."
@@ -122,11 +124,11 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	return said, nil
 }
 
-// Asks in a chat app how far the pick of the model reaches, the chat, the profile or the next reply alone, the profile's default reach
+// Asks in a chat app how far the pick of the model reaches, the session, the profile or the next reply alone, the profile's default reach
 // first, and switches as far as the person picked; switches for the default reach where the question can't be asked
 func (a *Agent) pickReach(ctx context.Context, r *run, name, model string) (string, error) {
 	first := a.reachOf(r)
-	offers := []offer{{label: "This chat", value: reach.Session}, {label: "New chats and this one", value: reach.Global},
+	offers := []offer{{label: "This session", value: reach.Session}, {label: "New sessions and this one", value: reach.Global},
 		{label: "The next reply only", value: reach.Once}}
 	for i, o := range offers {
 		if o.value == first {
@@ -147,7 +149,7 @@ const (
 	modelOnce = "once"
 	// The session's own
 	modelChat = "chat"
-	// The model of new chats of the profile
+	// The model of new sessions of the profile
 	modelProfile = "profile"
 )
 
@@ -190,7 +192,7 @@ func (a *Agent) Onces(profile string) []Picked {
 		}
 		picked := Picked{Session: r.sessionID(), Running: kept.Taken}
 		if kept.Taken {
-			_, route, _ := a.routeIn(r, a.ownSettings(r))
+			_, route, _ := a.routeBy(r, a.ownSettings(r), a.viewing(r))
 			picked.Model = route.Model
 		} else if _, route, err := a.onceRoute(r, kept); err == nil {
 			picked.Model = route.Model
@@ -206,7 +208,7 @@ func (a *Agent) onceRoute(r *run, kept reach.Kept) (provider.Instance, provider.
 	r.mu.Lock()
 	merged := r.overrides.Merge(kept.Values, nil)
 	r.mu.Unlock()
-	return a.routeIn(r, a.config.In(r.profileName()).With(merged.Layer()))
+	return a.routeBy(r, a.config.In(r.profileName()).With(merged.Layer()), a.viewing(r))
 }
 
 // The model a pick for the next reply alone waits with, as a row says it, the session's own model for none
@@ -225,8 +227,8 @@ func (a *Agent) pickedWords(r *run) string {
 	return route.Model + " · " + instance.Label()
 }
 
-// What the session's next message runs first when the model it moves to can't hold what the chat holds now, alpha's warning: the window
-// shrinking, what the chat holds and where the new model summarizes; empty where it can, where compression is held off, or where nothing is
+// What the session's next message runs first when the model it moves to can't hold what the session holds now, alpha's warning: the window
+// shrinking, what the session holds and where the new model summarizes; empty where it can, where compression is held off, or where nothing is
 // known of the windows
 func (a *Agent) shrinks(ctx context.Context, r *run, settings *config.Config, route provider.Route) string {
 	if a.contexts == nil {
@@ -250,14 +252,14 @@ func (a *Agent) shrinks(ctx context.Context, r *run, settings *config.Config, ro
 	if status.Window > 0 && window < status.Window {
 		text = fmt.Sprintf("The context window shrinks from %s to %s tokens. ", strs.Thousands(status.Window), strs.Thousands(window))
 	}
-	return text + fmt.Sprintf("This chat holds about %s tokens and %s summarizes from about %s, so your next message summarizes older "+
+	return text + fmt.Sprintf("This session holds about %s tokens and %s summarizes from about %s, so your next message summarizes older "+
 		"messages before the model replies.", strs.Thousands(held), route.Model, strs.Thousands(threshold))
 }
 
-// Tells the model with the next message that the chat moved to another model, in alpha's words, a model for the next reply alone said so;
+// Tells the model with the next message that the session moved to another model, in alpha's words, a model for the next reply alone said so;
 // nothing where the model stayed or either is not known
 func (a *Agent) noteSwitch(r *run, from provider.Route, once bool) {
-	instance, to, err := a.routeIn(r, a.ownSettings(r))
+	instance, to, err := a.routeBy(r, a.ownSettings(r), a.viewing(r))
 	if err != nil || from.Model == "" || to.Model == "" || from.Model == to.Model && from.Provider == to.Provider {
 		return
 	}

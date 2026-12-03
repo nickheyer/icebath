@@ -35,11 +35,11 @@ type steer struct {
 	// not the person's
 	seq  int
 	text string
-	// What the person typed, which the queue and the chat show in its place, such as a queued message whose words the model reads otherwise;
+	// What the person typed, which the queue and the window show in its place, such as a queued message whose words the model reads otherwise;
 	// the text when empty
 	display string
 	from    origin
-	// Spoken in voice mode, so sent on as the next message it runs on the voice chat model
+	// Spoken in voice mode, so sent on as the next message it runs on the voice mode model
 	voice bool
 	// Record of the person's steer in the store until it is read, so a restart sends it on as a message
 	admission string
@@ -92,7 +92,7 @@ func (r *run) place(q queued) {
 	r.queue = slices.Insert(r.queue, at, q)
 }
 
-// Whether the message may go in its turn: while a hold keeps what the person sent out of line the rest goes on, and while the login the
+// Whether the message may go in its turn: while a hold keeps what the person sent out of line the rest goes on, and while the account the
 // session is held to ran out nothing does, r.mu held
 func (r *run) goes(q queued) bool {
 	return r.held == "" || r.heldOn == "" && !q.mine()
@@ -103,7 +103,7 @@ func (r *run) ready() bool {
 	return r.again || slices.ContainsFunc(r.queue, r.goes)
 }
 
-// Whether what the hold keeps still waits: a message the person sent, or anything at all while a login ran out, r.mu held
+// Whether what the hold keeps still waits: a message the person sent, or anything at all while an account ran out, r.mu held
 func (r *run) holding() bool {
 	if r.heldOn != "" {
 		return len(r.queue) > 0
@@ -127,7 +127,7 @@ func (a *Agent) kick(r *run) error {
 }
 
 // Holds what waits in the queue out of line for the reason, until the person sends another message or sends them from the queue: what
-// they sent, or everything while the login of the provider given ran out, which a hold of theirs never replaces; nothing when nothing the
+// they sent, or everything while the account of the provider given ran out, which a hold of theirs never replaces; nothing when nothing the
 // hold is for waits, r.mu held
 func (r *run) hold(reason, provider string) {
 	if r.heldOn != "" && provider == "" {
@@ -261,7 +261,7 @@ func (a *Agent) steerOne(r *run, c *child, text string) (bool, string) {
 	r.steering = slices.DeleteFunc(r.steering, func(other *steer) bool { return other == s })
 	r.publishQueue()
 	r.mu.Unlock()
-	a.settleQueued(s.admission, "refused")
+	a.settleAdmission(r, s.admission)
 	return false, "“" + c.named() + "” is finishing or has finished, so it takes no more messages."
 }
 
@@ -291,14 +291,14 @@ func (r *run) guided() bool {
 	return false
 }
 
-// Delivers the guidance waiting at the agent as a message where it stands in its conversation, read at the step it takes now. Whether
+// Delivers the guidance waiting at the agent as a message where it stands in its session, read at the step it takes now. Whether
 // anything was delivered
 func (a *Agent) steered(store sessions.Store, r *run) (bool, error) {
 	delivered, err := a.deliverSteers(store, r)
 	return err == nil && len(delivered) > 0, err
 }
 
-// Delivers the guidance waiting at the agent as messages where it stands in its conversation: the person's steers at the session's own agent
+// Delivers the guidance waiting at the agent as messages where it stands in its session: the person's steers at the session's own agent
 // with the subagents named that got them too; at a subagent what the person sent it, what the agent that delegated to it sent and what
 // icebath notes. The messages it stored, those stored before a failure with it
 func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Message, error) {
@@ -379,7 +379,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	if len(typed) > 0 {
 		shown := strings.Join(typed, "\n\n")
 		if c == nil {
-			// The person's own words show in the chat, as they typed them
+			// The person's own words show in the session, as they typed them
 			shown = strings.Join(texts(due), "\n\n")
 		}
 		sent := steerMarker(strings.Join(typed, "\n\n"))
@@ -417,7 +417,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	read := func() {
 		if c == nil {
 			for _, s := range said {
-				a.settleQueued(s.admission, "delivered")
+				a.settleAdmission(r, s.admission)
 			}
 			return
 		}
@@ -490,7 +490,7 @@ func (c *child) reached(top *run, s *steer) {
 		return
 	}
 	top.steering = slices.DeleteFunc(top.steering, func(other *steer) bool { return other == s })
-	c.a.settleQueued(s.admission, "delivered")
+	c.a.settleAdmission(top, s.admission)
 	top.publishQueue()
 	c.a.notify(top, "“"+c.named()+"” read your message: “"+steerPreview(s.text)+"”.")
 }

@@ -77,6 +77,11 @@ func (p policy) approver(who names) bool {
 // between or as the topic alone, else what the entry a name of the chat answers to says, else what the entry written as a star says
 func (p policy) rule(chat names, thread string) map[string]any {
 	rules, _ := p.view.Get(accessconfig.ChatRules).(map[string]any)
+	return ruleIn(rules, chat, thread)
+}
+
+// ruleIn layers the table's rules that apply to the chat and the thread, the narrowest last.
+func ruleIn(rules map[string]any, chat names, thread string) map[string]any {
 	var every, whole, topic, exact map[string]any
 	for _, name := range slices.Sorted(maps.Keys(rules)) {
 		rule, ok := rules[name].(map[string]any)
@@ -146,6 +151,8 @@ type ChatRules struct {
 	Provider, Model string
 	// Whether the agent may leave a message of the chat without a reply: May, MayNot, or empty for only those that do not name the bot
 	Silence string
+	// Writable lists the folders the chat's sessions change without asking, besides the session's folder.
+	Writable []string
 }
 
 // The rules the profile of the settings keeps for the chat of an app, and for the topic of it when the message is in one
@@ -154,10 +161,15 @@ func (a *Access) Rules(cfg *config.Config, platform, chat, thread string, aliase
 	if app == "" || !config.Named(app) {
 		return ChatRules{}
 	}
-	rule := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}.rule(places(chat, aliases...), thread)
+	view := cfg.View(gatewayconfig.Platform(app))
+	p := policy{cfg: cfg, app: app, view: view}
+	rule := p.rule(places(chat, aliases...), thread)
 	text := func(field string) string { return strings.TrimSpace(cast.ToString(rule[field])) }
+	// The settings drop a Writable entry that is not a full path, so the folders come as written and the file tools fence the rest
+	stored, _ := view.Stored(accessconfig.ChatRules).(map[string]any)
 	rules := ChatRules{Instructions: text(accessconfig.RuleInstructions), Skills: entries(rule[accessconfig.RuleSkills]),
-		Provider: text(accessconfig.RuleProvider), Model: text(accessconfig.RuleModel)}
+		Provider: text(accessconfig.RuleProvider), Model: text(accessconfig.RuleModel),
+		Writable: p.written(accessconfig.RuleWritable, ruleIn(stored, places(chat, aliases...), thread)[accessconfig.RuleWritable])}
 	if silence := strings.ToLower(text(accessconfig.RuleSilence)); silence == accessconfig.May || silence == accessconfig.MayNot {
 		rules.Silence = silence
 	}
@@ -204,6 +216,20 @@ func (p policy) strangers() string {
 		return accessconfig.Ignore
 	}
 	return accessconfig.Pair
+}
+
+// Entries of a field of the chat rules as the settings file writes it: its list, or its text split as the field splits a list written as
+// one text
+func (p policy) written(field string, value any) []string {
+	if text, isText := value.(string); isText {
+		if _, rules, ok := p.cfg.Setting(p.view.Key(accessconfig.ChatRules)); ok && rules.Entry != nil {
+			if at := slices.IndexFunc(rules.Entry.Fields, func(f config.Setting) bool { return f.Key == field }); at >= 0 {
+				listed, _ := rules.Entry.Fields[at].Listed(text)
+				return entries(listed)
+			}
+		}
+	}
+	return entries(value)
 }
 
 // Items of a list as a setting holds it: a list of the file, whose numbers are ids written without quotes, or the text of an environment

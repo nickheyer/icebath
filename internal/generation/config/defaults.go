@@ -13,7 +13,7 @@ func Register(cfg *config.Config, images, videos func(values *config.Config) []c
 		Group: config.GroupMedia,
 		Order: 10,
 		Settings: []config.Setting{
-			{Key: ImageProvider, Title: "Service", About: "Which service makes images when the agent asks for one.", Default: "", OptionsOf: images,
+			{Key: ImageProvider, Title: "Service", About: "Which service makes images when the agent asks for one.", Default: Auto, OptionsOf: images,
 				Custom: true},
 			{Key: ImageParallel, Title: "Parallel", About: "How many images are made at the same time when the agent asks for several.", Default: 4,
 				Counts: "images", Least: config.Num(MinParallel), Most: config.Num(MaxParallel)},
@@ -30,7 +30,7 @@ func Register(cfg *config.Config, images, videos func(values *config.Config) []c
 		Settings: []config.Setting{
 			{Key: VideoEnabled, Title: "Videos", About: "Let the agent make videos from text, a still image or reference images.", Default: false,
 				Custom: true},
-			{Key: VideoProvider, Title: "Service", About: "Which service makes videos when the agent asks for one.", Default: "", OptionsOf: videos,
+			{Key: VideoProvider, Title: "Service", About: "Which service makes videos when the agent asks for one.", Default: Auto, OptionsOf: videos,
 				Custom: true},
 		},
 	}})

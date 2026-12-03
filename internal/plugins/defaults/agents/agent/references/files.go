@@ -27,7 +27,7 @@ import (
 var homeFiles = []string{".ssh/authorized_keys", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/config", ".bashrc", ".zshrc", ".profile",
 	".bash_profile", ".zprofile", ".netrc", ".pgpass", ".npmrc", ".pypirc", ".git-credentials"}
 
-// Folders of a home a reference never attaches anything of, as they hold keys and logins
+// Folders of a home a reference never attaches anything of, as they hold keys and passwords
 var homeFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
 
 // Extensions a file is read as text by whatever their media type says, and the language a fenced block of each is marked with
@@ -81,27 +81,27 @@ func (b *builtin) resolve(ctx context.Context, ask references.Ask, target string
 	if ask.Folder != "" && fsx.Within(resolved, fsx.Resolved(ask.Folder)) || cached(cfg, resolved) {
 		return resolved, nil
 	}
-	folder := cmp.Or(ask.Folder, "none")
+	outside := "It lies outside the folder this session works in, " + ask.Folder + ","
+	if ask.Folder == "" {
+		outside = "This session works in no folder,"
+	}
 	switch {
 	case ask.Chat:
-		return "", fmt.Errorf("It lies outside the folder this session works in, %s, and people in chat apps attach files of that folder "+
-			"and of their chat alone.", folder)
+		return "", fmt.Errorf("%s and people in chat apps attach files of the session's folder and of their chat alone.", outside)
 	case cfg.GetString(referencesconfig.Outside) == referencesconfig.OutsideAllow:
 		return resolved, nil
 	case cfg.GetString(referencesconfig.Outside) == referencesconfig.OutsideNever:
-		return "", fmt.Errorf("It lies outside the folder this session works in, %s, and Paths outside the folder is Never under "+
-			"References in /settings.", folder)
+		return "", fmt.Errorf("%s and Outside paths is Never under References in /settings.", outside)
 	case ask.Gate == nil:
-		return "", fmt.Errorf("It lies outside the folder this session works in, %s, and nobody is there to allow reading it.", folder)
+		return "", fmt.Errorf("%s and nobody is there to allow reading it.", outside)
 	}
 	subject := "Attaching " + resolved + ", which lies outside the folder of the session, to a message"
 	err := ask.Gate(ctx, tools.Gate{Key: "attach_outside:" + resolved, Description: "attach a file outside the session's folder",
 		Target: resolved, Subject: subject, Noun: "attachments outside the folder",
-		Advice:  "Copy the file into the session's folder, or set Paths outside the folder to Allow under References in /settings.",
+		Advice:  "Copy the file into the session's folder, or set Outside paths to Allow under References in /settings.",
 		Blocked: "Not attached: " + resolved + " lies outside the session's folder and nobody was there to allow reading it."})
 	if err != nil {
-		return "", fmt.Errorf("It lies outside the folder this session works in, %s, and reading it was not allowed: %s", folder,
-			strs.Lower(strs.Full(err.Error())))
+		return "", fmt.Errorf("%s and reading it was not allowed: %s", outside, strs.Lower(strs.Full(err.Error())))
 	}
 	return resolved, nil
 }
@@ -115,12 +115,12 @@ func secret(resolved string) string {
 	home = fsx.Resolved(home)
 	for _, name := range homeFiles {
 		if resolved == filepath.Join(home, filepath.FromSlash(name)) {
-			return "It is a file of your home that holds keys or runs as you log in, which is never attached."
+			return "It is a file of your home that holds keys or runs as you sign in, which is never attached."
 		}
 	}
 	for _, folder := range homeFolders {
 		if fsx.Within(resolved, filepath.Join(home, filepath.FromSlash(folder))) {
-			return "It lies in a folder of your home that holds keys and logins, which is never attached."
+			return "It lies in a folder of your home that holds keys and passwords, which is never attached."
 		}
 	}
 	return ""
@@ -137,15 +137,18 @@ func cached(cfg *config.Config, resolved string) bool {
 	return false
 }
 
-// What a file of a chat's person may not be sent is not attached for them either, as a reference of theirs brings it to them
-func (b *builtin) unsent(ask references.Ask, path string) error {
+// Where the bytes of a file a reference attaches are read from, and what lets that go: for a reference of a chat's person, the copy of its
+// bytes the check of the chat apps made, so what they are brought is what was checked; the file itself for any other. What a chat's person
+// may not be sent is not attached for them either, as a reference of theirs brings it to them
+func (b *builtin) unsent(ask references.Ask, path string) (string, func(), error) {
 	if !ask.Chat || b.chats == nil || b.chats.Host() == nil {
-		return nil
+		return path, func() {}, nil
 	}
-	if why := b.chats.Host().Unsendable(ask.Config, path); why != "" {
-		return errors.New("It is not attached for people in chat apps, as " + strs.Lower(strs.Full(why)))
+	copied, why := b.chats.Host().Unsendable(ask.Config, path)
+	if why != "" {
+		return "", nil, errors.New("It is not attached for people in chat apps, as " + strs.Lower(strs.Full(why)))
 	}
-	return nil
+	return copied.Path, copied.Release, nil
 }
 
 // @file: the text of the file, or of the lines it names, fenced with its language; a file that holds no text, a database, or one larger
@@ -164,17 +167,20 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 	case !info.Mode().IsRegular():
 		return "", fmt.Errorf("%s is no regular file, such as a device or a pipe.", path)
 	}
-	if err := b.unsent(ask, path); err != nil {
+	// The bytes are read from source, and the file is named by its path
+	source, release, err := b.unsent(ask, path)
+	if err != nil {
 		return "", err
 	}
+	defer release()
 	if databases[strings.ToLower(filepath.Ext(path))] {
 		return b.onDisk(ask, ref, path, info.Size(), "SQLite database", "not previewed: reading the file directly would drop the locks the "+
 			"connections of a live database hold.", "Use read_file, which reads databases through SQLite, to see its tables and rows."), nil
 	}
-	if text, read, err := b.documentText(ctx, ask, ref, path, info.Size()); read {
+	if text, read, err := b.documentText(ctx, ask, ref, path, source, info.Size()); read {
 		return text, err
 	}
-	if kind, err := binary(path); err != nil {
+	if kind, err := binary(source); err != nil {
 		return "", fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
 	} else if kind != "" {
 		return b.onDisk(ask, ref, path, info.Size(), kind, "binary file, not inlined as text.", "Use your tools to work with it (read or "+
@@ -183,7 +189,7 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 	budget := max(ask.Budget, 1) * charsPerToken
 	var text string
 	if ref.Start > 0 {
-		windowed, over, err := lines(path, ref.Start, ref.End, budget)
+		windowed, over, err := lines(source, ref.Start, ref.End, budget)
 		switch {
 		case err != nil:
 			return "", fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
@@ -197,7 +203,7 @@ func (b *builtin) file(ctx context.Context, ask references.Ask, ref references.R
 		if info.Size() > int64(budget) {
 			return b.oversized(ask, ref, path, info.Size(), int(info.Size())/charsPerToken), nil
 		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(source)
 		if err != nil {
 			return "", fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
 		}

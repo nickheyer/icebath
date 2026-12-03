@@ -19,7 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -179,9 +178,9 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return speech.Save(response, request.Path, "xAI TTS")
 }
 
-// Latency boost of xAI speech, 1 or 2: its own setting, else the general one, by the one rule of values kept both ways; false while it is off
+// latency returns the xAI latency boost, 1 or 2, and false while it is off.
 func latency(job *speech.Job) (int, bool) {
-	boost := speech.Either(job.Config.GetInt(config.Latency), job.Config.GetInt(speechconfig.Latency))
+	boost := job.Config.GetInt(config.Latency)
 	return boost, boost > 0
 }
 

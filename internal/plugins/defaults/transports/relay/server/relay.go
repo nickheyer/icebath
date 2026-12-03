@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,8 +136,7 @@ func (r *Relay) Unready() string {
 
 // Address the profile's relay takes, and that address as the settings write it, every ${NAME} kept
 func addresses(cfg *config.Config) (string, string) {
-	return cmp.Or(strings.TrimSpace(cfg.GetString(relayconfig.Address)), relayconfig.DefaultAddress),
-		cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(relayconfig.Address))), relayconfig.DefaultAddress)
+	return strings.TrimSpace(cfg.GetString(relayconfig.Address)), strings.TrimSpace(cast.ToString(cfg.Written(relayconfig.Address)))
 }
 
 // Whether the address is one only this computer reaches

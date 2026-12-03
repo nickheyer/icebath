@@ -16,6 +16,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/mediacache"
+	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -54,14 +55,14 @@ const (
 	digestMost = 64 << 20
 )
 
-// A file of this computer as a chat has it: where its links lead, its size, and when it last changed. A file of the media caches is
-// named after what it holds and changes its time whenever the same bytes are kept again, so it goes by the start of the digest of its
-// bytes its name carries instead, which also tells a copy the caches keep of another file. Given says the chat gave it, someone there
-// having sent it, rather than having been sent it
+// A file of this computer as a chat has it: where its links lead, its size, and its version (fsx.Settled), empty for a file changed a
+// moment ago, as a change right after it may keep its version. A file of the media caches is named after what it holds and changes its
+// time whenever the same bytes are kept again, so it goes by the start of the digest of its bytes its name carries instead, which also
+// tells a copy the caches keep of another file. Given says the chat gave it, someone there having sent it, rather than having been sent it
 type sentFile struct {
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
-	Changed int64  `json:"changed,omitempty"`
+	Version string `json:"version,omitempty"`
 	Digest  string `json:"digest,omitempty"`
 	Given   bool   `json:"given,omitempty"`
 }
@@ -69,16 +70,20 @@ type sentFile struct {
 // The file at the path as a chat of the profile of the settings is sent it, false when it is no file
 func stamped(cfg *config.Config, path string) (sentFile, bool) {
 	resolved := fsx.Resolved(path)
+	version, still := fsx.Settled(resolved)
 	info, err := os.Stat(resolved)
 	if err != nil || !info.Mode().IsRegular() {
 		return sentFile{}, false
 	}
-	stamp := sentFile{Path: resolved, Size: info.Size(), Changed: info.ModTime().UnixNano()}
+	stamp := sentFile{Path: resolved, Size: info.Size()}
+	if still {
+		stamp.Version = version
+	}
 	dir := cfg.ProfileDir(cfg.Profile())
 	for _, cache := range []string{mediacache.Images, mediacache.Sounds, mediacache.Videos, mediacache.Documents} {
 		if fsx.Within(resolved, fsx.Resolved(filepath.Join(dir, filepath.FromSlash(cache)))) {
 			if digest := hashed(filepath.Base(resolved)); digest != "" {
-				stamp.Changed, stamp.Digest = 0, digest
+				stamp.Version, stamp.Digest = "", digest
 			}
 		}
 	}
@@ -111,7 +116,7 @@ func digested(stamp sentFile) sentFile {
 // caches keep, which is read only where a file of the same size was sent
 func has(had []sentFile, stamp sentFile) bool {
 	if slices.ContainsFunc(had, func(kept sentFile) bool {
-		return kept.Path == stamp.Path && kept.Size == stamp.Size && kept.Changed == stamp.Changed
+		return kept.Path == stamp.Path && kept.Size == stamp.Size && kept.Version != "" && kept.Version == stamp.Version
 	}) {
 		return true
 	}
@@ -140,6 +145,36 @@ func stamps(cfg *config.Config, files []File, gave bool) []sentFile {
 	return out
 }
 
+// The files a reply names as a chat would have them, taken before any of their bytes are sent, by the path the reply named each by. Only
+// a file settled then, or one of the media caches that goes by the digest its name carries, is taken, as one changed a moment ago may
+// change again during the send without its version moving
+type sentFiles map[string]sentFile
+
+func sentFilesOf(cfg *config.Config, named []File) sentFiles {
+	out := sentFiles{}
+	for _, file := range named {
+		if file.Path == "" {
+			continue
+		}
+		if stamp, ok := stamped(cfg, file.Path); ok && (stamp.Version != "" || stamp.Digest != "") {
+			out[file.Path] = digested(stamp)
+		}
+	}
+	return out
+}
+
+// The files among those taken before the send that reached the chat, a file whose version moved since left out, as the chat may have any
+// of its bytes
+func (s sentFiles) reached(delivered []File) []sentFile {
+	var out []sentFile
+	for _, file := range delivered {
+		if stamp, ok := s[file.Path]; ok && (stamp.Version == "" || fsx.Version(stamp.Path) == stamp.Version) {
+			out = append(out, stamp)
+		}
+	}
+	return out
+}
+
 // What the chat has with the files added, each once, the newest last and the oldest going past the most a route keeps. A file the chat
 // gave stays one it gave when it is sent to it too
 func joined(had, added []sentFile) []sentFile {
@@ -158,10 +193,9 @@ func given(had []sentFile) []sentFile {
 	return slices.DeleteFunc(slices.Clone(had), func(kept sentFile) bool { return !kept.Given })
 }
 
-// Notes on every route of the chat the profile keeps that the chat has the files of this computer among these: sent to it by the reply
-// under way, or given by someone there. An answer there that names one of them bare goes without it while it is as it was
-func (g *Gateway) remember(ctx context.Context, link *Link, chat Chat, files []File, gave bool) {
-	added := stamps(link.Config, files, gave)
+// Notes on every route of the chat the profile keeps that the chat has the files of this computer as these stamps have them: sent to it by
+// the reply under way, or given by someone there. An answer there that names one of them bare goes without it while it is as it was
+func (g *Gateway) remember(ctx context.Context, link *Link, chat Chat, added []sentFile) {
 	if len(added) == 0 {
 		return
 	}
@@ -344,7 +378,7 @@ func (g *Gateway) nameable(ctx context.Context, link *Link, sandboxed bool, sand
 	case !fsx.IsFile(host):
 		why = "there is no such file."
 	default:
-		why = strs.Filled(g.unreadable(cfg, host), g.Unsendable(cfg, host))
+		why = strs.Filled(g.unreadable(cfg, host), g.barred(cfg, host))
 	}
 	if why != "" {
 		link.Log().Info().Str("path", mention.Named).Str("reason", why).
@@ -366,15 +400,142 @@ func tagged(path string) string {
 	return path
 }
 
-// Why a file of this computer may not be sent on from the profile of the settings, to a chat or to a room its members share files in,
-// beside what the tools' guards keep from being read; empty when it may. Where its links lead decides. Never a file of the folder of
-// another profile. Never one of the folders a system keeps for itself, of the folders of a home that hold keys and logins, or of
-// icebath's stores of keys, sign-ins, settings and sessions, unless a folder files go from lies inside that folder: a sendable folder, a
-// media cache, a home or icebath's own. With strict sending on, only a file of the media caches or of a sendable folder, or one changed
-// within the window where new files are trusted. Never text that holds a private key or a token. The runner host asks it for the
-// features that send files on (runner.Runner.Unsendable)
-func (g *Gateway) Unsendable(cfg *config.Config, path string) string {
+// Most bytes of a file sent on, each copied whole to be checked before it goes
+const sendMost = 2 << 30
+
+// Why a file of this computer may not be sent on from the profile of the settings, as a reply that names it is read: its place as
+// placeBarred judges it, and its bytes as they are now, which the copy Unsendable makes is checked for again before anything goes
+func (g *Gateway) barred(cfg *config.Config, path string) string {
 	resolved := fsx.Resolved(path)
+	if why := g.placeBarred(cfg, resolved); why != "" {
+		return why
+	}
+	return g.inspected(resolved)
+}
+
+// The file of this computer as it goes on from the profile of the settings, to a chat or to a room its members share files in, and why it
+// may not, empty when it may. Its links are resolved once, its place judged as placeBarred does, and its bytes copied into the profile's
+// cache of files being sent and checked there for a private key or a token, so what goes on is the copy, whose bytes are those checked,
+// never the file again. The copy bears the name the file was named by, which a person is shown, and goes once every send of this process
+// that holds it let it go. A file larger than a copy may be, or than the disk has room to copy, is refused. The runner host asks it for the
+// features that send files on (runner.Runner.Unsendable)
+func (g *Gateway) Unsendable(cfg *config.Config, path string) (runner.Sendable, string) {
+	resolved := fsx.Resolved(path)
+	if why := g.placeBarred(cfg, resolved); why != "" {
+		return runner.Sendable{}, why
+	}
+	name := filepath.Base(path)
+	var copied mediacache.Kept
+	for try := 0; ; try++ {
+		made, err := mediacache.Copy(cfg, resolved, name, sendMost)
+		var large *mediacache.TooLargeError
+		var room *mediacache.NoRoomError
+		switch {
+		case errors.As(err, &large):
+			return runner.Sendable{}, "it is more than the " + strs.Size(float64(sendMost)) + " a file sent on may be, as each is copied to be " +
+				"checked before it goes."
+		case errors.As(err, &room):
+			return runner.Sendable{}, strs.Lower(strs.Full(room.Error()))
+		case err != nil:
+			return runner.Sendable{}, strs.Lower(strs.Full(err.Error()))
+		}
+		// A send that let go of the same copy between its making and its hold took it away, so it is made again
+		if g.keepCopy(made.Path) {
+			copied = made
+			break
+		}
+		if try == 2 {
+			return runner.Sendable{}, "its copy to be checked was taken away as it was made, so it is not sent."
+		}
+	}
+	if why := secretive(copied.Path); why != "" {
+		g.dropCopy(cfg, copied.Path, true)
+		return runner.Sendable{}, why
+	}
+	return runner.Sent(copied.Path, name, copied.Size, func() { g.dropCopy(cfg, copied.Path, true) }), ""
+}
+
+// Holds the copy at the path for one more send of this process, false when it is no longer there
+func (g *Gateway) keepCopy(path string) bool {
+	g.copying.Lock()
+	defer g.copying.Unlock()
+	if !fsx.IsFile(path) {
+		return false
+	}
+	if g.copiesHeld == nil {
+		g.copiesHeld = map[string]int{}
+	}
+	g.copiesHeld[path]++
+	return true
+}
+
+// Lets one send of this process go of the copy at the path, which goes once none holds it, unless kept for a later try of the same post
+func (g *Gateway) dropCopy(cfg *config.Config, path string, remove bool) {
+	g.copying.Lock()
+	defer g.copying.Unlock()
+	if _, held := g.copiesHeld[path]; !held {
+		return
+	}
+	if g.copiesHeld[path]--; g.copiesHeld[path] > 0 {
+		return
+	}
+	delete(g.copiesHeld, path)
+	if remove {
+		mediacache.Uncopy(cfg, path)
+	}
+}
+
+// The files a reply named as they go to the chat (sealFiles): each of this computer the copy of its bytes Unsendable made and checked, the
+// copies by the path of the file named, which a later try of the same post takes up again, and why each file that does not go now is held
+// back, by the path of the file named
+type sealedFiles struct {
+	files    []File
+	copies   map[string]string
+	withheld map[string]string
+	held     []string
+}
+
+// The files a reply named as they go to the chat: the copy an earlier try of the same post made where it is still there, as it was checked
+// as it was made, else a copy Unsendable makes now. A file that may not go now keeps its place among them as a document, which goes alone
+// in its message, so how far an earlier try got still counts the same messages, and is told in the chat in its place
+func (g *Gateway) sealFiles(cfg *config.Config, named []File, kept map[string]string) sealedFiles {
+	out := sealedFiles{files: slices.Clone(named), copies: map[string]string{}, withheld: map[string]string{}}
+	for i, file := range named {
+		if file.Path == "" {
+			continue
+		}
+		if copied := kept[file.Path]; copied != "" && mediacache.Copied(cfg, copied) && g.keepCopy(copied) {
+			out.files[i].Path, out.copies[file.Path], out.held = copied, copied, append(out.held, copied)
+			if info, err := os.Stat(copied); err == nil {
+				out.files[i].Size = info.Size()
+			}
+			continue
+		}
+		copied, why := g.Unsendable(cfg, file.Path)
+		if why != "" {
+			out.files[i].Kind, out.withheld[file.Path] = Document, why
+			continue
+		}
+		out.files[i].Path, out.files[i].Size = copied.Path, copied.Size
+		out.copies[file.Path], out.held = copied.Path, append(out.held, copied.Path)
+	}
+	return out
+}
+
+// Lets go of the copies: each goes once no send of this process holds it, unless kept for a later try of the same post
+func (g *Gateway) unseal(cfg *config.Config, sealed sealedFiles, keep bool) {
+	for _, path := range sealed.held {
+		g.dropCopy(cfg, path, !keep)
+	}
+}
+
+// Why the place of a file of this computer keeps it from going on from the profile of the settings, to a chat or to a room its members
+// share files in, beside what the tools' guards keep from being read; empty when it may. Where its links lead decides. Never a file of the
+// folder of another profile. Never one of the folders a system keeps for itself, of the folders of a home that hold keys and passwords, or
+// of icebath's stores of keys, sign-ins, settings and sessions, unless a folder files go from lies inside that folder: a sendable folder, a
+// media cache, a home or icebath's own. With strict sending on, only a file of the media caches or of a sendable folder, or one changed
+// within the window where new files are trusted. What its bytes hold is checked apart (barred, Unsendable)
+func (g *Gateway) placeBarred(cfg *config.Config, resolved string) string {
 	info, err := os.Stat(resolved)
 	if err != nil || !info.Mode().IsRegular() {
 		return "there is no such file."
@@ -398,7 +559,7 @@ func (g *Gateway) Unsendable(cfg *config.Config, path string) string {
 			return "strict sending is on, and it is in none of the folders files are sent from."
 		}
 	}
-	return g.inspected(sentFile{Path: resolved, Size: info.Size(), Changed: info.ModTime().UnixNano()})
+	return ""
 }
 
 // Whether a path, its links followed, lies in the folder of a profile other than the one of the settings: in the folder the profiles are
@@ -453,7 +614,7 @@ func homesOf(cfg *config.Config) []string {
 }
 
 // Paths no file is sent to a chat from, links followed: the folders a system keeps for itself, the folders of the homes that hold keys and
-// logins, and the stores of icebath's shared folder and of the profile's folder that hold keys, sign-ins, settings and sessions
+// passwords, and the stores of icebath's shared folder and of the profile's folder that hold keys, sign-ins, settings and sessions
 func deniedHere(cfg *config.Config, homes []string) []string {
 	var out []string
 	for _, folder := range terminal.KeptFolders {
@@ -472,20 +633,29 @@ func deniedHere(cfg *config.Config, homes []string) []string {
 	return out
 }
 
-// Why the bytes of the file keep it from a chat, as secretive finds, kept for the file as it is so a file named again is not read again
-func (g *Gateway) inspected(file sentFile) string {
-	g.looking.Lock()
-	why, known := g.looked[file]
-	g.looking.Unlock()
-	if known {
+// Why the bytes of the file at the path keep it from a chat, as secretive finds, kept for the file's version (fsx.Settled) so a file named
+// again is not read again. A file changed a moment ago is read each time, as a change right after it may keep its version, and a key
+// written into the file then must never pass on what was found of the file before it
+func (g *Gateway) inspected(path string) string {
+	version, still := fsx.Settled(path)
+	key := path + "\x00" + version
+	if still && version != "" {
+		g.looking.Lock()
+		why, known := g.looked[key]
+		g.looking.Unlock()
+		if known {
+			return why
+		}
+	}
+	why := secretive(path)
+	if !still || version == "" {
 		return why
 	}
-	why = secretive(file.Path)
 	g.looking.Lock()
 	if g.looked == nil || len(g.looked) >= lookedKept {
-		g.looked = map[sentFile]string{}
+		g.looked = map[string]string{}
 	}
-	g.looked[file] = why
+	g.looked[key] = why
 	g.looking.Unlock()
 	return why
 }

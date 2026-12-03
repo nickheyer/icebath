@@ -254,10 +254,7 @@ func (b *Backup) own() string {
 
 // Folder archives are written to and looked for in
 func (b *Backup) Folder() string {
-	if folder := strings.TrimSpace(b.config.GetString(backupconfig.Folder)); folder != "" {
-		return filepath.Clean(fsx.ExpandHome(folder))
-	}
-	return b.own()
+	return b.config.GetPath(backupconfig.Folder)
 }
 
 // Folder of the quick snapshots

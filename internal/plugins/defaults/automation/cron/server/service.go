@@ -65,7 +65,7 @@ func (s *service) record(cfg *config.Config, job *Job) *cronv1.Job {
 		Timezone: job.Timezone, Running: s.scheduler.Running(cfg, job.ID), FailureStreak: int32(job.FailureStreak),
 		PausedReason: job.PausedReason, Effort: job.ReasoningEffort, Created: stamp(job.CreatedAt), Grace: int64(job.Grace / time.Second),
 		CatchUp: job.CatchUpWord(), Attach: job.Attach, Session: job.Session, Limit: int64(job.Limit / time.Second),
-		LastSaid: statusWords(job.LastStatus), Speed: job.Speed}
+		LastSaid: statusWords(job.LastStatus), Speed: job.Speed, Writable: job.Writable}
 	if job.EnabledToolsets != nil {
 		out.Toolsets, out.Restricted = *job.EnabledToolsets, true
 	}
@@ -147,6 +147,10 @@ func spec(changes *cronv1.Changes, job *Job) Spec {
 	if changes.Skills != nil {
 		names := changes.GetSkills().GetNames()
 		out.Skills = &names
+	}
+	if changes.Writable != nil {
+		folders := changes.GetWritable().GetNames()
+		out.Writable = &folders
 	}
 	if changes.Monitor != nil {
 		address, script := Monitor(changes.GetMonitor())

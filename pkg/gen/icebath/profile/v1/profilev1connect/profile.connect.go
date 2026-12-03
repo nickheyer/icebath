@@ -32,18 +32,10 @@ const (
 	ProfileServiceCreateProcedure = "/icebath.profile.v1.ProfileService/Create"
 	// ProfileServiceDeleteProcedure is the procedure name of the ProfileService's Delete RPC.
 	ProfileServiceDeleteProcedure = "/icebath.profile.v1.ProfileService/Delete"
-	// ProfileServiceUseProcedure is the procedure name of the ProfileService's Use RPC.
-	ProfileServiceUseProcedure = "/icebath.profile.v1.ProfileService/Use"
 	// ProfileServiceRenameProcedure is the procedure name of the ProfileService's Rename RPC.
 	ProfileServiceRenameProcedure = "/icebath.profile.v1.ProfileService/Rename"
 	// ProfileServiceDescribeProcedure is the procedure name of the ProfileService's Describe RPC.
 	ProfileServiceDescribeProcedure = "/icebath.profile.v1.ProfileService/Describe"
-	// ProfileServicePurgeIdentityProcedure is the procedure name of the ProfileService's PurgeIdentity
-	// RPC.
-	ProfileServicePurgeIdentityProcedure = "/icebath.profile.v1.ProfileService/PurgeIdentity"
-	// ProfileServiceMigrateIdentityProcedure is the procedure name of the ProfileService's
-	// MigrateIdentity RPC.
-	ProfileServiceMigrateIdentityProcedure = "/icebath.profile.v1.ProfileService/MigrateIdentity"
 	// ProfileServiceExportProcedure is the procedure name of the ProfileService's Export RPC.
 	ProfileServiceExportProcedure = "/icebath.profile.v1.ProfileService/Export"
 	// ProfileServiceImportProcedure is the procedure name of the ProfileService's Import RPC.
@@ -62,6 +54,10 @@ const (
 	ProfileServiceSyncImportsProcedure = "/icebath.profile.v1.ProfileService/SyncImports"
 	// ProfileServiceAttendProcedure is the procedure name of the ProfileService's Attend RPC.
 	ProfileServiceAttendProcedure = "/icebath.profile.v1.ProfileService/Attend"
+	// ProfileServiceSwitchProcedure is the procedure name of the ProfileService's Switch RPC.
+	ProfileServiceSwitchProcedure = "/icebath.profile.v1.ProfileService/Switch"
+	// ProfileServiceSetOpeningProcedure is the procedure name of the ProfileService's SetOpening RPC.
+	ProfileServiceSetOpeningProcedure = "/icebath.profile.v1.ProfileService/SetOpening"
 )
 
 var (
@@ -93,13 +89,6 @@ var (
 			Procedure:  ProfileServiceDeleteProcedure,
 		}
 	})
-	profileServiceUseSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Use"),
-			Procedure:  ProfileServiceUseProcedure,
-		}
-	})
 	profileServiceRenameSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -112,20 +101,6 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Describe"),
 			Procedure:  ProfileServiceDescribeProcedure,
-		}
-	})
-	profileServicePurgeIdentitySpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("PurgeIdentity"),
-			Procedure:  ProfileServicePurgeIdentityProcedure,
-		}
-	})
-	profileServiceMigrateIdentitySpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("MigrateIdentity"),
-			Procedure:  ProfileServiceMigrateIdentityProcedure,
 		}
 	})
 	profileServiceExportSpec = sync.OnceValue(func() connect.Spec {
@@ -191,6 +166,20 @@ var (
 			Procedure:  ProfileServiceAttendProcedure,
 		}
 	})
+	profileServiceSwitchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Switch"),
+			Procedure:  ProfileServiceSwitchProcedure,
+		}
+	})
+	profileServiceSetOpeningSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetOpening"),
+			Procedure:  ProfileServiceSetOpeningProcedure,
+		}
+	})
 )
 
 // ProfileServiceClient is a client for the icebath.profile.v1.ProfileService service.
@@ -199,16 +188,10 @@ type ProfileServiceClient interface {
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Runs this server on a profile, or makes it the profile a new icebath opens with
-	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
 	// Renames a profile, or sets the name the default profile shows
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Reads, sets, or has the helper model write what profiles are good at
 	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
-	// Removes again what features keep of a deleted profile
-	PurgeIdentity(context.Context, *v1.PurgeIdentityRequest) (*v1.PurgeIdentityResponse, error)
-	// Moves again what features keep under a renamed profile's old name
-	MigrateIdentity(context.Context, *v1.MigrateIdentityRequest) (*v1.MigrateIdentityResponse, error)
 	// Archive of a profile without its credentials
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
@@ -221,11 +204,16 @@ type ProfileServiceClient interface {
 	Info(context.Context, *v1.InfoRequest) (*v1.InfoResponse, error)
 	// Gives a profile every skill that comes with icebath, or only the essential ones
 	Bundled(context.Context, *v1.BundledRequest) (*v1.BundledResponse, error)
-	// Has a profile keep pulling what the profile in use imports from other agents, or stop
+	// Has a profile keep pulling what the terminal's profile imports from other agents, or stop
 	SyncImports(context.Context, *v1.SyncImportsRequest) (*v1.SyncImportsResponse, error)
-	// Marks the window that asks as working on its profile for as long as the stream is open, so no other window deletes that profile without
-	// saying so, and tells the window when its profile was renamed or deleted. A window that ends, however it ends, stops counting
+	// Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
+	// saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
 	Attend(context.Context, *v1.AttendRequest) (ProfileServiceAttendClientStream, error)
+	// Checks that the terminal that asks can be on the profile and says how it stands; the terminal names it from its next request on.
+	// Nothing else of the server changes
+	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
+	// Makes a profile the one a new terminal opens with
+	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
 }
 
 // NewProfileServiceClient constructs a client for the icebath.profile.v1.ProfileService service.
@@ -260,16 +248,10 @@ type ProfileServiceHandler interface {
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Runs this server on a profile, or makes it the profile a new icebath opens with
-	Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error)
 	// Renames a profile, or sets the name the default profile shows
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	// Reads, sets, or has the helper model write what profiles are good at
 	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
-	// Removes again what features keep of a deleted profile
-	PurgeIdentity(context.Context, *v1.PurgeIdentityRequest) (*v1.PurgeIdentityResponse, error)
-	// Moves again what features keep under a renamed profile's old name
-	MigrateIdentity(context.Context, *v1.MigrateIdentityRequest) (*v1.MigrateIdentityResponse, error)
 	// Archive of a profile without its credentials
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
@@ -282,11 +264,16 @@ type ProfileServiceHandler interface {
 	Info(context.Context, *v1.InfoRequest) (*v1.InfoResponse, error)
 	// Gives a profile every skill that comes with icebath, or only the essential ones
 	Bundled(context.Context, *v1.BundledRequest) (*v1.BundledResponse, error)
-	// Has a profile keep pulling what the profile in use imports from other agents, or stop
+	// Has a profile keep pulling what the terminal's profile imports from other agents, or stop
 	SyncImports(context.Context, *v1.SyncImportsRequest) (*v1.SyncImportsResponse, error)
-	// Marks the window that asks as working on its profile for as long as the stream is open, so no other window deletes that profile without
-	// saying so, and tells the window when its profile was renamed or deleted. A window that ends, however it ends, stops counting
+	// Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
+	// saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
 	Attend(context.Context, *v1.AttendRequest, ProfileServiceAttendServerStream) error
+	// Checks that the terminal that asks can be on the profile and says how it stands; the terminal names it from its next request on.
+	// Nothing else of the server changes
+	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
+	// Makes a profile the one a new terminal opens with
+	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
 }
 
 // RegisterProfileServiceHandler registers svc as the icebath.profile.v1.ProfileService
@@ -298,11 +285,8 @@ func RegisterProfileServiceHandler(server *connect.Server, svc ProfileServiceHan
 		connect.Method{Spec: profileServiceShowSpec(), Handler: adapter.show},
 		connect.Method{Spec: profileServiceCreateSpec(), Handler: adapter.create},
 		connect.Method{Spec: profileServiceDeleteSpec(), Handler: adapter.delete},
-		connect.Method{Spec: profileServiceUseSpec(), Handler: adapter.use},
 		connect.Method{Spec: profileServiceRenameSpec(), Handler: adapter.rename},
 		connect.Method{Spec: profileServiceDescribeSpec(), Handler: adapter.describe},
-		connect.Method{Spec: profileServicePurgeIdentitySpec(), Handler: adapter.purgeIdentity},
-		connect.Method{Spec: profileServiceMigrateIdentitySpec(), Handler: adapter.migrateIdentity},
 		connect.Method{Spec: profileServiceExportSpec(), Handler: adapter.export},
 		connect.Method{Spec: profileServiceImportSpec(), Handler: adapter._import},
 		connect.Method{Spec: profileServicePlanSpec(), Handler: adapter.plan},
@@ -312,6 +296,8 @@ func RegisterProfileServiceHandler(server *connect.Server, svc ProfileServiceHan
 		connect.Method{Spec: profileServiceBundledSpec(), Handler: adapter.bundled},
 		connect.Method{Spec: profileServiceSyncImportsSpec(), Handler: adapter.syncImports},
 		connect.Method{Spec: profileServiceAttendSpec(), Handler: adapter.attend},
+		connect.Method{Spec: profileServiceSwitchSpec(), Handler: adapter._switch},
+		connect.Method{Spec: profileServiceSetOpeningSpec(), Handler: adapter.setOpening},
 	)
 }
 
@@ -349,24 +335,12 @@ func (UnimplementedProfileServiceHandler) Delete(context.Context, *v1.DeleteRequ
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Delete is not implemented")
 }
 
-func (UnimplementedProfileServiceHandler) Use(context.Context, *v1.UseRequest) (*v1.UseResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Use is not implemented")
-}
-
 func (UnimplementedProfileServiceHandler) Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Rename is not implemented")
 }
 
 func (UnimplementedProfileServiceHandler) Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Describe is not implemented")
-}
-
-func (UnimplementedProfileServiceHandler) PurgeIdentity(context.Context, *v1.PurgeIdentityRequest) (*v1.PurgeIdentityResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.PurgeIdentity is not implemented")
-}
-
-func (UnimplementedProfileServiceHandler) MigrateIdentity(context.Context, *v1.MigrateIdentityRequest) (*v1.MigrateIdentityResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.MigrateIdentity is not implemented")
 }
 
 func (UnimplementedProfileServiceHandler) Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error) {
@@ -405,6 +379,14 @@ func (UnimplementedProfileServiceHandler) Attend(context.Context, *v1.AttendRequ
 	return connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Attend is not implemented")
 }
 
+func (UnimplementedProfileServiceHandler) Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Switch is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.SetOpening is not implemented")
+}
+
 type profileServiceClient struct {
 	client *connect.Client
 }
@@ -441,14 +423,6 @@ func (c *profileServiceClient) Delete(ctx context.Context, req *v1.DeleteRequest
 	return &res, nil
 }
 
-func (c *profileServiceClient) Use(ctx context.Context, req *v1.UseRequest) (*v1.UseResponse, error) {
-	var res v1.UseResponse
-	if err := c.client.CallUnary(ctx, profileServiceUseSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
 func (c *profileServiceClient) Rename(ctx context.Context, req *v1.RenameRequest) (*v1.RenameResponse, error) {
 	var res v1.RenameResponse
 	if err := c.client.CallUnary(ctx, profileServiceRenameSpec(), req, &res); err != nil {
@@ -460,22 +434,6 @@ func (c *profileServiceClient) Rename(ctx context.Context, req *v1.RenameRequest
 func (c *profileServiceClient) Describe(ctx context.Context, req *v1.DescribeRequest) (*v1.DescribeResponse, error) {
 	var res v1.DescribeResponse
 	if err := c.client.CallUnary(ctx, profileServiceDescribeSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *profileServiceClient) PurgeIdentity(ctx context.Context, req *v1.PurgeIdentityRequest) (*v1.PurgeIdentityResponse, error) {
-	var res v1.PurgeIdentityResponse
-	if err := c.client.CallUnary(ctx, profileServicePurgeIdentitySpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *profileServiceClient) MigrateIdentity(ctx context.Context, req *v1.MigrateIdentityRequest) (*v1.MigrateIdentityResponse, error) {
-	var res v1.MigrateIdentityResponse
-	if err := c.client.CallUnary(ctx, profileServiceMigrateIdentitySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -553,6 +511,22 @@ func (c *profileServiceClient) Attend(ctx context.Context, req *v1.AttendRequest
 	return ProfileServiceAttendClientStream{stream: stream}, nil
 }
 
+func (c *profileServiceClient) Switch(ctx context.Context, req *v1.SwitchRequest) (*v1.SwitchResponse, error) {
+	var res v1.SwitchResponse
+	if err := c.client.CallUnary(ctx, profileServiceSwitchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) SetOpening(ctx context.Context, req *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error) {
+	var res v1.SetOpeningResponse
+	if err := c.client.CallUnary(ctx, profileServiceSetOpeningSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type profileServiceHandler struct{ svc ProfileServiceHandler }
 
 func (h profileServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -603,18 +577,6 @@ func (h profileServiceHandler) delete(ctx context.Context, _ connect.Spec, strea
 	return stream.Send(res)
 }
 
-func (h profileServiceHandler) use(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.UseRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.Use(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
 func (h profileServiceHandler) rename(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.RenameRequest
 	if err := stream.Receive(&req); err != nil {
@@ -633,30 +595,6 @@ func (h profileServiceHandler) describe(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Describe(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h profileServiceHandler) purgeIdentity(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.PurgeIdentityRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.PurgeIdentity(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h profileServiceHandler) migrateIdentity(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.MigrateIdentityRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.MigrateIdentity(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -765,4 +703,28 @@ func (h profileServiceHandler) attend(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	return h.svc.Attend(ctx, &req, ProfileServiceAttendServerStream{stream: stream})
+}
+
+func (h profileServiceHandler) _switch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SwitchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Switch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) setOpening(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetOpeningRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetOpening(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

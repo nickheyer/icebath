@@ -164,10 +164,10 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	cfg := link.Config
 	a := &account{link: link, client: link.Client(0), posted: map[string]time.Time{}, contexts: map[string]string{},
 		tickets: map[string]ticket{}, said: map[string]time.Time{}, gathering: map[string]*gathered{}, done: make(chan struct{})}
-	a.base = strings.TrimRight(strs.Filled(cfg.GetString(weixinconfig.BaseURL), weixinconfig.DefaultBaseURL), "/")
-	a.cdn = strings.TrimRight(strs.Filled(cfg.GetString(weixinconfig.CDNURL), weixinconfig.DefaultCDNURL), "/")
+	a.base = strings.TrimRight(cfg.GetString(weixinconfig.BaseURL), "/")
+	a.cdn = strings.TrimRight(cfg.GetString(weixinconfig.CDNURL), "/")
 	a.apart, a.gap, a.retryGap = cfg.GetBool(weixinconfig.SplitLines), cfg.GetDuration(weixinconfig.PartGap), cfg.GetDuration(weixinconfig.RetryGap)
-	a.retries, a.limitCount = max(cfg.GetInt(weixinconfig.Retries), 0), max(cfg.GetInt(weixinconfig.LimitCount), 1)
+	a.retries, a.limitCount = cfg.GetInt(weixinconfig.Retries), cfg.GetInt(weixinconfig.LimitCount)
 	a.limitWindow, a.limitPause = cfg.GetDuration(weixinconfig.LimitWindow), cfg.GetDuration(weixinconfig.LimitPause)
 	if err := os.MkdirAll(link.Folder(), 0o700); err != nil {
 		return nil, err

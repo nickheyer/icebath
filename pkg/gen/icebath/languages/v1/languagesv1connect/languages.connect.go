@@ -69,7 +69,7 @@ var (
 type LanguageServiceClient interface {
 	// The languages of a profile, English first
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Every text a language of the profile says in its own words, from all its layers, which a window speaks the language with
+	// Every text a language of the profile says in its own words, from all its layers, which a terminal speaks the language with
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
 	// The language of the profile a value stands for: an id, a name, a tag or a locale
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
@@ -87,7 +87,7 @@ func NewLanguageServiceClient(client *connect.Client) LanguageServiceClient {
 type LanguageServiceHandler interface {
 	// The languages of a profile, English first
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Every text a language of the profile says in its own words, from all its layers, which a window speaks the language with
+	// Every text a language of the profile says in its own words, from all its layers, which a terminal speaks the language with
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
 	// The language of the profile a value stands for: an id, a name, a tag or a locale
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)

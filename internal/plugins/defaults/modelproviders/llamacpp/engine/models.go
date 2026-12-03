@@ -34,31 +34,30 @@ type Model struct {
 	Projector string
 }
 
-// Facts of a model file as last read, kept while its size and time stay
+// Facts of a model file as last read, kept while the versions of the file and its parts stay what they were just before (fsx.Settled)
 type facts struct {
-	size     int64
-	modified time.Time
+	versions string
 	header   *gguf.Header
 	profile  Profile
 	err      error
 }
 
-// Header and profile of a model file, read again only once it changed
+// Header and profile of a model file, read again only once it or one of its parts changed, and on each read while one changed a moment
+// ago, as a change right after it may keep its version
 func (e *Engine) read(path string) (*gguf.Header, Profile, error) {
-	info, err := os.Stat(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return nil, Profile{}, err
 	}
-	var parts int64
+	version, settled := fsx.Settled(path)
+	versions := version
 	for _, part := range gguf.Wanted(path) {
-		if st, err := os.Stat(part); err == nil {
-			parts += st.Size()
-		}
+		partVersion, partSettled := fsx.Settled(part)
+		versions, settled = versions+"\x00"+partVersion, settled && partSettled
 	}
 	e.mu.Lock()
 	held, ok := e.facts[path]
 	e.mu.Unlock()
-	if ok && held.size == parts && held.modified.Equal(info.ModTime()) {
+	if ok && settled && held.versions == versions {
 		return held.header, held.profile, held.err
 	}
 	header, err := gguf.Read(path)
@@ -67,7 +66,11 @@ func (e *Engine) read(path string) (*gguf.Header, Profile, error) {
 		profile = ProfileOf(header)
 	}
 	e.mu.Lock()
-	e.facts[path] = facts{size: parts, modified: info.ModTime(), header: header, profile: profile, err: err}
+	if settled {
+		e.facts[path] = facts{versions: versions, header: header, profile: profile, err: err}
+	} else {
+		delete(e.facts, path)
+	}
 	e.mu.Unlock()
 	return header, profile, err
 }

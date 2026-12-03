@@ -10,35 +10,62 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How often the keeper looks at the subscriptions of every profile: often enough that one of the shortest Graph lets last, an hour,
-// is renewed in time
+// keepEvery is how soon the keeper looks again at a profile it could not keep, or another icebath keeps now.
 const keepEvery = 5 * time.Minute
 
-// Looks after the subscriptions of every profile that keeps any, now, every few minutes and when woken, until the context ends: each
-// profile by one icebath of this computer at a time, the others leaving it be
+// Watch keeps every profile's subscriptions until the context ends, one icebath on this computer per profile at a time.
+// It sleeps until the first renewal is due, and Wake or a settings change wakes it.
 func (g *Graph) Watch(ctx context.Context) error {
-	ticker := time.NewTicker(keepEvery)
-	defer ticker.Stop()
+	// Each profile's settings wake the keeper when they change, because a feature's wants follow them
+	follows := map[string]func(){}
+	defer func() {
+		for _, stop := range follows {
+			stop()
+		}
+	}()
 	for {
-		g.pass(ctx)
+		if names, err := profile.Names(g.config); err == nil {
+			for _, name := range names {
+				if follows[name] == nil {
+					follows[name] = g.config.In(name).Follow(g.Wake)
+				}
+			}
+		}
+		var timer *time.Timer
+		var due <-chan time.Time
+		if next := g.pass(ctx); !next.IsZero() {
+			timer = time.NewTimer(time.Until(next))
+			due = timer.C
+		}
 		select {
 		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
+		case <-due:
 		case <-g.wake:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return nil
 		}
 	}
 }
 
-// One look at the subscriptions of every profile that keeps any
-func (g *Graph) pass(ctx context.Context) {
+// pass keeps each profile's subscriptions once. It returns when the next look is due, or zero while no look is due.
+func (g *Graph) pass(ctx context.Context) time.Time {
+	var next time.Time
+	soon := func(at time.Time) {
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
 	names, err := profile.Names(g.config)
 	if err != nil {
-		return
+		return time.Now().Add(keepEvery)
 	}
 	for _, name := range names {
 		if ctx.Err() != nil {
-			return
+			return next
 		}
 		cfg := g.config.In(name)
 		if !g.Used(cfg) {
@@ -46,6 +73,7 @@ func (g *Graph) pass(ctx context.Context) {
 		}
 		release, free, err := fsx.TryLock(keepLock(cfg))
 		if err != nil || !free {
+			soon(time.Now().Add(keepEvery))
 			continue
 		}
 		upkept, err := g.keep(ctx, cfg, false)
@@ -56,5 +84,20 @@ func (g *Graph) pass(ctx context.Context) {
 		case len(upkept.Problems) > 0:
 			log.Warn().Strs("problems", upkept.Problems).Str("profile", name).Msg("Some subscriptions of Microsoft Graph were not kept")
 		}
+		if err != nil || len(upkept.Problems) > 0 {
+			soon(time.Now().Add(keepEvery))
+		}
+		// A renewal due now that this pass did not make waits keepEvery
+		for _, s := range g.Kept(cfg, "") {
+			if !s.Live() {
+				continue
+			}
+			at := s.Expires.Add(-renewIn(cfg, s.Resource, s.Data))
+			if !at.After(time.Now()) {
+				at = time.Now().Add(keepEvery)
+			}
+			soon(at)
+		}
 	}
+	return next
 }

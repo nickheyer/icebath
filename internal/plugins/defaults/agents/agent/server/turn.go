@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
@@ -46,7 +47,7 @@ type queued struct {
 	platform string
 	// A notice the session was given, such as a background result, rather than a message the person sent
 	notice bool
-	// The person spoke the message in voice mode, so its turn runs on the voice chat model
+	// The person spoke the message in voice mode, so its turn runs on the voice mode model
 	voice bool
 	// Record of the message in the store until its turn settles, empty for one never recorded
 	admission string
@@ -68,6 +69,13 @@ type queued struct {
 	wants *wants
 	// The message as the person typed it with long pastes folded into chips, which the transcript draws it from; empty when it is the text
 	chipped string
+	// Its record in the store was settled as it left a run that was let go of, and the run it goes to records it again
+	carried bool
+	// It left a run that was let go of only because nothing kept that run, so it goes in its turn in the next run, held for nobody
+	idle bool
+	// Background delegation whose result it tells, which the ledger takes back when the session is let go of before it was read; empty for
+	// any other message
+	owed string
 }
 
 // The message with the record the store keeps of it
@@ -85,7 +93,7 @@ const (
 	// Asked of the model once the step limit is reached, and given when it can't answer
 	summaryRequest = "You've reached the maximum number of tool-calling iterations allowed. Please provide a final response summarizing what " +
 		"you've found and accomplished so far, without calling any more tools."
-	emptySummary = "I reached my step limit for this reply and couldn't sum up my work. Send “continue” to keep going."
+	emptySummary = "I couldn't sum up my work."
 	// Told the model whose reply ended with neither an answer nor a tool call, such as one of reasoning alone, and how many times in a turn
 	unfinishedNudge = "[System: Your previous response never gave a visible answer or a tool call. Do not keep thinking. Give your final " +
 		"answer as plain text now, or make the tool call you were planning.]"
@@ -124,7 +132,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}
 	r.reread(session)
 	a.restore(r)
-	// A model the person picked for their next reply alone holds for a reply they started, the chat's own coming back as it ends
+	// A session fixed while no provider could be found has the provider fixed that this turn finds, never looked for again
+	a.fixLate(ctx, r)
+	// A model the person picked for their next reply alone holds for a reply they started, the session's own coming back as it ends
 	if a.takeOnce(ctx, r, r.subagent() == nil && !q.notice && !q.auto && !q.hidden) {
 		defer a.endOnce(ctx, r)
 	}
@@ -139,7 +149,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
 	}
 	finite := r.finite.Load()
-	asking := approvals.Context{Session: r.sessionID(), Config: settings, Source: session.GetSource(), Finite: finite, Activity: func(text string) {
+	asking := approvals.Context{Session: r.sessionID(), Config: settings, Source: surfaceOf(session), Finite: finite, Activity: func(text string) {
 		if err := store.Update(a.ctx, r.sessionID(), sessions.Change{Activity: &text}); err != nil {
 			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not record what the session waits on")
 		}
@@ -164,7 +174,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}()
 	c := r.subagent()
 	if c != nil {
-		// A subagent's tools work for the session that delegated, whose surface and chat they see; nobody answers its questions or prompts,
+		// A subagent's tools work for the session that delegated, whose surface and chat app they see; nobody answers its questions or prompts,
 		// its background news go to the parent as the settings allow, and guidance it is sent has a long tool hand its work to the background
 		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
 		asking.Answer = c.answer
@@ -174,6 +184,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		asking.Aux = env.Aux
 		a.approvals.Bind(env, asking)
 	}
+	// A preloaded skill may install a missing program, so the session's approvals ask you first
+	ctx = packages.WithConsent(ctx, tools.ConsentOf(env))
 	// The message is stored whatever becomes of the turn, so it can be sent again once what stopped it is fixed; the note of skills that
 	// changed goes with it when the prompt could be built
 	stored := false
@@ -199,11 +211,11 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		return errors.Join(keep(""), errors.New(why+" Your message is kept: send /retry once the stop is lifted."))
 	}
 	// A mixture of agents the message or the session goes through has its acting model run the turn, its advisers asked as it goes
-	if _, err := a.bindMixture(r, settings, q); err != nil {
+	if _, err := a.bindMixture(ctx, r, settings, q); err != nil {
 		return errors.Join(keep(""), err)
 	}
 	defer a.unbindMixture(r)
-	instance, route, err := a.current(r)
+	instance, route, err := a.step(ctx, r)
 	if err == nil && route.Model == "" {
 		err = fmt.Errorf("No model is set for %s. Pick one with /model.", route.Provider)
 	}
@@ -215,8 +227,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}
 	bind(route)
 	th.model, th.provider = route.Model, route.Provider
+	a.recordRoute(ctx, r, settings, instance, route)
 	// The prompt is built for the main model, a fallback taking its place named in it as each call goes
-	primaryInstance, primary, err := a.route(r)
+	primaryInstance, primary, err := a.routeBy(r, settings, a.requesting(ctx, r))
 	if err != nil {
 		primaryInstance, primary = instance, route
 	}
@@ -258,8 +271,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		// replies, what a language server found late in edits of an earlier turn, then the skills that changed go with the message
 		notes := append(append([]string{extra, r.screenNote(), a.takeNotes(r.sessionID())}, a.tools.Notes(ctx, r.sessionID(), time.Time{})...),
 			note)
-		// The install's very first message a person writes goes with the note that has the agent say hello (firstrun.go)
-		notes = append(notes, a.firstContact(ctx, store, r, q, session, history))
+		// The install's very first message a person writes goes with the note that has the agent say hello (firstrun.go), and files of the
+		// folder a checkpoint put back since the last turn are told (restored.go)
+		notes = append(notes, a.firstContact(ctx, store, r, q, session, history), a.restoredNote(r, settings, session))
 		note = strings.Join(slices.DeleteFunc(notes, func(n string) bool { return strings.TrimSpace(n) == "" }), "\n\n")
 	}
 	// What the @ references the person wrote attach goes with the message; one whose references take more of the model's window than the
@@ -268,13 +282,20 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		return errors.Join(keep(note), err)
 	}
 	defer a.referSteers(ctx, r, settings, session, env, route)()
+	// A person's message to a model whose tokenizer is not here asks before it downloads, its tokens estimated until then
+	if c == nil && q.text != "" && !q.hidden && !q.notice && a.tokenizers != nil && env.Gate != nil {
+		a.tokenizers.Offer(ctx, settings, route, r.sessionID(), func(ctx context.Context, key, what, about string) error {
+			return env.Gate(ctx, tools.Gate{Key: key, Description: what, Target: about})
+		})
+	}
 	if err := keep(note); err != nil {
 		return err
 	}
 	if q.text != "" && c == nil && !q.hidden {
-		a.title(ctx, r, store, env.Aux, route, cmp.Or(q.display, q.text))
+		message, preview := titleParts(q.display, q.text)
+		a.title(ctx, r, store, env.Aux, route, message, preview)
 	}
-	// A turn the person spoke runs on the voice chat model and effort, the session's own route put back however it ends
+	// A turn the person spoke runs on the voice mode model and effort, the session's own route put back however it ends
 	if q.voice {
 		a.speakTurn(ctx, r, settings, env.Aux, route, func(voice provider.Route) int {
 			history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
@@ -346,7 +367,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		}
 	}()
 	for step := 0; ; step++ {
-		// A chat is told how far the turn got against its limit as it goes
+		// A chat app is told how far the turn got against its limit as it goes
 		r.mu.Lock()
 		r.step, r.steps = step+1, limit
 		r.mu.Unlock()
@@ -381,15 +402,15 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		if err != nil {
 			return err
 		}
-		instance, route, err := a.current(r)
+		// Every part of the step takes the route resolved here once, under the turn's context
+		instance, route, err := a.step(ctx, r)
 		if err != nil {
 			return err
 		}
 		bind(route)
 		th.model, th.provider = route.Model, route.Provider
-		// The session keeps its own route through a turn the voice chat model or a mixture's acting model runs
-		own, _ := a.own(r)
-		a.recordRoute(ctx, r, own.Model, own.Provider, own.Shown())
+		// The record says the route the step really runs on, and why where it is not the session's own
+		a.recordRoute(ctx, r, settings, instance, route)
 		cenv := a.contextEnv(ctx, r, settings, instance, route, env.Aux)
 		engine := a.engine(r, cenv)
 		env.Window = cenv.Window
@@ -460,7 +481,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				Config:             settings,
 				Deadline:           deadline,
 				UserTurn:           personal,
-				Source:             session.GetSource(),
+				Source:             surfaceOf(session),
 				Session:            a.hosting(r, env, store),
 			}
 			// A side question asks over the request as it went, so the provider's prompt cache holds for it
@@ -693,7 +714,7 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		request := build(instance, route)
 		response, exhausted, err := a.complete(ctx, r, client, instance.Spec, request)
 		if err == nil {
-			a.record(r, route, "", response.Usage, time.Since(started))
+			a.countUsage(r, route, "", response.Usage, time.Since(started))
 			a.capture(r, route, response.Header)
 			r.mu.Lock()
 			r.asked, r.served = route.Model, response.Model
@@ -707,6 +728,8 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		}
 		if !reasoned && a.refuseReasoning(r, route, err) {
 			reasoned = true
+			// The request asked again carries the effort the route takes
+			a.recordRoute(ctx, r, settings, instance, route)
 			continue
 		}
 		reason := fallbackReason(err, exhausted)
@@ -716,16 +739,17 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		if len(a.chain(settings)) > 0 {
 			a.tell(r, cmp.Or(failureLabel(err, exhausted), "The provider failed")+". Trying a fallback model.")
 		}
-		if !a.failover(r, settings, route, err, reason) {
+		if !a.failover(ctx, r, settings, route, err, reason) {
 			if reason == billingReason {
 				return nil, route, a.billing(route, err)
 			}
 			return nil, route, err
 		}
 		r.restart()
-		if instance, route, err = a.current(r); err != nil {
+		if instance, route, err = a.step(ctx, r); err != nil {
 			return nil, route, err
 		}
+		a.recordRoute(ctx, r, settings, instance, route)
 	}
 }
 
@@ -885,11 +909,12 @@ func retryWait(failure *provider.APIError, attempt int) time.Duration {
 }
 
 // The model's last word at the step limit: asked to sum up what it did without calling more tools, its answer stored as the turn's reply.
-// It is asked as each step of the turn asks: over the conversation as a step sends it, with the fields, the output room and the session a
+// It is asked as each step of the turn asks: over the messages as a step sends them, with the fields, the output room and the session a
 // step's request carries
 func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, settings *config.Config, env *tools.Env, session *sessionsv1.Session,
 	built *system, definitions []map[string]any, limit int, searching string, deadline time.Time) error {
-	a.tell(r, fmt.Sprintf("The agent used all %s it may take for one reply, so it is asked to sum up its work.", strs.Count(limit, "step")))
+	// The one line where the reply stopped. The count is the limit in force for the run, a subagent's own in a subagent
+	a.tell(r, fmt.Sprintf("The reply stopped at its limit of %s. Send a message to go on.", strs.Count(limit, "step")))
 	if th := turningOf(ctx); th != nil {
 		th.exit = "budget_exhausted"
 	}
@@ -900,11 +925,12 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 	if err != nil {
 		return err
 	}
-	instance, route, err := a.current(r)
+	instance, route, err := a.step(ctx, r)
 	if err != nil {
 		return err
 	}
-	_, primary, err := a.route(r)
+	a.recordRoute(ctx, r, settings, instance, route)
+	_, primary, err := a.routeBy(r, settings, a.requesting(ctx, r))
 	if err != nil {
 		primary = route
 	}
@@ -929,22 +955,26 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 				Temperature: r.actingTemperature(), MaxTokens: r.outputCap(instance.Spec.DefaultMaxTokens),
 				Reasoning: provider.Reasoning{Effort: a.effort(r)}, SessionID: r.sessionID(), CacheScope: a.cacheScope(ctx, r),
 				StaticSystemPrefix: built.static, WebSearch: searching, Extra: a.requestFields(r, settings, instance, route, engine), Config: settings,
-				Deadline: deadline, Source: session.GetSource(), Session: a.hosting(r, env, store)}
+				Deadline: deadline, Source: surfaceOf(session), Session: a.hosting(r, env, store)}
 		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
 			}
 			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to get summary response")
-			text = fmt.Sprintf("I used all %s I may take for one reply before finishing, and couldn't sum up my work. Send “continue” to keep "+
-				"going, or raise Max steps with /settings max steps.", strs.Count(limit, "step"))
+			text = ""
 			break
 		}
 		if text = strings.TrimSpace(thinkBlocks.ReplaceAllString(response.Message.GetText(), "")); text != "" {
 			break
 		}
 	}
-	return a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: cmp.Or(text, emptySummary)})
+	// A summary the model could not give keeps the history whole for the model, and shows nothing past the line before
+	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
+	if text == "" {
+		reply.Text, reply.Display = emptySummary, "hidden"
+	}
+	return a.answer(ctx, store, r, settings, reply)
 }
 
 // Messages as the model is sent them: a message's text in place of what it shows when the two differ
@@ -1011,7 +1041,7 @@ func capDelegations(calls []*sessionsv1.ToolCall, limit int) []*sessionsv1.ToolC
 // back, as often as the tools allow
 func (a *Agent) stopGate(ctx context.Context, r *run, env *tools.Env, settings *config.Config, final string,
 	verdicts, nudges, hooked, held *int) (string, string) {
-	_, route, _ := a.current(r)
+	_, route, _ := a.currentBy(r, a.viewing(r))
 	if gate := a.tools.Hold(ctx, env, tools.Ending{Session: r.sessionID(), Platform: env.Platform, Model: route.Model, Attempt: *held,
 		Final: final}); gate != "" {
 		*held++
@@ -1071,9 +1101,10 @@ func (a *Agent) searching(settings *config.Config, offered map[string]tools.Def)
 	return backend.Name
 }
 
-// Surface the session is shown on, whose hints its prompt carries: where it was started, the terminal UI when nothing says
+// Surface the session is shown on, whose hints its prompt carries: the one that has it now, else where it was started, the terminal UI
+// when nothing says
 func platformOf(session *sessionsv1.Session) string {
-	return cmp.Or(strings.ToLower(strings.TrimSpace(session.GetSource())), "tui")
+	return cmp.Or(surfaceOf(session), "tui")
 }
 
 // Note for the turn about the skills that changed since the session's prompt was built, when the model was not told yet

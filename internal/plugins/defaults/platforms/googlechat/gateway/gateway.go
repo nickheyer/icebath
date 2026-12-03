@@ -128,14 +128,14 @@ type app struct {
 // taking Google's posts
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	a := &app{link: link, api: strings.TrimRight(strs.Filled(cfg.GetString(chatconfig.APIURL), chatconfig.DefaultAPIURL), "/"),
-		pubsub:   strings.TrimRight(strs.Filled(cfg.GetString(chatconfig.PubSubURL), chatconfig.DefaultPubSubURL), "/"),
-		keysBase: strings.TrimRight(strs.Filled(cfg.GetString(chatconfig.KeysURL), chatconfig.DefaultKeysURL), "/"),
+	a := &app{link: link, api: strings.TrimRight(cfg.GetString(chatconfig.APIURL), "/"),
+		pubsub:   strings.TrimRight(cfg.GetString(chatconfig.PubSubURL), "/"),
+		keysBase: strings.TrimRight(cfg.GetString(chatconfig.KeysURL), "/"),
 		audience: strings.TrimSpace(cfg.GetString(chatconfig.EventsAudience)),
-		signer:   strs.Filled(strings.TrimSpace(cfg.GetString(chatconfig.EventsSigner)), chatconfig.DefaultSigner),
+		signer:   strings.TrimSpace(cfg.GetString(chatconfig.EventsSigner)),
 		clientID: strings.TrimSpace(cfg.GetString(chatconfig.ClientID)), clientSecret: strings.TrimSpace(cfg.GetString(chatconfig.ClientSecret)),
-		authURL:  strs.Filled(cfg.GetString(chatconfig.AuthURL), chatconfig.DefaultAuthURL),
-		tokenURL: strs.Filled(cfg.GetString(chatconfig.TokenURL), chatconfig.DefaultTokenURL),
+		authURL:  cfg.GetString(chatconfig.AuthURL),
+		tokenURL: cfg.GetString(chatconfig.TokenURL),
 		client:   link.Client(0), keys: map[string]*wire.Keys{}, senders: map[string]string{}, users: map[string]*wire.Token{},
 		pending: map[string]signIn{}, done: make(chan struct{}), typing: map[string]string{}, status: map[string]string{}}
 	// A choice of a card names what Google calls when it is pressed: the address of an app Google posts to, any name for one it queues for
@@ -171,7 +171,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	}
 	if a.audience != "" {
 		mux := http.NewServeMux()
-		mux.HandleFunc(strs.Filled(cfg.GetString(chatconfig.EventsPath), "/googlechat/events"), a.Posted)
+		mux.HandleFunc(cfg.GetString(chatconfig.EventsPath), a.Posted)
 		var err error
 		if a.address, err = link.Serve(cfg.GetString(chatconfig.EventsListen), link.Written(chatconfig.EventsListen), mux); err != nil {
 			return nil, err

@@ -1,4 +1,4 @@
-// The pet of the terminal app: the companion beside the chat in view that reacts to what its session does, the Pets screen that lists,
+// The pet of the terminal app: the companion beside the window in view that reacts to what its session does, the Pets screen that lists,
 // previews, installs, picks and removes pets, /pet, and /hatch with its page
 package app
 
@@ -29,15 +29,15 @@ const (
 const petsContext = "pets"
 
 var petKeys = []keys.Action{
-	{ID: "pets.show", Context: petsContext, Label: "show", Doc: "Show the highlighted pet beside the chats", Default: []string{"s"}},
+	{ID: "pets.show", Context: petsContext, Label: "show", Doc: "Show the highlighted pet beside the windows", Default: []string{"s"}},
 	{ID: "pets.preview", Context: petsContext, Label: "preview", Doc: "Watch the highlighted pet go through its moves", Default: []string{"p"}},
 	{ID: "pets.rename", Context: petsContext, Label: "rename", Doc: "Give the highlighted pet another title", Default: []string{"n"}},
 	{ID: "pets.export", Context: petsContext, Label: "export", Doc: "Save the highlighted pet as a zip", Default: []string{"x"}},
 	{ID: "pets.hatch", Context: petsContext, Label: "hatch", Doc: "Make a pet of your own from what you describe", Default: []string{"h"}},
 }
 
-// The screens of the pets and the companion of each window: one companion for each connection, which the screens and the chats of that
-// window share
+// The screens of the pets and the companion of each terminal: one companion for each connection, which the screens and the windows of
+// that terminal share
 type screens struct {
 	mu   sync.Mutex
 	pets map[*connect.Client]*companion
@@ -49,7 +49,7 @@ func Register(registry *app.Registry, views *toolsapp.Registry) {
 	views.Register(s)
 }
 
-// Companion of the window the connection is of, made the first time either the screens or the chats ask for it
+// Companion of the terminal the connection is of, made the first time either the screens or the windows ask for it
 func (s *screens) companion(conn *connect.Client) *companion {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,7 +79,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupApp,
 			Order:   30,
 			Title:   "Pets",
-			Short:   "The pet beside the chats: pick, install, preview and hatch pets",
+			Short:   "The pet beside the windows: pick, install, preview and hatch pets",
 			Slash:   []string{"pet", "pets"},
 			Usage:   "[show|off|list|install <name or address>|<name>|size <n>|draw <way>|rename [name] <title>|remove [name]|export [name] [file]|info]",
 			Actions: petKeys,
@@ -117,7 +117,7 @@ func (c *companion) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			choices = append(choices, tui.Choice{ID: p.GetName(), Title: p.GetTitle(), Detail: detail})
 		}
 		current, _ := tui.Held(ask.Values[ask.Key])
-		return kit.PickFrom(hub, ask.Title, ask.Intro, ask.Verb, choices, current, func(choice tui.Choice) tea.Cmd {
+		return kit.PickAsked(hub, ask, ask.Title, ask.Intro, ask.Verb, choices, current, func(choice tui.Choice) tea.Cmd {
 			return ask.Done(map[string]string{ask.Key: strconv.Quote(choice.ID)})
 		})
 	})

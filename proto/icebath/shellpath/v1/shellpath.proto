@@ -30,6 +30,8 @@ message Item {
   bool repairs = 7;
   // Name of the row, the same from one look to the next
   string key = 8;
+  // Every file setting up writes for the row, the user PATH of Windows named by its registry value
+  repeated string files = 9;
 }
 
 message ReportResponse {
@@ -38,11 +40,14 @@ message ReportResponse {
   string running = 2;
   // What the first start after an install does now, empty when nothing
   string settling = 3;
-  // The window that asked runs on the computer the report is of
+  // The terminal that asked runs on the computer the report is of
   bool here = 4;
 }
 
-message SetUpRequest {}
+message SetUpRequest {
+  // The files the person saw named and agreed to, the only ones setting up writes
+  repeated string files = 1;
+}
 
 // One thing setting up did or could not do
 message Line {

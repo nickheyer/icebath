@@ -32,7 +32,7 @@ func (c checks) use(ctx context.Context, cfg *config.Config) ([]doctor.Finding, 
 	written := strings.TrimSpace(cfg.GetString(languagesconfig.Use))
 	if written != "" && c.languages.Chosen(cfg) == "" {
 		return []doctor.Finding{{Status: doctor.Warn, Text: said.T("The language the settings name is not one icebath has"),
-			Detail: written, Fix: said.T("Pick a language in /language, or set Language back to Automatic."), Key: "unknown"}}, nil
+			Detail: written, Fix: said.T("Pick a language in /language, or reset Language."), Key: "unknown"}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: said.T("icebath speaks %s to the people of this profile",
 		c.languages.For(cfg).Endonym()), Key: "spoken"}}, nil

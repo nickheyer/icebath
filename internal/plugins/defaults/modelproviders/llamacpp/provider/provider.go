@@ -39,7 +39,6 @@ func (s *specs) Specs() []provider.Spec {
 		BaseURL:            fmt.Sprintf("http://127.0.0.1:%d/v1", llamacppconfig.DefaultPort),
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthNone,
-		AuthType:           provider.AuthTypeVirtual,
 		Aliases:            []string{"llama.cpp", "llama-cpp"},
 		Local:              true,
 		VisionToolMessages: true,

@@ -23,12 +23,23 @@ type Flow struct {
 	asked []wm.Card
 	// Choice made at each place a list was picked from
 	chosen map[int]string
+	// The job is a dialog of its own, and that dialog is up
+	alone, shown bool
 }
 
 // Starts a job in steps over the hub, titled as the job; its first question shows it
 func (k *Kit) Flow(hub *cards.Hub, title string) *Flow {
 	return &Flow{kit: k, hub: hub, title: title, chosen: map[int]string{}}
 }
+
+// Starts a job in steps in a dialog of its own, titled as the job; its first question shows the dialog
+func (k *Kit) FlowAlone(title string) *Flow {
+	steps := cards.NewSteps(title)
+	return &Flow{kit: k, hub: k.Hub("flow:"+title, steps), title: title, steps: steps, chosen: map[int]string{}, alone: true}
+}
+
+// Hub the job runs over, which says what goes on along its bottom
+func (f *Flow) Hub() *cards.Hub { return f.hub }
 
 // Place of the next step
 func (f *Flow) at() int {
@@ -115,6 +126,13 @@ func (f *Flow) before(at int) wm.Card {
 // Shows the step at its place: the first puts the job on the hub, the rest go after the step in view
 func (f *Flow) show(at int, step wm.Card) tea.Cmd {
 	f.asked = append(f.asked[:min(at, len(f.asked))], step)
+	if f.alone {
+		if !f.shown {
+			f.shown = true
+			return tea.Batch(f.kit.WM.ShowOverlay(f.hub), f.steps.Next(step))
+		}
+		return f.steps.Next(step)
+	}
 	if at == 0 {
 		f.steps = cards.NewSteps(f.title)
 		return tea.Batch(f.hub.Push(f.steps), f.steps.Next(step))

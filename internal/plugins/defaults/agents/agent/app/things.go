@@ -72,7 +72,7 @@ func (p *agentPage) keepEntry(table, name, value string, then func() tea.Cmd) te
 		}
 		key, value = table, strings.TrimSpace(string(encoded))
 	}
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := p.d.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: value})
 		return func() tea.Cmd {
@@ -125,7 +125,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 			var rows []pageRow
 			for _, name := range order {
 				rows = append(rows, pageRow{cells: []string{name, "", render.Dim(shortcutWords(held[name], names), t)},
-					detail: []string{"Type /model " + name + " to use it in a chat."}, words: shortcutWords(held[name], names),
+					detail: []string{"Type /model " + name + " to use it in a session."}, words: shortcutWords(held[name], names),
 					hints: []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.remove", Label: "remove"}, {Action: "hub.add", Label: "add"}},
 					use:   func(*cards.List) tea.Cmd { return p.shortcut(name, names) },
 					remove: func(l *cards.List) tea.Cmd {
@@ -157,13 +157,10 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	}))
 }
 
-// The model a shortcut stands for, as a row says it: the model and its provider, or the address of its own server
+// The model a shortcut stands for, as a row says it: the model and its provider
 func shortcutWords(entry any, names map[string]string) string {
 	model := cmp.Or(fieldText(entry, "model"), "No model")
-	switch name, base := fieldText(entry, "provider"), fieldText(entry, "base_url"); {
-	case base != "":
-		return model + " · " + base
-	case name != "":
+	if name := fieldText(entry, "provider"); name != "" {
 		return model + " · " + cmp.Or(names[name], name)
 	}
 	return model
@@ -173,7 +170,7 @@ func shortcutWords(entry any, names map[string]string) string {
 func (p *agentPage) addShortcut(list *cards.List) tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a shortcut")
 	held, _ := entriesOf(p.options.Setting(agentconfig.Aliases))
-	field := cards.Field{ID: "name", Label: "Shortcut name", Required: true, Help: "The short name you type with /model, such as fast.",
+	field := cards.Field{ID: "name", Label: "Shortcut name", Required: true, Help: "The short name you type with /model.",
 		Check: func(typed string) string { return nameRefused(typed, "shortcut", held) }}
 	return f.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		name := strings.ToLower(strings.TrimSpace(values["name"]))
@@ -231,10 +228,9 @@ func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 		},
 		made: p.made,
 		rows: func() []pageRow {
-			everyday, _ := p.options.Entry(agentconfig.Aliases, name)
-			rows := optionRows(p.options, "", everyday...)
-			cells, open, ok := p.options.EntryAdvanced(agentconfig.Aliases, name)
-			rows = append(rows, advancedRow(cells, open, ok, "An address and key of its own, for a model served outside your providers.")...)
+			// A shortcut holds a model and its provider, every field of it on this page
+			everyday, rare := p.options.Entry(agentconfig.Aliases, name)
+			rows := optionRows(p.options, "", append(everyday, rare...)...)
 			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Take the shortcut " + name + " out of icebath."},
 				hints: []wm.Hint{{Action: "hub.use", Label: "remove"}}, use: func(l *cards.List) tea.Cmd { return p.removeShortcut(l, name) }})
 		},
@@ -300,35 +296,34 @@ func (p *agentPage) personalities(open string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Personality new chats use as the setting is written: a name, empty for none, or text that names a variable as ${NAME}, which is said
+// Personality new sessions use as the setting is written: a name, empty for none, or text that names a variable as ${NAME}, which is said
 // as it is written and never as the name the variable holds
 func (p *agentPage) persona() string {
 	return plain(p.options.Setting(agentconfig.Personality).GetValue())
 }
 
-// Whether new chats use the personality, as a sentence
+// Whether new sessions use the personality, as a sentence
 func (p *agentPage) personalityState(name string) string { return personaState(p.persona(), name) }
 
-// Whether new chats use the personality of the name while the setting is written as persona, as a sentence; for a setting that names a
-// variable, which personality that variable names, said as it is written
+// Whether new sessions use the named personality, as a sentence; a setting that names a variable is said as written
 func personaState(persona, name string) string {
 	switch {
 	case config.Referencing(persona):
-		return "New chats use the personality " + persona + " names."
+		return "New sessions use the personality " + persona + " names."
 	case persona == name:
-		return "New chats use this personality."
+		return "New sessions use this personality."
 	}
-	return "New chats don't use this personality."
+	return "New sessions don't use this personality."
 }
 
-// Question asked before the personality of the name is removed while the setting is written as persona, and whether new chats use it, so
-// the setting goes back to none with it; a setting that names a variable is left as it is written, whichever personality it names
+// Question asked before the named personality is removed, and whether new sessions use it so the setting goes back to none with it; a
+// setting that names a variable is left as written
 func personaRemoval(persona, name string) (string, bool) {
 	switch {
 	case persona == name:
-		return "Remove the personality " + name + "? New chats go back to the agent's own tone.", true
+		return "Remove the personality " + name + "? New sessions go back to the agent's own tone.", true
 	case config.Referencing(persona):
-		return "Remove the personality " + name + "? If " + persona + " names it, new chats go back to the agent's own tone.", false
+		return "Remove the personality " + name + "? If " + persona + " names it, new sessions go back to the agent's own tone.", false
 	}
 	return "Remove the personality " + name + "? Nothing picks it any more.", false
 }
@@ -337,7 +332,7 @@ func personaRemoval(persona, name string) (string, bool) {
 func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a personality")
 	held, _ := entriesOf(p.options.Setting(agentconfig.Personalities))
-	field := cards.Field{ID: "name", Label: "Personality name", Required: true, Help: "The name you pick it by, such as calm.",
+	field := cards.Field{ID: "name", Label: "Personality name", Required: true,
 		Check: func(typed string) string {
 			if neutral := strings.ToLower(strings.TrimSpace(typed)); slices.Contains([]string{"none", "default", "neutral"}, neutral) {
 				return neutral + " means no personality. Pick another name."
@@ -347,7 +342,7 @@ func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	return f.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		name := strings.ToLower(strings.TrimSpace(values["name"]))
 		instructions := cards.Field{ID: "instructions", Label: "Instructions", Required: true,
-			Help: "What the agent is told to be and do, such as You are a calm assistant who answers in few words."}
+			Help: "What the agent is told to be and do."}
 		return f.Ask("", []cards.Field{instructions}, "Add", func(values map[string]string) tea.Cmd {
 			text := strings.TrimSpace(values["instructions"])
 			return p.keepEntry(agentconfig.Personalities, name, "{system_prompt: "+yamlText(text)+"}", func() tea.Cmd {
@@ -360,7 +355,7 @@ func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	})
 }
 
-// Asks before a personality is removed, then removes it; new chats that used it go back to the agent's own tone
+// Asks before a personality is removed, then removes it; new sessions that used it go back to the agent's own tone
 func (p *agentPage) removePersonality(l *cards.List, name string) tea.Cmd {
 	text, inUse := personaRemoval(p.persona(), name)
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
@@ -375,7 +370,7 @@ func (p *agentPage) removePersonality(l *cards.List, name string) tea.Cmd {
 	return nil
 }
 
-// Sets the personality of new chats, none for the agent's own tone, through the settings service, saying said once it is kept and telling
+// Sets the personality of new sessions, none for the agent's own tone, through the settings service, saying said once it is kept and telling
 // the screens that follow the setting
 func (p *agentPage) keepPersonality(name, said string) tea.Cmd {
 	value := quoted(name)
@@ -390,7 +385,7 @@ func (p *agentPage) keepPersonality(name, said string) tea.Cmd {
 	})
 }
 
-// Page of one personality: whether new chats use it, the act that makes them, what it tells the agent, then Remove
+// Page of one personality: whether new sessions use it, the act that makes them, what it tells the agent, then Remove
 func (p *agentPage) personality(name string) tea.Cmd {
 	var list *cards.List
 	list = pageList(p.kit, pageSpec{
@@ -401,7 +396,7 @@ func (p *agentPage) personality(name string) tea.Cmd {
 		rows: func() []pageRow {
 			var rows []pageRow
 			if p.persona() != name {
-				rows = append(rows, pageRow{cells: []string{"Use it in new chats", "", ""}, detail: []string{"Make it the personality of new chats."},
+				rows = append(rows, pageRow{cells: []string{"Use it in new sessions", "", ""}, detail: []string{"Make it the personality of new sessions."},
 					hints: []wm.Hint{{Action: "hub.use", Label: "use"}},
 					use: func(*cards.List) tea.Cmd {
 						return p.keepPersonality(name, fmt.Sprintf("Personality is now %s.", strs.Capital(name)))

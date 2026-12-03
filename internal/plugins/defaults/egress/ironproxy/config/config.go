@@ -13,9 +13,13 @@ const (
 	AutoInstall = Key + ".auto_install"
 	TunnelPort  = Key + ".tunnel_port"
 	ExtraHosts  = Key + ".extra_allowed_hosts"
-	// Networks the proxy refuses to connect to, the built-in private ranges while it holds no list
+	// Networks the proxy refuses to connect to. A saved empty list refuses none.
 	DenyCIDRs = Key + ".upstream_deny_cidrs"
 )
+
+// DefaultDeny lists the local and private network ranges the proxy blocks by default.
+var DefaultDeny = []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+	"::ffff:0:0/96", "100.64.0.0/10", "198.18.0.0/15"}
 
 // Key sources of the proxy
 const (

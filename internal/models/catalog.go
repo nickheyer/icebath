@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -197,8 +198,7 @@ type Catalog struct {
 
 const (
 	catalogCache = "provider_models_cache.json"
-	// Age past which a kept catalog is fetched again, still offered meanwhile up to a week; a stand in kept only a minute
-	catalogTTL      = time.Hour
+	// A stale catalog is offered up to catalogStaleMax, a stand-in up to catalogStandIn.
 	catalogStaleMax = 7 * 24 * time.Hour
 	catalogStandIn  = time.Minute
 	// How long a read of a provider's list that gave no models stands before the provider is asked again
@@ -210,10 +210,10 @@ const (
 // and a read that gave no models stands a minute, so the callers after it in that minute do not ask the provider again
 func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) Catalog {
 	s := m.of(cfg)
-	key, fp := route.Provider, fingerprint(route.APIKey+"\x00"+strings.TrimRight(route.BaseURL, "/"))
+	key, fp := route.Provider, catalogPrint(route)
 	kept, keptOK := s.keptCatalog(key, fp)
 	if !refresh && keptOK {
-		limit := catalogTTL
+		limit := cfg.GetDuration(modelsconfig.KeptFor)
 		if kept.Fallback {
 			limit = catalogStandIn
 		}
@@ -252,16 +252,23 @@ func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider
 	return live
 }
 
+// catalogPrint returns what a kept model list holds for: the provider's address and the account.
+// A changed address or account finds no kept list, so its list is fetched at once.
+func catalogPrint(route provider.Route) string {
+	return fingerprint(strings.TrimRight(route.BaseURL, "/") + "\x00" + route.Account)
+}
+
 type keptCatalog struct {
 	Catalog
 	at time.Time
 }
 
-// Catalog kept on disk for the provider and credential, the file decoded once for each version of it, which its readers only read
+// Catalog kept on disk for the provider and credential, the file decoded once for each version of it, which its readers only read.
+// Each account has its own entry, so accounts that take turns never fetch in turn.
 func (s *state) keptCatalog(key, fp string) (keptCatalog, bool) {
 	path := s.file(catalogCache)
 	data, _, _ := s.catalogFile.read(path, func() map[string]any { return readJSON(path) })
-	entry, ok := data[key].(map[string]any)
+	entry, ok := data[key+"\x00"+fp].(map[string]any)
 	if !ok || entry["fp"] != fp {
 		return keptCatalog{}, false
 	}
@@ -301,7 +308,7 @@ func (s *state) keepCatalog(key, fp string, catalog Catalog) {
 	if len(catalog.Notes) > 0 {
 		entry["notes"] = catalog.Notes
 	}
-	data[key] = entry
+	data[key+"\x00"+fp] = entry
 	err = writeJSON(path, data)
 	s.catalogFile.forget()
 	if err != nil {
@@ -333,10 +340,7 @@ func (m *Models) live(ctx context.Context, cfg *config.Config, route provider.Ro
 		}
 		return catalog
 	}
-	curated := spec.StaticModels
-	if len(curated) == 0 {
-		curated = spec.FallbackModels
-	}
+	curated := m.KindList(cfg, spec, refresh)
 	ids := listed
 	switch {
 	case len(curated) == 0:
@@ -348,14 +352,11 @@ func (m *Models) live(ctx context.Context, cfg *config.Config, route provider.Ro
 	return Catalog{IDs: WithoutGenerationModels(delisted(spec, ids))}
 }
 
-// Models the route's kind offers without asking its provider: its curated ones, after those models.dev knows when the registry describes
-// the kind better, a stand in for a list it could not give
+// Models the route's kind offers without asking its provider: those its catalog curates, after those models.dev knows when the registry
+// describes the kind better, a stand in for a list it could not give
 func (m *Models) Curated(cfg *config.Config, route provider.Route) Catalog {
 	spec := m.Spec(route)
-	ids := slices.Clone(spec.StaticModels)
-	if len(ids) == 0 {
-		ids = slices.Clone(spec.FallbackModels)
-	}
+	ids := m.KindList(cfg, spec, false)
 	if spec.ModelsDevPreferred {
 		ids = Merge(m.Agentic(cfg, route, true), ids)
 	}
@@ -386,12 +387,20 @@ func delisted(spec provider.Spec, ids []string) []string {
 	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(spec.Delisted, strings.ToLower(id)) })
 }
 
-// Model a route of the kind lands on when none is picked: the catalog's default for a kind that names one, else the first it curates
-func (m *Models) DefaultModel(cfg *config.Config, route provider.Route) string {
-	if labeled := m.ManifestDefault(cfg, route.Spec); labeled != "" {
-		return labeled
+// Model the provider uses when nothing names one, the one rule every screen and every route takes: the one its settings write, else the
+// one its kind starts with, else the online catalog's default for its kind, else its kind's catalog default, else the first model its kind
+// curates
+func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) string {
+	spec := instance.Spec
+	if model := strings.TrimSpace(spec.DefaultModel); model != "" {
+		return model
 	}
-	spec := m.Spec(route)
+	// With no models host, as where nothing registered one, the kind's own default models alone stand
+	if m != nil {
+		if labeled := m.ManifestDefault(cfg, spec.Name); labeled != "" {
+			return labeled
+		}
+	}
 	if spec.CatalogDefault != "" {
 		return spec.CatalogDefault
 	}

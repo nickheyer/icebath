@@ -31,7 +31,7 @@ var tiers = []tier{
 	{id: "gpt-image-2-high", title: "GPT Image 2 High", speed: "About 2 minutes", strengths: "The most faithful, follows prompts most closely", api: "gpt-image-2", quality: "high"},
 }
 
-const defaultTier = "gpt-image-2-medium"
+const defaultTier = openaiconfig.DefaultModel
 
 // GPT Image 2 tiers, then every quality of GPT Image 2.5 Flare and Sunburst
 var models = func() []tier {
@@ -89,7 +89,7 @@ func (s services) Services(*config.Config) []generation.Service {
 		{
 			Name:  openaiconfig.Name,
 			Title: "OpenAI",
-			Ready: func(cfg *config.Config) bool { return s.glance(cfg).APIKey != "" },
+			Ready: s.ready,
 			Setup: generation.Setup{Badge: "paid", Prompt: "OpenAI API key", Link: "https://platform.openai.com/api-keys",
 				Providers: []string{openaiprovider.Name}},
 			Images: &generation.Images{
@@ -106,8 +106,7 @@ func (s services) Services(*config.Config) []generation.Service {
 			Name:  openaiconfig.Codex,
 			Title: "OpenAI via ChatGPT",
 			Ready: func(cfg *config.Config) bool {
-				_, ok := s.creds.GlanceKind(s.providers, cfg, codexprovider.Name)
-				return ok
+				return s.creds.Offers(s.providers, cfg, codexprovider.Name)
 			},
 			Setup: generation.Setup{Badge: "free", Providers: []string{codexprovider.Name}},
 			Images: &generation.Images{

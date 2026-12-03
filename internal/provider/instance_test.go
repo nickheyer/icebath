@@ -52,8 +52,12 @@ func TestInstancesOfOneKind(t *testing.T) {
 	if got, _ := p.Instance(cfg, "acme"); got.Spec.BaseURL != "https://acme.test/v1" || got.Spec.DefaultModel != "a1" {
 		t.Fatalf("the first lost its defaults: %+v", got.Spec)
 	}
-	if got, ok := p.Instance(cfg, "acme-ai"); !ok || got.ID != "acme" {
+	// An alias typed at input finds the first of its kind; a stored name is an id alone, so an alias there finds nothing
+	if got, ok := p.Named(cfg, "acme-ai"); !ok || got.ID != "acme" {
 		t.Fatal("an alias doesn't find the first of its kind")
+	}
+	if _, ok := p.Instance(cfg, "acme-ai"); ok {
+		t.Fatal("an alias stored as a provider's name found a provider")
 	}
 	if _, ok := cfg.Section("providers.acme-two"); !ok {
 		t.Fatal("no settings section for the second")
@@ -73,7 +77,7 @@ func TestAccounts(t *testing.T) {
 	}
 	t.Setenv("ICEBATH_TEST_ACME_KEY", "from-env")
 	instance, _ := p.Instance(cfg, "acme")
-	if route, err := creds.Route(instance, ""); err != nil || route.APIKey != "from-env" || route.Model != "a1" {
+	if route, err := creds.Route(context.Background(), instance, "", nil); err != nil || route.APIKey != "from-env" || route.Model != "a1" {
 		t.Fatalf("with no account: %+v %v", route, err)
 	}
 	work, err := p.Connect(cfg, "acme", "", "Work", "", map[string]any{providerconfig.APIKeyField: "work-key"})
@@ -88,14 +92,14 @@ func TestAccounts(t *testing.T) {
 		t.Fatalf("accounts named %q and %q", work, home)
 	}
 	instance, _ = p.Instance(cfg, "acme")
-	if route, _ := creds.Route(instance, ""); route.APIKey != "work-key" {
+	if route, _ := creds.Route(context.Background(), instance, "", nil); route.APIKey != "work-key" {
 		t.Fatalf("first account added isn't in use: %q", route.APIKey)
 	}
 	if err := p.UseAccount(cfg, "acme", "api-key"); err != nil {
 		t.Fatal(err)
 	}
 	instance, _ = p.Instance(cfg, "acme")
-	if route, _ := creds.Route(instance, ""); route.APIKey != "home-key" {
+	if route, _ := creds.Route(context.Background(), instance, "", nil); route.APIKey != "home-key" {
 		t.Fatalf("switched account gives %q", route.APIKey)
 	}
 	if _, err := p.RemoveAccount(context.Background(), cfg, "acme", "api-key"); err != nil {

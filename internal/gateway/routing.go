@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -71,7 +72,7 @@ func rested(cfg *config.Config, last, now time.Time) (reason, said string) {
 		return sessions.EndIdle, "Nothing was written here for " + strs.About(now.Sub(last)) + ", so this chat starts over in a new session. " +
 			"Type /resume to go back to the one before."
 	}
-	if hour := cfg.GetInt(gatewayconfig.DailyReset); hour >= 0 && hour <= 23 {
+	if hour := cfg.GetInt(gatewayconfig.DailyReset); cfg.GetBool(gatewayconfig.DailyResetOn) {
 		turned := time.Date(now.Year(), now.Month(), now.Day(), hour, 0, 0, 0, now.Location())
 		if now.Before(turned) {
 			turned = turned.AddDate(0, 0, -1)
@@ -81,6 +82,87 @@ func rested(cfg *config.Config, last, now time.Time) (reason, said string) {
 		}
 	}
 	return "", ""
+}
+
+// Whether the reply the chat's session was writing is cut off and not yet picked up: a turn started and never settled
+func cutTurn(ctx context.Context, store sessions.Store, session string) (bool, bool, error) {
+	pending, err := store.Pending(ctx, session)
+	if err != nil {
+		return false, false, err
+	}
+	cut, again := false, false
+	for _, admission := range pending {
+		if admission.GetAttempts() > 0 && (admission.GetStatus() == "unknown" || admission.GetStatus() == "started") {
+			cut = true
+			again = again || admission.GetAttempts() > 1
+		}
+	}
+	return cut, again, nil
+}
+
+// Notes on the chat, as icebath starts again, that the reply its session was writing was cut off as it stopped: pending while the session
+// may pick it up, and suspended when it was cut off again while it was picked up, so the chat does not go round the same failure
+func (g *Gateway) interrupted(ctx context.Context, link *Link, r *route) {
+	store, err := g.store(link.Config)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	id, pending := r.Session, r.ResumePending
+	r.mu.Unlock()
+	cut, again, err := cutTurn(ctx, store, id)
+	if err != nil || !cut {
+		return
+	}
+	r.mu.Lock()
+	if again && !pending.IsZero() {
+		r.Suspended = true
+	} else if pending.IsZero() {
+		r.ResumePending = time.Now()
+	}
+	r.mu.Unlock()
+	if err := g.save(ctx, link.Config, r); err != nil {
+		link.Log().Warn().Str("session", id).Err(err).Msg("A chat whose reply was cut off could not be noted as such")
+	}
+}
+
+// Why the chat starts over because the reply its session was writing was cut off, with what the chat is told, both empty while it goes on:
+// suspended when it was cut off again while it was picked up, or expired once the cut-off reply is no longer fresh enough to pick up. A
+// cut-off reply picked up since lets the chat go on, and the note of it goes
+func (g *Gateway) cutOff(ctx context.Context, link *Link, r *route, store sessions.Store, now time.Time) (string, string) {
+	r.mu.Lock()
+	id, pending, suspended := r.Session, r.ResumePending, r.Suspended
+	r.mu.Unlock()
+	if pending.IsZero() && !suspended {
+		return "", ""
+	}
+	settled := func() {
+		r.mu.Lock()
+		r.ResumePending, r.Suspended = time.Time{}, false
+		r.mu.Unlock()
+	}
+	if suspended {
+		settled()
+		return sessions.EndSuspended, "The last reply here was cut off again while it was picked up, so this chat starts over in a new session. " +
+			"Type /resume to go back to the one before."
+	}
+	cut, _, err := cutTurn(ctx, store, id)
+	if err != nil {
+		return "", ""
+	}
+	if !cut {
+		settled()
+		if err := g.save(ctx, link.Config, r); err != nil {
+			link.Log().Debug().Str("session", id).Err(err).Msg("A chat whose cut-off reply was picked up could not be noted as such")
+		}
+		return "", ""
+	}
+	if now.Sub(pending) <= link.Config.GetDuration(sessionsconfig.AutoContinueFreshness) {
+		return "", ""
+	}
+	settled()
+	return sessions.EndResumeExpired, "The reply icebath was writing here was cut off too long ago to pick up, so this chat starts over in a new " +
+		"session. Type /resume to go back to the one before."
 }
 
 // Has the chat talk to the session from now on, as one that was sent everything the session holds so far. What followed the session it
@@ -131,6 +213,10 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 		return "", g.fresh(ctx, link, r, store)
 	case err != nil:
 		return "", err
+	}
+	// A reply cut off as icebath stopped ends the chat's session once the session can no longer pick it up
+	if reason, said := g.cutOff(ctx, link, r, store, now); reason != "" {
+		return said, g.renew(ctx, link, r, reason)
 	}
 	if session.GetEnded() != nil {
 		switch {

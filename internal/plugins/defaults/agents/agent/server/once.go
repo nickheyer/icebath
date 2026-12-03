@@ -37,8 +37,8 @@ func (a *Agent) takeOnce(ctx context.Context, r *run, personal bool) bool {
 	if !personal {
 		return false
 	}
-	_, was, _ := a.routeIn(r, a.ownSettings(r))
-	if err := a.keepOwn(ctx, r, kept.Take(r.own(), agentconfig.ModelOnce)); err != nil {
+	_, was, _ := a.routeBy(r, a.ownSettings(r), a.viewing(r))
+	if err := a.restoreOwn(ctx, r, kept.Take(r.own(), agentconfig.ModelOnce)); err != nil {
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The model picked for the next reply could not be taken up")
 		return false
 	}
@@ -75,9 +75,9 @@ func (a *Agent) undoOnce(ctx context.Context, r *run, kept reach.Kept, stash *fa
 	case again:
 		values[agentconfig.ModelOnce] = reach.Kept{Values: kept.Values}.String()
 	}
-	_, was, _ := a.routeIn(r, a.ownSettings(r))
-	if err := a.keepOwn(context.WithoutCancel(ctx), r, values); err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The model of the chat could not be put back after the reply picked for")
+	_, was, _ := a.routeBy(r, a.ownSettings(r), a.viewing(r))
+	if err := a.restoreOwn(context.WithoutCancel(ctx), r, values); err != nil {
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The model of the session could not be put back after the reply picked for")
 		return
 	}
 	r.mu.Lock()
@@ -88,7 +88,7 @@ func (a *Agent) undoOnce(ctx context.Context, r *run, kept reach.Kept, stash *fa
 		return
 	}
 	a.noteSwitch(r, was, false)
-	a.tell(r, "Model is back to "+a.modelWords(r)+" in this chat, after one reply on "+picked+".")
+	a.tell(r, "Model is back to "+a.modelWords(r)+" in this session, after one reply on "+picked+".")
 }
 
 // A session held again whose pick for one reply was taken up by a reply a restart cut: the session goes back to what it held before

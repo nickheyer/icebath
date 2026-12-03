@@ -276,7 +276,7 @@ func Reason(reason string) string {
 	return reason
 }
 
-// How a call stands, as lines a chat reads
+// How a call stands, as lines a session reads
 func Said(st meet.Status, node, note string) string {
 	where := ""
 	if node != "" {

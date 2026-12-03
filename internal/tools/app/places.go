@@ -159,7 +159,6 @@ func (c *catalog) placePage(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search toolsets and tools",
 		Intro: func() []string {
 			if place := c.spot(name); place != nil {
 				return c.placeDetail(place)
@@ -309,7 +308,7 @@ func (c *catalog) spotCells(name string, l spotLine) []string {
 // Changes the tools of the place through the one function that does it, saying what it said, then reads the tools again
 func (c *catalog) arrange(name string, request *toolsv1.ArrangeRequest) tea.Cmd {
 	request.Profile, request.Place = c.profile, name
-	c.hub.Busy("Changing the tools of " + c.placeTitle(name) + "…")
+	c.hub.Busy("Changing the tools of " + c.placeTitle(name) + "...")
 	return tui.Call(c.hub, func() (*toolsv1.ArrangeResponse, error) {
 		return c.service.Arrange(c.kit.Env.Ctx, request)
 	}, func(r *toolsv1.ArrangeResponse) tea.Cmd {

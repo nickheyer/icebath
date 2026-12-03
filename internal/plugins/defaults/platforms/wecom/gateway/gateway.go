@@ -178,7 +178,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b := &bot{link: link, client: link.Client(0), device: "icebath-" + strs.Random(12), pending: map[string]chan frame{},
 		requests: map[string]string{}, last: map[string]string{}, used: map[string]bool{}, streams: map[string]*stream{},
 		gathering: map[string]*gathered{}, done: make(chan struct{})}
-	b.address = strs.Filled(cfg.GetString(wecomconfig.SocketURL), wecomconfig.DefaultSocketURL)
+	b.address = strings.TrimSpace(cfg.GetString(wecomconfig.SocketURL))
 	b.textWait, b.longWait = cfg.GetDuration(wecomconfig.TextWait), cfg.GetDuration(wecomconfig.LongTextWait)
 	b.id, b.secret = strings.TrimSpace(cfg.GetString(wecomconfig.BotID)), strings.TrimSpace(cfg.GetString(wecomconfig.Secret))
 	if b.id == "" || b.secret == "" {

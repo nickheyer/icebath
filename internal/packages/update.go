@@ -291,9 +291,9 @@ func pinArtifacts(ctx context.Context, cfg *config.Config, p *Package, d *decisi
 				return nil, err
 			}
 		}
-		known := map[string]string{}
+		known := map[string]Artifact{}
 		for _, a := range current {
-			known[a.URL] = a.SHA256
+			known[a.URL] = a
 		}
 		return archives(ctx, cfg, p, d.build, urls, known, r)
 	})
@@ -315,26 +315,27 @@ func (h *Packages) pinVersion(ctx context.Context, cfg *config.Config, p *Packag
 
 // Archives of the addresses of a version for this computer, a digest already known kept and the others taken from upstream or hashed, the
 // index reads of the operation that asks remembered
-func archives(ctx context.Context, cfg *config.Config, p *Package, version string, urls []string, known map[string]string, r Reporter) (map[string]Archives,
+func archives(ctx context.Context, cfg *config.Config, p *Package, version string, urls []string, known map[string]Artifact, r Reporter) (map[string]Archives,
 	error) {
 	var pinned Archives
 	for i, u := range urls {
-		digest := known[u]
-		if digest == "" {
+		pin := known[u]
+		if pin.SHA256 == "" {
 			reporter(r).Status(fmt.Sprintf("Checking the downloads of %s %s: %d of %d", p.Name, version, i+1, len(urls)))
+			pin = Artifact{URL: u}
 			var err error
 			if p.Digest != nil {
-				if digest, err = p.Digest(cfg, version, u); err != nil {
+				if pin.SHA256, err = p.Digest(cfg, version, u); err != nil {
 					return nil, err
 				}
 			}
-			if digest == "" {
-				if digest, err = hashURL(ctx, cfg.Getenv, u); err != nil {
+			if pin.SHA256 == "" {
+				if pin, err = hashURL(ctx, cfg.Getenv, u); err != nil {
 					return nil, err
 				}
 			}
 		}
-		pinned = append(pinned, Artifact{URL: u, SHA256: digest})
+		pinned = append(pinned, Artifact{URL: u, SHA256: pin.SHA256, Size: pin.Size})
 	}
 	return map[string]Archives{CurrentTarget(): pinned}, nil
 }

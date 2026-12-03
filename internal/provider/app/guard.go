@@ -21,7 +21,7 @@ const (
 // Asks the guards of the models host about the model of the row before the pick is handed on, and hands it on as the person answers:
 // at once when nothing is said, never when the settings never allow the model, else once the person went ahead, with the token of their
 // confirmation under AskConfirmed. A model picked for a setting is used later where nobody may be asked, so going ahead has the guards
-// stop asking about it; a model picked for a chat is asked about this time, or for good
+// stop asking about it; a model picked for a session is asked about this time, or for good
 func (p *picker) guard(row *offer, values map[string]string, hand func(values map[string]string) tea.Cmd) tea.Cmd {
 	if row == nil || row.provider == nil || strings.TrimSpace(row.model) == "" {
 		return hand(values)
@@ -54,9 +54,9 @@ func (p *picker) affirm(row *offer, values map[string]string, response *provider
 		choices = append(choices, tui.Choice{ID: useAlways, Title: "Use it",
 			Detail: "Kept for this setting, and icebath stops asking about it, as it is used where nobody may be asked"})
 	} else {
-		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use it this time", Detail: "Asked again the next time it is picked"})
+		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use once", Detail: "Asked again the next time it is picked"})
 		if response.GetLasting() {
-			choices = append(choices, tui.Choice{ID: useAlways, Title: "Use it, stop asking", Detail: "Models not asked about keeps it"})
+			choices = append(choices, tui.Choice{ID: useAlways, Title: "Always use", Detail: "Models not asked about keeps it"})
 		}
 	}
 	choices = append(choices, tui.Choice{ID: useOther, Title: "Choose another", Detail: "Back to the models"})

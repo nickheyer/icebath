@@ -27,12 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Public registry of model details
-const devURL = "https://models.dev/api.json"
-
 const (
-	// Age past which the registry is fetched again, still used meanwhile
-	devTTL = 4 * time.Hour
 	// Time a failed fetch is not tried again, and a stale copy is used before another try
 	devRetry = 5 * time.Minute
 	// Longest one fetch of the registry takes
@@ -105,7 +100,7 @@ func (s *state) holdDisk() {
 }
 
 // Registry of the profile served from memory, then its disk copy of any age, then one fetch; a stale copy is used while a fetch in the
-// background replaces it. Without the network only what is held or on disk is served
+// background replaces it. Without the network, or with Fetch details off, only what is held or on disk is served
 func (m *Models) registry(cfg *config.Config, network bool) map[string]any {
 	s := m.of(cfg)
 	r := &s.dev
@@ -115,15 +110,17 @@ func (m *Models) registry(cfg *config.Config, network bool) map[string]any {
 	if empty {
 		s.holdDisk()
 	}
+	kept := cfg.GetDuration(modelsconfig.KeptFor)
+	network = network && cfg.GetBool(modelsconfig.DevEnabled)
 	r.mu.Lock()
-	data, fresh := r.data, time.Since(r.fetched) < devTTL
+	data, fresh := r.data, time.Since(r.fetched) < kept
 	if !network || (len(data) > 0 && fresh) || time.Now().Before(r.retry) {
 		r.mu.Unlock()
 		return data
 	}
 	if len(data) > 0 {
 		// Stale: a five minute grace before the next try, and a fetch in the background
-		if grace := time.Now().Add(devRetry - devTTL); grace.After(r.fetched) {
+		if grace := time.Now().Add(devRetry - kept); grace.After(r.fetched) {
 			r.fetched = grace
 		}
 		if !r.fetching {
@@ -210,7 +207,7 @@ var errNotModified = errors.New("models.dev registry not modified")
 
 // One download of the registry, conditional on the ETag kept when asked
 func fetchDev(cfg *config.Config, s *state, conditional bool) (map[string]any, string, error) {
-	target := cmp.Or(strings.TrimSpace(cfg.GetString(modelsconfig.DevURL)), devURL)
+	target := strings.TrimSpace(cfg.GetString(modelsconfig.DevURL))
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	if conditional {
 		if tag, err := os.ReadFile(s.file(devTag)); err == nil && strings.TrimSpace(string(tag)) != "" {
@@ -267,7 +264,7 @@ func (s *state) loadDev() map[string]any {
 // models.dev provider id of the route: its kind's, or for an endpoint of its own the one its catalog_provider setting names, which may be
 // a kind's name or a models.dev id the registry has
 func (m *Models) devID(cfg *config.Config, route provider.Route) string {
-	if spec, ok := m.providers.Spec(route.Spec); ok && spec.ModelsDevID != "" {
+	if spec, ok := m.providers.RouteSpec(route); ok && spec.ModelsDevID != "" {
 		return spec.ModelsDevID
 	}
 	instance, ok := m.providers.Instance(cfg, route.Provider)
@@ -566,9 +563,10 @@ func sees(entry map[string]any) bool {
 	return config.Truthy(entry["attachment"])
 }
 
-// Context window of the route's model in the registry as held, explicit overrides first and the _default override filling what it misses
+// Context window of the route's model in the registry as held, the window set by hand first and the _default for every provider filling
+// what it misses
 func (m *Models) devContext(cfg *config.Config, route provider.Route) (int, bool) {
-	if n, ok := m.overrideInt(cfg, m.explicit(cfg, route), modelsconfig.OverrideContext); ok {
+	if n, ok := m.WindowSet(cfg, route); ok {
 		return n, true
 	}
 	if n, ok := m.overrideInt(cfg, m.Spec(route).ModelCapabilities[route.Model], "context_window"); ok {
@@ -579,7 +577,7 @@ func (m *Models) devContext(cfg *config.Config, route provider.Route) (int, bool
 			return n, true
 		}
 	}
-	return m.overrideInt(cfg, m.fallback(cfg, route), modelsconfig.OverrideContext)
+	return m.overrideInt(cfg, m.fallback(cfg), modelsconfig.OverrideContext)
 }
 
 // Ids not meant for agents: speech, embeddings, dated previews and image only models

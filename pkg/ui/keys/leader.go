@@ -128,6 +128,19 @@ func (m *Map) Sequences(id string) string {
 	return strings.Join(out, ", ")
 }
 
+// Reach returns the keys that fire the action, its own key before a leader sequence.
+// It is empty while neither is bound.
+func (m *Map) Reach(id string) string {
+	if own := m.Display(id); own != "" {
+		return own
+	}
+	led := LeaderID + "." + id
+	if _, ok := m.Action(led); !ok {
+		return ""
+	}
+	return m.Sequence(led)
+}
+
 // Why a chord can't be the leader key, empty when it can: a key that types text would be lost to every window, and enter, tab, esc and
 // backspace alone are every window's own
 func refuseLeader(_ *Map, chord string) string {
@@ -196,6 +209,18 @@ func leaders() []Action {
 		Leading("space", "workspace.next", "next space", "Show the next space", "]"),
 		Leading("space", "workspace.prev", "previous space", "Show the previous space", "["),
 		Leading("space", "workspace.close", "close space", "Close this space and keep its sessions running", "Q"),
+		Leading("session", "session.expand", "expand output", "Expand every tool call and result", "E"),
+		Leading("session", "session.collapse", "collapse output", "Collapse every tool call and result", "C"),
+		Leading("session", "session.thinking", "reasoning", "Expand or collapse model reasoning", "ctrl+t"),
+		Leading("session", "session.scroll.top", "to top", "Scroll to the start of the session", "home"),
+		Leading("session", "session.scroll.end", "to bottom", "Scroll to the end and follow new output", "end"),
+		Leading("terminal", "terminal.prompt.prev", "previous prompt", "Scroll to the previous shell prompt", "{"),
+		Leading("terminal", "terminal.prompt.next", "next prompt", "Scroll to the next shell prompt", "}"),
+		Leading("window", "select.all", "select all", "Select all the text of this window", "A"),
+		Leading("terminal", "terminal.clear", "clear scrollback", "Clear the scrollback", "ctrl+l"),
+		// Restart takes no ctrl chord, since Emacs saves with C-x C-s and quits with C-x C-c.
+		Leading("terminal", "terminal.restart", "restart shell", "Restart the shell in the same folder", "Z"),
+		Leading("terminal", "terminal.lock", "lock keys", "Send every key to the shell, the leader too, or stop", "ctrl+k"),
 	}
 	for i := 1; i <= 9; i++ {
 		n := strconv.Itoa(i)

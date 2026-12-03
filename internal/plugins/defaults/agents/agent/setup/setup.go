@@ -24,7 +24,7 @@ type steps struct {
 	catalog     *models.Registry
 }
 
-// Registers the steps of the agent: the model new chats think with, which icebath needs, tried with one word before it is said to work,
+// Registers the steps of the agent: the model new sessions think with, which icebath needs, tried with one word before it is said to work,
 // and the agent's own defaults
 func Register(registry *setup.Registry, agent *server.Agent, providers *provider.Registry, creds *credentials.Registry,
 	catalog *models.Registry) {
@@ -34,21 +34,21 @@ func Register(registry *setup.Registry, agent *server.Agent, providers *provider
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{
 		{Step: firstrun.Step{ID: "model", Title: "Model", Order: 20, Needed: true, Setting: agentconfig.Model,
-			About: "The model the agent thinks with in new chats, with the provider that runs it and your account there. A key found on " +
+			About: "The model the agent thinks with in new sessions, with the provider that runs it and your account there. A key found on " +
 				"this computer, the sign-in of another program or a model run here can be taken."},
 			Look: s.model, Prove: s.prove},
 		{Step: firstrun.Step{ID: "agent", Title: "Agent", Order: 40, Area: agentconfig.Key,
-			About: "How many steps a reply may take, what the chat shows of the tools the agent runs, and the rest of how it works."},
+			About: "How many steps a reply may take, what a session shows of the tools the agent runs, and the rest of how it works."},
 			Look: s.defaults},
 	}
 }
 
-// Whether new chats reach a model as the settings and the keys kept stand, read from what is kept alone; with none, what this computer
+// Whether new sessions reach a model as the settings and the keys kept stand, read from what is kept alone; with none, what this computer
 // has that a provider can take: keys in the environment, sign-ins of other programs, and the models a server of this computer runs
 func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 	instance, route, err := s.agent.NewChats(cfg)
 	if err == nil && route.Model != "" {
-		return firstrun.Found{Done: true, Said: "New chats use " + route.Model + " of " + instance.Label() + "."}
+		return firstrun.Found{Done: true, Said: "New sessions use " + route.Model + " of " + instance.Label() + "."}
 	}
 	found := firstrun.Found{Offers: s.offers(cfg)}
 	switch {
@@ -90,7 +90,7 @@ func (s steps) offers(cfg *config.Config) []string {
 	return local
 }
 
-// Asks the model new chats use for one word once the person asked: how long it took and what the try cost, with what the guards of picks
+// Asks the model new sessions use for one word once the person asked: how long it took and what the try cost, with what the guards of picks
 // say of the model, so the first run says it works only once it answered and the person knows what it costs
 func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, error) {
 	tried, err := s.agent.TryNewChats(ctx, cfg)
@@ -114,23 +114,20 @@ func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, erro
 	return setup.Proof{Worked: len(guarded.Never()) == 0, Said: strings.Join(said, " ")}, nil
 }
 
-// Steps a reply may take on a blank slate, alpha's
-const blankTurns = 90
-
-// What the blank slate does of the agent: a reply takes at most alpha's 90 steps
-func (s steps) Blank(*config.Config) []setup.Blank {
-	return []setup.Blank{{Key: agentconfig.MaxTurns, To: blankTurns, Title: "Steps a reply may take", Said: "at most 90"}}
+// Blank returns the blank slate's step limit, which is Max steps' default.
+func (s steps) Blank(cfg *config.Config) []setup.Blank {
+	_, setting, _ := cfg.Setting(agentconfig.MaxTurns)
+	return []setup.Blank{{Key: agentconfig.MaxTurns, To: agentconfig.Steps, Title: setting.Title, Said: setting.Say(agentconfig.Steps)}}
 }
 
-// Which tool calls get a line in the chat, by the value of Tool lines
+// Which tool calls get a line in the session, by the value of Tool lines
 var progressWords = map[string]string{toggle.ProgressOff: "no tool call gets a line", toggle.ProgressNew: "a tool gets a line as it changes",
 	toggle.ProgressAll: "every tool call gets a line", toggle.ProgressVerbose: "every tool call gets a line with what it was given"}
 
-// The agent's defaults as they stand, which are fine as they come: how many steps a reply may take and which tool calls get a line
+// defaults reports which tool calls get a line.
 func (s steps) defaults(_ context.Context, cfg *config.Config) firstrun.Found {
-	said := "A reply takes up to " + strs.Number(float64(cfg.GetInt(agentconfig.MaxTurns))) + " steps"
 	if words, ok := progressWords[cfg.GetString(agentconfig.ToolProgress)]; ok {
-		said += ", and " + words
+		return firstrun.Found{Done: true, Said: strs.Capital(words) + "."}
 	}
-	return firstrun.Found{Done: true, Said: said + "."}
+	return firstrun.Found{Done: true}
 }

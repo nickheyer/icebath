@@ -1,10 +1,12 @@
-// The screen of loops: every loop and heartbeat of the profile's chats with how each stands, adding one to the chat in front, pausing,
-// resuming and stopping each, and opening its chat
+// The screen of loops: every loop and heartbeat of the profile's sessions with how each stands, adding one to the session in front,
+// pausing, resuming and stopping each, and opening its session
 package app
 
 import (
 	"cmp"
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,15 +33,12 @@ import (
 // Screen of the loops
 const Screen = "loops"
 
-// Screen of the sessions list, which opens a session by its id in the chat in front
-const sessionsScreen = "sessions"
-
 const loopsContext = "loops"
 
 // How often the loops are read again while the screen is shown
 const refresh = 3 * time.Second
 
-// Kinds of what comes back to a chat
+// Kinds of what comes back to a session
 const (
 	kindLoop      = "loop"
 	kindHeartbeat = "heartbeat"
@@ -59,10 +58,10 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := loopsv1connect.NewLoopsServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupAutomation,
 		Order:   58,
 		Title:   "Loops",
-		Short:   "Prompts that come back to a chat on their own",
+		Short:   "Prompts that come back to a session on their own",
 		Slash:   []string{"loops"},
 		Usage:   "[@profile] [add]",
 		Actions: loopKeys,
@@ -148,7 +147,7 @@ func (p *page) open(argument string) tea.Cmd {
 			})
 		},
 		Group: func(i int) string {
-			return cmp.Or(p.loops[i].GetTitle(), "Chat "+strs.Head(p.loops[i].GetSession(), 8))
+			return cmp.Or(p.loops[i].GetTitle(), "Session "+strs.Head(p.loops[i].GetSession(), 8))
 		},
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(p.loops) {
@@ -161,7 +160,7 @@ func (p *page) open(argument string) tea.Cmd {
 				// The spinner along the bottom tells of the first read
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No loops yet. Set one in a chat with /loop or /heartbeat, or add one to the chat in front.")
+			return tui.Waiting(p.loaded, p.err, "No loops yet. Set one in a session with /loop or /heartbeat, or add one to the session in front.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -181,26 +180,26 @@ func (p *page) open(argument string) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				return tea.Batch(p.hub.Leave(), p.kit.Open(sessionsScreen, p.loops[i].GetSession()))
+				return tea.Batch(p.hub.Leave(), p.kit.OpenSession(p.profile, p.loops[i].GetSession()))
 			},
 			"hub.add": func(*cards.List, int) tea.Cmd { return p.add() },
 			"loops.pause": func(_ *cards.List, i int) tea.Cmd {
 				switch loop := p.loops[i]; loop.GetState() {
 				case "active":
-					return p.change(loop, "Pausing…", p.service.Pause)
+					return p.change(loop, "Pausing...", p.service.Pause)
 				case "paused":
-					return p.change(loop, "Resuming…", p.service.Resume)
+					return p.change(loop, "Resuming...", p.service.Resume)
 				}
 				return nil
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				loop := p.loops[i]
-				l.Confirm(cards.Question{Text: "Stop the " + loop.GetKind() + " of " + chat(loop) + "?", Verb: "Stop", Deletes: true},
-					func() tea.Cmd { return p.change(loop, "Stopping…", p.service.Stop) })
+				l.Confirm(cards.Question{Text: "Stop the " + loop.GetKind() + " of " + named(loop) + "?", Verb: "Stop", Deletes: true},
+					func() tea.Cmd { return p.change(loop, "Stopping...", p.service.Stop) })
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the loops…")
+				p.hub.Busy("Reading the loops...")
 				p.reading = true
 				return p.load(nil)
 			},
@@ -209,7 +208,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the loops…")
+	p.hub.Busy("Reading the loops...")
 	p.reading = true
 	var then func() tea.Cmd
 	if strings.TrimSpace(argument) == "add" {
@@ -218,9 +217,9 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// What a person calls the chat of a loop
-func chat(loop *loopsv1.Loop) string {
-	return cmp.Or(loop.GetTitle(), "the chat "+strs.Head(loop.GetSession(), 8))
+// What a person calls the session of a loop
+func named(loop *loopsv1.Loop) string {
+	return cmp.Or(loop.GetTitle(), "the session "+strs.Head(loop.GetSession(), 8))
 }
 
 // Time of a stamp, zero for none
@@ -354,29 +353,30 @@ func (p *page) change(loop *loopsv1.Loop, busy string,
 	})
 }
 
-// Adds a loop or a heartbeat to the chat in front
+// Adds a loop or a heartbeat to the session in front
 func (p *page) add() tea.Cmd {
 	sessions := p.kit.Sessions()
 	if len(sessions) == 0 {
-		return p.hub.Fail("Open a chat first, then add a loop to it here, or type /loop in it.")
+		return p.hub.Fail("Open a session first, then add a loop to it here, or type /loop in it.")
 	}
 	session := sessions[0]
+	if said := p.kit.RunBy(session, nil); said != "" {
+		return p.hub.Fail(said + " Add a loop to a session of this terminal, or clone this one.")
+	}
 	fields := []cards.Field{
 		{ID: "kind", Label: "Kind", Kind: cards.FieldChoice, Value: kindLoop, Choices: []cards.Choice{
 			{Value: kindLoop, Label: "Loop"}, {Value: kindHeartbeat, Label: "Heartbeat"}},
-			Help: "A loop comes back again and again, a heartbeat each time the chat sits idle."},
-		{ID: "prompt", Label: "Prompt", Required: true, Placeholder: "check the deploy status",
-			Help: "What the agent does at each wakeup, or a slash command."},
-		{ID: "every", Label: "Every", Placeholder: "its own pace",
-			Help: "How often it comes back, such as 5m. A loop left empty sets its own pace, and a heartbeat needs one."},
-		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, Placeholder: "no end", More: true,
-			Help: "How many wakeups a loop makes, then it ends. Empty for no end."},
-		{ID: "until", Label: "Until", Placeholder: "nothing", More: true,
-			Help: "What ends a loop once the agent's judge finds it holds, such as the tests pass."},
+			Help: "A loop comes back again and again, a heartbeat each time the session sits idle."},
+		{ID: "prompt", Label: "Prompt", Required: true, Help: "What the agent does at each wakeup, or a slash command."},
+		{ID: "every", Label: "Every", Help: "How often it comes back. A heartbeat needs one."},
+		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "How many wakeups a loop makes, then it ends."},
+		{ID: "until", Label: "Until", More: true, Help: "What ends a loop once the agent's judge finds it holds."},
+		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, More: true,
+			Help: "Folders separated by " + string(os.PathListSeparator) + "."},
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New loop",
-		Intro:  []string{"It comes back to the chat in front, " + strs.Head(session, 8) + "."},
+		Intro:  []string{"It comes back to the session in front, " + strs.Head(session, 8) + "."},
 		Fields: fields,
 		Submit: "Set",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
@@ -389,7 +389,7 @@ func (p *page) add() tea.Cmd {
 				times = n
 			}
 			every, prompt := strings.TrimSpace(values["every"]), strings.TrimSpace(values["prompt"])
-			p.hub.Busy("Setting it…")
+			p.hub.Busy("Setting it...")
 			// The form takes no second send until the answer comes, and stays as it was typed when the loop is refused
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
@@ -412,8 +412,8 @@ func (p *page) add() tea.Cmd {
 func (p *page) setLoop(session string, values map[string]string, every, prompt string, times int) (*loopsv1.ChangeResponse, error) {
 	if values["kind"] == kindHeartbeat {
 		return p.service.SetHeartbeat(p.kit.Env.Ctx, &loopsv1.SetHeartbeatRequest{Profile: p.profile, Session: session, Every: every,
-			Prompt: prompt})
+			Prompt: prompt, Writable: filepath.SplitList(values["writable"])})
 	}
 	return p.service.SetLoop(p.kit.Env.Ctx, &loopsv1.SetLoopRequest{Profile: p.profile, Session: session, Every: every, Prompt: prompt,
-		Times: int32(times), Until: strings.TrimSpace(values["until"])})
+		Times: int32(times), Until: strings.TrimSpace(values["until"]), Writable: filepath.SplitList(values["writable"])})
 }

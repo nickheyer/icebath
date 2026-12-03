@@ -16,3 +16,6 @@ const (
 	KeyLink = "https://www.krea.ai/settings/api-tokens"
 	BaseURL = "https://api.krea.ai"
 )
+
+// DefaultModel is Krea's default image model.
+const DefaultModel = "krea-2-medium"

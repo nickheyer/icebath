@@ -24,13 +24,10 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          upstageconfig.ModelsURL,
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
-		AuthType:           provider.AuthTypeAPIKey,
 		KeyEnv:             []string{upstageconfig.APIKeyEnv},
 		Aliases:            []string{"solar"},
 		DefaultModel:       upstageconfig.DefaultModel,
 		FallbackModels:     []string{"solar-pro3"},
-		ModelListing:       true,
-		HealthCheck:        true,
 		VisionToolMessages: true,
 	}}
 }

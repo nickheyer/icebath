@@ -138,16 +138,11 @@ func save(path string, doc map[string]any) error {
 	return err
 }
 
-// How long after a change of a file its size and time of change may still not tell it from a change right after it, as a file system may
-// keep the time of change to the second or two
-const settle = 2 * time.Second
-
-// The profile's allowlist as last read, known by its path, the file, its size and time of change, and when it was read; with its pairs and
-// the first approval of each
+// The profile's allowlist as last read, known by its path and its version just before it was read (fsx.Settled), kept only from a settled
+// file; with its pairs and the first approval of each
 type listed struct {
 	path     string
-	file     os.FileInfo
-	read     time.Time
+	version  string
 	present  bool
 	pairs    map[pair]bool
 	entries  map[pair]map[string]any
@@ -156,15 +151,14 @@ type listed struct {
 	folders map[string]map[string]any
 }
 
-// Whether the allowlist file as it stands now is the one read: the same file of the same size and time of change, read long enough after
-// that change that no later one could keep its time
-func (l *listed) current(path string, info os.FileInfo, err error) bool {
+// Whether the allowlist file as it stands now is the one read: the same version, the file settled, as one changed a moment ago may change
+// again without its version moving, and an approval taken out must never stand on a read from before
+func (l *listed) current(path, version string, settled bool, err error) bool {
 	switch {
 	case l == nil || l.path != path:
 		return false
 	case err == nil:
-		return l.present && os.SameFile(l.file, info) && l.file.Size() == info.Size() && l.file.ModTime().Equal(info.ModTime()) &&
-			l.read.Sub(l.file.ModTime()) >= settle
+		return l.present && settled && version != "" && l.version == version
 	default:
 		return !l.present && errors.Is(err, fs.ErrNotExist)
 	}
@@ -181,21 +175,23 @@ func (r *Registrant) allowlist(cfg *config.Config) (map[pair]bool, bool) {
 // which changes neither
 func (r *Registrant) list(cfg *config.Config) *listed {
 	path := Allowlist(cfg)
-	at := time.Now()
-	info, err := os.Stat(path)
+	version, settled := fsx.Settled(path)
+	_, err := os.Stat(path)
 	r.mu.Lock()
 	cached := r.state(cfg.Profile()).list
 	r.mu.Unlock()
-	if cached.current(path, info, err) {
+	if cached.current(path, version, settled, err) {
 		return cached
 	}
 	doc, readable := read(path)
-	fresh := &listed{path: path, read: at, readable: readable}
+	fresh := &listed{path: path, readable: readable}
 	fresh.pairs, fresh.entries = approved(doc)
 	fresh.folders = folderApprovals(doc)
 	switch {
+	case err == nil && (!settled || version == ""):
+		return fresh
 	case err == nil:
-		fresh.file, fresh.present = info, true
+		fresh.version, fresh.present = version, true
 	case !errors.Is(err, fs.ErrNotExist):
 		return fresh
 	}
@@ -233,6 +229,9 @@ func (r *Registrant) record(cfg *config.Config, event, written, runs string) err
 	}
 	if mtime, ok := Mtime(runs); ok {
 		entry["script_mtime_at_approval"] = mtime
+	}
+	if sum := ScriptDigest(runs); sum != "" {
+		entry["script_digest_at_approval"] = sum
 	}
 	command := consentOf(written, runs)
 	return r.update(cfg, func(doc map[string]any) {
@@ -348,6 +347,20 @@ func Mtime(command string) (string, bool) {
 		return "", false
 	}
 	return stamp(info.ModTime()), true
+}
+
+// Digest of the bytes of the command's script, which tells any change of it since it was allowed whatever its time says; empty when the
+// script is missing or can't be read
+func ScriptDigest(command string) string {
+	path := script(command)
+	if path == "" {
+		return ""
+	}
+	sum, err := fsx.Digest(fsx.ExpandHome(path))
+	if err != nil {
+		return ""
+	}
+	return sum
 }
 
 // File of the script the command runs, as Mtime and Runnable find it, its ~ written out; empty when it names no file that is there

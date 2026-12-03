@@ -21,15 +21,15 @@ func Register(host *status.Status, cx *contexts.Contexts) {
 	host.Register(report{contexts: cx})
 }
 
-// What keeps long conversations within the model's limit, in the full report: the engine of new sessions and when compression starts
+// What keeps long sessions within the model's limit, in the full report: the engine of new sessions and when compression starts
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
 	cfg := ask.Config
-	row := status.Row{Label: "Long conversations", Value: "No engine keeps them within the limit", Mark: status.Bad}
+	row := status.Row{Label: "Long sessions", Value: "No engine keeps them within the limit", Mark: status.Bad}
 	if kind, named := r.contexts.Selected(cfg); kind.Name != "" {
-		row = status.Row{Label: "Long conversations", Value: "Kept within the limit by " + kind.Title, Mark: status.Good}
+		row = status.Row{Label: "Long sessions", Value: "Kept within the limit by " + kind.Title, Mark: status.Good}
 		if !named {
 			row.Notes = []string{"The settings name an engine this icebath does not have, so " + kind.Title + " does it."}
 			row.Mark = status.Warn
@@ -40,8 +40,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		compression = status.Row{Label: "Compression", Value: "On"}
 		if tokens := cfg.GetInt(contextsconfig.ThresholdTokens); tokens > 0 {
 			compression.Value += ", at " + strs.Count(tokens, "token")
-		} else if share := cast.ToFloat64(cfg.Get(contextsconfig.Threshold)); share > 0 {
-			compression.Value += ", at " + strs.Number(share*100) + "% of the window"
+		} else {
+			compression.Value += ", at " + strs.Number(cast.ToFloat64(cfg.Get(contextsconfig.Threshold))*100) + "% of the window"
 		}
 	}
 	row.Rows = append(row.Rows, compression)

@@ -207,7 +207,7 @@ func failure(kind generation.Kind, text, errorType, service string) string {
 }
 
 // Draws or edits a picture with the service in use: its sources read where the agent saw them, its result kept in the cache, shown in the
-// chat and handed to the model with the path the agent's commands see it at
+// window and handed to the model with the path the agent's commands see it at
 func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 	cfg, args := call.Env.Config, call.Args
 	prompt := text(args, "prompt")
@@ -300,7 +300,7 @@ func (r *registrant) upscaleSchema(env *tools.Env) map[string]any {
 }
 
 // Enlarges a picture with the image service in use: its source read where the agent saw it, the factor one the service takes, its progress
-// told to whoever watches, the picture kept in the cache, shown in the chat and handed to the model with the path the agent's commands see
+// told to whoever watches, the picture kept in the cache, shown in the window and handed to the model with the path the agent's commands see
 // it at
 func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 	cfg, args := call.Env.Config, call.Args

@@ -76,9 +76,6 @@ func read(ctx context.Context, env *prompt.Env, path string) (string, bool) {
 		done <- outcome{strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(string(data)), err}
 	}()
 	wait := env.Config.GetDuration(agentconfig.ContextFileReadTimeout)
-	if wait <= 0 {
-		wait = agentconfig.ContextFileWait
-	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {

@@ -1,6 +1,6 @@
 // Package lang says icebath's texts in a person's language: messages named by their English and said where they reach the person, the
 // catalogs that hold a language's words for them, the plural rules, number, date and list forms of each language, and which way it is
-// written. It keeps no language of its own: each request, window and chat carries the one it speaks in its context
+// written. It keeps no language of its own: each request, window and chat app carries the one it speaks in its context
 package lang
 
 import (
@@ -17,7 +17,7 @@ import (
 	"golang.org/x/text/language"
 )
 
-// A language as a request, a window or a chat speaks it: what it is, and its catalogs in the order their words win
+// A language as a request, a window or a chat app speaks it: what it is, and its catalogs in the order their words win
 type Language struct {
 	known  Known
 	tag    language.Tag

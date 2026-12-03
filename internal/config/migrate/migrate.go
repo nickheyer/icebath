@@ -104,7 +104,7 @@ func items(value any) []string {
 // setting holds whole
 func (l landers) added(cfg *config.Config, v migrate.Setting) ([]any, []string) {
 	written := items(cfg.Written(v.Key))
-	held := items(cfg.Get(v.Key))
+	held := items(cfg.Raw(v.Key))
 	var merged []any
 	for _, item := range written {
 		merged = append(merged, item)
@@ -128,7 +128,7 @@ func (l landers) planSetting(_ context.Context, cfg *config.Config, thing migrat
 			return migrate.Fit{State: migrate.Refused, Why: why}
 		}
 		title := titled(section, setting, v.Key)
-		fit := migrate.Fit{To: title + " (" + v.Key + ")", Digest: migrate.Digest(items(cfg.Get(v.Key)))}
+		fit := migrate.Fit{To: title + " (" + v.Key + ")", Digest: migrate.Digest(items(cfg.Raw(v.Key)))}
 		if len(fresh) == 0 {
 			fit.State, fit.Does = migrate.Same, title+" holds "+strs.And(items(v.Value))+" already"
 			return fit
@@ -141,7 +141,7 @@ func (l landers) planSetting(_ context.Context, cfg *config.Config, thing migrat
 		return migrate.Fit{State: migrate.Refused, Why: why}
 	}
 	title := titled(section, setting, v.Key)
-	held := cfg.Get(v.Key)
+	held := cfg.Raw(v.Key)
 	fit := migrate.Fit{To: title + " (" + v.Key + ")", Digest: migrate.Digest(held)}
 	switch {
 	case config.Equal(held, checked):
@@ -165,13 +165,13 @@ func (l landers) landSetting(_ context.Context, cfg *config.Config, thing migrat
 		}
 		title := titled(section, setting, v.Key)
 		if len(fresh) == 0 {
-			return migrate.Landed{Did: migrate.Merged, Name: v.Key, Digest: migrate.Digest(items(cfg.Get(v.Key))),
+			return migrate.Landed{Did: migrate.Merged, Name: v.Key, Digest: migrate.Digest(items(cfg.Raw(v.Key))),
 				Said: title + " holds them already."}, nil
 		}
 		if err := cfg.Change(v.Key, checked); err != nil {
 			return migrate.Landed{}, err
 		}
-		return migrate.Landed{Did: migrate.Merged, Name: v.Key, Parts: fresh, Digest: migrate.Digest(items(cfg.Get(v.Key))),
+		return migrate.Landed{Did: migrate.Merged, Name: v.Key, Parts: fresh, Digest: migrate.Digest(items(cfg.Raw(v.Key))),
 			Said: "Added " + strs.And(fresh) + " to " + title + "."}, nil
 	}
 	section, setting, checked, why := l.setting(cfg, v)
@@ -185,7 +185,7 @@ func (l landers) landSetting(_ context.Context, cfg *config.Config, thing migrat
 	if err := cfg.Change(v.Key, checked); err != nil {
 		return migrate.Landed{}, err
 	}
-	landed.Digest = migrate.Digest(cfg.Get(v.Key))
+	landed.Digest = migrate.Digest(cfg.Raw(v.Key))
 	landed.Said = "Set " + titled(section, setting, v.Key) + " to " + shown(checked) + "."
 	return landed, nil
 }
@@ -217,7 +217,7 @@ func (l landers) undoSetting(_ context.Context, cfg *config.Config, landed migra
 		}
 		return "Took " + strs.And(removed) + " out of " + landed.Name + ".", nil
 	}
-	if migrate.Digest(cfg.Get(landed.Name)) != landed.Digest {
+	if migrate.Digest(cfg.Raw(landed.Name)) != landed.Digest {
 		return landed.Name + " changed since, so it stays as it is.", nil
 	}
 	if err := cfg.Change(landed.Name, landed.Before); err != nil {

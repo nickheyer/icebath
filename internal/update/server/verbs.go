@@ -29,7 +29,7 @@ type From struct {
 	By string
 	// A person a chat app limits to some of its commands, who runs only the words that read
 	Limited bool
-	// Typed in a chat, where a long answer is cut to what a chat shows
+	// Typed in a session or a chat app, where a long answer is cut to what one message of a chat app takes
 	Chat bool
 }
 
@@ -53,7 +53,7 @@ const guide = "**/update** — update icebath to the newest build of its channel
 	"Options of an update: `--channel <name>` or `--branch <name>` for this update alone, `--backup` (a full backup first) or " +
 	"`--no-backup`, `--no-restart` (leave servers a service manager runs), and for a source checkout `--switch-branch` and `--keep-stash`."
 
-// Longest answer a chat shows
+// Longest answer one message of a chat app takes
 const chatLimit = 3500
 
 // Runs the line; what it answered, or an error the person reads

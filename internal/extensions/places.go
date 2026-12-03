@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -242,8 +243,8 @@ func (h *Extensions) digestOf(dir string) string {
 	if ok && time.Since(kept.at) < digestFor {
 		return kept.digest
 	}
-	stamp := treeStamp(dir)
-	if ok && kept.stamp == stamp {
+	stamp, settled := treeStamp(dir)
+	if ok && settled && kept.stamp == stamp {
 		h.projects.mu.Lock()
 		kept.at = time.Now()
 		h.projects.digests[dir] = kept
@@ -254,6 +255,11 @@ func (h *Extensions) digestOf(dir string) string {
 	if err != nil {
 		return ""
 	}
+	// A digest made while a file changed a moment ago is not kept, as a change right after it may keep the file's version and the
+	// extension would run as allowed with files nobody allowed
+	if !settled {
+		return made
+	}
 	h.projects.mu.Lock()
 	defer h.projects.mu.Unlock()
 	if h.projects.digests == nil || len(h.projects.digests) > filesKept {
@@ -263,9 +269,10 @@ func (h *Extensions) digestOf(dir string) string {
 	return made
 }
 
-// How the files of a folder stand: the path, size, time and mode of each, its git folder left out
-func treeStamp(dir string) string {
+// How the files of a folder stand: the path and version of each, its git folder left out, and whether every one is settled
+func treeStamp(dir string) (string, bool) {
 	var b strings.Builder
+	all := true
 	filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -273,12 +280,12 @@ func treeStamp(dir string) string {
 		if entry.IsDir() && entry.Name() == ".git" {
 			return filepath.SkipDir
 		}
-		if info, err := entry.Info(); err == nil {
-			b.WriteString(path + " " + fileStamp(info) + "\n")
-		}
+		version, settled := fsx.Settled(path)
+		all = all && settled
+		b.WriteString(path + " " + version + "\n")
 		return nil
 	})
-	return b.String()
+	return b.String(), all
 }
 
 // What the person said of the extensions of projects in the profile, in the order they said it
@@ -587,6 +594,8 @@ func (h *Extensions) placedGuest(cfg *config.Config, l *Local) *Guest {
 	if old != nil {
 		old.Stop()
 	}
+	// The update loop sets its timer by the idle end of the projects running
+	h.rouse()
 	return guest
 }
 
@@ -670,8 +679,22 @@ func (h *Extensions) stopPlaced(profile string) []error {
 	return errs
 }
 
-// Ends the code of the extensions of projects no session worked in for the idle time of its profile, as the minute of the host's
-// background passes
+// placesDue returns when the first running project's extensions reach their idle end, false while none runs.
+func (h *Extensions) placesDue() (time.Time, bool) {
+	h.projects.mu.Lock()
+	defer h.projects.mu.Unlock()
+	var first time.Time
+	for key, guest := range h.projects.guests {
+		cfg := h.Config(key.profile)
+		at := h.projects.worked[placeKey{key.profile, guest.extension.Place}].Add(cfg.GetDuration(extensionsconfig.ProjectIdle))
+		if first.IsZero() || at.Before(first) {
+			first = at
+		}
+	}
+	return first, !first.IsZero()
+}
+
+// Ends the code of the extensions of projects no session worked in for the idle time of its profile
 func (h *Extensions) sweepPlaces() {
 	h.projects.mu.Lock()
 	var idle []placeKey
@@ -831,8 +854,8 @@ func (h *Extensions) PlaceSettings(l *Local) []PlaceSetting {
 	return out
 }
 
-// A value a setting holds as text a person types back to keep it: on or off, a length of time as 90s or 5m, a list as its items with
-// commas, a table as YAML on one line, any other as it is
+// A value a setting holds as text a person types back to keep it: on or off, a length of time as 90s or 5m, a list as the line its Split
+// reads back as its items, else as YAML on one line, a table as YAML on one line, any other as it is
 func typedOf(declared config.Setting, value any) string {
 	if value == nil {
 		return ""
@@ -860,15 +883,10 @@ func typedOf(declared config.Setting, value any) string {
 			return said
 		}
 	case config.List, config.Table:
-		if items, ok := value.([]any); ok && declared.Kind() == config.List && !slices.ContainsFunc(items, func(item any) bool {
-			text, ok := item.(string)
-			return !ok || strings.Contains(text, ",")
-		}) {
-			texts := make([]string, len(items))
-			for i, item := range items {
-				texts[i] = item.(string)
+		if items, ok := value.([]any); ok && declared.Kind() == config.List {
+			if line, ok := listLine(declared, items); ok {
+				return line
 			}
-			return strings.Join(texts, ", ")
 		}
 		if data, err := yaml.Marshal(value); err == nil {
 			var flow yaml.Node
@@ -883,9 +901,38 @@ func typedOf(declared config.Setting, value any) string {
 	return fmt.Sprint(value)
 }
 
+// The items of a list as the one line a person types back to keep them, which the list's Split reads as the same items: words and names
+// with commas between, arguments as a shell writes them, and one line alone as itself; false for items no such line holds
+func listLine(declared config.Setting, items []any) (string, bool) {
+	texts := make([]string, len(items))
+	for i, item := range items {
+		text, ok := item.(string)
+		if !ok {
+			return "", false
+		}
+		texts[i] = text
+	}
+	var line string
+	switch declared.Split {
+	case config.SplitArgs:
+		line = strs.Quote(texts...)
+	case config.SplitLines:
+		if len(texts) > 1 {
+			return "", false
+		}
+		line = strings.Join(texts, "")
+	default:
+		line = strings.Join(texts, ", ")
+	}
+	if back, ok := declared.Listed(line); !ok || !reflect.DeepEqual(back, items) {
+		return "", false
+	}
+	return line, true
+}
+
 // Text a person typed for a setting of an extension of a project, read as the setting its manifest declares takes it: on or off for a
-// toggle, a number for a number, a length of time as 90s or 5m, a list as items with commas or as YAML, a table as YAML; nil for nothing
-// typed, which puts back the default. The setting then checks what was read as it checks every value
+// toggle, a number for a number, a length of time as 90s or 5m, a list as items split by its Split or as YAML, a table as YAML; nil for
+// nothing typed, which puts back the default. The setting then checks what was read as it checks every value
 func (h *Extensions) ReadPlaceSetting(e *Extension, key, text string) (any, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -918,12 +965,7 @@ func (h *Extensions) ReadPlaceSetting(e *Extension, key, text string) (any, erro
 		return text, nil
 	case config.List:
 		if !strings.HasPrefix(text, "[") {
-			var items []any
-			for _, item := range strings.Split(text, ",") {
-				if item = strings.TrimSpace(item); item != "" {
-					items = append(items, item)
-				}
-			}
+			items, _ := declared.Listed(text)
 			return items, nil
 		}
 	}

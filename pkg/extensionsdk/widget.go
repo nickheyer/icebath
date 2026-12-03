@@ -20,7 +20,7 @@ const shortestRefresh = 100 * time.Millisecond
 type Mode = protocolv1.Mode
 
 const (
-	// Beside the chat
+	// Beside the window
 	ModeAmbient = protocolv1.Mode_MODE_AMBIENT
 	// Over the windows, taking every key
 	ModeModal = protocolv1.Mode_MODE_MODAL

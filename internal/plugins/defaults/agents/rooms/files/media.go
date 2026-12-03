@@ -204,11 +204,6 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 			note(name, strs.Full(refusal))
 			return rest
 		}
-		// What a chat of the profile would not be sent, such as a file of a folder of keys or one holding a token, no room is either
-		if refusal := host.Unsendable(cfg, path); refusal != "" {
-			note(name, strs.Full(refusal))
-			return rest
-		}
 		resolved := fsx.Resolved(path)
 		if read[resolved] {
 			return rest
@@ -218,7 +213,21 @@ func collect(ctx context.Context, host *runner.Runner, shells *terminal.Terminal
 			note(name, fmt.Sprintf("One message shares %d files at most.", room.MaxMessageFiles))
 			return rest
 		}
-		data, why := contents(path)
+		// A file larger than a room takes is told so before any copy of it is made
+		if info, err := os.Stat(resolved); err == nil && info.Size() > room.MaxFileBytes {
+			note(name, fmt.Sprintf("It takes %s, over the %s one file of a room may take.", strs.Size(float64(info.Size())),
+				strs.Size(room.MaxFileBytes)))
+			return rest
+		}
+		// What a chat of the profile would not be sent, such as a file of a folder of keys or one holding a token, no room is either; and
+		// what the room keeps is the copy of the bytes that check read, never the file again
+		copied, refusal := host.Unsendable(cfg, path)
+		if refusal != "" {
+			note(name, strs.Full(refusal))
+			return rest
+		}
+		data, why := contents(copied.Path)
+		copied.Release()
 		switch {
 		case why != "":
 			note(name, why)

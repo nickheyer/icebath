@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/bridge"
 	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -493,23 +493,21 @@ func (h *Host) Stale() bool {
 	return h.child != nil && h.input != "" && input != h.input
 }
 
-// What the runtime activates the plugins from for the profile, and a digest of it that changes when the file or the plugins kept off do
+// What the runtime activates the plugins from for the profile, and a fingerprint of it that changes when the bytes of the file or the
+// plugins kept off do: the file's bytes, as a change within the tick of its clock with the same size keeps its time
 func Plugins(cfg *config.Config) (bridge.Plugins, string) {
 	file := PluginsFile(cfg)
 	off := slices.Sorted(slices.Values(cfg.GetStringSlice(nemorelayconfig.Off)))
 	input := file + "\x00" + strings.Join(off, ",")
-	if info, err := os.Stat(file); err == nil {
-		input += fmt.Sprintf("\x00%d\x00%d", info.Size(), info.ModTime().UnixNano())
+	if sum, err := fsx.Digest(file); err == nil {
+		input += "\x00" + sum
 	}
 	return bridge.Plugins{File: file, Off: off}, input
 }
 
-// The plugins.toml the profile's plugins are set up in: the one the settings name, else the profile's own
+// PluginsFile returns the absolute path of the profile's plugins.toml.
 func PluginsFile(cfg *config.Config) string {
-	if named := strings.TrimSpace(cfg.GetString(nemorelayconfig.PluginsFile)); named != "" {
-		return named
-	}
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), nemorelayconfig.Folder, nemorelayconfig.File)
+	return cfg.GetPath(nemorelayconfig.PluginsFile)
 }
 
 // Log the runtime of the profile writes its standard error to

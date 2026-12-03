@@ -26,6 +26,23 @@ func NewRows(kit *tui.Kit, hub *cards.Hub, service configv1connect.ConfigService
 	return &Rows{s: newSettings(kit, service, profile).on(hub)}
 }
 
+// Alone opens the control of the setting at key by itself over the window, with no settings menu under it.
+// Esc closes it onto the window. A toast says each value it keeps.
+func Alone(kit *tui.Kit, service configv1connect.ConfigServiceClient, profile, key string) tea.Cmd {
+	rows := NewRows(kit, nil, service, profile)
+	return rows.Load(func() tea.Cmd {
+		setting := rows.Setting(key)
+		switch {
+		case rows.Err() != nil:
+			// The failed reading already showed its own toast.
+			return nil
+		case setting == nil:
+			return kit.WM.Toast("There is no setting named "+key+".", wm.Warn, wm.DefaultToastTTL)
+		}
+		return rows.Change(setting)
+	})
+}
+
 // Reads the settings again, refreshes the lists that watch them, then runs then. Then runs once the reading is over whether or not the
 // settings could be read, so a page that waits for its option rows never waits for good: a reading that failed says why under the hub,
 // Err tells the page so, and the rows stay as they were last read. The first time the rows of a page are loaded is the page opening,
@@ -191,7 +208,7 @@ func (r *Rows) AdvancedOf(key, of string, everyday []*configv1.Setting, advanced
 	}
 	about := "Settings of " + of + " that few people change"
 	return r.s.advancedCells(rare), func() tea.Cmd {
-		return r.s.hub.Push(r.s.list("Advanced", key, about, "Search in "+of, func(bool) []row { return r.s.rowsOf(advanced()) }))
+		return r.s.hub.Push(r.s.list("Advanced", key, about, func(bool) []row { return r.s.rowsOf(advanced()) }))
 	}, true
 }
 
@@ -282,14 +299,6 @@ func (s *settings) group(setting *configv1.Setting) []*configv1.Setting {
 	return out
 }
 
-// Mark before a value that was changed from its default
-func changedMark(plain bool) string {
-	if plain {
-		return "*"
-	}
-	return "●"
-}
-
 // What enter, reset and reload do on the rows a list shows
 func (s *settings) rowActions(shown *[]row) map[string]func(*cards.List, int) tea.Cmd {
 	return map[string]func(*cards.List, int) tea.Cmd{
@@ -324,9 +333,6 @@ func (s *settings) reset(l *cards.List, setting *configv1.Setting) tea.Cmd {
 		return s.fail(locked(setting))
 	}
 	text := "Reset " + setting.GetTitle() + "?"
-	if !setting.GetSecret() {
-		text = "Reset " + setting.GetTitle() + " to " + setting.GetDefaultShown() + "?"
-	}
 	values := map[string]string{}
 	for _, each := range s.group(setting) {
 		values[each.GetKey()] = s.cleared(each)
@@ -391,7 +397,7 @@ func (s *settings) hints(shown []row, i int) []wm.Hint {
 }
 
 // List of the rows of one section over the hub: what is set there, then name and value of each row, the highlighted one explained under it
-func (s *settings) list(title, key, about, search string, rows func(searching bool) []row) *cards.List {
+func (s *settings) list(title, key, about string, rows func(searching bool) []row) *cards.List {
 	var shown []row
 	var list *cards.List
 	// What the list drew of its rows, each kept until the settings are read again
@@ -404,7 +410,6 @@ func (s *settings) list(title, key, about, search string, rows func(searching bo
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  search,
 		Intro:   func() []string { return intro },
 		Columns: Columns,
 		Rows: func() [][]string {
@@ -434,7 +439,7 @@ func (s *settings) list(title, key, about, search string, rows func(searching bo
 // or all it has. Typing searches the section and everything under it
 func (s *settings) sectionList(section *configv1.Section) *cards.List {
 	key := section.GetKey()
-	return s.list(section.GetTitle(), "settings:"+key, section.GetDescription(), "Search in "+section.GetTitle(), func(searching bool) []row {
+	return s.list(section.GetTitle(), "settings:"+key, section.GetDescription(), func(searching bool) []row {
 		if searching {
 			return s.found(key)
 		}
@@ -479,7 +484,7 @@ func (s *settings) advanced(section *configv1.Section) tea.Cmd {
 // Tag tells lists of other advanced settings of the same section apart
 func (s *settings) behind(section *configv1.Section, tag string, rows func(searching bool) []row) tea.Cmd {
 	about := "Settings of " + section.GetTitle() + " that few people change"
-	return s.hub.Push(s.list("Advanced", "settings:"+section.GetKey()+tag+":advanced", about, "Search in "+section.GetTitle(), rows))
+	return s.hub.Push(s.list("Advanced", "settings:"+section.GetKey()+tag+":advanced", about, rows))
 }
 
 // The row that opens the advanced settings of one section alone and what it opens, the keys left out, with the keys a picker covers when
@@ -697,11 +702,7 @@ func (s *settings) cells(r row) []string {
 		return []string{s.name(r), opens, render.Dim(r.act.about, t)}
 	}
 	value, _ := s.value(r.setting)
-	mark := ""
-	if s.yours(r.setting) {
-		mark = render.Cool(changedMark(t.Plain), t)
-	}
-	return []string{s.name(r), mark, value}
+	return []string{s.name(r), "", value}
 }
 
 // What a row that opens a section says is inside: how many settings, and how many of them were changed. For the advanced settings of a
@@ -739,9 +740,9 @@ func counted(total, changed int) string {
 	return said
 }
 
-// Value of a setting as a row shows it: what its picker says, else the words the server gives, a list of text cut after its last whole
-// item that fits and any other value cut at the room a row has, then where it comes from when that is not this screen, or the variables
-// it references that are not set. Whether it was cut
+// Value of a setting as a row shows it: what its picker says, else the value as the server gives it, a list of text cut after its last
+// whole item that fits and any other value cut at the room a row has, nothing for a value that names a variable that is not set; then its
+// tags. Whether it was cut
 func (s *settings) value(setting *configv1.Setting) (string, bool) {
 	shown, cut := s.shown(setting), false
 	// A list of records is said as the server says it, how many it holds, its records being no items of text
@@ -753,16 +754,47 @@ func (s *settings) value(setting *configv1.Setting) (string, bool) {
 	} else if ansi.StringWidth(shown) > valueRoom {
 		shown, cut = ansi.Truncate(shown, valueRoom, s.kit.Env.Theme.Glyphs.Ellipsis), true
 	}
-	switch {
-	case setting.GetLocked() != "" || setting.GetSource() == configv1.Source_SOURCE_MANAGED:
-		shown += " (locked)"
-	case setting.GetSource() == configv1.Source_SOURCE_ENVIRONMENT:
-		shown += " (from " + setting.GetVariable() + ")"
-	case setting.GetVariable() != "":
-		// The variables a reference in the value names that are not set, which its detail says where to set
-		shown += " (" + setting.GetVariable() + " not set)"
+	if setting.GetVariable() != "" && setting.GetSource() != configv1.Source_SOURCE_ENVIRONMENT {
+		shown = ""
+	}
+	// One tag after the value, the first of them, dim and never cutting the value
+	if tags := s.tags(setting); len(tags) > 0 {
+		tag := render.Dim(tags[0], s.kit.Env.Theme)
+		if shown != "" {
+			tag = render.Dim(" · ", s.kit.Env.Theme) + tag
+		}
+		shown += tag
 	}
 	return shown, cut
+}
+
+// Words that say where a setting's value stands, the first one first: invalid for a value written that the setting can't take, locked,
+// the variable it is read from or names unset, when a change takes hold where that is later than at once, changed, and what an unset
+// value follows
+func (s *settings) tags(setting *configv1.Setting) []string {
+	var tags []string
+	if setting.GetInvalid() {
+		tags = append(tags, "invalid")
+	}
+	switch {
+	case setting.GetLocked() != "" || setting.GetSource() == configv1.Source_SOURCE_MANAGED:
+		tags = append(tags, "locked")
+	case setting.GetVariable() != "":
+		tags = append(tags, "env "+setting.GetVariable())
+	}
+	switch setting.GetApply() {
+	case configv1.Apply_APPLY_RESTART:
+		tags = append(tags, "restart")
+	case configv1.Apply_APPLY_NEW_SESSIONS:
+		tags = append(tags, "new sessions")
+	}
+	if s.yours(setting) {
+		tags = append(tags, "changed")
+	}
+	if from := setting.GetFrom(); from != "" {
+		tags = append(tags, from)
+	}
+	return tags
 }
 
 // The value in words: what the picker of its kind says of the values held, else what the server says
@@ -806,15 +838,10 @@ func locked(setting *configv1.Setting) string {
 	return setting.GetTitle() + " can't be changed here. " + setting.GetLocked()
 }
 
-// When a change of the setting takes hold, nothing for one that does at once or says nothing of it
+// When a change of the setting takes hold where no tag says it: from the next message; nothing for any other
 func applies(setting *configv1.Setting) string {
-	switch setting.GetApply() {
-	case configv1.Apply_APPLY_NEXT_MESSAGE:
+	if setting.GetApply() == configv1.Apply_APPLY_NEXT_MESSAGE {
 		return "Takes effect from your next message"
-	case configv1.Apply_APPLY_NEW_SESSIONS:
-		return "Takes effect in new sessions"
-	case configv1.Apply_APPLY_RESTART:
-		return "Takes effect after icebath restarts"
 	}
 	return ""
 }
@@ -841,8 +868,8 @@ func (s *settings) detail(r row, cut bool) []string {
 		lines = append(lines, "The "+skill+" skill asks for this value.")
 	}
 	var facts []string
-	if !setting.GetSecret() && setting.GetDefaultShown() != "" {
-		facts = append(facts, "Default: "+setting.GetDefaultShown())
+	if shown := setting.GetDefaultShown(); !setting.GetSecret() && shown != "" && shown != setting.GetShown() {
+		facts = append(facts, "Default: "+shown)
 	}
 	facts = append(facts, setting.GetBounds(), applies(setting))
 	if slash := setting.GetSlash(); slash != "" {
@@ -851,18 +878,18 @@ func (s *settings) detail(r row, cut bool) []string {
 	if facts = slices.DeleteFunc(facts, func(fact string) bool { return fact == "" }); len(facts) > 0 {
 		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
 	}
-	switch {
-	case setting.GetLocked() != "":
-		lines = append(lines, render.Warm("Locked. "+setting.GetLocked(), t))
-	case setting.GetSource() == configv1.Source_SOURCE_MANAGED:
-		lines = append(lines, render.Warm("Locked. Your administrator sets this.", t))
-	case setting.GetSource() == configv1.Source_SOURCE_ENVIRONMENT:
-		lines = append(lines, render.Warm("Set by the environment variable "+setting.GetVariable()+", which wins over this screen.", t))
-	case s.yours(setting):
-		lines = append(lines, render.Cool("You changed this. "+s.kit.Env.Keys.Display("hub.remove")+" puts the default back.", t))
+	// Every tag that applies, where the row shows the first; and why a setting is locked where something says why
+	if tags := s.tags(setting); len(tags) > 0 {
+		lines = append(lines, render.Dim(strings.Join(tags, " · "), t))
 	}
-	if s.global(setting.GetSection()) {
+	if why := setting.GetLocked(); why != "" {
+		lines = append(lines, render.Warm(why, t))
+	}
+	switch {
+	case s.global(setting.GetSection()):
 		lines = append(lines, render.Dim("Shared by every profile.", t))
+	case s.profile != "":
+		lines = append(lines, render.Dim("Applies to the "+s.profile+" profile only.", t))
 	}
 	var keys, variables []string
 	for _, each := range s.group(setting) {

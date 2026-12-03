@@ -42,7 +42,7 @@ var (
 	did   = map[string]string{"create": "created", "patch": "edited", "write_file": "wrote", "remove_file": "removed"}
 )
 
-// How the chat shows the skill tools: the skills listed as a table under their count, a skill read as what it is for and what it still
+// How a window shows the skill tools: the skills listed as a table under their count, a skill read as what it is for and what it still
 // needs over its instructions, and a change as what it did to each skill
 type results struct{}
 

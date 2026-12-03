@@ -175,7 +175,7 @@ func (s *screen) toggle(skill *skillsv1.Skill, where string) tea.Cmd {
 
 // Turns the skills named on or off, in every app or in the one named alone, saying what the service says it did
 func (s *screen) switchSkills(names []string, on bool, where string) tea.Cmd {
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	request := &skillsv1.ToggleRequest{Scope: s.scope(), Names: names, Enabled: on, Surface: where}
 	return tui.Call(s.hub, func() (*skillsv1.ToggleResponse, error) {
 		return s.service.Toggle(s.kit.Env.Ctx, request)
@@ -560,7 +560,7 @@ func (s *screen) apps(name string, skill *skillsv1.Skill) []deed {
 // A page of the skill as the agent loads it: what it is for, what it still needs, its tags, files and task, how it is written, and its
 // SKILL.md
 func (s *screen) readSkill(name string) tea.Cmd {
-	s.hub.Busy("Reading " + name + "…")
+	s.hub.Busy("Reading " + name + "...")
 	request := &skillsv1.ShowRequest{Scope: s.scope(), Name: name}
 	return tui.Call(s.hub, func() (reading, error) { return s.fetch(request) }, func(read reading) tea.Cmd {
 		s.hub.Quiet()
@@ -647,11 +647,11 @@ func readLines(response *skillsv1.ShowResponse, t theme.Theme) []string {
 // page l
 func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 	choices := []tui.Choice{
-		{ID: "follow", Title: "Take updates again", Detail: "Your copy stays until the next update of " + name + " replaces it", Verb: "Reset"},
-		{ID: "restore", Title: "Put the copy icebath comes with back", Detail: "Deletes your copy, after a question", Verb: "Put back"},
+		{ID: "follow", Title: "Resume updates", Detail: "Your copy stays until the next update of " + name + " replaces it", Verb: "Reset"},
+		{ID: "restore", Title: "Restore the original", Detail: "Deletes your copy, after a question", Verb: "Put back"},
 	}
 	run := func(restore bool) tea.Cmd {
-		s.hub.Busy("Resetting " + name + "…")
+		s.hub.Busy("Resetting " + name + "...")
 		request := &skillsv1.ResetRequest{Scope: s.scope(), Name: name, Restore: restore}
 		return tui.Call(s.hub, func() (*skillsv1.ResetResponse, error) {
 			return s.service.Reset(s.kit.Env.Ctx, request)
@@ -676,7 +676,7 @@ func (s *screen) uninstall(l *cards.List, skill *skillsv1.Skill) tea.Cmd {
 	}
 	l.Confirm(cards.Question{Text: "Uninstall " + skill.GetName() + "? Its files are deleted, and the agent is no longer offered it.", Verb: "Uninstall",
 		Deletes: true}, func() tea.Cmd {
-		s.hub.Busy("Uninstalling " + skill.GetName() + "…")
+		s.hub.Busy("Uninstalling " + skill.GetName() + "...")
 		request := &skillsv1.UninstallRequest{Scope: s.scope(), Name: skill.GetName()}
 		return tui.Call(s.hub, func() (*skillsv1.UninstallResponse, error) {
 			return s.service.Uninstall(s.kit.Env.Ctx, request)

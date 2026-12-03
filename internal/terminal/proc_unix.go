@@ -4,20 +4,15 @@ package terminal
 
 import (
 	"cmp"
-	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
@@ -70,87 +65,6 @@ func launch(cmd *exec.Cmd) error { return cmd.Start() }
 func enter(*exec.Cmd) {}
 
 func groupOf(pid int) (int, error) { return syscall.Getpgid(pid) }
-
-// Start time of a process, kernel ticks on Linux else ps's lstart in centiseconds
-func StartTime(pid int) (int64, bool) {
-	if pid <= 0 {
-		return 0, false
-	}
-	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
-		fields := statFields(string(data))
-		if len(fields) > 19 {
-			if ticks, err := strconv.ParseInt(fields[19], 10, 64); err == nil {
-				return ticks, true
-			}
-		}
-		return 0, false
-	}
-	out, err := proc.Helper(context.Background(), nil, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
-	text := strings.TrimSpace(string(out))
-	if err != nil || text == "" {
-		return 0, false
-	}
-	for _, layout := range []string{"Mon Jan _2 15:04:05 2006", "Mon _2 Jan 15:04:05 2006", "Mon Jan _2 15:04:05 MST 2006"} {
-		if t, err := time.ParseInLocation(layout, text, time.Local); err == nil {
-			return t.UnixNano() / 1e7, true
-		}
-	}
-	return 0, false
-}
-
-// Fields of /proc/<pid>/stat after the command name, the state first
-func statFields(stat string) []string {
-	end := strings.LastIndexByte(stat, ')')
-	if end < 0 {
-		return nil
-	}
-	return strings.Fields(stat[end+1:])
-}
-
-// Whether the process exists, though it may be a zombie
-func Running(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
-// Whether the process exited and waits for its parent to reap it
-func zombie(pid int) bool {
-	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
-		fields := statFields(string(data))
-		return len(fields) > 0 && fields[0] == "Z"
-	}
-	out, err := proc.Helper(context.Background(), nil, "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
-}
-
-// Whether the process runs and is no zombie, and its start time with whether that could be read, from one read of its stat file where
-// this machine has one
-func standing(pid int) (bool, int64, bool) {
-	if !Running(pid) {
-		return false, 0, false
-	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		if zombie(pid) {
-			return false, 0, false
-		}
-		start, ok := StartTime(pid)
-		return true, start, ok
-	}
-	fields := statFields(string(data))
-	if len(fields) > 0 && fields[0] == "Z" {
-		return false, 0, false
-	}
-	if len(fields) > 19 {
-		if ticks, err := strconv.ParseInt(fields[19], 10, 64); err == nil {
-			return true, ticks, true
-		}
-	}
-	return true, 0, false
-}
 
 func terminate(pid int) { signal(pid, syscall.SIGTERM) }
 func kill(pid int)      { signal(pid, syscall.SIGKILL) }
@@ -339,15 +253,6 @@ func forceKillTree(p *HostProc) {
 		syscall.Kill(-pgid, syscall.SIGKILL)
 	}
 	p.Kill()
-}
-
-// Inode and change time of the file at path
-func fileIdentity(path string) (uint64, int64) {
-	var st unix.Stat_t
-	if unix.Stat(path, &st) != nil {
-		return 0, 0
-	}
-	return uint64(st.Ino), st.Ctim.Nano()
 }
 
 func linkCount(st os.FileInfo) uint64 {

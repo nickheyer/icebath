@@ -23,13 +23,13 @@ func Register(cfg *config.Config) {
 	settings = append(settings,
 		config.Setting{Key: BotID, Title: "Bot account", About: "The account that the bot writes as.",
 			Help: "Yuanbao names it when the bot signs in, so set it only for a bot that Yuanbao names none for.", Default: "",
-			Zero: "From sign-in", Env: []string{"YUANBAO_BOT_ID"}, Advanced: true},
+			Empty: true, Env: []string{"YUANBAO_BOT_ID"}, Advanced: true},
 		config.Setting{Key: SocketURL, Title: "Socket address", About: "The address of the socket that the bot hears on.", Default: DefaultSocketURL,
 			Starts: []string{"ws://", "wss://"}, Advanced: true},
 		config.Setting{Key: APIDomain, Title: "Service address", About: "The address of the service that signs the bot in.", Default: DefaultAPIDomain,
 			Starts: []string{"http://", "https://"}, Advanced: true},
 		config.Setting{Key: RouteEnv, Title: "Service route", About: "Which of Yuanbao's environments the bot's requests go to.",
-			Help: "Leave it as it is for the service everyone uses.", Default: "", Zero: "Usual service", Advanced: true})
+			Help: "Leave it as it is for the service everyone uses.", Default: "", Empty: true, Advanced: true})
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,

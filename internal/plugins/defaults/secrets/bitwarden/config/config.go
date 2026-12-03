@@ -35,7 +35,7 @@ const (
 // Variable naming another Bitwarden region or a server of the user's own, which bws reads
 const ServerURLEnv = "BWS_SERVER_URL"
 
-// Bitwarden Password Manager as a source of website logins for the vault
+// Bitwarden Password Manager as a source of website accounts for the vault
 var (
 	VaultKey     = vaultconfig.Key + "." + Name
 	VaultEnabled = VaultKey + ".enabled"

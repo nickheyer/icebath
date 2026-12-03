@@ -12,7 +12,7 @@ import (
 
 type checks struct{}
 
-// What makes Bitwarden unsafe as a store of keys and logins: a server reached unencrypted, and a program others can change
+// What makes Bitwarden unsafe as a store of keys and accounts: a server reached unencrypted, and a program others can change
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }

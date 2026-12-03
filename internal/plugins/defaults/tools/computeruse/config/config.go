@@ -15,7 +15,7 @@ const (
 	DriverCommand = Key + ".driver_command"
 	// A locally built CuaDriver.app without the publisher's signature is accepted
 	AllowUnsignedDriver = Key + ".allow_unsigned_driver"
-	// The driver starts at each login on Windows
+	// The driver starts at each sign-in on Windows
 	Autostart = Key + ".autostart"
 	// Most elements one accessibility walk lists, and the longest edge of a screenshot
 	AXMaxElements     = Key + ".ax_max_elements"

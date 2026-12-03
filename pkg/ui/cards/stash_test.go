@@ -165,7 +165,7 @@ func TestStash(t *testing.T) {
 		if got := StashPreview(strings.Repeat("x\n", 30), 200); strings.Contains(got, "\n") {
 			t.Fatalf("%q holds a line break", got)
 		}
-		if got := StashPreview(strings.Repeat("y", 500), 20); utf8.RuneCountInString(got) != 20 || !strings.HasSuffix(got, "…") {
+		if got := StashPreview(strings.Repeat("y", 500), 20); utf8.RuneCountInString(got) != 20 || !strings.HasSuffix(got, "...") {
 			t.Fatalf("%q is not cut to 20 with an ellipsis", got)
 		}
 	})

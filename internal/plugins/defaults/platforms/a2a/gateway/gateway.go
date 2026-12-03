@@ -8,7 +8,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a task that nothing waits on may stand before it counts as lost, at least and at most, and how often such tasks are looked for
+// The orphan limit bounds, and how often a waited task past the limit is checked.
 const (
 	leastOrphan = 5 * time.Minute
 	mostOrphan  = 24 * time.Hour
@@ -235,16 +234,16 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 		owner:        s,
 		slug:         slugOf(cfg.GetString(a2aconfig.Path)),
 		name:         strings.TrimSpace(cfg.GetString(a2aconfig.AgentName)),
-		description:  strs.Filled(cfg.GetString(a2aconfig.Description), a2aconfig.DefaultDescription),
+		description:  cfg.GetString(a2aconfig.Description),
 		public:       strings.TrimSpace(cfg.GetString(a2aconfig.PublicURL)),
-		organisation: strs.Filled(cfg.GetString(a2aconfig.ProviderOrg), a2aconfig.DefaultProviderOrg),
+		organisation: cfg.GetString(a2aconfig.ProviderOrg),
 		provider:     strings.TrimSpace(cfg.GetString(a2aconfig.ProviderURL)),
 		listed:       cfg.GetStringSlice(a2aconfig.Toolsets),
-		replyWait:    max(cfg.GetDuration(a2aconfig.ReplyTimeout), time.Second),
-		maxTurns:     min(max(cfg.GetInt(a2aconfig.MaxTurns), 1), 20),
+		replyWait:    cfg.GetDuration(a2aconfig.ReplyTimeout),
+		maxTurns:     cfg.GetInt(a2aconfig.MaxTurns),
 		tasks:        newTasks(),
 		turns:        &turns{taken: map[string]turn{}},
-		limiter:      &limiter{limit: max(cfg.GetInt(a2aconfig.RateLimit), 1), asked: map[string][]time.Time{}},
+		limiter:      &limiter{limit: cfg.GetInt(a2aconfig.RateLimit), asked: map[string][]time.Time{}},
 		metrics:      s.counted(cfg),
 		records:      recordsOf(cfg),
 		pending:      map[string][]*waiting{},
@@ -253,12 +252,6 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	a.shownSlug = slugOf(written(cfg, a2aconfig.Path))
 	if reserved[a.slug] {
 		return nil, fmt.Errorf("The path %s is taken by A2A itself. Give this profile's agent another in /settings a2a.", a.shownSlug)
-	}
-	if a.name == "" {
-		a.name = "icebath-agent"
-		if host, err := os.Hostname(); err == nil && host != "" {
-			a.name = "icebath-" + host
-		}
 	}
 	a.security = security{
 		bearer:     strings.TrimSpace(cfg.GetString(a2aconfig.BearerToken)),
@@ -318,18 +311,30 @@ func (a *agent) told() string {
 	return a.exchange.Addr()
 }
 
-// Fails the tasks nothing waits on any more once they stood too long, so a caller that asks about one hears it is lost
+// watch fails orphaned tasks, sleeping until one may expire or a task starts.
 func (a *agent) watch(ctx context.Context) {
-	ticker := time.NewTicker(orphanEvery)
-	defer ticker.Stop()
+	limit := min(max(a.replyWait, leastOrphan), mostOrphan)
 	for {
+		stale, next := a.tasks.orphans(limit, a.waits)
+		for range stale {
+			a.metrics.failed.Add(1)
+		}
+		var timer *time.Timer
+		var due <-chan time.Time
+		if !next.IsZero() {
+			timer = time.NewTimer(time.Until(next))
+			due = timer.C
+		}
 		select {
 		case <-ctx.Done():
+		case <-due:
+		case <-a.tasks.made:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
 			return
-		case <-ticker.C:
-			for range a.tasks.orphans(min(max(a.replyWait, leastOrphan), mostOrphan), a.waits) {
-				a.metrics.failed.Add(1)
-			}
 		}
 	}
 }

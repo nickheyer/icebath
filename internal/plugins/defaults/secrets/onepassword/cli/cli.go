@@ -12,7 +12,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
@@ -61,7 +60,7 @@ func (o onepassword) setup() *cobra.Command {
 				" with op,", "the 1Password command line tool, installed and signed in on this computer.", "",
 				"To install op and sign in, follow "+c.Paint(onepasswordconfig.Docs, cli.Cyan)+".")
 			c.Step(1, "Find op")
-			set, err := o.service.Setup(cmd.Context(), &onepasswordv1.SetupRequest{Profile: picked.Picked(cmd.Context()), Account: account, TokenEnv: tokenEnv, Token: token, BinaryPath: binaryPath})
+			set, err := o.service.Setup(cmd.Context(), &onepasswordv1.SetupRequest{Account: account, TokenEnv: tokenEnv, Token: token, BinaryPath: binaryPath})
 			if err != nil {
 				return err
 			}
@@ -118,24 +117,18 @@ func (o onepassword) status() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			state, err := o.service.State(cmd.Context(), &onepasswordv1.StateRequest{Profile: picked.Picked(cmd.Context())})
+			state, err := o.service.State(cmd.Context(), &onepasswordv1.StateRequest{})
 			if err != nil {
 				return err
 			}
 			account := state.GetAccount()
-			if account == "" {
-				account = c.Paint("The one op uses", cli.Dim)
-			}
 			binary := c.Paint("Not found", cli.Yellow)
 			if state.GetBinary() != "" {
 				binary = state.GetBinary() + ", " + state.GetVersion()
 			}
-			reuse := "Not reused"
-			if ttl := state.GetCacheTtl(); ttl > 0 {
-				reuse = strs.Span(time.Duration(ttl) * time.Second)
-			}
+			reuse := strs.Span(time.Duration(state.GetCacheTtl()) * time.Second)
 			// A setting written as a reference is shown as it is written, the state saying what it reads as
-			written := secretscli.References(cmd.Context(), o.settings, picked.Picked(cmd.Context()), onepasswordconfig.Enabled,
+			written := secretscli.References(cmd.Context(), o.settings, "", onepasswordconfig.Enabled,
 				onepasswordconfig.Override, onepasswordconfig.CacheTTL)
 			c.Pairs("1Password", [][2]string{
 				{"Load", cmp.Or(written[onepasswordconfig.Enabled], c.OnOff(state.GetEnabled()))},
@@ -186,7 +179,7 @@ func (o onepassword) token() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			ctx := cmd.Context()
-			state, err := o.service.State(ctx, &onepasswordv1.StateRequest{Profile: picked.Picked(ctx)})
+			state, err := o.service.State(ctx, &onepasswordv1.StateRequest{})
 			if err != nil {
 				return err
 			}
@@ -208,7 +201,7 @@ func (o onepassword) token() *cobra.Command {
 			if !noVerify {
 				c.Say("Checking the token with op…")
 			}
-			rotated, err := o.service.Token(ctx, &onepasswordv1.TokenRequest{Profile: picked.Picked(ctx), Token: token, Verify: !noVerify})
+			rotated, err := o.service.Token(ctx, &onepasswordv1.TokenRequest{Token: token, Verify: !noVerify})
 			if err != nil {
 				return err
 			}
@@ -240,7 +233,7 @@ func (o onepassword) set() *cobra.Command {
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			bound, err := o.stores.Bind(cmd.Context(), &secretsv1.BindRequest{Profile: picked.Picked(cmd.Context()), Name: onepasswordconfig.Name, Variable: args[0], Reference: args[1]})
+			bound, err := o.stores.Bind(cmd.Context(), &secretsv1.BindRequest{Name: onepasswordconfig.Name, Variable: args[0], Reference: args[1]})
 			if err != nil {
 				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 			}
@@ -255,7 +248,7 @@ func (o onepassword) remove() *cobra.Command {
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			removed, err := o.stores.Unbind(cmd.Context(), &secretsv1.UnbindRequest{Profile: picked.Picked(cmd.Context()), Name: onepasswordconfig.Name, Variable: args[0]})
+			removed, err := o.stores.Unbind(cmd.Context(), &secretsv1.UnbindRequest{Name: onepasswordconfig.Name, Variable: args[0]})
 			if err != nil {
 				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 			}
@@ -291,7 +284,7 @@ func (o onepassword) sync() *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			synced, err := o.stores.Preview(cmd.Context(), &secretsv1.PreviewRequest{Profile: picked.Picked(cmd.Context()), Name: onepasswordconfig.Name, Apply: apply})
+			synced, err := o.stores.Preview(cmd.Context(), &secretsv1.PreviewRequest{Name: onepasswordconfig.Name, Apply: apply})
 			if err != nil {
 				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 			}

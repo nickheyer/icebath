@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
@@ -92,7 +93,7 @@ func (s *service) listed(ctx context.Context, archived bool, message string) (*k
 		counts := s.verbs.counts(ctx, found, false)
 		out := &kanbanv1.Board{Slug: found.Slug, Name: found.Name, Description: found.Description, Icon: found.Icon, Color: found.Color,
 			Workdir: found.Workdir, Current: found.Slug == current, Archived: found.Archived, Counts: map[string]int32{},
-			Total: int32(total(counts)), Project: found.Project, ProjectTitle: names.Title(found.Project)}
+			Total: int32(total(counts)), Project: found.Project, ProjectTitle: names.Title(found.Project), Writable: found.Writable}
 		for status, n := range counts {
 			out.Counts[status] = int32(n)
 		}
@@ -132,6 +133,10 @@ func (s *service) SaveBoard(ctx context.Context, request *kanbanv1.SaveBoardRequ
 	}
 	spec := board.BoardSpec{Name: request.Name, Description: request.Description, Icon: request.Icon, Color: request.Color,
 		Workdir: request.Workdir, Project: request.Project}
+	if request.Writable != nil {
+		folders := request.GetWritable().GetFolders()
+		spec.Writable = &folders
+	}
 	var saved, before board.Board
 	var err error
 	if request.GetCreate() {
@@ -203,7 +208,7 @@ func (s *service) shown(store *board.Store, names *board.Names, task board.Task,
 		BlockKind: task.BlockKind, Tenant: task.Tenant, Failures: int32(task.Failures),
 		Live: live, Here: s.dispatcher.Running(store.Slug(), task.ID),
 		Parents: int32(parents), Children: int32(children), Body: task.Body, Workspace: workspace, Branch: task.Workspace.Branch,
-		Until: stamp(task.Until), Project: names.Title(task.Project)}
+		Until: stamp(task.Until), Project: names.Title(task.Project), Writable: task.Writable}
 }
 
 // The task as a row of the screens with its links as counted, whether an attempt holds it asked of its lock while it runs
@@ -324,11 +329,20 @@ func (s *service) Save(ctx context.Context, request *kanbanv1.SaveRequest) (*kan
 	if err != nil {
 		return nil, err
 	}
+	var folders []string
+	if request.Writable != nil {
+		if folders, err = filesconfig.JobFolders(request.GetWritable().GetFolders()); err != nil {
+			return nil, invalid(err)
+		}
+	}
 	if id := strings.TrimSpace(request.GetId()); id != "" {
 		change := board.Edit{Title: request.Title, Body: request.Body}
 		if request.Priority != nil {
 			priority := int(request.GetPriority())
 			change.Priority = &priority
+		}
+		if request.Writable != nil {
+			change.Writable = &folders
 		}
 		if _, err := store.Edit(ctx, id, change, cfg.Profile()); err != nil {
 			return nil, invalid(err)
@@ -347,7 +361,7 @@ func (s *service) Save(ctx context.Context, request *kanbanv1.SaveRequest) (*kan
 	}
 	created, err := store.Create(ctx, board.Spec{Title: request.GetTitle(), Body: request.GetBody(), Assignee: request.GetAssignee(),
 		Parents: request.GetParents(), Priority: int(request.GetPriority()), Triage: request.GetTriage(), Skills: request.GetSkills(),
-		Effort: effort, Session: request.GetSession(), CreatedBy: cfg.Profile(), Project: project, Unlinked: unlinked})
+		Effort: effort, Session: request.GetSession(), CreatedBy: cfg.Profile(), Project: project, Unlinked: unlinked, Writable: folders})
 	if err != nil {
 		return nil, invalid(err)
 	}

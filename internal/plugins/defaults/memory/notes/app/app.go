@@ -1,4 +1,4 @@
-// How the chat shows the memory tool: the file it writes and how many changes beside its title, each entry the write added, changed or
+// How a window shows the memory tool: the file it writes and how many changes beside its title, each entry the write added, changed or
 // removed under it, and why a write saved nothing in the words the tool told the person
 package app
 

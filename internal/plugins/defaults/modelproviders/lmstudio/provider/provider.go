@@ -27,7 +27,6 @@ func (s specs) Specs() []provider.Spec {
 		BaseURLEnv:         lmstudioconfig.BaseURLEnv,
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
-		AuthType:           provider.AuthTypeAPIKey,
 		KeyEnv:             []string{lmstudioconfig.APIKeyEnv},
 		Aliases:            []string{"lm-studio", "lm_studio"},
 		DefaultModel:       lmstudioconfig.DefaultModel,

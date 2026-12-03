@@ -55,7 +55,7 @@ func ToolName(server, tool string) string {
 // Utility tool every server may get for a capability it advertises
 type utility struct {
 	key, family, description string
-	// Name the chat shows and what it lets the agent do, for a person, the server's name in place of %s
+	// Name a window shows and what it lets the agent do, for a person, the server's name in place of %s
 	title, about string
 	properties   map[string]any
 	required     []string

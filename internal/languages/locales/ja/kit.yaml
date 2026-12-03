@@ -2,7 +2,6 @@
 "↑ %d more": "↑ あと %d 件"
 "↓ %d more": "↓ あと %d 件"
 "Nothing matches.": "一致するものはありません。"
-"Search commands": "コマンドを検索"
 "TABS %d": "タブ %d"
 "Copied %d line. ⟨plural⟩ Copied %d lines.":
   other: "%d 行をコピーしました。"
@@ -17,14 +16,13 @@
 "%d line selected ⟨plural⟩ %d lines selected":
   other: "%d 行を選択中"
 "Removed the attached images.": "添付した画像を削除しました。"
-"Type / for commands, or %s for the command palette": "/ でコマンド、%s でコマンドパレット"
 "history %d/%d": "履歴 %d/%d"
 "No match:": "一致なし:"
 "Search this session:": "このセッションを検索:"
 "Search history:": "履歴を検索:"
 "Done": "完了"
-"This can't be empty.": "空欄にはできません。"
-"Enter a number.": "数値を入力してください。"
+"required": "必須"
+"a number": "数値"
 "▸ More options": "▸ その他のオプション"
 "▾ Fewer options": "▾ オプションを減らす"
 "No": "いいえ"
@@ -33,7 +31,6 @@
 "Press enter to close": "Enter で閉じる"
 "%s found ⟨plural⟩ %s found":
   other: "%s 件見つかりました"
-"Search": "検索"
 "Nothing here yet.": "まだ何もありません。"
 "Nothing matches “%s”.": "「%s」に一致するものはありません。"
 "%s clears the search.": "%s で検索をクリアします。"
@@ -44,15 +41,20 @@
 "next": "次へ"
 "show": "表示"
 "change": "変更"
+"copy": "コピー"
 "Next": "次へ"
 "choose": "選択"
 "Nothing here starts with that.": "これで始まるものはありません。"
 "+%s more ⟨plural⟩ +%s more":
   other: "+あと %s 件"
-"Reading the folder…": "フォルダーを読み込み中…"
-"Loading…": "読み込み中…"
+"Reading the folder...": "フォルダーを読み込み中..."
+"Loading...": "読み込み中..."
 "Nothing to choose from.": "選べるものがありません。"
-"searching for \"%s\"…": "\"%s\" を検索中…"
+"Add an item": "項目を追加"
+"%s is already in the list.": "%s はすでにリストにあります。"
+"Remove %s?": "%s を外しますか？"
+"Remove": "外す"
+"searching for \"%s\"...": "\"%s\" を検索中..."
 "%d-%d of %d": "%d-%d / %d"
 "playing, %s of %s": "再生中、%s / %s"
 "%s of %s": "%s / %s"
@@ -92,8 +94,8 @@
   other: "画像 %[1]s 枚を添付、%[2]s"
 "%s attached ⟨plural⟩ %s attached":
   other: "%s を添付"
-"reading %s image… ⟨plural⟩ reading %s images…":
-  other: "画像 %s 枚を読み込み中…"
+"reading %s image... ⟨plural⟩ reading %s images...":
+  other: "画像 %s 枚を読み込み中..."
 "Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
   other: "貼り付けた %s 行をチップにまとめました。メッセージと一緒にすべて送信されます。"
 "%s unfolds it.": "%s で展開します。"
@@ -139,6 +141,8 @@
 "%s: %s": "%s: %s"
 "The shell did not start: %s": "シェルを起動できませんでした: %s"
 "Every key now goes to the shell. %s gives them back.": "すべてのキーがシェルに送られます。%s で元に戻します。"
+"Restart %s?": "%s を再起動しますか？"
+"restart": "再起動"
 "Every key now goes to the shell.": "すべてのキーがシェルに送られます。"
 "Window keys work again.": "ウィンドウのキーが再び使えます。"
 "No more prompts. Moving between prompts needs shell integration.": "これ以上の入力はありません。入力の間を移動するにはシェル統合が必要です。"
@@ -168,3 +172,5 @@
 "Replies under way wait until then.": "進行中の返信はそれまで待機します。"
 "Suspending to the shell is not supported on Windows.": "シェルへのサスペンドは Windows ではサポートされていません。"
 "Suspending to the shell needs job control, and the shell that started icebath has none.": "シェルへのサスペンドにはジョブ制御が必要ですが、icebath を起動したシェルにはありません。"
+"%s session ⟨plural⟩ %s sessions":
+  other: "%s 件のセッション"

@@ -17,3 +17,10 @@ const (
 	// Characters one request takes when its setting is unset
 	DefaultLimit = 2000
 )
+
+// SampleAudio and SampleText are the bundled sample's files, relative to the profile's folder.
+const (
+	SampleFolder = "cache/neutts_samples"
+	SampleAudio  = SampleFolder + "/jo.wav"
+	SampleText   = SampleFolder + "/jo.txt"
+)

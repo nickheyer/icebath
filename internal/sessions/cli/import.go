@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -33,7 +33,7 @@ func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Example: "  icebath sessions import\n  icebath sessions import --from codex",
 		Args:    cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
-			listed, err := r.service.Importers(r.ctx(), &sessionsv1.ImportersRequest{Profile: picked.Picked(r.ctx())})
+			listed, err := r.service.Importers(r.ctx(), &sessionsv1.ImportersRequest{})
 			if err != nil {
 				return errors.New(strs.Sentence(tui.Reason(err)))
 			}
@@ -75,8 +75,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 		}
 		labels = append(labels, importer.GetTitle())
 		asked = append(asked, importer)
-		listed, err := r.service.Importable(r.ctx(), &sessionsv1.ImportableRequest{Importer: importer.GetName(), Limit: importListed,
-			Profile: picked.Picked(r.ctx())})
+		listed, err := r.service.Importable(r.ctx(), &sessionsv1.ImportableRequest{Importer: importer.GetName(), Limit: importListed})
 		if err != nil {
 			return "", "", errors.New(strs.Sentence(tui.Reason(err)))
 		}
@@ -99,7 +98,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 	var table [][]string
 	for i, f := range all {
 		c := f.conversation
-		where := "None"
+		where := ""
 		if c.GetDirectory() != "" {
 			where = filepath.Base(c.GetDirectory())
 		}
@@ -130,7 +129,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 // Stores the conversation of the file as a new session of the profile with where it came from, unless the profile imported it before, and
 // says how to continue it in the profile it went to; a file whose path names no agent, or several, asks which made it first
 func (r *run) adopt(path, importer string) error {
-	adopted, err := r.service.Adopt(r.ctx(), &sessionsv1.AdoptRequest{Path: path, Importer: importer, Profile: picked.Picked(r.ctx())})
+	adopted, err := r.service.Adopt(r.ctx(), &sessionsv1.AdoptRequest{Path: path, Importer: importer})
 	if err != nil {
 		return errors.New(strs.Sentence(tui.Reason(err)))
 	}
@@ -138,7 +137,7 @@ func (r *run) adopt(path, importer string) error {
 		return r.which(path, choices)
 	}
 	command := "icebath"
-	if on := adopted.GetProfile(); on != "" && on != picked.Picked(r.ctx()) {
+	if on := adopted.GetProfile(); on != "" && on != client.WindowOf(r.ctx()).Profile() {
 		command += " -p " + on
 	}
 	if adopted.GetBefore() {
@@ -164,7 +163,11 @@ func (r *run) which(path string, choices []*sessionsv1.Importer) error {
 	if !console.Interactive() {
 		var table [][]string
 		for i, choice := range choices {
-			table = append(table, []string{names[i], choice.GetTitle(), cmp.Or(fsx.Tilde(choice.GetFolder()), "None")})
+			folder := ""
+			if choice.GetFolder() != "" {
+				folder = fsx.Tilde(choice.GetFolder())
+			}
+			table = append(table, []string{names[i], choice.GetTitle(), folder})
 		}
 		console.Table([]string{"Name", "Agent", "Folder"}, table)
 		return fmt.Errorf("There is no terminal to pick in. Add --from with %s.", strs.Or(names))

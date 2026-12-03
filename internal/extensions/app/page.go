@@ -303,7 +303,7 @@ func (s *extensions) install(source string) tea.Cmd {
 	if source != "" {
 		return s.inspect(f, source, "")
 	}
-	s.hub.Busy("Reading the catalog…")
+	s.hub.Busy("Reading the catalog...")
 	return tui.Call(s.hub, func() (*extensionsv1.CatalogResponse, error) {
 		return s.service.Catalog(s.kit.Env.Ctx, &extensionsv1.CatalogRequest{Profile: s.profile})
 	}, func(response *extensionsv1.CatalogResponse) tea.Cmd {
@@ -374,7 +374,6 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search the catalog",
 		Intro:   func() []string { return intro },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -428,9 +427,9 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 					return s.inspect(f, offers[i-1].GetName(), "")
 				}
 				fields := []cards.Field{
-					{ID: "source", Label: "Source", Required: true, Placeholder: "owner/repo, https://…, or ~/code/my-extension",
-						Help: "#folder picks a folder of the repository and @ref a branch or tag, such as owner/repo#extensions/clock@v1.0."},
-					{ID: "ref", Label: "Branch or tag", Placeholder: "the repository's default", More: true,
+					{ID: "source", Label: "Source", Required: true,
+						Help: "#folder picks a folder of the repository and @ref a branch or tag."},
+					{ID: "ref", Label: "Branch or tag", More: true,
 						Help: "Fetched in place of an @ref the source names. A folder of this computer takes none."},
 				}
 				return f.Ask("Where the extension is.", fields, "Fetch", func(values map[string]string) tea.Cmd {
@@ -438,7 +437,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 				})
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the catalog again…")
+				s.hub.Busy("Reading the catalog again...")
 				return tui.Call(s.hub, func() (*extensionsv1.CatalogResponse, error) {
 					return s.service.Catalog(s.kit.Env.Ctx, &extensionsv1.CatalogRequest{Profile: s.profile, Fresh: true})
 				}, func(response *extensionsv1.CatalogResponse) tea.Cmd {
@@ -518,7 +517,7 @@ func (s *extensions) offered(o *extensionsv1.Entry) []string {
 func (s *extensions) update(name string) tea.Cmd {
 	title := s.title(name)
 	f := s.kit.Flow(s.hub, "Update "+title)
-	s.hub.Busy("Fetching " + title + "…")
+	s.hub.Busy("Fetching " + title + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.Review, error) {
 		return s.service.Update(s.kit.Env.Ctx, &extensionsv1.UpdateRequest{Profile: s.profile, Name: name})
 	}, func(r *extensionsv1.Review) tea.Cmd {
@@ -530,9 +529,9 @@ func (s *extensions) update(name string) tea.Cmd {
 // Fetches a source, at the branch or tag given when one is, and shows its review
 func (s *extensions) inspect(f *tui.Flow, source, ref string) tea.Cmd {
 	if ref != "" {
-		s.hub.Busy("Fetching " + source + " at " + ref + "…")
+		s.hub.Busy("Fetching " + source + " at " + ref + "...")
 	} else {
-		s.hub.Busy("Fetching " + source + "…")
+		s.hub.Busy("Fetching " + source + "...")
 	}
 	return tui.Call(s.hub, func() (*extensionsv1.Review, error) {
 		return s.service.Inspect(s.kit.Env.Ctx, &extensionsv1.InspectRequest{Profile: s.profile, Source: source, Ref: ref})
@@ -690,9 +689,9 @@ func (s *extensions) values(f *tui.Flow, r *extensionsv1.Review, anyway bool) te
 func (s *extensions) put(f *tui.Flow, r *extensionsv1.Review, values map[string]string, anyway bool) tea.Cmd {
 	token := r.GetToken()
 	if r.GetReplaces() {
-		s.hub.Busy("Updating " + r.GetTitle() + "…")
+		s.hub.Busy("Updating " + r.GetTitle() + "...")
 	} else {
-		s.hub.Busy("Installing " + r.GetTitle() + "…")
+		s.hub.Busy("Installing " + r.GetTitle() + "...")
 	}
 	return tui.Call(s.hub, func() (*extensionsv1.InstallResponse, error) {
 		return s.service.Install(s.kit.Env.Ctx, &extensionsv1.InstallRequest{Profile: s.profile, Token: token, Values: values, Anyway: anyway})

@@ -13,7 +13,7 @@ import (
 )
 
 // The other icebath processes of the install and what the update does with each: a server its service manager runs is started again
-// through it once the new program is in place; every other window and server ends once its work is done when the new program keeps things
+// through it once the new program is in place; every other terminal and server ends once its work is done when the new program keeps things
 // in a way the old one can't read, and is told to start again when it does not
 type handover struct {
 	// The processes, and what the update wants of each

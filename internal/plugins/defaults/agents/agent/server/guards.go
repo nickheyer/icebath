@@ -6,52 +6,52 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
 )
 
-// Takes every write a person asks for of the settings of the agent that must be kept whole: the provider of new chats with its model, a
-// model shortcut, which is nothing without its model, and a personality, which is nothing without what it tells the agent. The pages, the
-// settings search and icebath config all write through it
+// Takes every write a person asks for of the settings of the agent that must be kept whole or name a provider: the provider of new
+// sessions with its model, the provider of subagents, the fallback models of both, a model shortcut, which is nothing without its model, a
+// mixture, and a personality, which is nothing without what it tells the agent. A provider a person types by its kind or an alias is kept
+// by its id. The pages, the settings search and icebath config all write through it
 func (a *Agent) guard(cfg *config.Config) {
+	resolver := providertarget.Resolver{Providers: a.providers}
 	cfg.Guard(agentconfig.Provider, config.Guard{Check: a.checkProvider, Write: a.writeProvider})
-	cfg.Guard(agentconfig.Aliases, config.Guard{Check: a.checkShortcut})
+	cfg.Guard(agentconfig.Fallbacks, resolver.ListGuard())
+	cfg.Guard(delegationconfig.Provider, resolver.ProviderGuard())
+	cfg.Guard(delegationconfig.Fallbacks, resolver.ListGuard())
+	cfg.Guard(agentconfig.Aliases, config.Guard{Check: a.checkShortcut, Write: a.writeShortcut})
+	cfg.Guard(agentconfig.MixturePresets, config.Guard{Check: a.checkMixture, Write: a.writeMixture})
 	cfg.Guard(agentconfig.Personalities, config.Guard{Check: checkPersonality})
 }
 
 // Refusal of a provider the profile has not got
 func (a *Agent) checkProvider(cfg *config.Config, _ string, value any) error {
-	name, _ := value.(string)
-	if name = strings.TrimSpace(name); name == "" {
-		return nil
-	}
-	if _, ok := a.providers.Instance(cfg, name); !ok {
-		return fmt.Errorf("The profile %s has no provider named %s.", cfg.Profile(), name)
-	}
-	return nil
+	return providertarget.Resolver{Providers: a.providers}.CheckProvider(cfg, value)
 }
 
-// A provider changed alone takes its own default model: the model kept beside it was one of the provider before
+// A provider changed alone takes its own default model: the model kept beside it was one of the provider before, so both go in one write.
+// The provider a person types by its kind or an alias is kept by its id
 func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, error) {
+	value = providertarget.Resolver{Providers: a.providers}.ProviderValue(cfg, value)
 	if err := a.checkProvider(cfg, key, value); err != nil {
 		return false, err
 	}
 	was, _ := cfg.Stored(key).(string)
 	now, _ := value.(string)
 	if strings.TrimSpace(was) == strings.TrimSpace(now) {
-		return false, nil
-	}
-	if err := cfg.Set(key, value); err != nil {
-		return true, err
-	}
-	if cfg.Stored(agentconfig.Model) == nil || cfg.Lock(agentconfig.Model) != nil {
 		return true, nil
 	}
-	return true, cfg.Set(agentconfig.Model, nil)
+	if cfg.Stored(agentconfig.Model) == nil || cfg.Lock(agentconfig.Model) != nil {
+		return true, cfg.Set(key, value)
+	}
+	return true, cfg.SetAll(map[string]any{key: value, agentconfig.Model: nil})
 }
 
-// Refusal of a model shortcut a write would leave without its model, with a name a key can't hold, a provider the profile has not got or
-// an address that is no address
+// Refusal of a model shortcut a write would leave without its model, with a name a key can't hold, a provider the profile has not got, or
+// an address or a key of its own, which only a provider holds
 func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 	for name, entry := range written(cfg, agentconfig.Aliases, key, value) {
 		if entry == nil {
@@ -59,29 +59,126 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 		}
 		fields, ok := entry.(map[string]any)
 		if !ok {
-			return fmt.Errorf("The shortcut %s must be a set of named values: a model, and for a server of your own its address.", name)
+			return fmt.Errorf("The shortcut %s must be a set of named values: a model, and the provider it runs on.", name)
 		}
 		// An entry is kept as it is written, a reference to a variable in it standing for what the variable holds when it is read: it is
-		// judged by what it comes to then, so an address or a provider given by a variable is taken as the address or provider it names
+		// judged by what it comes to then, so a provider given by a variable is taken as the provider it names
 		if read, ok := cfg.Expanded(fields).(map[string]any); ok {
 			fields = read
 		}
 		if !config.Named(name) {
 			return fmt.Errorf("A shortcut's name holds only lower case letters, digits, - and _, such as fast, not %s.", name)
 		}
-		if aliasField(fields["model"]) == "" {
+		if aliasField(fields[providertarget.ShortcutModel]) == "" {
 			return fmt.Errorf("The shortcut %s needs a model.", name)
 		}
-		if provider := aliasField(fields["provider"]); provider != "" {
-			if _, ok := a.provider(cfg, provider); !ok {
-				return fmt.Errorf("The profile %s has no provider named %s.", cfg.Profile(), provider)
+		for field := range fields {
+			if field != providertarget.ShortcutModel && field != providertarget.ShortcutProvider {
+				return fmt.Errorf("A shortcut names a model and the provider it runs on, not %s. Add a server of your own as a provider in "+
+					"/providers and name it in the shortcut %s.", field, name)
 			}
 		}
-		if base := strings.ToLower(aliasField(fields["base_url"])); base != "" && !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-			return fmt.Errorf("The address of the shortcut %s starts with http:// or https://.", name)
+		if err := a.checkProvider(cfg, key, fields[providertarget.ShortcutProvider]); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// Keeps a model shortcut with the provider a person typed by its kind or an alias kept by its id
+func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (bool, error) {
+	resolver := providertarget.Resolver{Providers: a.providers}
+	value = rewritten(agentconfig.Aliases, key, value, func(field string, v any) any {
+		if field == providertarget.ShortcutProvider {
+			return resolver.ProviderValue(cfg, v)
+		}
+		return v
+	})
+	if err := a.checkShortcut(cfg, key, value); err != nil {
+		return false, err
+	}
+	return true, cfg.Set(key, value)
+}
+
+// Refusal of a mixture whose acting provider the profile has not got, or one of whose advisers names no provider of the profile
+func (a *Agent) checkMixture(cfg *config.Config, key string, value any) error {
+	resolver := providertarget.Resolver{Providers: a.providers}
+	for _, entry := range written(cfg, agentconfig.MixturePresets, key, value) {
+		fields, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if read, ok := cfg.Expanded(fields).(map[string]any); ok {
+			fields = read
+		}
+		if err := resolver.CheckProvider(cfg, fields[agentconfig.MixProvider]); err != nil {
+			return err
+		}
+		if _, err := resolver.CanonicalList(cfg, fields[agentconfig.MixAdvisers]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Keeps a mixture with its acting provider by its id and each adviser as "<provider id>:<model>", whatever a person typed for them
+func (a *Agent) writeMixture(cfg *config.Config, key string, value any) (bool, error) {
+	resolver := providertarget.Resolver{Providers: a.providers}
+	var failed error
+	value = rewritten(agentconfig.MixturePresets, key, value, func(field string, v any) any {
+		switch field {
+		case agentconfig.MixProvider:
+			return resolver.ProviderValue(cfg, v)
+		case agentconfig.MixAdvisers:
+			kept, err := resolver.CanonicalList(cfg, v)
+			if err != nil {
+				failed = err
+				return v
+			}
+			return kept
+		}
+		return v
+	})
+	if failed != nil {
+		return false, failed
+	}
+	if err := a.checkMixture(cfg, key, value); err != nil {
+		return false, err
+	}
+	return true, cfg.Set(key, value)
+}
+
+// The value a write of the key into the table of named entries carries, each field of each entry it holds passed through change: the
+// whole table, one entry, or one field of an entry
+func rewritten(table, key string, value any, change func(field string, value any) any) any {
+	rest, _ := strings.CutPrefix(key, table)
+	rest = strings.TrimPrefix(rest, ".")
+	fields := func(entry any) any {
+		kept, ok := entry.(map[string]any)
+		if !ok {
+			return entry
+		}
+		out := maps.Clone(kept)
+		for field, v := range out {
+			out[field] = change(field, v)
+		}
+		return out
+	}
+	if rest == "" {
+		entries, ok := value.(map[string]any)
+		if !ok {
+			return value
+		}
+		out := maps.Clone(entries)
+		for name, entry := range out {
+			out[name] = fields(entry)
+		}
+		return out
+	}
+	if _, field, ok := strings.Cut(rest, "."); ok {
+		return change(field, value)
+	}
+	return fields(value)
 }
 
 // Refusal of a personality a write would leave telling the agent nothing, or with a name that means no personality or that a key can't hold

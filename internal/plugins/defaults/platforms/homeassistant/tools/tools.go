@@ -88,9 +88,9 @@ type home struct {
 	env                httpx.Env
 }
 
-// The address Home Assistant is called at: the one given without the slashes it ends in, the usual one for none, or why it can't be one
+// The address Home Assistant is called at: the one given without the slashes it ends in, or why it can't be one
 func based(address string) (string, error) {
-	base := strings.TrimRight(strs.Filled(strings.TrimSpace(address), homeconfig.DefaultURL), "/")
+	base := strings.TrimRight(strings.TrimSpace(address), "/")
 	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
 		return "", fmt.Errorf("The address %s of Home Assistant has no http:// or https:// scheme. Set Address in /settings home "+
 			"assistant to the whole address, such as https://ha.example.com or http://homeassistant.local:8123.", base)
@@ -100,17 +100,14 @@ func based(address string) (string, error) {
 
 // The profile's Home Assistant, or why its address can't be one
 func settled(cfg *config.Config) (home, error) {
-	used := strings.TrimRight(strs.Filled(strings.TrimSpace(cfg.GetString(homeconfig.URL)), homeconfig.DefaultURL), "/")
-	shown := used
-	if strings.TrimSpace(cfg.GetString(homeconfig.URL)) != "" {
-		shown = strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Written(homeconfig.URL))), "/")
-	}
+	used := strings.TrimRight(strings.TrimSpace(cfg.GetString(homeconfig.URL)), "/")
+	shown := strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Written(homeconfig.URL))), "/")
 	base, err := based(cfg.GetString(homeconfig.URL))
 	if err != nil {
 		return home{}, httpx.Said(err, used, shown)
 	}
 	h := home{base: base, shown: shown, token: strings.TrimSpace(cfg.GetString(homeconfig.Token)),
-		most: max(cfg.GetInt(homeconfig.MaxEntities), 0), env: cfg.Getenv}
+		most: cfg.GetInt(homeconfig.MaxEntities), env: cfg.Getenv}
 	for _, pattern := range cfg.GetStringSlice(homeconfig.AllowEntities) {
 		if pattern = strings.TrimSpace(pattern); pattern != "" {
 			h.allow = append(h.allow, pattern)
@@ -191,7 +188,7 @@ func (h home) hidden(id string) string {
 	switch {
 	case len(h.deny) > 0 && matches(id, h.deny):
 		return "excluded by the Hidden things setting"
-	case len(h.allow) > 0 && !matches(id, h.allow):
+	case !matches(id, h.allow):
 		return "not in the Allowed things setting"
 	}
 	return ""
@@ -311,7 +308,8 @@ func targets(payload map[string]any, entities, others map[string]bool) {
 
 // Why a service call would reach past what the profile lets the tools reach, empty when it would not
 func (h home) oversteps(domain, service string, payload map[string]any) string {
-	if len(h.allow) == 0 && len(h.deny) == 0 {
+	// A star allows every thing, so only Hidden things can refuse a call
+	if slices.Contains(h.allow, "*") && len(h.deny) == 0 {
 		return ""
 	}
 	called := domain + "." + service
@@ -354,7 +352,7 @@ func (h home) oversteps(domain, service string, payload map[string]any) string {
 				return fmt.Sprintf("%s is excluded by the Hidden things setting (pattern %s); %s refused. %s", id, pattern, called, listsHint)
 			}
 		}
-		if len(h.allow) > 0 && !matches(id, h.allow) {
+		if !matches(id, h.allow) {
 			return fmt.Sprintf("%s is not in the Allowed things setting; %s refused. %s", id, called, listsHint)
 		}
 	}

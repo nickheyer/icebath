@@ -42,9 +42,9 @@ var groups = []*cobra.Group{
 	{ID: GroupMore, Title: "More:"},
 }
 
-const about = `icebath runs AI agents in your terminal. Each chat is a window, and windows sit side by side.
+const about = `icebath runs AI agents in your terminal. Each session is a window, and windows sit side by side.
 
-  icebath                  Open the app on a new chat
+  icebath                  Open the app on a new session
   icebath -c [title]       Open the session this terminal showed last, else your newest,
                            or the one with this title
   icebath -r <session>     Open the session with this id or title
@@ -400,7 +400,7 @@ func builtins(root *cobra.Command) {
 		switch command.Name() {
 		case "help":
 			command.Short = "Show help for any command"
-			command.Long = "Shows the help of the command you name, such as icebath help chat. With no command, help shows the list of commands."
+			command.Long = "Shows the help of the command you name, such as icebath help sessions. With no command, help shows the list of commands."
 			// cobra's own answer to a command that does not exist is "Unknown help topic [`name`]"
 			shown := command.Run
 			command.Run = func(cmd *cobra.Command, args []string) {

@@ -11,7 +11,7 @@ import (
 
 // The bots as profiles come and go: a renamed profile keeps its messages under its new name, which is its handle from then on, a deleted
 // one takes its messages and its loop guard with it, and the teammates of every bot hear of the change from their next message. The
-// messages are shared by every profile, so none of this lies in the profile's folder; the Bot Chat of a bot is a session of its profile,
+// messages are shared by every profile, so none of this lies in the profile's folder; the Bot Session of a bot is a session of its profile,
 // which the session store moves and deletes with it, and its messages being answered stop through the runner host
 type registrant struct {
 	store *mail.Store

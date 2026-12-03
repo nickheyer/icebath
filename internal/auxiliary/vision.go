@@ -31,16 +31,13 @@ var toolMedia = []string{"openrouter", "vertex", "bedrock", "anthropic", "openai
 // Kinds that refuse images inside tool results though their models see
 var toolMediaRefused = []string{"opencode-go", "xiaomi"}
 
-// Whether the model of the route sees images, and whether that is known: a setting saying so for the main model, the capabilities its kind
-// lists, what the models catalog knows of it, then the server itself for a model on this machine
+// Whether the model of the route sees images, and whether that is known: the capabilities its kind lists, what the models catalog knows of
+// it, the model's own limits in /providers among them, then the server itself for a model on this machine
 func (c *Client) Sees(ctx context.Context, route provider.Route) (bool, bool) {
-	if c.MainSees != nil && route.Provider == c.Main.Provider && route.Model == c.Main.Model {
-		return *c.MainSees, true
-	}
 	if route.Model == "" {
 		return false, false
 	}
-	spec, _ := c.Providers.Spec(route.Spec)
+	spec, _ := c.Providers.RouteSpec(route)
 	for _, field := range []string{"supports_vision", "vision"} {
 		if sees, ok := spec.ModelCapabilities[route.Model][field].(bool); ok {
 			return sees, true
@@ -96,7 +93,7 @@ func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 	if route.Model == "" || slices.Contains(toolMediaRefused, route.Spec) {
 		return false
 	}
-	if spec, ok := c.Providers.Spec(route.Spec); ok && spec.Aggregator {
+	if spec, ok := c.Providers.RouteSpec(route); ok && spec.Aggregator {
 		if vendor, _, routed := strings.Cut(route.Model, "/"); routed && slices.Contains(toolMediaRefused, strings.ToLower(vendor)) {
 			return false
 		}
@@ -108,7 +105,7 @@ func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 		model := strings.ToLower(route.Model)
 		return strings.Contains(model, "gemini-3") || strings.Contains(model, "gemini-pro-3") || strings.Contains(model, "gemini-flash-3")
 	}
-	if spec, ok := c.Providers.Spec(route.Spec); ok && (spec.Vision || spec.VisionToolMessages) {
+	if spec, ok := c.Providers.RouteSpec(route); ok && (spec.Vision || spec.VisionToolMessages) {
 		return true
 	}
 	sees, known := c.Sees(ctx, route)

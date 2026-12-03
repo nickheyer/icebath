@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Why what waits in a session's queue is held out of line, as the chat says it after "held because"
+// Why what waits in a session's queue is held out of line, as the session says it after "held because"
 const (
 	heldClosed  = "the session was closed"
 	heldStopped = "icebath stopped"
@@ -56,11 +56,11 @@ func (a *Agent) enqueue(ctx context.Context, id string, message queued, now, lat
 	if err != nil {
 		return "", err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if err := a.blocked(ctx, r); err != nil {
 		return "", err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	item := r.said(message.text, false).admitted(a.admit(r, message.text))
 	item.display, item.mixture, item.ticket = cmp.Or(message.display, item.display), message.mixture, message.ticket
 	r.release()
@@ -142,11 +142,12 @@ func (a *Agent) onQueue(id string, change func(r *run, listed []*agentv1.Pending
 	return note, r.waitingMessages(), nil
 }
 
-// The messages the person sent that the agent has not read yet, in the order they go, and why those held wait
+// The messages the person sent that the agent has not read yet, in the order they go, and why those held wait; none for a session this
+// process does not run, which it does not take to tell
 func (a *Agent) Queued(id string) ([]*agentv1.Pending, string, error) {
-	r, err := a.run(id)
-	if err != nil {
-		return nil, "", err
+	r := a.here(id)
+	if r == nil {
+		return nil, "", nil
 	}
 	listed, held := r.waitingNow()
 	return listed, held, nil
@@ -159,7 +160,7 @@ func (r *run) waitingNow() ([]*agentv1.Pending, string) {
 	return r.waitingMessages(), r.held
 }
 
-// Where a waiting message is, as a note of the chat says it
+// Where a waiting message is, as a note of the session says it
 func pendingWords(p *agentv1.Pending) string {
 	switch p.GetState() {
 	case agentv1.PendingState_PENDING_STATE_STEERING:
@@ -218,11 +219,11 @@ func (a *Agent) editQueued(id string, p pick, text string) (string, []*agentv1.P
 			if len(s.reached) > 0 {
 				return "", errors.New("Subagents read that message already, so it can't change. Take it out and send another.")
 			}
-			a.settleQueued(s.admission, "replaced")
+			a.settleAdmission(r, s.admission)
 			s.text, s.display, s.admission = text, "", a.admit(r, text)
 		} else {
 			item := &r.queue[r.queuedAt(pending.GetId())]
-			a.settleQueued(item.admission, "replaced")
+			a.settleAdmission(r, item.admission)
 			item.text, item.display = text, ""
 			item.admission = a.admit(r, text)
 		}
@@ -251,11 +252,11 @@ func (a *Agent) dropPending(r *run, id string) {
 	if s := r.steerOf(id); s != nil {
 		s.dropped = true
 		r.steering = slices.DeleteFunc(r.steering, func(other *steer) bool { return other == s })
-		a.settleQueued(s.admission, "removed")
+		a.settleAdmission(r, s.admission)
 		return
 	}
 	if at := r.queuedAt(id); at >= 0 {
-		a.settleQueued(r.queue[at].admission, "removed")
+		a.settleAdmission(r, r.queue[at].admission)
 		r.queue[at].ticket.end(turnEnd{stopped: true})
 		r.queue = slices.Delete(r.queue, at, at+1)
 	}
@@ -411,19 +412,9 @@ func (a *Agent) ReleaseQueue(_ context.Context, id string) (string, error) {
 	return note, err
 }
 
-// Settles the store's record of a message that will not be sent as it was, empty for one never recorded
-func (a *Agent) settleQueued(admission, outcome string) {
-	if admission == "" {
-		return
-	}
-	if store, err := a.store(); err == nil {
-		_ = store.Settle(a.ctx, admission, outcome)
-	}
-}
-
-// Keeps what the session was sent that its agent has not read for when the session is held again, the session closed while its turn ran:
-// the person's steers among it as their messages, those for one subagent taken back from it so it is read once; what runs nobody types into
-// sent hears that its turn was stopped, its record settled, and so does what waited for the turn of a message the person sent. r.mu held
+// Keeps what the session was sent that its agent has not read for when the session is run again, the session let go of: the person's
+// steers among it as their messages, those for one subagent taken back from it so it is read once; what runs nobody types into sent hears
+// that its turn was stopped, its record settled, and so does what waited for the turn of a message the person sent. r.mu held
 func (a *Agent) leave(r *run) {
 	for _, s := range r.steering {
 		if s.from == fromPerson && s.of == nil {
@@ -432,11 +423,22 @@ func (a *Agent) leave(r *run) {
 		}
 	}
 	r.steering = nil
-	var kept []queued
+	var kept, going []queued
+	var owed []string
 	for _, q := range r.queue {
+		// What was sent after a run was let go of for want of work stays for handOn, which takes it to the session's next run
+		if q.idle {
+			going = append(going, q)
+			continue
+		}
 		if q.auto {
-			a.settleQueued(q.admission, "dropped")
+			a.settleAdmission(r, q.admission)
 			q.ticket.end(turnEnd{stopped: true})
+			continue
+		}
+		// A background result goes back to the ledger, which tells it to whichever process runs the session next
+		if q.owed != "" {
+			owed = append(owed, q.owed)
 			continue
 		}
 		// What waited for the turn of a message the person sent hears that it does not run now: the message is kept for when the
@@ -445,8 +447,11 @@ func (a *Agent) leave(r *run) {
 		q.ticket = nil
 		kept = append(kept, q)
 	}
-	r.queue = nil
+	r.queue = going
 	r.publishQueue()
+	if a.async != nil {
+		a.async.giveBack(owed)
+	}
 	if len(kept) == 0 {
 		return
 	}
@@ -455,49 +460,67 @@ func (a *Agent) leave(r *run) {
 	a.left[id] = append(a.left[id], kept...)
 	again := a.runs[id]
 	a.mu.Unlock()
-	// The session was held again before its turn ended, so what it kept goes to its new run now
+	// The session was run again before its turn ended, so what it kept goes to its new run now
 	if again != nil && again != r {
-		a.aside(func() { a.restoreLeft(again) })
+		a.aside(func() { a.restoreLeft(again, nil) })
 	}
 }
 
-// Puts back what the session was sent before it was closed: what the person sent held until they send another message or send it from
-// the queue, the rest, such as a background result, going in its turn
-func (a *Agent) restoreLeft(r *run) {
+// Puts back what the session was sent before it was let go of: what the person sent held until they send another message or send it from
+// the queue, the rest, such as a background result, going in its turn. Still says which records of the store still wait, nil for all
+func (a *Agent) restoreLeft(r *run, still func(admission string) bool) {
 	id := r.sessionID()
 	a.mu.Lock()
 	kept := a.left[id]
 	delete(a.left, id)
 	a.mu.Unlock()
+	if still != nil {
+		kept = slices.DeleteFunc(kept, func(q queued) bool { return !still(q.admission) })
+	}
 	if len(kept) == 0 {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// What a closed session was sent waits for the person, unless they sent a message after a run was let go of for want of work, which
+	// sends it all, as their next message would
+	closed, sent := false, false
 	for _, q := range kept {
 		q.seq = 0
+		if q.carried {
+			q.admission, q.carried = a.admit(r, q.text), false
+		}
+		closed = closed || !q.idle
+		sent = sent || q.idle && q.mine()
+		q.idle = false
 		r.push(q)
 	}
-	r.hold(heldClosed, "")
-	if slices.ContainsFunc(kept, queued.mine) {
-		a.notify(r, "What you sent before the session was closed waits in the queue. It goes with your next message, or /queue send sends it now.")
+	if closed && !sent {
+		r.hold(heldClosed, "")
+		if slices.ContainsFunc(kept, queued.mine) {
+			a.notify(r, "What you sent before the session was closed waits in the queue. It goes with your next message, or /queue send sends it now.")
+		}
 	}
 	if err := a.kick(r); err != nil {
 		log.Debug().Str("session", id).Err(err).Msg("Could not send on what a closed session was sent")
 	}
 }
 
+// What waits in the session's queue: the run's when this process runs it, none otherwise, as only the process that runs a session keeps
+// its queue; read-only, so nothing is taken
 func (s *service) ListQueue(ctx context.Context, request *agentv1.ListQueueRequest) (*agentv1.ListQueueResponse, error) {
-	r, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId())
+	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	messages, held, err := s.agent.Queued(request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	messages, held := r.waitingNow()
 	return &agentv1.ListQueueResponse{Messages: messages, Held: held}, nil
 }
 
 func (s *service) EditQueued(ctx context.Context, request *agentv1.EditQueuedRequest) (*agentv1.EditQueuedResponse, error) {
-	if _, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, messages, err := s.agent.editQueued(request.GetSessionId(), pick{id: request.GetId()}, request.GetText())
@@ -508,7 +531,7 @@ func (s *service) EditQueued(ctx context.Context, request *agentv1.EditQueuedReq
 }
 
 func (s *service) RemoveQueued(ctx context.Context, request *agentv1.RemoveQueuedRequest) (*agentv1.RemoveQueuedResponse, error) {
-	if _, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, messages, err := s.agent.removeQueued(request.GetSessionId(), pick{id: request.GetId()})
@@ -519,7 +542,7 @@ func (s *service) RemoveQueued(ctx context.Context, request *agentv1.RemoveQueue
 }
 
 func (s *service) MoveQueued(ctx context.Context, request *agentv1.MoveQueuedRequest) (*agentv1.MoveQueuedResponse, error) {
-	if _, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, messages, err := s.agent.moveQueued(request.GetSessionId(), pick{id: request.GetId()}, int(request.GetTo()), false)
@@ -530,7 +553,7 @@ func (s *service) MoveQueued(ctx context.Context, request *agentv1.MoveQueuedReq
 }
 
 func (s *service) SteerQueued(ctx context.Context, request *agentv1.SteerQueuedRequest) (*agentv1.SteerQueuedResponse, error) {
-	if _, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, messages, err := s.agent.steerQueued(ctx, request.GetSessionId(), pick{id: request.GetId()})
@@ -541,7 +564,7 @@ func (s *service) SteerQueued(ctx context.Context, request *agentv1.SteerQueuedR
 }
 
 func (s *service) ReleaseQueue(ctx context.Context, request *agentv1.ReleaseQueueRequest) (*agentv1.ReleaseQueueResponse, error) {
-	if _, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, messages, err := s.agent.releaseQueue(request.GetSessionId())
@@ -552,7 +575,7 @@ func (s *service) ReleaseQueue(ctx context.Context, request *agentv1.ReleaseQueu
 }
 
 func (s *service) ClearQueue(ctx context.Context, request *agentv1.ClearQueueRequest) (*agentv1.ClearQueueResponse, error) {
-	if _, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, err := s.agent.ClearQueue(ctx, request.GetSessionId())

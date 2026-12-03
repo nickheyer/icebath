@@ -31,7 +31,7 @@ their sessions, schedules and memory on this computer.
 
 ## Updating and removing
 
-Close every icebath window and stop its server before an upgrade or an uninstall: Windows keeps a running program from being replaced.
+Close every icebath terminal and stop its server before an upgrade or an uninstall: Windows keeps a running program from being replaced.
 What icebath keeps (settings, sessions, keys) stays when Chocolatey removes the program; `/uninstall` in icebath removes it too.
 ]]></description>
     <releaseNotes>https://github.com/nickheyer/icebath/releases/tag/@TAG@</releaseNotes>

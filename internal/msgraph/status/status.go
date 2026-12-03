@@ -52,7 +52,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}
 	}
-	app := status.Row{Label: "App", Value: strs.Filled(creds.Client, "None") + ", from " + creds.From}
+	app := status.Row{Label: "App"}
+	if creds.Client != "" {
+		app.Value = creds.Client + ", from " + creds.From
+	}
 	if creds.Secret != "" {
 		app.Rows = append(app.Rows, status.Row{Label: "Client secret", Secret: creds.Secret, Value: "from " + creds.From})
 	}

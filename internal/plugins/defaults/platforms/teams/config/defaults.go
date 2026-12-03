@@ -20,7 +20,7 @@ func Register(cfg *config.Config) {
 			Help: "Make one under Certificates and secrets, and copy its value rather than its id.", Default: "", Secret: true,
 			Env: []string{"TEAMS_CLIENT_SECRET"}},
 		{Key: TenantID, Title: "Organisation", About: "The tenant id of the organisation that the bot is registered in.",
-			Help: "Leave it out for a bot registered for every organisation.", Default: "", Zero: "Every organisation",
+			Help: "Leave it out for a bot registered for every organisation.", Default: "", Empty: true,
 			Env: []string{"TEAMS_TENANT_ID"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "Teams", gatewayconfig.Has{})...)
@@ -28,7 +28,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes Teams' posts.",
 			Help: "A tunnel or a proxy forwards the public address that Messaging endpoint of the bot names to this one. With none, the " +
 				"API takes the posts at /api/platforms/teams/events.",
-			Default: "127.0.0.1:3978", Zero: "None", Env: []string{"TEAMS_WEBHOOK_LISTEN"}, Advanced: true},
+			Default: "127.0.0.1:3978", Empty: true, Env: []string{"TEAMS_WEBHOOK_LISTEN"}, Advanced: true},
 		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that Teams posts to.",
 			Default: "/api/messages", Starts: []string{"/"}, Env: []string{"TEAMS_WEBHOOK_PATH"}, Advanced: true},
 		config.Setting{Key: ServiceURL, Title: "Service address", About: "The address that chats not heard from yet are written through.",

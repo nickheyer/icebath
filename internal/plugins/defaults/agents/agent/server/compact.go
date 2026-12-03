@@ -32,12 +32,12 @@ const manualMinimum = 4
 type compactJob struct {
 	focus      string
 	aggressive bool
-	// Exchanges at the end kept whole, 0 for the whole chat
+	// Exchanges at the end kept whole, 0 for the whole session
 	keep int
 }
 
 // Arguments of /compress: whether to preview, whether to keep only the last exchange under the shortest summary, the exchanges kept whole
-// when only the start of the chat is compressed, and what the summary should keep above all
+// when only the start of the session is compressed, and what the summary should keep above all
 func compressArgs(argument string) (preview, aggressive bool, keep int, focus string) {
 	var rest []string
 	for _, word := range strings.Fields(argument) {
@@ -100,7 +100,7 @@ func keepCount(value string) int {
 	return int(min(n, maxKeepLast))
 }
 
-// Compresses the session's conversation now, as the session's next piece of work, or shows what that would do
+// Compresses the session now, as the session's next piece of work, or shows what that would do
 func (a *Agent) Compact(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -160,14 +160,14 @@ func (a *Agent) preview(ctx context.Context, r *run, keep int, focus string) (st
 	return strings.Join(lines, "\n"), nil
 }
 
-// Refusal of a route whose provider keeps the session's conversation itself while Require a checkpoint is on: the provider compacts it on
+// Refusal of a route whose provider keeps the session's messages itself while Require a checkpoint is on: the provider compacts it on
 // its own side with no checkpoint first, so the session neither runs nor is compacted there, alpha's fail closed rule for the Codex app
 // server; nil for any other route or with the setting off
 func (a *Agent) uncheckpointed(settings *config.Config, route provider.Route) error {
 	if !settings.GetBool(contextsconfig.CheckpointRequired) || !a.transports.Holds(route) {
 		return nil
 	}
-	return fmt.Errorf("%s keeps this conversation itself and summarizes it with no checkpoint first, so it does not run while Require a "+
+	return fmt.Errorf("%s keeps this session's messages itself and summarizes them with no checkpoint first, so it does not run while Require a "+
 		"checkpoint is on. Turn Require a checkpoint off in /settings, or pick a model of another provider with /model.", route.Provider)
 }
 
@@ -186,7 +186,7 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	if err := a.uncheckpointed(settings, route); err != nil {
 		return err
 	}
-	// A provider that keeps the session's conversation itself compacts it on its own side
+	// A provider that keeps the session's messages itself compacts them on its own side
 	if said, held, err := a.transports.Compact(ctx, settings, route, r.sessionID()); held {
 		if err != nil {
 			return err
@@ -225,14 +225,10 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	}
 	switch done.reason {
 	case "lock":
-		r.mu.Lock()
-		holder := strings.TrimPrefix(r.cx.deferred, "lock:")
-		r.mu.Unlock()
-		if holder != "" && holder != "unconfirmed" {
-			a.tell(r, "Older messages are already being summarized. Wait for that to finish.")
-		} else {
-			a.tell(r, "Nothing was summarized, because another summary of this session may still be running. Try again shortly.")
-		}
+		a.tell(r, "Older messages are already being summarized. Wait for that to finish.")
+		return nil
+	case "stale":
+		a.tell(r, "Nothing was summarized, because messages of this session changed while the summary was made. Try again.")
 		return nil
 	case "saturated":
 		a.tell(r, "Nothing was summarized, because too many summaries are running right now. Try again shortly.")
@@ -293,7 +289,10 @@ func (a *Agent) feedback(done compressed, before, after int, focus string) strin
 		lines = append(lines, "⚠ Type /compress to try again, /new for a new session, or check the summary model with /settings summaries.")
 	case result.AuxModel != "":
 		lines = append(lines, fmt.Sprintf("⚠ The summary model `%s` failed, so your main model made the summary and nothing was lost. Check its model "+
-			"with /settings summaries.", result.AuxModel), "Reason: "+strs.Full(maskedFailure(cmp.Or(result.AuxFailure, "none given"))))
+			"with /settings summaries.", result.AuxModel))
+		if result.AuxFailure != "" {
+			lines = append(lines, "Reason: "+strs.Full(maskedFailure(result.AuxFailure)))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -402,9 +401,13 @@ func (a *Agent) Context(ctx context.Context, id, argument string) (string, error
 	share := float64(used) / float64(window) * 100
 	filled := int(math.RoundToEven(share / 100 * 24))
 	filled = min(max(filled, 0), 24)
-	lines := []string{"**Context window**", "", "Model: `" + cmp.Or(route.Model, "Not known") + "`", "Window: " + strs.Thousands(window) + " tokens",
+	lines := []string{"**Context window**", ""}
+	if route.Model != "" {
+		lines = append(lines, "Model: `"+route.Model+"`")
+	}
+	lines = append(lines, "Window: "+strs.Thousands(window)+" tokens",
 		fmt.Sprintf("In use: %s%s of %s tokens, %.0f%%", mark, strs.Thousands(used), strs.Thousands(window), share),
-		strings.Repeat("█", filled) + strings.Repeat("░", 24-filled), "Room left: " + mark + strs.Thousands(max(0, window-used)) + " tokens", ""}
+		strings.Repeat("█", filled)+strings.Repeat("░", 24-filled), "Room left: "+mark+strs.Thousands(max(0, window-used))+" tokens", "")
 	if engine != nil {
 		if threshold := status.Threshold; threshold > 0 {
 			percent := fmt.Sprintf("%.0f", status.Percent*100)
@@ -471,7 +474,7 @@ type category struct {
 	tokens           int
 }
 
-// What takes up the window by category: the system prompt split by what its sections are, the tool definitions by kind, the conversation;
+// What takes up the window by category: the system prompt split by what its sections are, the tool definitions by kind, the messages;
 // counted with the model's own tokenizer where the counter has it, whose name it gives, and estimated where it has not, the name then
 // empty. Counted, the tool definitions are what they add to a request of none, shared among the kinds as their estimates are
 func (a *Agent) breakdown(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, instance provider.Instance, route provider.Route,
@@ -660,12 +663,12 @@ func (a *Agent) costTables(settings *config.Config, session *sessionsv1.Session,
 	slices.SortFunc(skills, func(x, y skill) int { return cmp.Or(y.index+y.whole-x.index-x.whole, cmp.Compare(x.name, y.name)) })
 	rows = nil
 	for _, s := range skills {
-		name := strs.Fit(s.name, 28, "…")
-		whole := fmt.Sprintf("%8s", "Unknown")
+		name := strs.Fit(s.name, 28, "...")
+		line := fmt.Sprintf("  %-28s listed %6s", name, strs.Thousands(s.index))
 		if s.known {
-			whole = fmt.Sprintf("%8s", strs.Thousands(s.whole))
+			line += fmt.Sprintf("  loaded %8s tokens", strs.Thousands(s.whole))
 		}
-		rows = append(rows, fmt.Sprintf("  %-28s listed %6s  loaded %s tokens", name, strs.Thousands(s.index), whole))
+		rows = append(rows, line)
 	}
 	table("Skills by cost, largest first. Listed is what a skill always costs in the list of skills, loaded is what it costs once the "+
 		"agent loads it.", rows)

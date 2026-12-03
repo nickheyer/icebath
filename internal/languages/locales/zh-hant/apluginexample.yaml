@@ -1,6 +1,6 @@
 # Traditional Chinese words of the example plugin, the template every feature's translation follows
 "Example plugin": "範例外掛程式"
-"Asking the example plugin for its greeting…": "正在向範例外掛程式要求問候語…"
+"Asking the example plugin for its greeting...": "正在向範例外掛程式要求問候語..."
 "The example plugin did not answer. %s": "範例外掛程式沒有回應。%s"
 "Greeting": "問候語"
 "Shows how a plugin adds settings of its own": "示範外掛程式如何加入自己的設定"

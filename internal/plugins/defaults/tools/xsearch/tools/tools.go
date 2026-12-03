@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the tool, which its view in the chat names too
+// Name of the tool, which its view in a window names too
 const Name = "x_search"
 
 // Most handles one search may name
@@ -70,15 +70,15 @@ func (r registrant) Tools() []tools.Def {
 	}}
 }
 
-// Bearer of a search, the xAI API key first
-func (r registrant) bearer(cfg *config.Config) (web.XAI, bool) {
-	return web.XAIBearer(r.providers, r.creds, cfg, true)
+// Bearer of a search under the context given, the xAI API key first
+func (r registrant) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
+	return web.XAIBearer(ctx, r.providers, r.creds, cfg, true)
 }
 
-// Whether the profile has a bearer of a search, for the standing of the tool and the list of the tools on offer: glanced at, nothing renewed
-// while they wait and what is due done behind
+// Whether the profile has a bearer of a search, for the standing of the tool and the list of the tools on offer: read as it is kept,
+// nothing renewed while they wait
 func (r registrant) ready(env *tools.Env) bool {
-	_, ok := web.GlanceXAIBearer(r.providers, r.creds, env.Config, true)
+	_, ok := web.ViewXAIBearer(r.providers, r.creds, env.Config, true)
 	return ok
 }
 
@@ -198,7 +198,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 		return "", errors.New("query is required for x_search")
 	}
 	cfg := call.Env.Config
-	bearer, ok := r.bearer(cfg)
+	bearer, ok := r.bearer(ctx, cfg)
 	if !ok {
 		return "", errors.New("No xAI credentials available. Ask the user to connect xAI or xAI Grok OAuth in /providers.")
 	}
@@ -206,7 +206,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 	if err != nil {
 		return "", err
 	}
-	model := cmp.Or(strings.TrimSpace(cfg.GetString(xsearchconfig.Model)), xsearchconfig.DefaultModel)
+	model := strings.TrimSpace(cfg.GetString(xsearchconfig.Model))
 	body := request{Model: model, Input: []message{{Role: "user", Content: query}}, Tools: []xSearch{tool}}
 	if effort := strings.TrimSpace(cfg.GetString(xsearchconfig.ReasoningEffort)); effort != "" {
 		body.Reasoning = &reasoning{Effort: effort}
@@ -227,7 +227,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 	// A Grok sign in xAI no longer takes is renewed and the search sent once more with the renewed token
 	if refused, ok := errors.AsType[*statusError](err); ok && refused.response.Status == http.StatusUnauthorized && bearer.Source == web.XAIOAuth &&
 		web.RenewXAI(ctx, r.providers, r.creds, cfg) == nil {
-		if renewed, ok := r.bearer(cfg); ok {
+		if renewed, ok := r.bearer(ctx, cfg); ok {
 			bearer = renewed
 			response, err = send(bearer)
 		}

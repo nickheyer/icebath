@@ -5,6 +5,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Most keys whose reads a Reads keeps
@@ -105,30 +107,33 @@ func (r *Reads[T]) prune() {
 	}
 }
 
-// What was made of one file of the profile's caches, used again while the file keeps its size and modification time: made once for a
-// version of the file however many ask for it at once, what is made never changed by those who read it
+// What was made of one file of the profile's caches, used again while the file keeps its version: made once for a settled version of the
+// file however many ask for it at once, what is made never changed by those who read it
 type fileMemo[T any] struct {
-	mu    sync.Mutex
-	size  int64
-	mod   int64
-	made  bool
-	value T
+	mu      sync.Mutex
+	version string
+	made    bool
+	value   T
 	// Closed as the making under way ends, nil while none runs
 	making chan struct{}
 }
 
 // What load makes of the file at the path as it is now, with when the file was last written; false when the file is not there or can't be
-// told, which load is not asked about
+// told, which load is not asked about. A file changed a moment ago is made again on each read and not kept, as a change right after it
+// may keep its version
 func (f *fileMemo[T]) read(path string, load func() T) (T, time.Time, bool) {
+	version, settled := fsx.Settled(path)
 	info, err := os.Stat(path)
 	if err != nil {
 		var none T
 		return none, time.Time{}, false
 	}
-	size, mod := info.Size(), info.ModTime().UnixNano()
+	if !settled {
+		return load(), info.ModTime(), true
+	}
 	for {
 		f.mu.Lock()
-		if f.made && f.size == size && f.mod == mod {
+		if f.made && f.version == version {
 			value := f.value
 			f.mu.Unlock()
 			return value, info.ModTime(), true
@@ -144,7 +149,7 @@ func (f *fileMemo[T]) read(path string, load func() T) (T, time.Time, bool) {
 		f.mu.Unlock()
 		value := load()
 		f.mu.Lock()
-		f.size, f.mod, f.value, f.made, f.making = size, mod, value, true, nil
+		f.version, f.value, f.made, f.making = version, value, true, nil
 		f.mu.Unlock()
 		close(done)
 		return value, info.ModTime(), true

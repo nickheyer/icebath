@@ -21,32 +21,30 @@ func (c commands) Commands(*connect.Client) []*cobra.Command {
 		{
 			Use:     "connect <url>",
 			GroupID: cli.GroupApp,
-			Short:   "Run this profile on the icebath server at this address",
-			Long: "Makes icebath on this profile run on a server that you start with icebath server, such as one on another computer, instead of " +
-				"its own. Put the server's password in the address, as the example shows. The address and password of a server are in " +
-				"/server on that computer. Windows open now keep their server until they start again.",
+			Short:   "Use the server at this address for this profile",
+			Long: "Terminals on this profile use the server at this address, such as one on another computer. Put the server's password in " +
+				"the address, as in the example. /server on that computer shows its address and password.",
 			Example: "  icebath connect http://icebath:PASSWORD@192.168.1.20:7433",
 			Args:    cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				if err := c.state.SetBackend("", args[0]); err != nil {
 					return err
 				}
-				cli.NewConsole(cmd).Success("icebath on " + c.state.Profile() + " runs on the server at " + state.Address(args[0]) +
-					" from its next start. icebath disconnect goes back to its own.")
+				cli.NewConsole(cmd).Success("Terminals on " + c.state.Profile() + " now use the server at " + state.Address(args[0]) + ".")
 				return nil
 			},
 		},
 		{
 			Use:     "disconnect",
 			GroupID: cli.GroupApp,
-			Short:   "Run this profile on the server built into icebath again",
-			Long:    "Stops using the server that connect set for this profile, so icebath runs its own server again from its next start.",
+			Short:   "Stop using a server for this profile",
+			Long:    "Terminals on this profile use their own server again.",
 			Args:    cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				if err := c.state.SetBackend("", ""); err != nil {
 					return err
 				}
-				cli.NewConsole(cmd).Success("icebath on " + c.state.Profile() + " runs on its own server again from its next start.")
+				cli.NewConsole(cmd).Success("Terminals on " + c.state.Profile() + " now use their own server.")
 				return nil
 			},
 		},

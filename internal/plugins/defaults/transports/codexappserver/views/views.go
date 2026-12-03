@@ -24,7 +24,7 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// How the chat shows the steps of Codex's own tools: a command as its line, then how it ended and what it printed; a change of files as
+// How a window shows the steps of Codex's own tools: a command as its line, then how it ended and what it printed; a change of files as
 // its diff; a plan as a checklist, its newest alone in a reply; a search as what it looked for; a picture as its file
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{

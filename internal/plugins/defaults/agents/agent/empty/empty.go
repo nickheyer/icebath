@@ -105,10 +105,10 @@ func Budget(on bool, cost, threshold *big.Rat) int {
 	return Retries
 }
 
-// The threshold a setting of dollars gives, Threshold for one not above zero
+// Limit returns the dollar threshold, or Threshold for a number that is not finite.
 func Limit(usd float64) *big.Rat {
 	limit := new(big.Rat)
-	if usd <= 0 || limit.SetFloat64(usd) == nil {
+	if limit.SetFloat64(usd) == nil {
 		return Threshold
 	}
 	return limit

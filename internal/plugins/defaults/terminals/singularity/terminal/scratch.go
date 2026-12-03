@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -25,7 +24,7 @@ const usageTTL = 5 * time.Minute
 // Folder of overlays and the image cache: the setting's, else a writable /scratch of the user the profile's USER names, else the sandboxes
 // folder's singularity
 func scratchDir(cfg *config.Config) (string, error) {
-	scratch := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(singularityconfig.ScratchDir)))
+	scratch := cfg.GetPath(singularityconfig.ScratchDir)
 	if scratch == "" {
 		sandboxes, err := terminal.SandboxDir(cfg)
 		if err != nil {
@@ -49,7 +48,7 @@ func scratchDir(cfg *config.Config) (string, error) {
 
 // Folder the .sif images are kept in: the setting's, else .apptainer in the scratch folder
 func cacheDir(cfg *config.Config) (string, error) {
-	cache := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(singularityconfig.CacheDir)))
+	cache := cfg.GetPath(singularityconfig.CacheDir)
 	if cache == "" {
 		scratch, err := scratchDir(cfg)
 		if err != nil {
@@ -64,13 +63,9 @@ func cacheDir(cfg *config.Config) (string, error) {
 // icebath entries of its scratch folders, and what icebath built for them. The cache of a scratch folder of icebath's is icebath's whole,
 // the images built from every source and what Apptainer downloaded for them; of a cache the settings name, only the images icebath built
 func Made(cfg *config.Config) (overlays, images []string) {
-	scratches := []string{fsx.ExpandHome(strings.TrimSpace(cfg.GetString(singularityconfig.ScratchDir)))}
+	scratches := []string{cfg.GetPath(singularityconfig.ScratchDir)}
 	if scratches[0] == "" {
-		scratch := filepath.Join(cfg.ProfileDir(cfg.Profile()), "sandboxes", "singularity")
-		if custom := strings.TrimSpace(cfg.GetString(terminalconfig.SandboxDir)); custom != "" {
-			scratch = filepath.Join(fsx.ExpandHome(custom), "singularity")
-		}
-		scratches = []string{scratch}
+		scratches = []string{filepath.Join(cfg.GetPath(terminalconfig.SandboxDir), "singularity")}
 		user, ok := cfg.LookupEnv("USER")
 		if !ok {
 			user = "icebath"
@@ -79,7 +74,7 @@ func Made(cfg *config.Config) (overlays, images []string) {
 			scratches = append([]string{shared}, scratches...)
 		}
 	}
-	cache := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(singularityconfig.CacheDir)))
+	cache := cfg.GetPath(singularityconfig.CacheDir)
 	for _, scratch := range scratches {
 		overlays = append(overlays, entries(scratch)...)
 		if own := filepath.Join(scratch, ".apptainer"); cache == "" && fsx.IsDir(own) {

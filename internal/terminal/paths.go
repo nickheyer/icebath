@@ -14,12 +14,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Host folder sandboxes keep their files in, the sandbox folder setting over the profile's sandboxes folder
+// SandboxDir returns the sandbox folder and creates it if missing.
 func SandboxDir(cfg *config.Config) (string, error) {
-	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "sandboxes")
-	if custom := strings.TrimSpace(cfg.GetString(terminalconfig.SandboxDir)); custom != "" {
-		dir = fsx.ExpandHome(custom)
-	}
+	dir := cfg.GetPath(terminalconfig.SandboxDir)
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
@@ -128,14 +125,4 @@ func inSandboxHome(cwd string, e Environment) bool {
 	}
 	home, cwd = path.Clean(home), path.Clean(cwd)
 	return cwd == home || strings.HasPrefix(cwd, home+"/")
-}
-
-// Whether a working folder value names no folder of its own
-func Placeholder(cwd string) bool {
-	for _, p := range terminalconfig.Placeholders {
-		if strings.TrimSpace(cwd) == p {
-			return true
-		}
-	}
-	return false
 }

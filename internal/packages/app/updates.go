@@ -8,7 +8,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -43,7 +42,7 @@ func changes(plan *packagesv1.UpdatesResponse) []string {
 }
 
 // Rows of the page of updates as the plan reads
-func updateRows(plan *packagesv1.UpdatesResponse, t func(string) string) []updateRow {
+func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 	var rows []updateRow
 	if len(changes(plan)) > 0 {
 		rows = append(rows, updateRow{update: true, cells: []string{"Update", "", "Make every change below"}})
@@ -51,15 +50,15 @@ func updateRows(plan *packagesv1.UpdatesResponse, t func(string) string) []updat
 	for _, newer := range plan.GetPrograms() {
 		switch {
 		case newer.GetFailure() != "":
-			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), t("Unknown"), strs.Full(newer.GetFailure())}})
+			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), "", strs.Full(newer.GetFailure())}})
 		case newer.GetRebuilt():
 			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), newer.GetNewest(), "Newer downloads of the same version"}})
 		default:
-			from := newer.GetPinned()
-			if from == "" {
-				from = "None"
+			versions := newer.GetNewest()
+			if from := newer.GetPinned(); from != "" {
+				versions = from + " to " + versions
 			}
-			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), from + " to " + newer.GetNewest(), ""}})
+			rows = append(rows, updateRow{group: "Programs", cells: []string{newer.GetName(), versions, ""}})
 		}
 	}
 	for _, set := range plan.GetSets() {
@@ -77,14 +76,13 @@ func updateRows(plan *packagesv1.UpdatesResponse, t func(string) string) []updat
 // Page of what an update of everything would change, looked up with a spinner as it opens and again once the update ends, with the row that
 // makes the change after asking
 func (p *page) updatesPage() tea.Cmd {
-	t := p.kit.Env.Theme
 	var plan *packagesv1.UpdatesResponse
 	var rows []updateRow
 	loaded := false
 	var failure error
 	var view *cards.List
 	lookup := func() tea.Cmd {
-		p.hub.Busy("Looking up newer versions…")
+		p.hub.Busy("Looking up newer versions...")
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := p.service.Updates(p.kit.Env.Ctx, &packagesv1.UpdatesRequest{Profile: p.profile})
 			return func() tea.Cmd {
@@ -113,7 +111,7 @@ func (p *page) updatesPage() tea.Cmd {
 		Rows: func() [][]string {
 			rows = nil
 			if plan != nil {
-				rows = updateRows(plan, func(text string) string { return render.Bad(text, t) })
+				rows = updateRows(plan)
 			}
 			cells := make([][]string, len(rows))
 			for i, r := range rows {

@@ -46,7 +46,7 @@ func processScreen(conn *connect.Client) tui.Screen {
 	sessions := sessionsv1connect.NewSessionServiceClient(conn)
 	return tui.Screen{
 		ID:      "processes",
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupAbilities,
 		Order:   40,
 		Title:   "Processes",
 		Short:   "See and stop background processes",
@@ -134,14 +134,14 @@ func absent(id string) string {
 	return "There is no background process " + id + "."
 }
 
-// Background processes of every session in a list under the titles of their sessions, the session of the chat in hand first, read again
+// Background processes of every session in a list under the titles of their sessions, the session of the window in hand first, read again
 // while the list or an output page shows. Enter reads the output of the process in hand, x kills it and X kills every running process
 // of its session, each after a question
 type roster struct {
 	kit       *tui.Kit
 	processes terminalv1connect.ProcessServiceClient
 	sessions  sessionsv1connect.SessionServiceClient
-	// Session of the chat in hand, whose processes come first
+	// Session of the window in hand, whose processes come first
 	first string
 	hub   *cards.Hub
 	list  *cards.List
@@ -212,7 +212,7 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 // the id
 func (r *roster) with(id string, act func(p *terminalv1.Process) tea.Cmd) tea.Cmd {
 	return r.open(func() tea.Cmd {
-		r.busy("Finding the background process " + id + "…")
+		r.busy("Finding the background process " + id + "...")
 		return tui.Async(func() func() tea.Cmd {
 			found, err := r.processes.List(r.kit.Env.Ctx, &terminalv1.ListRequest{Id: id})
 			return func() tea.Cmd {
@@ -243,7 +243,7 @@ func (r *roster) reread() tea.Cmd {
 	if r.hub.Waiting() {
 		return r.load(nil)
 	}
-	r.busy("Reading the background processes…")
+	r.busy("Reading the background processes...")
 	mine := r.noted
 	return r.load(func() tea.Cmd {
 		if r.noted == mine && r.hub.Waiting() {
@@ -311,7 +311,8 @@ func (r *roster) named(id string) string {
 	case r.titles[id] != "":
 		return r.titles[id]
 	}
-	return "Untitled session"
+	// A session with no title is named by the start of its id
+	return strs.Head(id, 8)
 }
 
 // Heading of the processes of a session: its title, with the start of its id where another session listed reads the same
@@ -449,7 +450,7 @@ func (r *roster) load(then func() tea.Cmd) tea.Cmd {
 		if len(unknown) > 0 {
 			// Each session the processes name, whatever state it is in, so an open one has its title too
 			listed, failed := r.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: unknown, IncludeArchived: true, IncludeHidden: true,
-				IncludeChildren: true, IncludeEmpty: true, IncludeOpen: true, IncludePinned: true}})
+				IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true}})
 			if failed == nil {
 				for _, id := range unknown {
 					titles[id] = ""
@@ -513,7 +514,7 @@ func (r *roster) take(processes []*terminalv1.Process, read time.Time) {
 	}
 }
 
-// Processes in the order a person looks for them: those of the session of the chat in hand first, then each other session's in the order
+// Processes in the order a person looks for them: those of the session of the window in hand first, then each other session's in the order
 // of its first process; within a session, running ones first, the longest running first, then those that ended, the latest first
 func (r *roster) order(processes []*terminalv1.Process) []*terminalv1.Process {
 	rows := slices.Clone(processes)
@@ -658,7 +659,7 @@ func (r *roster) askAll(session string, confirm func(cards.Question, func() tea.
 
 // Kills the process with the id, in whichever session it runs, then reads the processes again
 func (r *roster) kill(id string) tea.Cmd {
-	r.busy("Killing " + id + "…")
+	r.busy("Killing " + id + "...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := r.processes.Kill(r.kit.Env.Ctx, &terminalv1.KillRequest{Id: id})
 		return func() tea.Cmd {
@@ -679,7 +680,7 @@ func (r *roster) kill(id string) tea.Cmd {
 
 // Kills every running process of the session, then reads them again
 func (r *roster) killAll(session string) tea.Cmd {
-	r.busy("Killing the running processes " + r.of(session) + "…")
+	r.busy("Killing the running processes " + r.of(session) + "...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := r.processes.Stop(r.kit.Env.Ctx, &terminalv1.StopRequest{SessionId: session})
 		return func() tea.Cmd {

@@ -21,9 +21,9 @@ var scopes = config.Options(
 	config.Option{Value: "user-library-read", Title: "Read your library", About: "Saved tracks, albums, episodes, shows and audiobooks"},
 	config.Option{Value: "user-library-modify", Title: "Change your library", About: "Save and remove tracks, albums, episodes, shows and audiobooks"},
 	config.Option{Value: "user-read-playback-position", Title: "Episode positions", About: "Where you stopped in each episode"},
-	config.Option{Value: "user-follow-read", Title: "See who you follow", About: "The artists and people you follow"},
+	config.Option{Value: "user-follow-read", Title: "See follows", About: "The artists and people you follow"},
 	config.Option{Value: "user-follow-modify", Title: "Follow and unfollow", About: "Follow artists and people, and stop following them"},
-	config.Option{Value: "user-top-read", Title: "See your top items", About: "The artists and tracks you play most"},
+	config.Option{Value: "user-top-read", Title: "See top items", About: "The artists and tracks you play most"},
 )
 
 func Register(cfg *config.Config) {

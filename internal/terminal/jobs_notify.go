@@ -255,7 +255,7 @@ func completionStatus(reason, source, exit string) string {
 	return "exited"
 }
 
-// Message a completion puts into the conversation
+// Message a completion puts into the session
 func (r *Jobs) completionText(j *Job) string {
 	j.mu.Lock()
 	output, cut := j.completionLocked()

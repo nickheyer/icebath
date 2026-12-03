@@ -2,9 +2,6 @@ package logs
 
 import (
 	"cmp"
-	"context"
-	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,111 +11,59 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/logx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Folder of the stamps of the processes running now, in the logs folder of the icebath folder
-const runningFolder = "running"
-
-// File of the processes that ended without stopping, in the logs folder of the icebath folder, and how many it keeps
+// File of the processes that ended without stopping, in the logs folder of the settings folder, and how many it keeps
 const (
 	exitsFile = "exits.json"
 	exitsKept = 20
 )
 
-// What an icebath process is, as its stamp says
-const (
-	asServer = "server"
-	asWindow = "window"
-)
-
-// An icebath process as its stamp says it while it runs, and once it was found to have ended without stopping
+// An icebath process that ended without stopping
 type Exit struct {
 	PID int `json:"pid"`
-	// server for icebath server, window for the app or a command
+	// server for icebath server, window for a terminal, command for a command run once
 	Purpose string `json:"purpose"`
 	Version string `json:"version"`
-	// Profile it worked on, empty for icebath server
+	// Profiles its windows were on, empty for icebath server
 	Profile string    `json:"profile,omitempty"`
 	Started time.Time `json:"started"`
-	// When it was found gone without having stopped, zero while it runs
+	// When it was found gone without having stopped
 	Found time.Time `json:"found,omitzero"`
 	// The runtime wrote crash.log after it started, which holds what it said as it died
 	Crashed bool `json:"crashed,omitempty"`
 }
 
-// This process among those running: the file of its stamp, whose lock it holds until it stops, and what it says
-type stamp struct {
-	file *os.File
-	path string
-	exit Exit
+// What the process was, as a person calls it: terminal, server or command
+func (e Exit) Kind() string {
+	if e.Purpose == running.AsWindow {
+		return "terminal"
+	}
+	return e.Purpose
 }
 
-// Tells of each process whose stamp nobody holds any more, which ended without stopping, then stamps this one among those running and says
-// it started; nil when the stamp could not be made, which the log says
-func (l *Logs) begin(serving bool) *stamp {
-	l.ended()
-	self := Exit{PID: os.Getpid(), Purpose: asWindow, Version: install.Running().Shown(), Profile: l.config.Profile(), Started: time.Now()}
+// Says in the log that this process started, then tells of each process of the settings folder that ended without stopping
+func (l *Logs) begin(serving bool) {
+	purpose := running.AsWindow
 	if serving {
-		self.Purpose, self.Profile = asServer, ""
+		purpose = running.AsServer
 	}
-	log.Info().Int("pid", self.PID).Str("as", self.Purpose).Str("version", self.Version).Msg("icebath started")
-	dir := filepath.Join(l.Folder(), runningFolder)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		log.Warn().Err(err).Msg("This process can't be stamped among those running, so if it ends without stopping nothing tells of it")
-		return nil
-	}
-	path := filepath.Join(dir, strconv.Itoa(self.PID)+"-"+strs.Random(6)+".json")
-	file, ok, err := fsx.OpenLocked(path, false)
-	if err != nil || !ok {
-		log.Warn().Err(err).Msg("This process can't be stamped among those running, so if it ends without stopping nothing tells of it")
-		return nil
-	}
-	logx.Adopt(path)
-	data, _ := json.Marshal(self)
-	file.Truncate(0)
-	file.WriteAt(data, 0)
-	return &stamp{file: file, path: path, exit: self}
+	log.Info().Int("pid", os.Getpid()).Str("as", purpose).Msg("icebath started")
+	l.ended()
 }
 
-// Says the process stopped, with how long it ran
-func (s *stamp) end() {
-	if s == nil {
-		log.Info().Msg("icebath stopped")
-		return
-	}
-	log.Info().Int("pid", s.exit.PID).Dur("ran", time.Since(s.exit.Started).Round(time.Second)).Msg("icebath stopped")
+// Says in the log that this process stopped, with how long it ran
+func (l *Logs) end(started time.Time) {
+	log.Info().Int("pid", os.Getpid()).Dur("ran", time.Since(started).Round(time.Second)).Msg("icebath stopped")
 }
 
-// Takes the stamp away and lets its lock go
-func (s *stamp) release() error {
-	if s == nil {
-		return nil
-	}
-	return gone(s.file, s.path)
-}
-
-// Removes the stamp of the file while its lock is held where the system lets it, else once it is let go, and closes it
-func gone(file *os.File, path string) error {
-	if os.Remove(path) == nil {
-		return file.Close()
-	}
-	err := file.Close()
-	if removed := os.Remove(path); removed != nil && !os.IsNotExist(removed) {
-		return removed
-	}
-	return err
-}
-
-// Finds the processes whose stamps nobody holds, which ended without stopping, says each in the log and keeps them in exits.json. A stamp
-// never written, as of a process that died as it started, is taken away once it is a minute old
+// Finds the processes of the settings folder that ended without closing their record, says each in the log and keeps them in exits.json
 func (l *Logs) ended() {
-	dir := filepath.Join(l.Folder(), runningFolder)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	// A process that tells the person nothing, such as a shell completion, leaves the records to one that does
+	if l.tell == nil {
 		return
 	}
 	var crashed time.Time
@@ -126,73 +71,70 @@ func (l *Logs) ended() {
 		crashed = info.ModTime()
 	}
 	var found []Exit
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		file, ok, err := fsx.OpenLocked(path, false)
-		if err != nil || !ok {
-			continue
-		}
-		data, _ := io.ReadAll(file)
-		var dead Exit
-		if json.Unmarshal(data, &dead) != nil || dead.PID == 0 {
-			if info, err := file.Stat(); err == nil && time.Since(info.ModTime()) > time.Minute {
-				gone(file, path)
-			} else {
-				file.Close()
-			}
-			continue
-		}
-		gone(file, path)
-		dead.Found, dead.Crashed = time.Now(), crashed.After(dead.Started)
-		found = append(found, dead)
-		said := "An icebath " + dead.Purpose + " that started at " + dead.Started.Local().Format(time.DateTime) + " ended without stopping, " +
+	told := map[int]bool{}
+	for _, dead := range running.Ended(l.config.Dir()) {
+		exit := Exit{PID: dead.PID, Purpose: dead.Purpose, Version: dead.Version, Profile: strings.Join(dead.Profiles(), ", "),
+			Started: dead.Started, Found: cmp.Or(dead.Found, time.Now()), Crashed: crashed.After(dead.Started)}
+		found = append(found, exit)
+		said := "An icebath " + exit.Kind() + " that started at " + exit.Started.Local().Format(time.DateTime) + " ended without stopping, " +
 			"as when it is killed or the computer loses power"
-		if dead.Crashed {
-			said = "An icebath " + dead.Purpose + " that started at " + dead.Started.Local().Format(time.DateTime) + " crashed. crash.log " +
+		if exit.Crashed {
+			said = "An icebath " + exit.Kind() + " that started at " + exit.Started.Local().Format(time.DateTime) + " crashed. crash.log " +
 				"holds what it said as it died"
 		}
-		log.Error().Int("pid", dead.PID).Str("as", dead.Purpose).Str("version", dead.Version).Str("working_on", dead.Profile).Msg(said)
+		// Records it held for the secrets of their profile as it ended were never written
+		mark := waitingMark(l.Folder(), dead.PID)
+		if info, err := os.Stat(mark); err == nil {
+			if !info.ModTime().Before(dead.Started) {
+				said += ". Its last records are missing from its log, as it ended while they waited for its secrets to be read"
+			}
+			os.Remove(mark)
+		}
+		told[dead.PID] = true
+		log.Error().Int("pid", exit.PID).Str("as", exit.Purpose).Str("version", exit.Version).Str("working_on", exit.Profile).Msg(said)
+		l.tell(said + ".")
 	}
 	if len(found) > 0 {
 		l.keep(found)
 	}
+	// The marks of processes that are gone and were told of before, or never will be, are let go
+	marks, _ := filepath.Glob(filepath.Join(l.Folder(), waitingPrefix+"*"))
+	for _, mark := range marks {
+		if pid, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(mark), waitingPrefix)); err == nil && !told[pid] && pid != os.Getpid() &&
+			proc.Gone(pid) {
+			os.Remove(mark)
+		}
+	}
+}
+
+// Name the mark of a process whose records wait for the secrets of their profile starts with, before its pid
+const waitingPrefix = ".waiting-"
+
+// File in the logs folder that is there while records of the process with the pid wait for the secrets of their profile, so a process that
+// ends before writing them is told of at the next start
+func waitingMark(dir string, pid int) string {
+	return filepath.Join(dir, waitingPrefix+strconv.Itoa(pid))
 }
 
 // Adds the processes found ended to those exits.json keeps, the oldest past what it keeps dropped
 func (l *Logs) keep(found []Exit) {
-	path := l.Path(exitsFile)
-	release, err := fsx.Lock(context.Background(), path+".lock", 5*time.Second)
-	if err != nil {
-		return
-	}
-	defer release()
-	kept := l.Exits()
-	for _, exit := range found {
-		if !slices.ContainsFunc(kept, func(e Exit) bool { return e.PID == exit.PID && e.Started.Equal(exit.Started) }) {
-			kept = append(kept, exit)
+	err := fsx.UpdateJSON(l.Path(exitsFile), 0o600, func(kept *[]Exit) error {
+		for _, exit := range found {
+			if !slices.ContainsFunc(*kept, func(e Exit) bool { return e.PID == exit.PID && e.Started.Equal(exit.Started) }) {
+				*kept = append(*kept, exit)
+			}
 		}
-	}
-	slices.SortStableFunc(kept, func(a, b Exit) int { return cmp.Compare(a.Found.UnixNano(), b.Found.UnixNano()) })
-	kept = kept[max(len(kept)-exitsKept, 0):]
-	data, err := json.MarshalIndent(kept, "", "  ")
+		slices.SortStableFunc(*kept, func(a, b Exit) int { return cmp.Compare(a.Found.UnixNano(), b.Found.UnixNano()) })
+		*kept = (*kept)[max(len(*kept)-exitsKept, 0):]
+		return nil
+	})
 	if err != nil {
-		return
+		log.Warn().Err(err).Msg("The processes that ended without stopping could not be kept in exits.json")
 	}
-	logx.Note(path, data)
 }
 
-// The icebath processes of this icebath folder that ended without stopping, as many as are kept, the last found last
+// The icebath processes of this settings folder that ended without stopping, as many as are kept, the last found last
 func (l *Logs) Exits() []Exit {
-	data, err := os.ReadFile(l.Path(exitsFile))
-	if err != nil {
-		return nil
-	}
-	var exits []Exit
-	if json.Unmarshal(data, &exits) != nil {
-		return nil
-	}
+	exits, _ := fsx.ReadJSON[[]Exit](l.Path(exitsFile))
 	return exits
 }

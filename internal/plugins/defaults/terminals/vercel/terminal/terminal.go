@@ -25,9 +25,6 @@ import (
 // Folder a Vercel sandbox starts in
 const workspace = "/vercel/sandbox"
 
-// The only disk size Vercel gives, in MB
-const defaultDisk = 51200
-
 // Longest the sandbox readying starts to prove the backend works may live, should stopping it fail
 const testLifetime = 5 * time.Minute
 
@@ -144,9 +141,8 @@ func check(cfg *config.Config) error {
 	return unready(cfg, setting(cfg, vercelconfig.Runtime), resources, err)
 }
 
-// Why a sandbox can't be made for the profile, from the runtime it names and the sizes of a sandbox as read with why they don't read:
-// a runtime Vercel lacks, sizes that are wrong or a disk Vercel does not give, or no way to sign in; nil when it can. Each setting is said
-// as the settings write it
+// unready returns why no sandbox can be made: an unknown runtime, unreadable sizes, or no sign-in.
+// Vercel sizes the disk itself, so Disk is never a reason.
 func unready(cfg *config.Config, runtime string, resources terminal.Resources, err error) error {
 	if runtime != "" && !slices.Contains(vercelconfig.Runtimes, runtime) {
 		return fmt.Errorf("Vercel Sandbox has no runtime %s. Set Runtime %s to %s, or clear it.",
@@ -154,10 +150,6 @@ func unready(cfg *config.Config, runtime string, resources terminal.Resources, e
 	}
 	if err != nil {
 		return err
-	}
-	if resources.Disk != 0 && resources.Disk != defaultDisk {
-		return fmt.Errorf("Vercel Sandbox does not take a custom disk size, and Disk, under Advanced in /sandbox, is %s. Set it back to %s.",
-			diskWords(cfg, resources), strs.Counted(defaultDisk, "MB"))
 	}
 	if setting(cfg, vercelconfig.OIDCToken) != "" {
 		_, err := credentialsOf(cfg)
@@ -178,14 +170,6 @@ func unready(cfg *config.Config, runtime string, resources terminal.Resources, e
 	}
 	return errors.New("Vercel Sandbox cannot sign in. Set Token, Project and Team " + where + ", since an OIDC token works only for " +
 		"one-off local development.")
-}
-
-// Disk the settings ask for in words: its megabytes, or the text that names the variable it reads as the settings write it
-func diskWords(cfg *config.Config, resources terminal.Resources) string {
-	if written := terminal.Written(cfg, terminalconfig.ContainerDisk); config.Referencing(written) {
-		return written + " MB"
-	}
-	return strs.Counted(float64(resources.Disk), "MB")
 }
 
 func describeLinked(linked map[string]string) string {
@@ -211,12 +195,7 @@ func doctor(cfg *config.Config, dir string, _ bool) ([]terminal.Check, error) {
 	}
 	resources, err := terminal.SandboxResources(cfg)
 	verdict := unready(cfg, runtime, resources, err)
-	if err == nil && (resources.Disk == 0 || resources.Disk == defaultDisk) {
-		checks = append(checks, terminal.Check{OK: true, Label: "Disk", State: "Vercel's size"})
-	} else {
-		checks = append(checks, terminal.Check{Label: "Disk", State: "Not allowed", Detail: "Vercel Sandbox does not take a custom disk size.",
-			Fix: "Set Disk, under Advanced in /sandbox, back to " + strs.Counted(defaultDisk, "MB") + "."})
-	}
+	checks = append(checks, terminal.Check{OK: true, Label: "Disk", State: "Vercel's size"})
 	a := describe(cfg)
 	signIn := terminal.Check{OK: a.ok, Label: "Sign-in", State: "Signed in", Detail: strings.Join(append([]string{a.label}, a.details...), " ")}
 	if !a.ok {

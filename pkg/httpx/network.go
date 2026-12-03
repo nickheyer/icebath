@@ -17,6 +17,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"golang.org/x/net/http/httpproxy"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Variable of the environment a request is made in, empty when it is not set: a profile's, such as the settings of the profile read it,
@@ -67,12 +69,50 @@ var authorityFiles = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BU
 // Variable naming folders of PEM certificates of authorities to trust beyond the system's
 const authorityDirs = "SSL_CERT_DIR"
 
-// Authorities read for files and folders of certificates as they last were, by their paths and versions
+// Authorities read for each set of files and folders of certificates, by their paths, as they were when last read
 var roots sync.Map
+
+// Authorities read for one set of files and folders of certificates, the versions of every file they were read from, whether every one
+// was settled then (fsx.Settled), so the pool serves while they stay, and when they were last looked at
+type authorities struct {
+	versions string
+	settled  bool
+	pool     *x509.CertPool
+	looked   time.Time
+}
+
+// How long a pool serves before the files of certificates are looked at again, so a folder of hundreds of them is not looked through for
+// every client made
+const rootsLook = time.Second
+
+// Versions of the files of certificates and of each folder and every file in it, so a certificate rewritten in place in a folder, which
+// moves no time of the folder, is read again; and whether every one was settled
+func certificateVersions(files, dirs []string) (string, bool) {
+	var b strings.Builder
+	all := true
+	add := func(path string) {
+		version, settled := fsx.Settled(path)
+		b.WriteString(path + "\x00" + version + "\x00")
+		all = all && settled
+	}
+	for _, path := range files {
+		add(path)
+	}
+	for _, dir := range dirs {
+		add(dir)
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				add(filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+	return b.String(), all
+}
 
 // Authorities a TLS client trusts in the environment: the system's with those of the files and folders its variables name, nil when they
 // name none, which leaves the system's. A file that can't be read is said in the log and left out. The pool is shared by every request
-// of the same files: a caller that adds its own takes Pool
+// of the same files while none of them changes: a caller that adds its own takes Pool
 func Roots(env Env) *x509.CertPool {
 	var files, dirs []string
 	for _, name := range authorityFiles {
@@ -91,12 +131,15 @@ func Roots(env Env) *x509.CertPool {
 	var key strings.Builder
 	for _, path := range append(slices.Clone(files), dirs...) {
 		key.WriteString(path + "\x00")
-		if info, err := os.Stat(path); err == nil {
-			fmt.Fprintf(&key, "%d.%d\x00", info.ModTime().UnixNano(), info.Size())
-		}
 	}
-	if pool, ok := roots.Load(key.String()); ok {
-		return pool.(*x509.CertPool)
+	held, ok := roots.Load(key.String())
+	if ok && held.(authorities).settled && time.Since(held.(authorities).looked) < rootsLook {
+		return held.(authorities).pool
+	}
+	versions, settled := certificateVersions(files, dirs)
+	if ok && held.(authorities).settled && held.(authorities).versions == versions {
+		roots.Store(key.String(), authorities{versions: versions, settled: true, pool: held.(authorities).pool, looked: time.Now()})
+		return held.(authorities).pool
 	}
 	pool := system()
 	for _, path := range files {
@@ -115,8 +158,12 @@ func Roots(env Env) *x509.CertPool {
 			}
 		}
 	}
-	shared, _ := roots.LoadOrStore(key.String(), pool)
-	return shared.(*x509.CertPool)
+	// The same authorities read again keep the pool they had, so the transports keyed by it stay shared
+	if ok && held.(authorities).pool.Equal(pool) {
+		pool = held.(authorities).pool
+	}
+	roots.Store(key.String(), authorities{versions: versions, settled: settled, pool: pool, looked: time.Now()})
+	return pool
 }
 
 // Adds the certificates of the PEM file to the pool, saying in the log when it holds none that can be read

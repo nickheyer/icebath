@@ -112,7 +112,7 @@ func TestOnceOverAChatThatHeldNothing(t *testing.T) {
 	during := applied(waiting, kept.Take(waiting, once))
 	taken, _ := Read(during[once].(string))
 	if after := applied(during, taken.Restore(once)); len(after) != 0 {
-		t.Fatalf("after the reply the chat holds %v; want nothing of its own, the model of new chats again", after)
+		t.Fatalf("after the reply the session holds %v; want nothing of its own, the model of new sessions again", after)
 	}
 }
 

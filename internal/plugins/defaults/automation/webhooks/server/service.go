@@ -18,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	webhooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
@@ -139,7 +140,8 @@ func (s service) record(ctx context.Context, cfg *config.Config, hook *Hook) *we
 	out := &webhooksv1.Hook{Name: hook.Name, Description: hook.Description, Events: hook.Events, Prompt: hook.Prompt, Skills: hook.Skills,
 		Deliver: hook.Deliver, DeliverOnly: hook.DeliverOnly, CronJob: hook.CronJob, Script: hook.Script, Filters: string(hook.Filters),
 		Enabled: !hook.Disabled, Unsigned: hook.Unsigned, Created: timestamppb.New(hook.Created), Url: s.hooks.where(cfg, hook),
-		Kind: kind.Name, Resources: hook.Resources, Changes: hook.Changes, ResourceData: hook.Data, Scheme: cmp.Or(hook.Scheme, hooksig.Auto)}
+		Kind: kind.Name, Resources: hook.Resources, Changes: hook.Changes, ResourceData: hook.Data, Scheme: cmp.Or(hook.Scheme, hooksig.Auto),
+		Writable: hook.Writable}
 	if kind.Detail != nil {
 		out.Details = kind.Detail(cfg, hook)
 	}
@@ -318,6 +320,9 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 		Data: given.GetResourceData(), Scheme: strings.ToLower(strings.TrimSpace(given.GetScheme()))}
 	if filters := strings.TrimSpace(given.GetFilters()); filters != "" {
 		hook.Filters = json.RawMessage(filters)
+	}
+	if hook.Writable, err = filesconfig.JobFolders(given.GetWritable()); err != nil {
+		return nil, server.Refuse(connect.CodeInvalidArgument, err)
 	}
 	if key := strings.TrimSpace(given.GetCoalesceKey()); key != "" {
 		hook.Coalesce = &Coalesce{Key: key, Window: float64(given.GetCoalesceWindow()), MaxWait: float64(given.GetCoalesceMaxWait())}

@@ -22,3 +22,9 @@ const (
 	KeyLink  = "https://fal.ai/dashboard/keys"
 	QueueRun = "fal.run"
 )
+
+// Default models of images and of videos.
+const (
+	DefaultModel      = "fal-ai/flux-2/klein/9b"
+	DefaultVideoModel = "pixverse-v6"
+)

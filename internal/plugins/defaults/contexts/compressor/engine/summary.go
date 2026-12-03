@@ -118,18 +118,18 @@ var terminalFailures = []struct{ flag, class, message string }{
 		"unchanged; the session was NOT rotated. Check the provider credential, permission, quota, or inference endpoint, then retry with /compress or " +
 		"start fresh with /new."},
 	{"network", "summary_network_failure", "Summary generation failed with a network/connection error — aborting compression. %s preserved " +
-		"unchanged; the session was NOT rotated. This is transient: retry with /compress once connectivity recovers, or continue the conversation as-is."},
+		"unchanged; the session was NOT rotated. This is transient: retry with /compress once connectivity recovers, or continue the session as it is."},
 	{"truncated", "summary_truncated_failure", "Summary generation failed (output hit the token cap; summary is incomplete) — aborting compression. %s " +
 		"preserved unchanged; the session was NOT rotated. A truncated summary would silently lose context: retry with /compress, or raise the " +
 		"summarizer's output budget."},
 	{"empty", "summary_empty_content_failure", "Summary generation failed (LLM returned empty content) — aborting compression. %s preserved " +
 		"unchanged; the session was NOT rotated. This indicates upstream provider degradation: retry with /compress once the provider recovers, or continue " +
-		"the conversation as-is."},
+		"the session as it is."},
 	{"overload", "summary_overload_failure", "Summary generation failed because the provider is overloaded — aborting compression. %s preserved " +
-		"unchanged; the session was NOT rotated. Retry with /compress once capacity recovers, or continue the conversation as-is."},
+		"unchanged; the session was NOT rotated. Retry with /compress once capacity recovers, or continue the session as it is."},
 }
 
-// What the summary's sections ask for, of a conversation with the person in it and of one without
+// What the summary's sections ask for, of a session with the person in it and of one without
 type sections struct{ language, task, goal, constraints, resolved string }
 
 var sectionTexts = map[bool]sections{
@@ -342,7 +342,7 @@ func merged(spans []recordSpan) []recordSpan {
 	return out
 }
 
-// Whole records sampled across the conversation under the bound, a mark for each run left out pointing at session_search
+// Whole records sampled across the session under the bound, a mark for each run left out pointing at session_search
 func sample(records []string) string {
 	lens := make([]int, len(records))
 	input := 0

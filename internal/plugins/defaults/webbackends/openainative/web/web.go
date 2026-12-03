@@ -41,7 +41,7 @@ func (b backends) Backends(*config.Config) []web.Backend {
 			return web.Failed(unsupported), nil
 		},
 		Ready: func(cfg *config.Config) bool {
-			_, ok := web.GlanceCredential(b.providers, b.creds, cfg, codex)
+			_, ok := web.ViewCredential(b.providers, b.creds, cfg, codex)
 			return ok
 		},
 	}}

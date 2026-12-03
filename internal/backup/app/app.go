@@ -14,6 +14,7 @@ import (
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
 	backupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -36,7 +37,7 @@ func Register(host *app.App) {
 }
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
-	service := backupv1connect.NewBackupServiceClient(conn)
+	service, profiles := backupv1connect.NewBackupServiceClient(conn), profilev1connect.NewProfileServiceClient(conn)
 	return []tui.Screen{{
 		ID:    Screen,
 		Group: tui.GroupApp,
@@ -49,7 +50,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			if strings.TrimSpace(argument) == atSnapshots {
 				return kit.Open(SnapshotsScreen, "")
 			}
-			return (&archives{kit: kit, service: service}).open()
+			return (&archives{kit: kit, service: service, profiles: profiles}).open()
 		},
 		Pages: func(*tui.Kit, string) []tui.Page {
 			return []tui.Page{{Title: "Snapshots", About: "Quick snapshots of settings, sessions and keys", Words: "snapshot restore undo",
@@ -149,7 +150,7 @@ func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 		return
 	case done.GetWindows() > 0:
 		out.Line(fmt.Sprintf("%s work on what the restore writes over. They read the restored files as they go on, and what they hold "+
-			"unsaved may be lost.", strs.Count(int(done.GetWindows()), "other window")), tui.ToneWarn)
+			"unsaved may be lost.", strs.Count(int(done.GetWindows()), "other terminal")), tui.ToneWarn)
 		outcome.Note, outcome.Info = "Nothing was restored yet.", true
 		return
 	}
@@ -162,15 +163,10 @@ func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 		outcome.Problems = true
 	}
 	if kept := len(done.GetKept()); kept > 0 {
-		out.Line("Kept this computer's own of "+strs.Count(kept, "file")+", such as locks.", tui.ToneDim)
+		out.Line("Kept "+strs.Count(kept, "local file")+".", tui.ToneDim)
 	}
 	if undo := done.GetUndo(); undo != "" {
 		out.Line("What it wrote over is in the snapshot "+undo+", which Snapshots restores.", tui.ToneDim)
 		outcome.Made, outcome.MadeWhat = undo, "Snapshot"
 	}
-}
-
-// Names of profiles typed as a person lists them, by commas or spaces
-func listed(text string) []string {
-	return strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' })
 }

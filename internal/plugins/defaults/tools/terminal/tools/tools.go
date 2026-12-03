@@ -16,7 +16,7 @@ import (
 
 const toolset = "terminal"
 
-// Names of the terminal tools, which the views of the chat name too
+// Names of the terminal tools, which the views in a window name too
 const (
 	Terminal = "terminal"
 	Process  = "process_manage"

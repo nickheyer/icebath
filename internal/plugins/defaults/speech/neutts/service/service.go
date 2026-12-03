@@ -109,36 +109,35 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// Folder of the bundled sample in the profile's cache, written again when it changed
-func sampleDir(job *speech.Job) (string, error) {
-	dir := filepath.Join(job.Config.ProfileDir(job.Config.Profile()), "cache", "neutts_samples")
+// writeSample writes the bundled sample to the profile's cache when it is missing or changed.
+func writeSample(job *speech.Job) error {
+	dir := filepath.Join(job.Config.ProfileDir(job.Config.Profile()), config.SampleFolder)
 	for _, name := range []string{"jo.wav", "jo.txt"} {
 		data, err := samples.ReadFile("samples/" + name)
 		if err != nil {
-			return "", err
+			return err
 		}
 		target := filepath.Join(dir, name)
 		if existing, err := os.ReadFile(target); err == nil && bytes.Equal(existing, data) {
 			continue
 		}
 		if err := fsx.Write(target, data, 0o644); err != nil {
-			return "", err
+			return err
 		}
 	}
-	return dir, nil
+	return nil
 }
 
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	if !job.Provisioned(config.Extra) {
 		return "", speech.Absent("NeuTTS is not installed. Install it in Settings › Voice › Text to speech › NeuTTS. It needs espeak-ng too.")
 	}
-	dir, err := sampleDir(job)
-	if err != nil {
+	if err := writeSample(job); err != nil {
 		return "", err
 	}
 	wav := speech.WAVPath(request.Path)
 	args := []string{"-c", "import os\n" + speech.ShortEspeak + script, "--text", request.Text, "--out", wav,
-		"--ref-audio", job.Text(config.RefAudio, filepath.Join(dir, "jo.wav")), "--ref-text", job.Text(config.RefText, filepath.Join(dir, "jo.txt")),
+		"--ref-audio", job.Config.GetPath(config.RefAudio), "--ref-text", job.Config.GetPath(config.RefText),
 		"--model", job.Text(config.Model, config.DefaultModel), "--device", job.Text(config.Device, config.DefaultDevice)}
 	_, stderr, code, err := job.Helper(ctx, config.Extra, args, deadline)
 	if err != nil {

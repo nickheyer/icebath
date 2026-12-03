@@ -154,7 +154,7 @@ func (p *page) open() tea.Cmd {
 				return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, monitoringconfig.ExportKey))
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading monitoring…")
+				p.hub.Busy("Reading monitoring...")
 				return p.load()
 			},
 		},
@@ -162,7 +162,7 @@ func (p *page) open() tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading monitoring…")
+	p.hub.Busy("Reading monitoring...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
@@ -248,7 +248,7 @@ func (p *page) tick() tea.Cmd {
 
 // Sends a test and says how each signal went
 func (p *page) test() tea.Cmd {
-	p.hub.Busy("Sending a test to the collector…")
+	p.hub.Busy("Sending a test to the collector...")
 	return tui.Call(p.hub, func() (*monitoringv1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, &monitoringv1.TestRequest{})
 	}, func(response *monitoringv1.TestResponse) tea.Cmd {
@@ -274,7 +274,7 @@ func (p *page) test() tea.Cmd {
 
 // Copies the token /metrics takes, made when there is none
 func (p *page) token() tea.Cmd {
-	p.hub.Busy("Reading the token…")
+	p.hub.Busy("Reading the token...")
 	return tui.Call(p.hub, func() (*monitoringv1.TokenResponse, error) {
 		return p.service.Token(p.kit.Env.Ctx, &monitoringv1.TokenRequest{})
 	}, func(response *monitoringv1.TokenResponse) tea.Cmd {

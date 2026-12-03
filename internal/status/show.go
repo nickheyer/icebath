@@ -59,7 +59,7 @@ func (m Mark) Glyph() string {
 	return ""
 }
 
-// The report as Markdown a chat shows: the brief one as one list, every other one with the title of each section over its rows, then what
+// The report as Markdown a session shows: the brief one as one list, every other one with the title of each section over its rows, then what
 // was left out
 func (r Report) Markdown() string {
 	var out strings.Builder

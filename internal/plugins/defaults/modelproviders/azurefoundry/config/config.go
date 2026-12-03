@@ -28,6 +28,9 @@ const (
 	EntraID = "entra_id"
 )
 
+// DefaultScope is Azure AI Foundry's Entra token scope and the default scope.
+const DefaultScope = "https://ai.azure.com/.default"
+
 // Fields of an account that signs in with a service principal of its own, each standing in for the AZURE_ variable of the same meaning
 const (
 	TenantID            = "tenant_id"
@@ -40,5 +43,4 @@ const (
 // Field of an account that names the certificate of its service principal: the file its sign-in reads, which the account keeps by its
 // whole path
 var CertificateFile = config.Setting{Key: CertificatePath, Title: "Certificate", About: "The PEM or PFX certificate file of the service principal.",
-	Help: "A path such as ~/certs/foundry.pem.", Default: "", Zero: "From AZURE_CLIENT_CERTIFICATE_PATH",
-	Path: &config.Path{Kind: config.PathFile, Exists: true}}
+	Help: "Empty reads AZURE_CLIENT_CERTIFICATE_PATH.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFile, Exists: true}}

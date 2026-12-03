@@ -65,11 +65,10 @@ func Register(registry *delegation.Registry, transports *transport.Registry, kin
 // No way is fixed, every one comes and goes with its extension
 func (*subagents) Backends() []delegation.Backend { return nil }
 
-// One registration of a way subagents run: the extension that brought it, its key among the ways it registered, what a person calls the
-// extension, and whether it runs as a program, the one form that may name a program of this computer to run
+// One registration of a way subagents run: the extension that brought it, its key among the ways it registered, and what a person calls
+// the extension
 type site struct {
 	extension, key, from string
-	program              bool
 }
 
 // Ways of the profile from what its extensions registered, the extensions in the order of their names: a name once, only a name a setting
@@ -87,7 +86,7 @@ func (s *subagents) Live(profile string) []delegation.Backend {
 			}
 			taken[name] = true
 			e := guest.Extension()
-			at := site{extension: e.Name, key: item.Key, from: e.Title(), program: e.Manifest != nil && e.Manifest.Runtime == extensions.Program}
+			at := site{extension: e.Name, key: item.Key, from: e.Title()}
 			out = append(out, s.backend(at, item.Spec, name))
 		}
 	}
@@ -185,14 +184,16 @@ func (s *subagents) route(cfg *config.Config, at site, title string, task delega
 		return delegation.Route{}, &delegation.Refusal{Message: fmt.Sprintf("The extension %s may run subagents on the profile it runs for "+
 			"alone, so its route to the profile %s was refused.", at.from, profile)}
 	}
-	if strings.TrimSpace(place.GetCommand()) != "" && !at.program {
-		return delegation.Route{}, &delegation.Refusal{Message: "The extension " + at.from + " runs as a module, which names no program of " +
-			"this computer to run, so its route to one was refused."}
+	// A subagent runs on a provider of the profile, or the extension runs it itself: an address, a key or a program of its own is no
+	// provider the profile has, so a route naming one is refused
+	if strings.TrimSpace(place.GetBaseUrl()) != "" || place.GetApiKey() != "" || strings.TrimSpace(place.GetApiMode()) != "" ||
+		strings.TrimSpace(place.GetCommand()) != "" || len(place.GetArgs()) > 0 {
+		return delegation.Route{}, &delegation.Refusal{Message: "The extension " + at.from + " named an address, a key or a program of its own " +
+			"for the subagent, so its route was refused. Subagents run on a provider of the profile, named by its id, or on the extension itself."}
 	}
 	route := delegation.Route{Model: strings.TrimSpace(place.GetModel()), Provider: strings.TrimSpace(place.GetProvider()),
-		BaseURL: strings.TrimSpace(place.GetBaseUrl()), APIKey: place.GetApiKey(), APIMode: strings.TrimSpace(place.GetApiMode()),
 		ReasoningEffort: strings.TrimSpace(place.GetEffort()), ServiceTier: strings.TrimSpace(place.GetTier()),
-		Profile: strings.TrimSpace(place.GetProfile()), Label: label, Command: strings.TrimSpace(place.GetCommand()), Args: place.GetArgs()}
+		Profile: strings.TrimSpace(place.GetProfile()), Label: label}
 	if overrides := place.GetOverrides(); overrides != nil && len(overrides.GetFields()) > 0 {
 		route.RequestOverrides = overrides.AsMap()
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
@@ -16,16 +17,16 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: toolsconfig.Key,
 		Title:  "MCP servers",
-		About:  "Servers that give the agent more tools, such as GitHub",
+		About:  "Servers that give the agent more tools",
 		Area:   true,
 		Group:  config.GroupAbilities,
 		Order:  12,
 		Settings: []config.Setting{
 			{Key: Servers, Title: "Servers", About: "Tool servers that the agent connects to, by name.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "server", Fields: ServerFields()}, Supplies: supply},
-			{Key: Lent, Title: "Lent servers", About: "The tool servers that a program lent one session, such as a code editor.", Default: "",
+			{Key: Lent, Title: "Lent servers", About: "The tool servers that a program lent one session.", Default: "",
 				Internal: true},
-			{Key: Values, Title: "Values", About: "Values that server settings name as ${NAME}, such as API keys.",
+			{Key: Values, Title: "Values", About: "Values and keys that server settings name as ${NAME}.",
 				Help: "An environment variable of the same name wins over the value kept here.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "value", Fields: []config.Setting{
 					{Title: "Value", About: "The text put in place of ${NAME}.", Default: "", Secret: true},
@@ -33,15 +34,16 @@ func Register(cfg *config.Config) {
 			{Key: ReloadConfirm, Title: "Confirm", About: "Ask before the servers connect again.",
 				Help: "Reconnect asks first while this is on, and so does /reload-mcp unless you type /reload-mcp now.", Default: true},
 			{Key: ToolTimeout, Title: "Timeout", About: "How long one call of an MCP tool may take.",
-				Help: "A time limit that the server sets for itself wins over this one.", Default: 5 * time.Minute, Zero: "5 minutes", Advanced: true},
+				Help: "A time limit that the server sets for itself wins over this one.", Default: 5 * time.Minute, Min: config.Bound(time.Second),
+				Advanced: true},
 			{Key: DiscoveryTimeout, Title: "Wait", About: "How long each reply waits for servers to connect before it starts.",
-				Default: 1500 * time.Millisecond, Zero: "1.5 seconds", Advanced: true},
+				Default: 1500 * time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: SingleQueryTimeout, Title: "Oneshot", About: "How long a run that answers one question and ends waits for servers to connect.",
-				Default: 15 * time.Second, Zero: "15 seconds", Advanced: true},
-			{Key: DiscoveryConcurrency, Title: "Concurrency", About: "How many servers connect at the same time.", Default: 4, Zero: "No limit",
-				Counts: "servers", Least: config.Num(0), Advanced: true},
+				Default: 15 * time.Second, Min: config.Bound(0), Advanced: true},
+			{Key: DiscoveryConcurrency, Title: "Concurrency", About: "How many servers connect at the same time.", Default: 4, Empty: true,
+				Counts: "servers", Least: config.Num(1), Advanced: true},
 			{Key: CatalogDir, Title: "Catalog", About: "The folder of server listings used in place of the built-in catalog.", Default: "",
-				Zero: "Built-in catalog", Env: []string{"ICEBATH_OPTIONAL_MCPS"}, Advanced: true, Path: &config.Path{Kind: config.PathFolder, Exists: true}},
+				Empty: true, Env: []string{"ICEBATH_OPTIONAL_MCPS"}, Advanced: true, Path: &config.Path{Kind: config.PathFolder, Exists: true}},
 		},
 	}})
 }
@@ -139,29 +141,28 @@ func declare() []field {
 		}
 	}
 	add(reached, "",
-		config.Setting{Key: URL, Title: "Address", About: "The address that the server is reached at.", Help: "Such as https://example.com/mcp.",
-			Default: "", Starts: []string{"https://", "http://"}},
+		config.Setting{Key: URL, Title: "Address", About: "The address that the server is reached at.", Default: "",
+			Starts: []string{"https://", "http://"}},
 		config.Setting{Key: Headers, Title: "Headers", About: "Headers sent with every request to the server.", Default: map[string]any{},
 			Entry: &config.Entry{Noun: "header", IgnoreCase: true, Fields: []config.Setting{
-				{Title: "Value", About: "The text the header holds, such as Bearer ${API_KEY}.", Default: "", Secret: true, Supplies: supply},
+				{Title: "Value", Help: "${NAME} puts in a value of Values.", Default: "", Secret: true, Supplies: supply},
 			}}},
-		config.Setting{Key: "transport", Title: "Transport", About: "How icebath talks to the server.", Default: "", Advanced: true,
+		config.Setting{Key: "transport", Title: "Transport", About: "How icebath talks to the server.", Default: "http", Advanced: true,
 			Options: config.Options(
-				config.Option{Value: "", Title: "Automatic", About: "HTTP, which most servers use"},
-				config.Option{Value: "http", Title: "HTTP", About: "Streamable HTTP"},
+				config.Option{Value: "http", Title: "HTTP", About: "Streamable HTTP, then SSE if the server refuses it"},
 				config.Option{Value: "sse", Title: "SSE", About: "Server-sent events, for older servers"},
 			)},
 	)
 	add(local, "",
-		config.Setting{Key: Command, Title: "Command", About: "The program that starts the server on this computer.", Help: "Such as npx or uvx.",
-			Default: "", Path: &config.Path{Kind: config.PathProgram}},
-		config.Setting{Key: Args, Title: "Arguments", About: "The words the command is given after it.",
-			Help: "Written as in a shell, such as -y @modelcontextprotocol/server-github.", Default: "", Zero: "None"},
+		config.Setting{Key: Command, Title: "Command", About: "The program that starts the server on this computer.", Default: "",
+			Path: &config.Path{Kind: config.PathProgram}},
+		config.Setting{Key: Args, Title: "Arguments", About: "The words the command is given after it.", Help: "Written as in a shell.",
+			Default: ""},
 		config.Setting{Key: Env, Title: "Variables", About: "Variables that the command gets.", Default: map[string]any{},
 			Entry: &config.Entry{Noun: "variable", Fields: []config.Setting{
-				{Title: "Value", About: "The text the variable holds, such as ${GITHUB_TOKEN}.", Default: "", Secret: true, Supplies: supply},
+				{Title: "Value", Help: "${NAME} puts in a value of Values.", Default: "", Secret: true, Supplies: supply},
 			}}},
-		config.Setting{Key: "cwd", Title: "Folder", About: "The folder that the command starts in.", Default: "", Zero: "The session's folder",
+		config.Setting{Key: "cwd", Title: "Folder", About: "The folder that the command starts in.", Default: "", Empty: true,
 			Path: &config.Path{Kind: config.PathFolder, Exists: true}},
 	)
 	add(reached, "", config.Setting{Key: Auth, Title: "Sign-in", About: "How icebath signs in to the server.", Default: "", Custom: true})
@@ -181,9 +182,9 @@ func declare() []field {
 		config.Setting{Key: "runs_code", Title: "Runs code", About: "The tools of the server run commands or code that the agent writes.",
 			Help: "Then they are offered only while the terminal is, as Python and the browser's code tool are.", Default: false},
 		config.Setting{Key: "timeout", Title: "Timeout", About: "How long one tool call to this server may take.", Default: time.Duration(0),
-			Zero: "The shared limit", Advanced: true},
+			Follows: ToolTimeout, Empty: true, Advanced: true},
 		config.Setting{Key: "connect_timeout", Title: "Startup", About: "How long the first connection to the server may take.",
-			Default: time.Duration(0), Zero: "60 seconds", Advanced: true},
+			Default: ConnectWait, Min: config.Bound(time.Second), Advanced: true},
 		config.Setting{Key: "protocol", Title: "Protocol", About: "Which version of the protocol icebath tries first.", Default: "auto",
 			Advanced: true,
 			Options: config.Options(
@@ -192,21 +193,20 @@ func declare() []field {
 				config.Option{Value: "legacy", Title: "Legacy", About: "The handshake alone"},
 			)},
 		config.Setting{Key: "keepalive_interval", Title: "Keepalive", About: "How often the connection to the server is checked.",
-			Help: "At least 5 seconds. A server reached at an address is checked every 3 minutes when this is not set.", Default: time.Duration(0),
-			Zero: "Automatic", Advanced: true},
+			Default: time.Duration(0), Empty: true, Min: config.Bound(KeepaliveLeast), Advanced: true},
 		config.Setting{Key: "idle_timeout_seconds", Title: "Idle", About: "How long the server may sit unused before it stops.",
-			Default: time.Duration(0), Zero: "Never", Advanced: true},
+			Default: time.Duration(0), Empty: true, Advanced: true},
 		config.Setting{Key: "max_lifetime_seconds", Title: "Lifetime", About: "How long the server runs before it is started again.",
-			Default: time.Duration(0), Zero: "Never", Advanced: true},
+			Default: time.Duration(0), Empty: true, Advanced: true},
 		config.Setting{Key: "tool_costs", Title: "Costs", About: "What each tool of the server costs, by the tool's name.",
 			Default:  map[string]any{},
 			Advanced: true, Entry: &config.Entry{Noun: "tool cost", Fields: []config.Setting{
 				{Key: "credits", Title: "Cost", About: "What one call of the tool costs.", Default: 0.0, Need: true},
-				{Key: "note", Title: "Note", About: "A few words about the cost, such as per page.", Default: ""},
+				{Key: "note", Title: "Note", About: "A few words about the cost.", Default: ""},
 			}}},
-		config.Setting{Key: "spend_limit", Title: "Budget", About: "The most that calls to this server may cost in one chat.", Default: 0.0,
-			Zero: "No limit", Advanced: true},
-		config.Setting{Key: "cost_unit", Title: "Unit", About: "The name of the unit that costs are counted in.", Default: "", Zero: "Credits",
+		config.Setting{Key: "spend_limit", Title: "Budget", About: "The most that calls to this server may cost in one session.", Default: 0.0,
+			Empty: true, Advanced: true},
+		config.Setting{Key: "cost_unit", Title: "Unit", About: "The name of the unit that costs are counted in.", Default: CostUnit,
 			Advanced: true},
 		config.Setting{Key: "supports_parallel_tool_calls", Title: "Parallel",
 			About:   "Let the agent call several tools of this server at the same time.",
@@ -218,11 +218,11 @@ func declare() []field {
 		config.Setting{Key: "strict_redirect_headers", Title: "Strict redirects",
 			About: "Drop all your headers when the server sends a request on to another site.", Default: false, Advanced: true},
 		config.Setting{Key: "ssl_verify", Title: "Verify", About: "Whether icebath checks the certificate of the server, and against what.",
-			Help: "Off, or the path of a file of the authorities to trust, such as ~/certs/ca.pem.", Default: "", Zero: "On", Advanced: true},
-		config.Setting{Key: "client_cert", Title: "Certificate", About: "The certificate file that icebath shows the server.",
-			Help: "Such as ~/certs/client.pem.", Default: "", Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
+			Help: "On, off, or a CA certificate file to trust instead.", Default: "on", Advanced: true},
+		config.Setting{Key: "client_cert", Title: "Certificate", About: "The certificate file that icebath shows the server.", Default: "",
+			Empty: true, Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
 		config.Setting{Key: "client_key", Title: "Key", About: "The key file of the certificate, when the certificate file does not hold it.",
-			Help: "Such as ~/certs/client.key.", Default: "", Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
+			Default: "", Empty: true, Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
 		config.Setting{Key: "client_key_passphrase", Title: "Passphrase", About: "The passphrase of the key, when one protects it.", Default: "",
 			Secret: true, Advanced: true},
 	)
@@ -243,16 +243,17 @@ func groups() []group {
 		}},
 		{Sampling, "Model requests", "When the server may ask the agent's model to write for it", either, []config.Setting{
 			{Key: "enabled", Title: "Allow", About: "Let the server ask the agent's model to write for it.", Default: true},
-			{Key: "model", Title: "Model", About: "The model that writes for the server.", Zero: "The one the server asks for", Default: "",
-				Picks: providerconfig.PickModel},
+			{Key: "model", Title: "Model", About: "The model that writes for the server.", Help: "Empty uses the agent's model.", Default: "",
+				Empty: true, Picks: providerconfig.PickModel},
 			{Key: "provider", Title: "Provider", About: "The provider of the model that writes for the server.", Default: "",
 				Picks: providerconfig.PickProvider},
 			{Key: "allowed_models", Title: "Allowlist", About: "The models that the server may ask to write with.",
-				Help: "Such as claude-haiku-4-5, by the names the server uses.", Default: []string{}, Zero: "Any model",
+				Help: "By the names the server uses. Empty lets it ask for any model.", Default: []string{}, Empty: true,
 				Entry: &config.Entry{Noun: "model"}},
 			{Key: "max_rpm", Title: "Rate", About: "How many requests the server may make in one minute.", Default: 10, Counts: "requests",
 				Least: config.Num(1)},
-			{Key: "timeout", Title: "Timeout", About: "How long the model may take to write one answer.", Default: 30 * time.Second},
+			{Key: "timeout", Title: "Timeout", About: "How long the model may take to write one answer.", Default: 30 * time.Second,
+				Min: config.Bound(time.Second)},
 			{Key: "max_tokens_cap", Title: "Length", About: "How long one answer for the server may be.", Default: 4096, Counts: "tokens",
 				Least: config.Num(1)},
 			{Key: "max_tool_rounds", Title: "Rounds", About: "How many times in a row the model may use tools for one request.", Default: 5,
@@ -268,12 +269,13 @@ func groups() []group {
 		}},
 		{Elicitation, "Questions", "When the server may ask you a question", either, []config.Setting{
 			{Key: "enabled", Title: "Allow", About: "Let the server ask you a question while a tool of it runs.", Default: true},
-			{Key: "timeout", Title: "Timeout", About: "How long the server waits for your answer.", Default: 5 * time.Minute},
+			{Key: "timeout", Title: "Timeout", About: "How long the server waits for your answer.", Default: 5 * time.Minute,
+				Min: config.Bound(time.Second)},
 		}},
 		{Identity, "Identity", "A header that tells the server who is calling", either, []config.Setting{
-			{Key: "name", Title: "Name", About: "The name of the header, such as X-Icebath-Profile.", Default: ""},
-			{Key: "value_from", Title: "Source", About: "Which value the header holds.", Default: "", Options: config.Options(
-				config.Option{Value: "", Title: "Value", About: "The text you give it below"},
+			{Key: "name", Title: "Name", Default: ""},
+			{Key: "value_from", Title: "Source", About: "Which value the header holds.", Default: "static", Options: config.Options(
+				config.Option{Value: "static", Title: "Value", About: "The text given below"},
 				config.Option{Value: "profile", Title: "Profile", About: "The name of the profile in use"},
 			)},
 			{Key: "value", Title: "Value", About: "The text the header holds.", Default: ""},
@@ -286,16 +288,16 @@ func groups() []group {
 				config.Option{Value: "browser", Title: "Browser", About: "In the browser on this computer"},
 				config.Option{Value: "device", Title: "Code", About: "With a code, on another device"},
 			)},
-			{Key: "client_name", Title: "Name", About: "The name icebath gives itself when it signs up with the server.", Default: "",
-				Zero: "icebath"},
-			{Key: "redirect_uri", Title: "Redirect", About: "The address the browser comes back to after you approve.", Default: "",
-				Zero: "Automatic"},
+			{Key: "client_name", Title: "Name", About: "The name icebath gives itself when it signs up with the server.",
+				Help: "Empty signs up as icebath.", Default: "", Empty: true},
+			{Key: "redirect_uri", Title: "Redirect", About: "The address the browser comes back to after you approve.",
+				Help: "Empty makes it from Host and Port.", Default: "", Empty: true},
 			{Key: "redirect_host", Title: "Host", About: "The host the browser comes back to.", Default: "127.0.0.1"},
-			{Key: "redirect_port", Title: "Port", About: "The port the browser comes back to.", Default: 0, Zero: "Any free port",
-				Counts: config.Plain, Least: config.Num(0), Most: config.Num(65535)},
-			{Key: "token_endpoint_auth_method", Title: "Authentication", About: "How icebath proves which client it is.", Default: "",
+			{Key: "redirect_port", Title: "Port", About: "The port the browser comes back to.", Help: "Empty takes any free port.", Default: 0,
+				Empty: true, Counts: config.Plain, Least: config.Num(1), Most: config.Num(65535)},
+			{Key: "token_endpoint_auth_method", Title: "Authentication", About: "How icebath proves which client it is.", Default: "auto",
 				Options: config.Options(
-					config.Option{Value: "", Title: "Automatic", About: "With the secret when there is one, else without"},
+					config.Option{Value: "auto", Title: "Automatic", About: "With the secret when there is one, else without"},
 					config.Option{Value: "none", Title: "None", About: "Without a secret"},
 					config.Option{Value: "client_secret_post", Title: "Body", About: "The secret sent in the body of the request"},
 					config.Option{Value: "client_secret_basic", Title: "Header", About: "The secret sent as a password in a header"},
@@ -305,13 +307,26 @@ func groups() []group {
 					config.Option{Value: "native", Title: "This computer", About: "A program on this computer"},
 					config.Option{Value: "web", Title: "Web", About: "A site on the web"},
 				)},
-			{Key: "user_agent", Title: "User agent", About: "The name icebath sends with its sign-in requests.", Default: "", Zero: "icebath"},
+			{Key: "user_agent", Title: "User agent", About: "The name icebath sends with its sign-in requests.",
+				Help: "Empty sends icebath's own name.", Default: "", Empty: true},
 			{Key: "client_metadata_url", Title: "Metadata", About: "The address of the document that describes icebath.",
-				Default: "", Zero: "icebath's own"},
+				Default: mcp.CIMDURL},
 			{Key: "cimd", Title: "Describe", About: "Sign up with the document that describes icebath, at Metadata.", Default: true},
-			{Key: "timeout", Title: "Timeout", About: "How long icebath waits for you to approve.", Default: 5 * time.Minute},
+			{Key: "timeout", Title: "Timeout", About: "How long icebath waits for you to approve.", Default: 5 * time.Minute,
+				Min: config.Bound(time.Second)},
 		}},
 	}
+}
+
+// ServerField returns the declared server field that the ServerFields key names, such as sampling.timeout.
+// A reader takes a value the entry leaves out from its Default and its bounds.
+func ServerField(key string) config.Setting {
+	for _, f := range declared() {
+		if f.setting.Key == key && f.group == "" || f.group != "" && f.group+"."+f.setting.Key == key {
+			return f.setting
+		}
+	}
+	return config.Setting{Key: key}
 }
 
 // Every field a server's entry holds as the servers table declares them, whichever way the server connects: each keyed inside the entry,

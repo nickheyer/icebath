@@ -113,8 +113,8 @@ func nameOf(path string, folders ...string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(name, ".log"), ".jsonl")
 }
 
-// Logs of the logs folder and the folders in it that no feature names, every file but those turned over, the locks, the stamps of the
-// processes running and what is kept of those that ended
+// Logs of the logs folder and the folders in it that no feature names, every file but those turned over, the locks and what is kept of the
+// processes that ended
 func loose(dir string) []string {
 	var out []string
 	filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
@@ -122,7 +122,7 @@ func loose(dir string) []string {
 		case err != nil:
 			return nil
 		case entry.IsDir():
-			if at != dir && (entry.Name() == runningFolder || strings.Count(strings.TrimPrefix(at, dir), string(filepath.Separator)) > 2) {
+			if at != dir && strings.Count(strings.TrimPrefix(at, dir), string(filepath.Separator)) > 2 {
 				return filepath.SkipDir
 			}
 			return nil

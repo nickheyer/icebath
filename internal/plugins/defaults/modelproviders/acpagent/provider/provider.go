@@ -23,7 +23,6 @@ func (specs) Specs() []provider.Spec {
 		BaseURL:     acpagentconfig.MarkerURL,
 		Mode:        provider.ModeACP,
 		Auth:        provider.AuthOAuth,
-		AuthType:    provider.AuthTypeExternalProcess,
 		Aliases:     []string{"acp-agent", "agent-client-protocol"},
 		Settings: []config.Setting{
 			{Key: providerconfig.Command, Title: "Command", About: "The program that is started for each request.",
@@ -31,7 +30,7 @@ func (specs) Specs() []provider.Spec {
 					"standard input and output.", Default: ""},
 			{Key: providerconfig.Args, Title: "Arguments", About: "The arguments the program is started with.",
 				Help: "Whatever has the program speak the protocol, such as --experimental-acp for the Gemini CLI.", Default: []string{},
-				Entry: &config.Entry{Noun: "argument"}},
+				Split: config.SplitArgs, Entry: &config.Entry{Noun: "argument"}},
 		},
 		AccountCard: map[string]string{"name": acpagentconfig.Title, "flow": "external"},
 	}}

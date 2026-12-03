@@ -26,9 +26,9 @@ func prompt() config.Sections {
 		Settings: []config.Setting{
 			{Key: FoldLines, Title: "Fold pastes from", About: "A paste of this many lines or more shows as one short chip.",
 				Help:    "The paste goes whole with the message. The paste key unfolds a chip to read or change it.",
-				Default: cards.DefaultFoldLines, Counts: "lines", Zero: "Never by lines", Least: config.Num(0)},
+				Default: cards.DefaultFoldLines, Counts: "lines", Empty: true, Least: config.Num(1)},
 			{Key: FoldCharacters, Title: "Fold long pastes", About: "A paste of this many characters or more shows as one short chip.",
-				Default: cards.DefaultFoldCharacters, Counts: "characters", Zero: "Never by size", Least: config.Num(0)},
+				Default: cards.DefaultFoldCharacters, Counts: "characters", Empty: true, Least: config.Num(1)},
 			{Key: StashReturn, Title: "Bring back after send", About: "Bring back the message put aside last once the next one is sent.",
 				Help: "Off leaves it put aside until you press the stash key or type /stash.", Default: false},
 		},

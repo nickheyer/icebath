@@ -38,7 +38,7 @@ func (c *commands) Commands(*config.Config) []slash.Command {
 }
 
 // /debug says what a report would hold and where it would go, /debug share uploads exactly that, /debug local shows it in the terminal app,
-// /debug pending lists the pastes kept to be deleted and /debug delete deletes pastes by their addresses. A chat shares the report alone,
+// /debug pending lists the pastes kept to be deleted and /debug delete deletes pastes by their addresses. A chat app shares the report alone,
 // the logs shared whole staying for the Debug report screen of the terminal app
 func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
@@ -63,7 +63,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.share(ctx, call)
 	case "local":
 		if call.Platform != app {
-			return "/debug local shows the report on the computer icebath runs on, so it isn't shown in a chat. Send /debug to see what " +
+			return "/debug local shows the report on the computer icebath runs on, so it isn't shown outside the terminal app. Send /debug to see what " +
 				"would be shared from here.", nil
 		}
 		bundle := c.debug.Collect(ctx, call.Config, 0, true)

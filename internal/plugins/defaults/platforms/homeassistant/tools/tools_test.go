@@ -400,7 +400,7 @@ func TestHomeAssistantTools(t *testing.T) {
 		t.Errorf("the calls the profile allows reached Home Assistant as %v", h.called[before:])
 	}
 	cfg.Set(homeconfig.DenyEntities, []string{})
-	cfg.Set(homeconfig.AllowEntities, []string{})
+	cfg.Set(homeconfig.AllowEntities, []string{"*"})
 
 	// An address that is none is said to be none, and a token Home Assistant does not know is told of as it answers
 	if err := cfg.Set(homeconfig.Token, "WRONG"); err != nil {
@@ -470,8 +470,5 @@ func TestHomeAssistantPatterns(t *testing.T) {
 	}
 	if base, err := based(" https://ha.example.com// "); err != nil || base != "https://ha.example.com" {
 		t.Errorf("an address is called at %q, %v", base, err)
-	}
-	if base, err := based(""); err != nil || base != homeconfig.DefaultURL {
-		t.Errorf("no address is called at %q, %v", base, err)
 	}
 }

@@ -122,13 +122,13 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Short:   "Manage your profiles, separate sets of settings and sessions",
 		Long: "A profile is a separate set of settings, providers and sessions, such as one for work and one for home. With no subcommand, " +
 			"profile shows the profile in use. Put -p NAME before any command to use a profile for that one run.",
-		Example: "  icebath profile create work --clone\n  icebath profile use work\n  icebath -p work chat -q \"Hello\"",
+		Example: "  icebath profile create work --clone\n  icebath profile use work\n  icebath -p work",
 		Args:    cobra.NoArgs,
 		RunE:    c.status,
 	}
 	root.AddCommand(&cobra.Command{Use: "list", Short: "List your profiles", Long: "Lists every profile and marks the one in use.", Args: cobra.NoArgs, RunE: c.list},
 		&cobra.Command{Use: "use <profile_name>", Short: "Make a profile the one icebath opens with",
-			Long: "Makes the profile the one a new icebath window opens with when nothing picks another. Windows open now stay on their " +
+			Long: "Makes the profile the one a new icebath terminal opens with when nothing picks another. Terminals open now stay on their " +
 				"profile. -p picks a profile for one run only.",
 			Args: cobra.ExactArgs(1), RunE: c.use},
 		c.create(), c.delete(), c.describe(),
@@ -140,14 +140,6 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				"empty name shows it as default again.",
 			Example: "  icebath profile rename work research\n  icebath profile rename default Home\n  icebath profile rename default \"\"",
 			Args:    cobra.ExactArgs(2), RunE: c.rename},
-		&cobra.Command{Use: "purge-identity <profile_name>", Short: "Finish removing the data of a deleted profile",
-			Long: "Tries again to remove what icebath keeps about a deleted profile elsewhere, such as the routes of its sessions. Run " +
-				"purge-identity when delete says that this part failed.",
-			Args: cobra.ExactArgs(1), RunE: c.purge},
-		&cobra.Command{Use: "migrate-identity <old_name> <new_name>", Short: "Finish moving the data of a renamed profile",
-			Long: "Tries again to move what icebath keeps under a renamed profile's old name, such as the routes of its sessions. Run " +
-				"migrate-identity when rename says that this part failed.",
-			Args: cobra.ExactArgs(2), RunE: c.migrate},
 		c.export(), c.importArchive(), c.install(), c.update(),
 		&cobra.Command{Use: "info <profile_name>", Short: "Show where an installed profile came from",
 			Long: "Shows the manifest of a profile you installed with install: its version, what it needs and where it came from.",
@@ -208,19 +200,15 @@ func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 		if p.GetActive() {
 			marker = "●"
 		}
-		alias := "None"
+		alias := ""
 		if name := aliases[p.GetName()]; name != "" && !p.GetDefault() {
 			alias = name
 		}
-		dist := "None"
+		dist := ""
 		if p.GetDistribution() != "" {
 			dist = distribution(p.GetDistribution(), p.GetDistributionVersion())
 		}
-		shownModel := "Not set"
-		if p.GetModel() != "" {
-			shownModel = p.GetModel()
-		}
-		table = append(table, []string{marker, profile.Label(p.GetName(), p.GetDisplayName()), shownModel, alias, dist})
+		table = append(table, []string{marker, profile.Label(p.GetName(), p.GetDisplayName()), p.GetModel(), alias, dist})
 	}
 	console := cli.NewConsole(cmd)
 	console.Blank()
@@ -230,15 +218,14 @@ func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 }
 
 func (c *commandSet) use(cmd *cobra.Command, args []string) error {
-	used, err := c.service.Use(cmd.Context(), &profilev1.UseRequest{Name: args[0], Start: true})
+	used, err := c.service.SetOpening(cmd.Context(), &profilev1.SetOpeningRequest{Name: args[0]})
 	if err != nil {
 		return fail(cmd.OutOrStdout(), err)
 	}
 	if used.GetProfile().GetDefault() {
-		say(cmd.OutOrStdout(), "✓ A new icebath window opens with the default profile from now on. Its folder is %s.",
-			fsx.Tilde(used.GetProfile().GetPath()))
+		say(cmd.OutOrStdout(), "✓ New terminals now open with the default profile, in %s.", fsx.Tilde(used.GetProfile().GetPath()))
 	} else {
-		say(cmd.OutOrStdout(), "✓ A new icebath window opens with the profile %s from now on.", used.GetProfile().GetName())
+		say(cmd.OutOrStdout(), "✓ New terminals now open with %s.", used.GetProfile().GetName())
 	}
 	return nil
 }
@@ -310,7 +297,7 @@ func (c *commandSet) create() *cobra.Command {
 			}
 			say(out, "\nWhat to do next:")
 			say(out, "  Run %s and type /providers to set API keys and the model.", command)
-			say(out, "  Run %s chat to start a session.", command)
+			say(out, "  Run %s to start a session.", command)
 			if cloned || made.GetKeys() {
 				say(out, "\n  To use other API keys, edit %s/.env.", display)
 				say(out, "  To give the agent another personality, edit %s/SOUL.md.", display)
@@ -378,7 +365,7 @@ func aliasCreated(out io.Writer, name string) bool {
 	if collision != "" {
 		say(out, "\n⚠ No alias named %s was made. %s", name, strs.Sentence(collision))
 		say(out, "  To give it another name, run icebath profile alias %s --name NAME.", name)
-		say(out, "  Or open the profile with icebath -p %s chat.", name)
+		say(out, "  Or open the profile with icebath -p %s.", name)
 		return false
 	}
 	path, err := profile.MakeAlias(name, "")
@@ -465,17 +452,12 @@ func (c *commandSet) delete() *cobra.Command {
 			if err != nil {
 				return fail(out, err)
 			}
-			gone, kept := profile.DropAlias(p.GetName())
-			report(out, append(done.GetDone(), gone), append(done.GetFailed(), kept))
+			report(out, done.GetDone(), done.GetFailed())
 			if done.GetFailure() != "" {
 				say(out, "✗ %s Remove it yourself.", strs.Sentence(done.GetFailure()))
 				return cli.Exit(1)
 			}
 			say(out, "\n✓ Deleted the profile %s.", p.GetName())
-			if !done.GetSettled() {
-				say(out, "✗ Some of what icebath keeps of %s elsewhere is left. Run icebath profile purge-identity %s to finish.", p.GetName(), p.GetName())
-				return cli.Exit(1)
-			}
 			return nil
 		},
 	}
@@ -713,51 +695,9 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	renamed := done.GetName()
-	followed, broken := profile.FollowAlias(canon, renamed)
-	report(out, append(done.GetDone(), followed), append(done.GetFailed(), broken))
-	if !done.GetSettled() {
-		say(out, "Finish the rename with:\n    icebath profile migrate-identity %s %s", canon, renamed)
-	}
+	report(out, done.GetDone(), done.GetFailed())
 	say(out, "\n✓ Renamed the profile %s to %s.", canon, renamed)
 	say(out, "Its folder is %s.\n", done.GetPath())
-	return nil
-}
-
-func (c *commandSet) purge(cmd *cobra.Command, args []string) error {
-	out, errw := cmd.OutOrStdout(), cmd.ErrOrStderr()
-	done, err := c.service.PurgeIdentity(cmd.Context(), &profilev1.PurgeIdentityRequest{Name: args[0]})
-	if err != nil {
-		return fail(out, err)
-	}
-	for _, line := range done.GetFailed() {
-		say(errw, "⚠ %s", line)
-	}
-	if !done.GetSettled() {
-		say(errw, "✗ Some of what icebath keeps of the profile is still there. Try again with:\n    icebath profile purge-identity %s", args[0])
-		return cli.Exit(1)
-	}
-	say(out, "✓ Removed what icebath kept of %s elsewhere.", args[0])
-	return nil
-}
-
-func (c *commandSet) migrate(cmd *cobra.Command, args []string) error {
-	out, errw := cmd.OutOrStdout(), cmd.ErrOrStderr()
-	done, err := c.service.MigrateIdentity(cmd.Context(), &profilev1.MigrateIdentityRequest{Old: args[0], New: args[1]})
-	if err != nil {
-		return fail(out, err)
-	}
-	for _, line := range done.GetDone() {
-		say(out, "✓ %s", line)
-	}
-	for _, line := range done.GetFailed() {
-		say(errw, "⚠ %s", line)
-	}
-	if !done.GetSettled() {
-		say(errw, "✗ Some of what icebath keeps under the old name did not move. Try again with:\n    icebath profile migrate-identity %s %s",
-			args[0], args[1])
-		return cli.Exit(1)
-	}
-	say(out, "✓ Moved what icebath kept under %s to %s.", args[0], args[1])
 	return nil
 }
 
@@ -945,7 +885,7 @@ func (c *commandSet) install() *cobra.Command {
 			if plan.GetHasCron() {
 				say(out, "  It brought scheduled jobs in %s/cron/jobs.json, which run on their schedules while icebath runs.", plan.GetTarget())
 			}
-			say(out, "\n  Open it with icebath -p %s chat.", m.GetName())
+			say(out, "\n  Open it with icebath -p %s.", m.GetName())
 			return nil
 		},
 	}
@@ -1038,11 +978,7 @@ func (c *commandSet) info(cmd *cobra.Command, args []string) error {
 
 // Lines of a distribution's manifest, which the command prints and the profiles screen shows
 func InfoLines(m *profilev1.Manifest) []string {
-	version := m.GetVersion()
-	if version == "" {
-		version = "Unknown"
-	}
-	facts := [][2]string{{"Distribution", m.GetName()}, {"Version", version}}
+	facts := [][2]string{{"Distribution", m.GetName()}, {"Version", m.GetVersion()}}
 	for _, row := range [][2]string{{"Description", m.GetDescription()}, {"Author", m.GetAuthor()}, {"License", m.GetLicense()},
 		{"Needs", m.GetRequires()}, {"Source", m.GetSource()}, {"Installed", m.GetInstalledAt()}, {"Owns", strings.Join(m.GetOwned(), ", ")}} {
 		if row[1] != "" {
@@ -1072,13 +1008,13 @@ func InfoLines(m *profilev1.Manifest) []string {
 	return append(lines, "")
 }
 
-// Windows working on a profile besides the one that asks, as said before a rename or delete: empty for none
+// Terminals working on a profile besides the one that asks, as said before a rename or delete: empty for none
 func elsewhere(name string, windows int32) string {
 	switch {
 	case windows == 1:
-		return "Another icebath window works on " + name + "."
+		return "Another icebath terminal works on " + name + "."
 	case windows > 1:
-		return fmt.Sprintf("%d other icebath windows work on %s.", windows, name)
+		return fmt.Sprintf("%d other icebath terminals work on %s.", windows, name)
 	}
 	return ""
 }

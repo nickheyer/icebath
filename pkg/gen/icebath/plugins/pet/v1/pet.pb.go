@@ -1101,7 +1101,7 @@ func (x *Pet) GetLooks() bool {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose choice of pet is told, the window's when empty
+	// Profile whose choice of pet is told, the terminal's when empty
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1920,7 +1920,7 @@ type SheetRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Pet of the sheet, the one the profile shows when empty
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Revision of the sheet the window holds, empty for none
+	// Revision of the sheet the terminal holds, empty for none
 	Known         string `protobuf:"bytes,3,opt,name=known,proto3" json:"known,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1980,7 +1980,7 @@ func (x *SheetRequest) GetKnown() string {
 type SheetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pet   *Pet                   `protobuf:"bytes,1,opt,name=pet,proto3" json:"pet,omitempty"`
-	// Bytes of the sheet, empty when the window holds its revision already
+	// Bytes of the sheet, empty when the terminal holds its revision already
 	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2033,12 +2033,12 @@ func (x *SheetResponse) GetData() []byte {
 type DrawnRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Pet drawn, how the settings ask for it to be drawn, how the window draws it, and what the window's terminal is found to draw
+	// Pet drawn, how the settings ask for it to be drawn, how the terminal draws it, and what its terminal program is found to draw
 	Name  string   `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Asked string   `protobuf:"bytes,3,opt,name=asked,proto3" json:"asked,omitempty"`
 	Drawn string   `protobuf:"bytes,4,opt,name=drawn,proto3" json:"drawn,omitempty"`
 	Draws []string `protobuf:"bytes,5,rep,name=draws,proto3" json:"draws,omitempty"`
-	// Terminal the window runs in, as it is named
+	// Terminal program it runs in, as it is named
 	Terminal      string `protobuf:"bytes,6,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -13,18 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 const (
-	defaultImageModel = "grok-imagine-image"
+	defaultImageModel = xaiconfig.DefaultImageModel
 	// Model edits take when the one chosen reads no pictures
 	editModel = "grok-imagine-image-quality"
 	// Most pictures one edit takes
 	maxSources = 3
-	liveTTL    = 5 * time.Minute
 	liveLimit  = 10 * time.Second
 	imageLimit = 120 * time.Second
 	noKey      = "No xAI credentials found. Connect xAI or xAI Grok OAuth with /providers, or set XAI_API_KEY."
@@ -52,12 +52,11 @@ type catalog struct {
 	models map[string]picture
 }
 
-// Picture models of xAI for the profile's bearer, read again after five minutes; the known ones alone when the list can't be read, and
-// asked for again after a short wait
+// catalog returns xAI's picture models, kept for Keep lists for. A failed read returns the known models.
 func (s *Services) catalog(ctx context.Context, cfg *config.Config) catalog {
-	bearer, _ := s.bearer(cfg)
+	bearer, _ := s.bearer(ctx, cfg)
 	key := bearer.BaseURL + "#" + models.Identity(bearer.Key)
-	return s.live.Get(ctx, key, func(ctx context.Context) (catalog, bool) {
+	return s.live.Get(ctx, key, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) (catalog, bool) {
 		fresh := catalog{models: map[string]picture{}}
 		var err error
 		if bearer.Key != "" {
@@ -141,7 +140,7 @@ func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI,
 	if web.RenewXAI(ctx, s.providers, s.creds, cfg) != nil {
 		return reply, failure
 	}
-	renewed, ok := s.bearer(cfg)
+	renewed, ok := s.bearer(ctx, cfg)
 	if !ok {
 		return reply, failure
 	}
@@ -177,7 +176,7 @@ func field(job *generation.Job, source string) (map[string]any, error) {
 // in the cache
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
-	bearer, ok := s.bearer(cfg)
+	bearer, ok := s.bearer(ctx, cfg)
 	source := strings.TrimSpace(bearer.Source)
 	if source == "" {
 		source = xaiconfig.Name

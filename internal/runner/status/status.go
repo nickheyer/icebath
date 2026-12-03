@@ -102,9 +102,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	for _, source := range r.runner.Sources() {
 		titles[source.Name] = source.Title
 	}
-	parallel := status.Row{Label: "At once", Value: "No limit"}
+	parallel := status.Row{Label: "At once"}
 	if most := ask.Config.GetInt(runnerconfig.MaxParallel); most > 0 {
-		parallel.Value = "Up to " + strs.Count(most, "run")
+		parallel.Value = strs.Count(most, "run")
 	}
 	for _, record := range live {
 		row := status.Row{Label: title(record, titles), Value: "Running for " + strs.Rounded(time.Since(record.Started)), Mark: status.Good}

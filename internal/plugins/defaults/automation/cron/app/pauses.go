@@ -17,9 +17,8 @@ func (j *jobs) until(job *cronv1.Job) tea.Cmd {
 	case "completed":
 		title, submit = "Run again at", "Schedule"
 	}
-	return j.kit.Ask(j.hub, title, cards.Field{ID: "until", Label: "When", Placeholder: "3h, 9am, tomorrow 9am or 2026-12-02T09:00",
-		Help: "A length from now, a time of day at its next coming, or a date and time."}, submit, func(text string) tea.Cmd {
-		busy := map[string]string{"Pause": "Pausing…", "Resume": "Resuming…", "Schedule": "Scheduling…"}[submit]
+	return j.kit.Ask(j.hub, title, cards.Field{ID: "until", Label: "When"}, submit, func(text string) tea.Cmd {
+		busy := map[string]string{"Pause": "Pausing...", "Resume": "Resuming...", "Schedule": "Scheduling..."}[submit]
 		return j.call(busy, func() (*cronv1.JobResponse, error) {
 			request := &cronv1.JobRequest{Profile: j.profile, Id: job.GetId(), Until: text}
 			if job.GetState() == "scheduled" {

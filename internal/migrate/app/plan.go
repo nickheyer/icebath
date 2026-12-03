@@ -108,16 +108,16 @@ func (p *plan) open() tea.Cmd {
 			"migrate.part":   p.on(p.part),
 			"migrate.keys": func(*cards.List, int) tea.Cmd {
 				p.ask.Keys = !p.ask.GetKeys()
-				return p.load("Planning…")
+				return p.load("Planning...")
 			},
 			"migrate.into":  func(*cards.List, int) tea.Cmd { return p.into() },
 			"migrate.value": func(*cards.List, int) tea.Cmd { return p.value() },
 			"migrate.run":   func(*cards.List, int) tea.Cmd { return p.run() },
-			"hub.refresh":   func(*cards.List, int) tea.Cmd { return p.load("Reading it again…") },
+			"hub.refresh":   func(*cards.List, int) tea.Cmd { return p.load("Reading it again...") },
 		},
 	})
 	p.list.ToggleDetail()
-	return tea.Batch(p.hub.Push(p.list), p.load("Reading "+p.source.GetTitle()+"…"))
+	return tea.Batch(p.hub.Push(p.list), p.load("Reading "+p.source.GetTitle()+"..."))
 }
 
 // An action on the item under the cursor
@@ -370,7 +370,7 @@ func (p *plan) take(item *migratev1.Item) tea.Cmd {
 		p.ask.Keys = true
 	}
 	p.ask.Choices[item.GetKey()] = &migratev1.Choice{Take: take, Settle: settle}
-	return p.load("Planning…")
+	return p.load("Planning...")
 }
 
 // Moves the conflict in hand on to the next way it may be settled
@@ -382,7 +382,7 @@ func (p *plan) settle(item *migratev1.Item) tea.Cmd {
 	at := slices.Index(ways, item.GetSettle())
 	next := ways[(at+1)%len(ways)]
 	p.ask.Choices[item.GetKey()] = &migratev1.Choice{Take: next != "keep", Settle: next}
-	return p.load("Planning…")
+	return p.load("Planning...")
 }
 
 // Takes or leaves the whole part the thing in hand belongs to
@@ -405,7 +405,7 @@ func (p *plan) part(item *migratev1.Item) tea.Cmd {
 			delete(p.ask.Choices, other.GetKey())
 		}
 	}
-	return p.load("Planning…")
+	return p.load("Planning...")
 }
 
 // Whether an option of the source is left unless taken
@@ -421,10 +421,10 @@ func (p *plan) optionOff(id string) bool {
 // Asks for a profile made for the setup, or none to bring it into this one
 func (p *plan) into() tea.Cmd {
 	field := cards.Field{ID: "into", Label: "Profile", Value: p.ask.GetInto(),
-		Help: "A new profile made for it, which takes no key of this one. Leave it empty to bring it into this profile."}
+		Help: "A new profile made for it, which takes no key of this one."}
 	return p.kit.AskAny(p.hub, "Bring it into", field, "Plan", func(name string) tea.Cmd {
 		p.ask.Into = strings.TrimSpace(name)
-		return p.load("Planning…")
+		return p.load("Planning...")
 	})
 }
 
@@ -444,7 +444,7 @@ func (p *plan) value() tea.Cmd {
 				p.ask.Values = map[string]string{}
 			}
 			p.ask.Values[field.GetName()] = strings.TrimSpace(text)
-			return p.load("Planning…")
+			return p.load("Planning...")
 		})
 	}
 	if len(fields) == 1 {
@@ -483,7 +483,7 @@ func (p *plan) run() tea.Cmd {
 		question = p.source.GetTitle() + " is running. Bring it in anyway?"
 	}
 	digest := p.planned.GetDigest()
-	ended := func() tea.Cmd { return tea.Batch(p.load("Reading it again…"), p.ended()) }
+	ended := func() tea.Cmd { return tea.Batch(p.load("Reading it again..."), p.ended()) }
 	// The import as asked, past the program running when anyway says so; one the program refused, as it started since the plan was read,
 	// offers to go on anyway. The job reads its own copy of the ask, which the page goes on changing
 	var bring func(anyway bool) tea.Cmd

@@ -23,5 +23,8 @@ const (
 
 const Name = "openrouter"
 
-// Value of a number setting that leaves the model to its own default
-const Unset = -1
+// Default models of images and of videos.
+const (
+	DefaultImageModel = "openai/gpt-5.4-image-2"
+	DefaultVideoModel = "minimax/hailuo-3-max"
+)

@@ -105,14 +105,14 @@ message Session {
   google.protobuf.Timestamp updated = 5;
   // Profile the session runs on: its providers, accounts and settings
   string profile = 6;
-  // Surface that started it, such as "tui", "cli", "cron", "subagent" or a messaging platform
+  // Surface that made it, such as "tui", "cli", "cron", "subagent" or a chat app; it never changes
   string source = 7;
-  // Session this one continues or was branched from
+  // Session this one came from, as relation says
   string parent_id = 8;
   // Who set the title: "derived", "llm" or "user"
   string title_source = 9;
   google.protobuf.Timestamp ended = 10;
-  // Why it ended, such as "new_session", "compression" or "startup_orphan_reap"
+  // Why the conversation ended there, such as "new_session", "compression" or "session_reset"
   string end_reason = 11;
   int64 messages = 12;
   int64 tool_calls = 13;
@@ -136,18 +136,31 @@ message Session {
   string activity = 28;
   // How its last turn went: "complete", "interrupted", "error" or "empty", filled by listings that ask
   string status = 29;
-  // Session it was branched from, empty for one not branched
-  string branched_from = 30;
-  // Session that delegated it, empty for one no agent started
-  string delegated_from = 31;
   // Approvals are off for the session
   bool yolo = 32;
-  // Settings of the model the session picked, as JSON
+  // The session's own settings, as JSON
   string model_config = 33;
-  // Surface that made it when it is shown under another source
-  string created_source = 34;
   // What the calls of each task of the helper models took, which usage counts too; filled by Get
   map<string, Usage> helpers = 35;
+  // Process that runs it now
+  Owner owner = 36;
+  // How it came from its parent: continuation, branch, subagent, fork or spawned; empty for none
+  string relation = 37;
+  // Id of the first session of its compression chain, its own id when it continues none
+  string conversation_id = 38;
+  // Surface that has it now, such as "tui" or a chat app
+  string surface = 39;
+  // Account of its provider it is on, empty before its first request
+  string account = 40;
+  // Id of a subagent among its parent's subagents, empty for a session of its own
+  string subagent_id = 41;
+  // File a subagent streams its live transcript to
+  string transcript_path = 42;
+  // Reasoning effort and speed its last model call asked for, empty for the model's own
+  string effort = 43;
+  string speed = 44;
+  // Why its calls run where model and provider say: fallback, mixture or voice; empty for its own model
+  string route_from = 45;
 }
 
 message ToolCall {
@@ -242,19 +255,19 @@ message Filter {
   string workspace = 6;
   // Words the id, title or first message holds
   string search = 7;
-  // Profile the sessions run on, the one in use for none: of the window a request comes from, else of the server. Ids of sessions of
+  // Profile the sessions run on, the one in use for none: of the terminal a request comes from, else of the server. Ids of sessions of
   // another profile match nothing
   string profile = 8;
   bool include_archived = 9;
   bool include_hidden = 10;
-  // Sessions delegated by another session's agent
+  // Subagents too
   bool include_children = 11;
   // Sessions with no messages
   bool include_empty = 12;
   bool only_pinned = 13;
   bool only_archived = 14;
-  // Sessions not ended yet, for archive; prune never deletes one
-  bool include_open = 15;
+  // Sessions a live process runs, for archive; prune never deletes one
+  bool include_owned = 15;
   bool include_pinned = 16;
   // Last active before or at and after these
   google.protobuf.Timestamp active_before = 17;
@@ -282,6 +295,10 @@ message Filter {
   bool status = 38;
   // Newest first by start rather than by last activity
   bool by_start = 40;
+  // Sessions of these relations alone, such as subagent; every relation for none
+  repeated string relations = 41;
+  // Sessions a live process runs alone
+  bool only_owned = 42;
 }
 
 message CreateRequest {
@@ -292,6 +309,8 @@ message CreateRequest {
   string source = 3;
   string title = 4;
   string parent_id = 5;
+  // How it comes from the parent: fork or spawned; required with parent_id
+  string relation = 6;
 }
 
 message CreateResponse {
@@ -376,6 +395,8 @@ message BranchRequest {
   int64 before = 3;
   // Profile the session runs on, which the branch runs on too, the one in use when empty: a session of another profile is not found
   string profile = 4;
+  // Surface that makes the branch, "tui" when empty: the branch's source and surface
+  string source = 5;
 }
 
 message BranchResponse {
@@ -508,7 +529,7 @@ message SaveRequest {
   // Only lists the sessions it would write
   bool dry_run = 15;
   // Folder an output that is no full path goes under when the one session named works in no folder of its own, such as the folder the
-  // window works in; an output of a session that works in a folder goes under that folder
+  // terminal works in; an output of a session that works in a folder goes under that folder
   string base = 16;
 }
 
@@ -617,10 +638,8 @@ message PruneResponse {
   // Sessions deleted, or on a dry run those that would be
   repeated Session sessions = 1;
   int32 deleted = 2;
-  // Matching sessions left alone because they are open
-  int32 open = 3;
-  // Matching sessions left alone because a turn or compaction holds them
-  int32 busy = 4;
+  // Matching sessions left alone because a live process runs them
+  int32 owned = 3;
   bool vacuumed = 5;
   // Matching sessions left alone because they are pinned
   int32 pinned = 6;
@@ -635,7 +654,8 @@ message ArchiveRequest {
 message ArchiveResponse {
   repeated Session sessions = 1;
   int32 archived = 2;
-  int32 open = 3;
+  // Matching sessions left alone because a live process runs them
+  int32 owned = 3;
   int32 pinned = 4;
 }
 
@@ -981,4 +1001,17 @@ message InsightsResponse {
   int64 skills_read = 36;
   // Sessions that ended, whose time active_hours is
   int64 finished = 37;
+}
+
+// Process that runs a session now
+message Owner {
+  // Key of the process, empty while none runs it
+  string process = 1;
+  int32 pid = 2;
+  // window, server or command
+  string purpose = 3;
+  string host = 4;
+  // The process that answers is the one that runs it
+  bool here = 5;
+  google.protobuf.Timestamp since = 6;
 }

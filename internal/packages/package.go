@@ -221,6 +221,8 @@ type Archives []Artifact
 type Artifact struct {
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
+	// Size is the archive's length in bytes, 0 where no pin recorded it.
+	Size int64 `json:"size,omitempty"`
 }
 
 func (a Archives) MarshalJSON() ([]byte, error) {

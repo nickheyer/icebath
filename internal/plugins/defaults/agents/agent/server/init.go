@@ -173,7 +173,7 @@ func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 	if found.existing != nil {
 		verb = "Updating"
 	}
-	note := verb + " " + filepath.Base(found.target) + " from a project scan…"
+	note := verb + " " + filepath.Base(found.target) + " from a project scan..."
 	later := fmt.Sprintf("%s %s once the current reply finishes.", verb, filepath.Base(found.target))
 	text := initPrompt(folder, found, notes)
 	return a.enqueue(ctx, id, queued{text: text, display: strings.TrimSpace("/init " + strings.TrimSpace(notes)), ticket: a.initTurn(r, text)},
@@ -188,13 +188,18 @@ func (a *Agent) initTurn(r *run, text string) *ticket {
 	}
 	turn := newTicket()
 	turn.told = func(turnEnd) {
-		store, err := a.store()
-		if err == nil {
-			// Called with the session held: the refresh only marks the prompt to be built again on the next turn
-			_, err = store.RefreshPrompts(a.ctx, r.sessionID())
+		// Told under the run's lock, so the store is written in the background: the refresh only marks the prompt to be built again
+		refresh := func() {
+			store, err := a.store()
+			if err == nil {
+				_, err = store.RefreshPrompts(context.WithoutCancel(a.ctx), r.sessionID())
+			}
+			if err != nil {
+				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not have the session read its new instruction file")
+			}
 		}
-		if err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not have the session read its new instruction file")
+		if !a.aside(refresh) {
+			refresh()
 		}
 	}
 	return turn

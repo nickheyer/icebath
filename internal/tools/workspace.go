@@ -17,7 +17,8 @@ import (
 func Trusted(cfg *config.Config, root string, working ...string) bool {
 	folders, _ := TrustedFolders(cfg)
 	for _, folder := range folders {
-		if Inside(root, folder) {
+		// A folder that is not a full path would trust the folder icebath started in
+		if path := fsx.ExpandHome(folder); filepath.IsAbs(path) && Inside(root, path) {
 			return true
 		}
 	}
@@ -43,14 +44,11 @@ func TrustedFolders(cfg *config.Config) ([]string, bool) {
 // item the list holds stays as it is written, a ${NAME} in it kept rather than what its variable holds; a setting that holds no list is
 // replaced by the folders
 func Trust(cfg *config.Config, folders ...string) error {
-	trusted, _ := TrustedFolders(cfg)
+	trusted, listed := TrustedFolders(cfg)
 	var list []any
-	switch written := cfg.Written(toolsconfig.TrustedWorkspaces).(type) {
-	case []any:
-		list = slices.Clone(written)
-	case []string:
-		for _, folder := range written {
-			list = append(list, folder)
+	if listed {
+		for _, item := range cfg.Items(toolsconfig.TrustedWorkspaces) {
+			list = append(list, item.Raw)
 		}
 	}
 	added := false

@@ -102,7 +102,7 @@ message Source {
 }
 
 message SourcesRequest {
-  // Which profile is asked about, the window's, else the one in use, when empty
+  // Which profile is asked about, the terminal's, else the one in use, when empty
   string profile = 1;
 }
 

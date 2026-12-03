@@ -17,3 +17,6 @@ const (
 	APIKeyEnv    = "BROWSERBASE_API_KEY"
 	ProjectIDEnv = "BROWSERBASE_PROJECT_ID"
 )
+
+// DefaultBaseURL is the Browserbase API address.
+const DefaultBaseURL = "https://api.browserbase.com"

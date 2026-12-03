@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The rooms as the screens, the chats and the HTTP API reach them: each verb on the store and the runtime, and the words of /rooms
+// The rooms as the screens, /rooms and the HTTP API reach them: each verb on the store and the runtime, and the words of /rooms
 type Verbs struct {
 	config  *config.Config
 	store   *room.Store

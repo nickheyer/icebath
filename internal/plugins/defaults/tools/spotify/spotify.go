@@ -19,7 +19,7 @@ import (
 
 // Spotify: the seven tools the agent plays, finds and keeps music with on the Spotify account of a profile, offered once it is signed in;
 // the sign-in in a browser with the person's own app, kept in the profile's folder and renewed; /spotify and the Spotify screen to sign in
-// and control what plays from a chat or a window
+// and control what plays from a session or a terminal
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	accounts := account.New(registries.Config)

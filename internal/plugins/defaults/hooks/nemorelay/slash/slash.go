@@ -119,7 +119,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered("", slash.Wrong(nemorelayconfig.Name, usage, "/nemorelay does not know "+verb+"."))
 }
 
-// How NeMo Relay runs for the profile, as lines a chat reads
+// How NeMo Relay runs for the profile, as lines a session reads
 func (c commands) said(cfg *config.Config) string {
 	if !runtimes.On(cfg) {
 		return "NeMo Relay is off for this profile. Turn it on with /nemorelay on, which installs its runtime first. Its plugins are code you " +

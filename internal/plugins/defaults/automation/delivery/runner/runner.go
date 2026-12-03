@@ -42,10 +42,10 @@ func (t targets) Targets(*config.Config) []runner.Target {
 	return []runner.Target{
 		{Kind: "session", Title: "Session", About: "A note in a session of this profile, read when it is opened and by its next reply",
 			Rest: "id of the session", Deliver: t.note, Check: t.session},
-		{Kind: "notice", Title: "Notice", About: "A line in the chat in front of a window on this profile, or a toast", Deliver: t.notice},
+		{Kind: "notice", Title: "Notice", About: "A line in the session in front in a terminal on this profile, or a toast", Deliver: t.notice},
 		{Kind: "file", Title: "File", About: "Added to the end of a file of this computer", Rest: "path of the file", Deliver: t.file,
 			Check: t.checkFile, Keyed: true},
-		{Kind: "github", Title: "GitHub", About: "A comment on a GitHub pull request, posted with the profile's GitHub login",
+		{Kind: "github", Title: "GitHub", About: "A comment on a GitHub pull request, posted with the profile's GitHub account",
 			Rest: "pull request, as owner/repo#number", Deliver: t.github, Check: t.checkPullRequest, FromEvent: true, Keyed: true},
 		{Kind: "webhook", Title: "Webhook", About: "Posted as JSON to a service's webhook, such as an incoming webhook of Teams or Slack",
 			Rest: "https address of the webhook", Deliver: t.webhook, Check: checkWebhook},

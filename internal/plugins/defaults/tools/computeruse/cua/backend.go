@@ -121,7 +121,7 @@ func (d *Driver) Backend(cfg *config.Config, mode string) (*Backend, error) {
 	}
 	b := &Backend{driver: d, config: cfg, Mode: mode, label: "icebath-" + strs.Random(6)}
 	if mode != cuconfig.Standard {
-		dm, err := newDaemon(d, cfg, mode, cfg.GetString(cuconfig.CapabilityManifest))
+		dm, err := newDaemon(d, cfg, mode, cfg.GetPath(cuconfig.CapabilityManifest))
 		if err != nil {
 			return nil, err
 		}

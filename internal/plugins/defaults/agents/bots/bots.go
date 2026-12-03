@@ -22,9 +22,9 @@ import (
 )
 
 // Bots, the profiles of this computer that are teammates and message each other, and the bots of its peers: the settings of their Bot
-// Chats, the messages every profile shares, the roster, the relay that has each message answered as a run of its bot's profile through the
+// Sessions, the messages every profile shares, the roster, the relay that has each message answered as a run of its bot's profile through the
 // runner host or carries it to the icebath of a peer and brings the answer back, the tool a bot messages another with and the teammate rules
-// of its Bot Chat, the bots as a screen, a chat, a program and another icebath reach them, what becomes of the messages of a profile as it
+// of its Bot Session, the bots as a screen, a slash command, a program and another icebath reach them, what becomes of the messages of a profile as it
 // is renamed or deleted, what the doctor, the report, the audit and the backups know of them, and the Bots screen
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)

@@ -59,8 +59,8 @@ func TestRefusalsAreToldAsWritten(t *testing.T) {
 	if len(checks) == 0 || checks[0].Label != "Runtime" || !strings.Contains(checks[0].Detail, `"${ICEBATH_TEST_RUNTIME}"`) {
 		t.Fatalf("the page of the place says %+v", checks)
 	}
-	err = unready(cfg, "", resources, nil)
-	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_DISK} MB") || strings.Contains(err.Error(), "20,480") {
-		t.Fatalf("a disk Vercel does not give is refused as %v", err)
+	// Vercel sizes the disk itself, so Disk never stops a sandbox
+	if err = unready(cfg, "", resources, nil); err != nil && strings.Contains(err.Error(), "Disk") {
+		t.Fatalf("a disk setting is refused as %v", err)
 	}
 }

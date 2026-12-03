@@ -9,8 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The input Bubble Tea reads as it is, and false: on Windows it reads the records of the console rather than bytes, so Bubble Tea's own
-// reading of the answers of a color is what the program takes
-func tapped(in *os.File, _ func(tea.Msg)) (io.Reader, bool) {
+// tapped returns the input as it is, and false.
+// On Windows, Bubble Tea reads console records and takes the color answers itself.
+// A closing console ends the process with its close event, so ended is never called.
+func tapped(in *os.File, _ func(tea.Msg), _ func(error)) (io.Reader, bool) {
 	return in, false
 }

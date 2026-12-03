@@ -22,7 +22,7 @@ import (
 //	  net: [api.hostedbrowsers.example]
 //	needs: [HOSTED_BROWSERS_KEY]
 //
-// The vault fills a saved login into a page that holds pages of its own only where the catalog lists the extension as official or
+// The vault fills a saved account into a page that holds pages of its own only where the catalog lists the extension as official or
 // verified. As the extension unloads, Cleanup closes every browser it still holds open. A whole extension:
 //
 //	func init() {
@@ -89,7 +89,7 @@ type Browser struct {
 	Remove func(ctx context.Context, id string) error
 	// For a browser that holds pages of its own, in place of Create and Close: whether it holds a live page for the task, never opening
 	// one, and the value of a script run on that page, any value encoding/json writes. Secret says the script carries a secret, such as a
-	// saved login the vault fills
+	// saved password the vault fills
 	Has      func(ctx context.Context, task string) (bool, error)
 	Evaluate func(ctx context.Context, task, script string, secret bool) (any, error)
 }

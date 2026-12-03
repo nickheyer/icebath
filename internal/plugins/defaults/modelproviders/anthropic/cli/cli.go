@@ -12,7 +12,7 @@ func Register(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// Sign-ins auth add runs for Anthropic: the subscription, claude setup-token, or Claude Code's own login
+// Sign-ins auth add runs for Anthropic: the subscription, claude setup-token, or Claude Code's own sign-in
 func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{anthropiccredentials.Subscription, anthropiccredentials.SetupToken, anthropiccredentials.ClaudeCode}
 }

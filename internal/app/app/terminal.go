@@ -27,7 +27,7 @@ var setupKeys = []keys.Action{
 }
 
 // Screen of /terminal-setup: what the terminal the app runs in needs to send it every key, shown as a plan before anything is written, made
-// on the person's word; undo takes out what it added. As the app starts, a terminal that misses keys is said once
+// on the person's word; undo takes out what it added
 func terminalSetupScreen() tui.Screen {
 	return tui.Screen{
 		ID:      "terminal-setup",
@@ -40,7 +40,6 @@ func terminalSetupScreen() tui.Screen {
 		Actions: setupKeys,
 		Where:   map[string]string{setupContext: "terminal setup"},
 		Open:    openSetup,
-		Start:   hintSetup,
 	}
 }
 
@@ -207,6 +206,8 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 		}
 		for _, change := range plan.Changes {
 			switch {
+			case len(change.Run) > 0 && change.Edits != "":
+				lines = append(lines, "Runs "+strings.Join(change.Run, " ")+", which changes "+change.Edits+".")
 			case len(change.Run) > 0:
 				lines = append(lines, "Runs "+strings.Join(change.Run, " "))
 			case change.After == nil:
@@ -244,23 +245,4 @@ func added(change termsetup.Change) []string {
 		out = append(out, "    "+line)
 	}
 	return out
-}
-
-// Says once, as the app starts, of a terminal the app runs in that misses keys it acts on and that /terminal-setup can set up
-func hintSetup(kit *tui.Kit) tea.Cmd {
-	return tui.Async(func() func() tea.Cmd {
-		sys := termsetup.Here(kit.Env.Ctx)
-		var said []string
-		for _, t := range termsetup.Detect(sys) {
-			if plan := termsetup.Setup(t, sys); plan.Refused == "" && len(plan.Changes) > 0 && len(plan.Missing) > 0 {
-				said = append(said, t.Name+" does not give the app "+strs.And(plan.Missing)+".")
-			}
-		}
-		if len(said) == 0 {
-			return nil
-		}
-		return func() tea.Cmd {
-			return kit.WM.Toast(strings.Join(said, " ")+" /terminal-setup sets it up.", wm.Info, wm.DefaultToastTTL)
-		}
-	})
 }

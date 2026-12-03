@@ -34,6 +34,9 @@ const (
 	SkipMissed = Key + ".skip_missed"
 )
 
+// MessageLimit is how many bytes one Matrix message takes.
+const MessageLimit = 15000
+
 // Which talks that begin in a direct chat go on in a thread of their own: none, those whose first message names the account, or all
 const (
 	ThreadsNever  = "never"

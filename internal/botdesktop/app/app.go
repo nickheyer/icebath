@@ -430,7 +430,7 @@ func (v *view) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the desktop and the options again on the key that asks for it, saying so until both are read
 func (v *view) reread() tea.Cmd {
-	note := v.hub.Busy("Reading the agent desktop…")
+	note := v.hub.Busy("Reading the agent desktop...")
 	return v.load(func() tea.Cmd {
 		// A note of an act started meanwhile stays
 		v.hub.Over(note)
@@ -487,7 +487,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 	ctx := v.kit.Env.Ctx
 	switch act {
 	case actStart:
-		v.hub.Busy("Starting the agent desktop…")
+		v.hub.Busy("Starting the agent desktop...")
 		return tui.Async(func() func() tea.Cmd {
 			status, err := v.service.Start(ctx, &botdesktopv1.StartRequest{Profile: v.profile})
 			return func() tea.Cmd { return v.show(status, err, "The agent desktop is running.") }
@@ -498,7 +498,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 				func() tea.Cmd { return v.do(actStop, true, "") })
 			return nil
 		}
-		v.hub.Busy("Stopping the agent desktop…")
+		v.hub.Busy("Stopping the agent desktop...")
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := v.service.Stop(ctx, &botdesktopv1.StopRequest{Profile: v.profile, Force: force})
 			return func() tea.Cmd {
@@ -510,7 +510,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 			}
 		})
 	case actTake:
-		v.hub.Busy("Taking the agent desktop over…")
+		v.hub.Busy("Taking the agent desktop over...")
 		return tui.Async(func() func() tea.Cmd {
 			_, err := v.service.Take(ctx, &botdesktopv1.TakeRequest{Profile: v.profile, Viewer: v.viewer, Reason: reason})
 			return func() tea.Cmd {
@@ -521,7 +521,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 			}
 		})
 	case actRelease:
-		v.hub.Busy("Handing the agent desktop back…")
+		v.hub.Busy("Handing the agent desktop back...")
 		return tui.Async(func() func() tea.Cmd {
 			_, err := v.service.Release(ctx, &botdesktopv1.ReleaseRequest{Profile: v.profile, Viewer: v.viewer, Force: force})
 			return func() tea.Cmd {
@@ -532,7 +532,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 			}
 		})
 	case actShot:
-		v.hub.Busy("Taking a screenshot of the agent desktop…")
+		v.hub.Busy("Taking a screenshot of the agent desktop...")
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := v.service.Thumbnail(ctx, &botdesktopv1.ThumbnailRequest{Profile: v.profile})
 			return func() tea.Cmd {
@@ -558,9 +558,9 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 		return v.install()
 	case actSwitch, actKeep:
 		if act == actSwitch {
-			v.hub.Busy("Moving the sandbox to " + v.status.GetImageSwitch().GetTargetImage() + "…")
+			v.hub.Busy("Moving the sandbox to " + v.status.GetImageSwitch().GetTargetImage() + "...")
 		} else {
-			v.hub.Busy("Keeping the sandbox on " + v.status.GetImageSwitch().GetCurrentImage() + "…")
+			v.hub.Busy("Keeping the sandbox on " + v.status.GetImageSwitch().GetCurrentImage() + "...")
 		}
 		return tui.Async(func() func() tea.Cmd {
 			reply, err := v.service.Switch(ctx, &botdesktopv1.SwitchRequest{Profile: v.profile, Approve: act == actSwitch})

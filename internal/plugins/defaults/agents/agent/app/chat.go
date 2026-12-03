@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -22,7 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
@@ -47,18 +48,32 @@ import (
 )
 
 const (
-	reconnect   = 3 * time.Second
-	completions = 50
+	// reconnect is the first wait before a dropped stream is asked for again. Each failed try doubles it up to reconnectMost.
+	reconnect     = 3 * time.Second
+	reconnectMost = time.Minute
+	completions   = 50
 )
 
-// What an empty chat says while no provider of its profile is ready: why the agent can't answer and the command that fixes it. Models that
-// run on this computer are connected there too
-const noProvider = "No provider is ready yet, so the agent can't answer. Type /providers to connect one."
+// What an empty window says while no provider of its profile is ready
+const noProvider = "No provider is ready, so the agent can't answer. Type /providers to connect one."
 
 type chat struct {
 	desk     *desk
 	kit      *tui.Kit
 	composer *cards.Composer
+	// Approvals and question sets the window called the person for, by id, kept through the replay of a stream opened again so the same
+	// wait is never called for twice
+	callers map[string]bool
+	// The goal row above the prompt as last drawn, nil while the session has no goal (goals.go)
+	goalRows *goalLine
+	// Detail level a /detail --session set for this window alone, empty while it follows the terminal's (display.go)
+	ownDetail string
+	// Time of the session as the status line said it last (display.go)
+	timedText string
+	// Number of the window's last turn in front among the windows of the terminal, the last highest (voice.go)
+	frontSeen int
+	// Session whose docks the window reads, moved on as a compression continues the conversation in another; read off the UI loop
+	docksOf atomic.Value
 	// Folders read off the UI loop for completing paths in the prompt, and the prompt a completion waits on a folder for, empty for none
 	folders   cards.Folders
 	pathsFrom string
@@ -78,17 +93,20 @@ type chat struct {
 	tools map[string]*toolsv1.Tool
 	// Profile the commands, the tools and the splash were last read for
 	read string
-	key  string
-	id   string
-	// Profile the session runs on, the one in use when the chat was opened until the session is made
+	// Key of the window while its session is not made yet
+	key string
+	// The session, and its conversation: the session a chain of compressions started from, which the window keeps for its whole life
+	id, conversation string
+	// Profile the session runs on, empty for the terminal's own until the session is made
 	profile string
 	title   string
-	named   string
+	// Title asked for with /new before the session is made
+	named string
 	// Folder the session worked in as its state last said, empty before its first state
 	folder string
-	// Session the window left with /new, named with the first message of the next so the session hooks hear of it
+	// Session the window that this one replaced with /new showed, named with the first message so the session hooks hear of it
 	left string
-	// When the chat took up the session it shows, or its new one, which the summary as the app quits measures its time here from
+	// When the window opened, which the summary as the app quits measures its time from
 	tookUp time.Time
 	// When the last reply ended here, past which /copy copies that reply rather than what the mouse swept before it
 	answered time.Time
@@ -107,10 +125,12 @@ type chat struct {
 	// (working.go)
 	flowed     int
 	agentsTold bool
-	// Why the agent can't answer in this chat yet, by the one test of whether a provider is ready; empty while it can
+	// Why the agent can't answer in this window yet, by the one test of whether a provider is ready; empty while it can
 	stranded string
-	// How often the chat asked for each thing it reads off the UI loop, so an answer a later asking overtook is dropped as it comes: the
-	// marks its empty prompt names, what it shows of its profile, whether the agent can answer and whether a new chat shows the splash
+	// redials counts the tries to watch the session again since its stream last answered.
+	redials int
+	// How often the window asked for each thing it reads off the UI loop, so an answer a later asking overtook is dropped as it comes: the
+	// marks its empty prompt names, what it shows of its profile, whether the agent can answer and whether a new window shows the splash
 	asked struct{ hint, profile, ready, splash int }
 	// Messages sent while the session is being made, each with its voice flags, sent in order once it is
 	waiting []*agentv1.SendRequest
@@ -167,7 +187,7 @@ type chat struct {
 	folded  bool
 	working atomic.Bool
 	poke    chan struct{}
-	// What plugins show beside the transcript, as last drawn, and what happened last in the session, which what reacts to the chat reads
+	// What plugins show beside the transcript, as last drawn, and what happened last in the session, which what reacts to the window reads
 	flanked flanking
 	did     doings
 	// Subagents the session's turn runs and the spawn trees that finished, which /agents and /replay show
@@ -178,13 +198,21 @@ type chat struct {
 	// starts
 	limits   *agentv1.SubagentsResponse
 	limiting bool
-	// The person spoke the text being submitted, which goes on the voice chat route when it is sent as a message
+	// The person spoke the text being submitted, which goes on the voice mode route when it is sent as a message
 	voiced bool
-	// Splash the chat shows while it is new
+	// Splash the window shows while it is new
 	intro splash
+	// Question of the account its session is on that ran out, shown in the window while it stands (logins.go)
+	limit *limitSheet
+	// Panel of every fact of the session while it is open, the facts as last made, and how many accounts the session's provider has, read
+	// for the provider named (display.go)
+	panel     *factsSheet
+	factsSaid saidFacts
+	accounts  int32
+	counted   string
 	// Page of the queued messages while it is open, kept to the queue as it changes
 	board *queueBoard
-	// What the chat waits on that it started itself, oldest first, each said beside a turning spinner at the foot of the transcript and on
+	// What the window waits on that it started itself, oldest first, each said beside a turning spinner at the foot of the transcript and on
 	// the status line until it answers; the count that names each, and the frame the spinners were last drawn at
 	errands []errand
 	errandN int
@@ -199,18 +227,18 @@ type chat struct {
 	drawnBefore markdownAt
 }
 
-// What the transcript says while the chat waits for the stream of its session to answer: as it opens the session, and as it connects again
-// after the stream dropped
+// What the transcript says while the window waits for the stream of its session to answer: as it opens the session, and as it connects
+// again after the stream dropped
 const (
-	openingWords   = "Opening the session…"
-	reconnectWords = "Connecting to the session again…"
+	openingWords   = "Opening the session..."
+	reconnectWords = "Connecting again..."
 )
 
-// Least time between two hand-overs to the UI loop of what a stream of the chat sends, so a stream that sends much at once, such as the
+// Least time between two hand-overs to the UI loop of what a stream of the window sends, so a stream that sends much at once, such as the
 // replay of a long session, a reply written a word at a time or a line that prints fast, is taken in once a frame however fast it comes
 const streamFrame = time.Second / 30
 
-// A wait the chat started itself, such as a save or the reading of its session: what the chat says of it, and since when
+// A wait the window started itself, such as a save or the reading of its session: what the window says of it, and since when
 type errand struct {
 	id    int
 	text  string
@@ -218,7 +246,7 @@ type errand struct {
 }
 
 // Says the words beside a turning spinner at the foot of the transcript, and on the status line, until the end it answers runs on the UI
-// loop, as the answer of what the chat waits on is taken in
+// loop, as the answer of what the window waits on is taken in
 func (c *chat) await(text string) func() {
 	c.errandN++
 	id := c.errandN
@@ -235,14 +263,14 @@ type watched struct {
 }
 
 // Events of one stream of the session that the UI loop has not taken in yet, gathered as they come, and how the stream ended once it did;
-// handed to the loop at most once a frame. The end of the wait the chat shows until the stream answers is the loop's alone
+// handed to the loop at most once a frame. The end of the wait the window shows until the stream answers is the loop's alone
 type inbox struct {
 	mu     sync.Mutex
 	events []watched
 	queued bool
 	ended  bool
 	err    error
-	// Ends the wait the chat shows until the stream's first events come, nil once it ended
+	// Ends the wait the window shows until the stream's first events come, nil once it ended
 	reading func()
 }
 
@@ -279,7 +307,7 @@ func (b *inbox) take() ([]watched, bool, error) {
 	return events, ended, err
 }
 
-// Ends the wait the chat shows until the stream answers, once, on the UI loop; nothing for no stream
+// Ends the wait the window shows until the stream answers, once, on the UI loop; nothing for no stream
 func (b *inbox) answered() {
 	if b != nil && b.reading != nil {
 		b.reading()
@@ -291,7 +319,7 @@ var _ interface {
 	wm.Card
 	wm.Keyed
 	wm.Glypher
-	wm.Statuser
+	wm.Footer
 	wm.Cursorer
 	wm.Contexter
 	wm.Selectable
@@ -315,14 +343,17 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 		wheel:    wheel.New(),
 		key:      key,
 		id:       session.GetId(),
-		profile:  cmp.Or(session.GetProfile(), profile),
-		title:    session.GetTitle(),
-		folds:    map[string]bool{},
-		follow:   true,
-		poke:     make(chan struct{}, 1),
-		tookUp:   time.Now(),
+		// A session continues no other until its store says it does
+		conversation: cmp.Or(session.GetConversationId(), session.GetId()),
+		profile:      cmp.Or(session.GetProfile(), profile),
+		title:        session.GetTitle(),
+		folds:        map[string]bool{},
+		follow:       true,
+		poke:         make(chan struct{}, 1),
+		tookUp:       time.Now(),
 	}
-	c.composer.SessionID = key
+	// The prompt's history tells this window's lines apart by its key
+	c.composer.SessionID = c.Key()
 	c.composer.Literal = true
 	c.composer.History = kit.History
 	c.composer.Hint = c.hint()
@@ -330,7 +361,7 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 	c.composer.Apply = c.take
 	// Files dropped on the terminal or their paths pasted are attached: images for the model's eyes, other files and folders as references
 	c.composer.Drops, c.composer.Mention = true, referenceTo
-	// Images pasted from the clipboard and pages of PDFs are kept where every chat of this user keeps them, a PDF dropped on the terminal
+	// Images pasted from the clipboard and pages of PDFs are kept where every window of this user keeps them, a PDF dropped on the terminal
 	// attaching its pages (pdf.go)
 	c.composer.Pasted = agentconfig.Attached()
 	c.composer.Pages = func(path, pages string) tea.Cmd { return c.pages(path, pages, "") }
@@ -349,7 +380,7 @@ func (c *chat) hint() string {
 }
 
 // Reads off the UI loop what the empty prompt says of the marks of the liners, as finding the shell a line runs in reads the disk; a prompt
-// that shows the hint as it was takes the new one. Only this chat shows it, so only this chat is drawn again, and none is when the marks
+// that shows the hint as it was takes the new one. Only this window shows it, so only this window is drawn again, and none is when the marks
 // say what they said or a later reading overtook this one
 func (c *chat) readHint() tea.Cmd {
 	still, liners := c.kit.Still(), c.desk.liners
@@ -378,45 +409,73 @@ func (c *chat) readHint() tea.Cmd {
 	})
 }
 
-func (c *chat) Title() string { return cmp.Or(c.title, "New chat") }
+// Title is the session's title or given name, or empty.
+func (c *chat) Title() string { return cmp.Or(c.title, c.named) }
 
-// Profile the chat acts on: the one its session runs on now, empty for the one in use before it has a session
-func (c *chat) on() string          { return cmp.Or(c.log.state.GetProfile(), c.profile) }
-func (c *chat) Key() string         { return c.key }
-func (c *chat) Kind() string        { return "Chat" }
+// Profile the session runs on, empty for the terminal's own before the session is made
+func (c *chat) on() string { return c.profile }
+
+// Key of the window: its conversation once it has a session, so the window manager finds the window that shows a session already
+func (c *chat) Key() string {
+	if c.conversation != "" {
+		return "session:" + c.conversation
+	}
+	return c.key
+}
+
+func (c *chat) Kind() string        { return "Session" }
 func (c *chat) Session() string     { return c.id }
 func (c *chat) Profile() string     { return c.on() }
 func (c *chat) Glyph() string       { return c.kit.Env.Theme.Glyphs.Session }
 func (c *chat) Selectable() bool    { return true }
 func (c *chat) MinSize() (int, int) { return 40, 10 }
 
-// What a chat keeps between runs as the windows are kept: the session it shows and the profile that session runs on
-type chatState struct {
-	Session string `json:"session,omitempty"`
-	Profile string `json:"profile,omitempty"`
+// Whether this window may not write its session, as its state says: another terminal or the server runs it
+func (c *chat) readOnly() bool { return c.log.state != nil && !c.log.state.GetMine() }
+
+// Hints returns the palette's button while the prompt is empty, since the palette lists every command.
+func (c *chat) Hints() []wm.Hint {
+	if c.readOnly() || !c.composer.Empty() {
+		return nil
+	}
+	return []wm.Hint{{Action: "palette"}}
 }
 
-// Session the chat shows for the next run, none while it shows no session, which no window is made again for
+// What a window keeps between runs: the session it shows, its conversation and the profile it runs on
+type chatState struct {
+	Session      string `json:"session,omitempty"`
+	Profile      string `json:"profile,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+}
+
+// Session the window shows for the next run, none while it shows no session, which no window is made again for
 func (c *chat) State() any {
 	if c.id == "" {
 		return nil
 	}
-	return chatState{Session: c.id, Profile: c.on()}
+	return chatState{Session: c.id, Profile: c.on(), Conversation: c.conversation}
 }
 
-// Shows the session a saved state names from the chat's start, before the chat starts
+// Shows the session a saved state names from the window's start, before the window starts
 func (c *chat) SetState(raw json.RawMessage) error {
 	var st chatState
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
 	}
 	if st.Session != "" {
-		c.id, c.profile = st.Session, cmp.Or(st.Profile, c.profile)
+		c.id, c.profile, c.conversation = st.Session, cmp.Or(st.Profile, c.profile), cmp.Or(st.Conversation, st.Session)
 	}
 	return nil
 }
 
-// Rows of the chat the transcript fills, past whose edges a sweep with the mouse scrolls it
+// Notes that the window's key or what it keeps between runs changed: the layout is kept again, and the prompt's history follows the key
+func (c *chat) rekeyed() {
+	c.composer.SessionID = c.Key()
+	c.kit.WM.LayoutChanged()
+	c.desk.windows++
+}
+
+// Rows of the window the transcript fills, past whose edges a sweep with the mouse scrolls it
 func (c *chat) SweepArea() (top, bottom int) { return c.above, c.above + c.shown }
 
 // Scrolls the transcript under a sweep by rows, negative toward its start, the rows it moved
@@ -426,16 +485,39 @@ func (c *chat) SweepScroll(rows int) int {
 	return c.top - before
 }
 
-// Actions of the chat's own in the key map: compressing the session's conversation now, as /compress does, and writing the message in the
+// Actions of the window's own in the key map: compressing the session now, as /compress does, and writing the message in the
 // editor, as /prompt does
 var compactKeys = []keys.Action{
 	{ID: "session.compact", Context: keys.Session, Label: "summarize", Doc: "Summarize older messages to make room, as /compress does"},
 	{ID: "session.editor", Context: keys.Session, Label: "editor", Doc: "Write the message in your editor, starting from what the prompt holds, as /prompt does"},
 }
 
-func (c *chat) Answers(action string) bool {
-	return action != "composer.attachments.clear"
+// CopySelection copies the prompt's selected text, which the interrupt key does before it stops a reply.
+func (c *chat) CopySelection() (tea.Cmd, bool) {
+	if c.readOnly() {
+		return nil, false
+	}
+	return c.composer.CopySelection()
 }
+
+// SelectAll selects the whole prompt.
+func (c *chat) SelectAll() {
+	if !c.readOnly() {
+		c.composer.SelectAll()
+	}
+}
+
+// Actions the window has a use for: none that writes its session while another terminal or the server runs it, and the clone only then
+func (c *chat) Answers(action string) bool {
+	if c.readOnly() {
+		return slices.Contains(readOnlyActions, action) || strings.HasPrefix(action, "session.scroll.")
+	}
+	return action != "composer.attachments.clear" && action != "session.clone"
+}
+
+// Actions of a window whose session it may not write
+var readOnlyActions = []string{"session.clone", "session.facts", "session.expand", "session.collapse", "session.thinking", "agent.dock",
+	agentsAction}
 
 // A press on a fold or on the track of the scrollbar takes hold, the drag then moving the thumb rather than sweeping text
 func (c *chat) Grabs(x, y int) bool {
@@ -449,20 +531,19 @@ func (c *chat) Grabs(x, y int) bool {
 	return c.top+y < len(c.lines) && c.lines[c.top+y].fold != ""
 }
 
+// A window holds the window now: the desk knows it from here on, and it reads what it shows
 func (c *chat) Init() tea.Cmd {
+	c.desk.hold(c)
 	if c.id == "" {
-		return tea.Batch(c.reload(), c.check(), c.readHint())
-	}
-	if c.title == "" {
-		return tea.Batch(c.reload(), c.watch(openingWords), c.retitle(), c.readHint())
+		return tea.Batch(c.reload(), c.check(), c.readHint(), c.preview())
 	}
 	return tea.Batch(c.reload(), c.watch(openingWords), c.readHint())
 }
 
-// Reads off the UI loop what the chat shows of its profile: the commands it lists, its quick commands among them, the tools it names, how
-// reasoning shows and whether a new chat opens on the splash. Read again once the chat is on another profile, or the commands of its
-// profile changed. Only this chat shows what is read, so only this chat is drawn again for it, and none is when what was read changes
-// nothing the chat shows: the commands while none is being completed, tools that read as they did, the same way of showing reasoning
+// Reads off the UI loop what the window shows of its profile: the commands it lists, its quick commands among them, the tools it names, how
+// reasoning shows and whether a new window opens on the splash. Read again once the window is on another profile, or the commands of its
+// profile changed. Only this window shows what is read, so only this window is drawn again for it, and none is when what was read changes
+// nothing the window shows: the commands while none is being completed, tools that read as they did, the same way of showing reasoning
 func (c *chat) reload() tea.Cmd {
 	on := c.on()
 	c.read = on
@@ -481,7 +562,7 @@ func (c *chat) reload() tea.Cmd {
 			yaml.Unmarshal([]byte(value), &thinking)
 		}
 		return func() bool {
-			// The chat moved to another profile meanwhile, or asked again, and that read is on its way
+			// The window moved to another profile meanwhile, or asked again, and that read is on its way
 			if c.read != on || turn != c.asked.profile {
 				return false
 			}
@@ -515,7 +596,7 @@ func (c *chat) reload() tea.Cmd {
 	return tea.Batch(load, c.readSplash())
 }
 
-// Reads what the chat shows of its profile again when the chat is on another profile than it was read for
+// Reads what the window shows of its profile again when the window is on another profile than it was read for
 func (c *chat) moved() tea.Cmd {
 	if c.on() == c.read {
 		return nil
@@ -523,10 +604,10 @@ func (c *chat) moved() tea.Cmd {
 	return c.reload()
 }
 
-// Moves the window with the session when the session left the folder the window works in for another, as its state says; nothing on its
-// first state, or while the window works in another folder. The window follows the chat in front alone, so a chat behind it is followed
-// once it comes to the front; and only into a folder of this computer, as a session of a server on another computer works in folders of
-// that one. A window that can't enter the folder stays where it was, and says so. Whether the folder is one of this computer's is read off
+// Moves the terminal with the session when the session left the folder the terminal works in for another, as its state says; nothing on
+// its first state, or while the terminal works in another folder. The terminal follows the window in front alone, so a window behind it is
+// followed once it comes to the front; and only into a folder of this computer, as a session of a server on another computer works in
+// folders of that one. A terminal that can't enter the folder stays where it was, and says so. Whether the folder is one of this computer's is read off
 // the UI loop, and a later move of the session takes over from one whose look has not answered yet
 func (c *chat) relocated() tea.Cmd {
 	folder, was := c.log.state.GetDirectory(), c.folder
@@ -562,18 +643,18 @@ func (c *chat) relocated() tea.Cmd {
 				return nil
 			}
 			if err := c.kit.Move(folder); err != nil {
-				c.log.note("This window could not move with its session into " + folder + ". " + strs.Full(err.Error()))
+				c.log.note("This terminal could not move with its session into " + folder + ". " + strs.Full(err.Error()))
 				return nil
 			}
-			// This terminal's breadcrumb names the folder the window works in now
+			// This terminal's breadcrumb names the folder the terminal works in now
 			return c.desk.remember(c)
 		}
 	})
 }
 
-// Reads whether the agent can answer in this empty chat: the provider new chats use is ready, or for none any provider is, or the model
-// is a shortcut to a server of its own. Only this chat shows the answer, so only this chat is drawn again, and none is when the answer is
-// the one the chat holds already or a later look overtook this one
+// Reads whether the agent can answer in this empty window: the provider new sessions use is ready, or for none any provider is, or the model
+// is a shortcut to a server of its own. Only this window shows the answer, so only this window is drawn again, and none is when the answer is
+// the one the window holds already or a later look overtook this one
 func (c *chat) check() tea.Cmd {
 	on := c.on()
 	c.asked.ready++
@@ -605,7 +686,7 @@ func (c *chat) check() tea.Cmd {
 			}
 		}
 		return func() bool {
-			// A look at a profile the chat moved off since answers for none it shows
+			// A look at a profile the window moved off since answers for none it shows
 			if turn != c.asked.ready || c.on() != on || c.stranded == why {
 				return false
 			}
@@ -615,7 +696,7 @@ func (c *chat) check() tea.Cmd {
 	})
 }
 
-// Why the agent can't answer on the providers of a profile, by the one test of whether a provider is ready: the provider new chats use,
+// Why the agent can't answer on the providers of a profile, by the one test of whether a provider is ready: the provider new sessions use,
 // else any; empty when it can
 func strandedWhy(providers []*providerv1.Provider, chosen string) string {
 	if chosen == "" {
@@ -632,9 +713,9 @@ func strandedWhy(providers []*providerv1.Provider, chosen string) string {
 			return ""
 		}
 		// The provider words why it is not ready whole, naming itself
-		return strs.Filled(entry.GetWhy(), entry.GetDisplayName()+", the provider of new chats, isn't ready, so the agent can't answer.")
+		return strs.Filled(entry.GetWhy(), entry.GetDisplayName()+" isn't ready, so the agent can't answer.")
 	}
-	return "The provider of new chats is gone from this profile, so the agent can't answer. Type /model to pick another model."
+	return "The provider of new sessions is gone from this profile. Type /model to pick another model."
 }
 
 // Whether every tool reads the same in both: the same tools, each with the same title, glyph, subject and view, which is all a call is drawn
@@ -653,8 +734,6 @@ func sameLooks(before, after map[string]*toolsv1.Tool) bool {
 	return true
 }
 
-func (c *chat) Status() string { return c.statusLine() }
-
 // What enter does with a message typed while the agent works, by the value of Enter while busy
 var whileBusy = map[string]string{
 	agentconfig.BusyQueue:     "enter sends it after this reply",
@@ -662,25 +741,10 @@ var whileBusy = map[string]string{
 	agentconfig.BusyInterrupt: "enter stops the reply and sends it",
 }
 
-// Words of each reasoning effort, as the settings screen names them
-var effortWords = func() map[string]string {
-	words := map[string]string{}
-	for _, option := range provider.EffortOptions(config.Option{}) {
-		if option.Value != "" {
-			words[option.Value] = option.Title
-		}
-	}
-	return words
-}()
+// Reasoning effort in words, the one list of their names every page reads
+func effortTitle(effort string) string { return provider.EffortTitle(effort) }
 
-// Reasoning effort in words, the value itself for one icebath has no words for
-func effortTitle(effort string) string { return cmp.Or(effortWords[effort], effort) }
-
-// Most columns the title of the project the session works in takes on the status line, its mark included, so a long name leaves room for
-// the rest of the line; a longer one is cut
-const projectColumns = 24
-
-// What the chat's window says it is doing: waiting on you, waiting on what it started itself, working and what enter does meanwhile, or
+// What the window says it is doing: waiting on you, waiting on what it started itself, working and what enter does meanwhile, or
 // what the prompt is doing, such as a search of the history; empty while it does nothing, when the status line says the facts of the
 // session (display.go)
 func (c *chat) status() string {
@@ -766,6 +830,10 @@ func compactNumber(value float64) string {
 }
 
 func (c *chat) Contexts() []string {
+	// A window that may not write its session has no prompt
+	if c.readOnly() {
+		return []string{readOnlyContext, keys.Session}
+	}
 	// The panel of the messages put aside takes its keys ahead of the prompt's while it is open
 	if c.composer.Stashing() {
 		return []string{keys.Stash, keys.Session, keys.Text}
@@ -777,6 +845,9 @@ func (c *chat) Contexts() []string {
 }
 
 func (c *chat) Cursor() *tea.Cursor {
+	if c.readOnly() {
+		return nil
+	}
 	cursor := c.composer.Cursor()
 	if cursor != nil {
 		cursor.Y += c.prompt
@@ -788,27 +859,37 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	switch msg := msg.(type) {
 	case wm.ClosedMsg:
 		c.epoch++
-		// The stream of the session and the reading of its docks end with the window, and so does a line it runs
+		// The stream of the session and the reading of its docks end with the window, and so does a line it runs; the session itself goes
+		// on where it runs
 		if c.stop != nil {
 			c.stop()
 		}
 		c.stopLine()
 		return c, c.desk.closed(c)
 	case wm.FocusMsg:
-		if msg.Focused {
-			c.unseen, c.desk.front = false, c
+		if !msg.Focused {
+			return c, c.composer.SetFocus(false)
 		}
-		// The window follows the session of the chat now in front, should it have moved while another was
-		if msg.Focused && c.stranded != "" {
-			return c, tea.Batch(c.composer.SetFocus(true), c.check(), c.desk.voice.focused(c), c.relocated())
+		c.unseen, c.desk.front = false, c
+		delete(c.desk.fresh, c.id)
+		c.desk.terminal()
+		c.desk.restatus()
+		cmds := []tea.Cmd{c.composer.SetFocus(true), c.desk.voice.focused(c), c.relocated(), c.desk.remember(c)}
+		if c.stranded != "" {
+			cmds = append(cmds, c.check())
 		}
-		if msg.Focused {
-			return c, tea.Batch(c.composer.SetFocus(true), c.desk.voice.focused(c), c.relocated())
-		}
-		return c, c.composer.SetFocus(false)
+		return c, tea.Batch(cmds...)
 	case wm.ActionMsg:
+		// An action that writes the session never reaches a window that may not write it, whatever sent it
+		if c.readOnly() && !c.Answers(msg.ID) {
+			return c, nil
+		}
 		return c, c.action(msg.ID)
 	case tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg:
+		// A window that may not write its session has no prompt to type into
+		if c.readOnly() {
+			return c, nil
+		}
 		cmd := c.composer.Update(msg)
 		return c, tea.Batch(cmd, c.complete(), c.mention())
 	case cards.ComposerMsg:
@@ -867,13 +948,19 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 				c.refold(":thinking")
 			}
 		case agentconfig.Splash:
-			// Read again for the chat's own profile, as the change may be another profile's
+			// Read again for the window's own profile, as the change may be another profile's
 			return c, c.readSplash()
 		case agentconfig.QuickCommands:
-			// The commands the chat lists and completes hold the quick commands of its profile
+			// The commands the window lists and completes hold the quick commands of its profile
 			return c, c.reload()
 		}
 	case cards.SubmitMsg:
+		// A message for a session this window may not write, such as one spoken or sent from a list, is not sent, and the window says who
+		// runs the session
+		if msg.Session == c.key && c.readOnly() {
+			c.log.note(c.runBy())
+			return c, c.kit.WM.Touch(c)
+		}
 		if msg.Session == c.key {
 			// The images of the line go with the message it sends, and with no later one
 			c.images, c.typedAs = mediaOf(msg.Attachments), msg.Shown
@@ -943,7 +1030,7 @@ func (c *chat) action(id string) tea.Cmd {
 		switch {
 		case c.composer.Searching() || c.composer.Completing():
 			return c.composer.Action(id)
-		// A reply of this chat read aloud stops first, which is all the key does once that reply is no longer written
+		// A reply of this window read aloud stops first, which is all the key does once that reply is no longer written
 		case c.desk.voice.hush(c) && !c.log.busy:
 			return nil
 		case c.replying && c.composer.Empty():
@@ -961,6 +1048,13 @@ func (c *chat) action(id string) tea.Cmd {
 		c.follow = true
 	case "agent.yolo":
 		return c.yolo()
+	case "session.clone":
+		return c.clone("", 0, "")
+	case "session.facts":
+		return c.toggleFacts()
+	case "session.model":
+		cmd, _ := c.model("")
+		return cmd
 	case voiceAction:
 		return c.desk.voice.toggle(c)
 	case "agent.dock":
@@ -1079,14 +1173,19 @@ func (c *chat) pressBar(y int) {
 }
 
 func (c *chat) View(w, h int) string {
+	// A window that may not write its session shows no prompt, nor the row above it
+	readOnly := c.readOnly()
 	c.composer.Fit(w)
 	c.composer.SetBusy(c.log.busy)
-	prompt := min(c.composer.Height(), max(h-3, 1))
+	prompt, gap := min(c.composer.Height(), max(h-3, 1)), 1
+	if readOnly {
+		prompt, gap = 0, 0
+	}
 	top, bottom := c.around(w)
-	// The bands are kept as drawn by what shows them, so the rows laid after and over them go into rows of the chat's own
+	// The bands are kept as drawn by what shows them, so the rows laid after and over them go into rows of the window's own
 	top, bottom = slices.Clip(top), slices.Clip(bottom)
 	dock := append(bottom, c.dock(w, h)...)
-	c.rows = max(h-prompt-1-len(dock)-len(top), 1)
+	c.rows = max(h-prompt-gap-len(dock)-len(top), 1)
 	c.above = len(top)
 	c.prompt = c.above + c.rows + 1
 	// What plugins show beside the transcript takes a gutter at its right or a band under it, the transcript keeping the rest
@@ -1101,7 +1200,7 @@ func (c *chat) View(w, h int) string {
 		c.shown = max(tall-rows-2, 1)
 	}
 	c.intro.drawn = false
-	// The transcript keeps its last two columns for its scrollbar where it is wide enough for one; a new chat's splash takes the whole width
+	// The transcript keeps its last two columns for its scrollbar where it is wide enough for one; a new window's splash takes the whole width
 	inner := wide
 	if wide >= cards.ScrollbarWidth {
 		inner = wide - 2
@@ -1132,6 +1231,9 @@ func (c *chat) View(w, h int) string {
 		}
 	}
 	body = c.besides(body, wide, tall)
+	if readOnly {
+		return strings.Join(append(append(top, body...), dock...), "\n")
+	}
 	above := cards.OverlayPopup(append(append(append(top, body...), dock...), ""), c.composer.Popup(w))
 	return strings.Join(append(above, c.composer.View(w, prompt)), "\n")
 }
@@ -1206,7 +1308,7 @@ func (c *chat) submit(text string) tea.Cmd {
 	return c.send(text)
 }
 
-// Sends a line to the session: a command, or a message on the voice chat route when the person spoke it; every message tells the model
+// Sends a line to the session: a command, or a message on the voice mode route when the person spoke it; every message tells the model
 // when the person cut a spoken reply off before it
 func (c *chat) send(text string) tea.Cmd {
 	// The session a person writes to here is this app's from then on, whatever surface had it before
@@ -1231,24 +1333,30 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 		return nil
 	}
 	text := request.GetText()
+	// A window that may not write its session sends nothing, such as words voice heard
+	if c.readOnly() {
+		c.log.note(c.runBy())
+		return nil
+	}
 	// The folder a new session starts in is the window's, read here on the UI loop, the one that moves the window
 	id, epoch, named, profile, left, on, dir := c.id, c.epoch, c.named, c.profile, c.left, c.on(), c.kit.Env.WorkDir()
 	c.starting = id == ""
 	// The transcript says the line goes until the server took it, and that the session is being made for the first one
-	words := "Sending…"
+	words := "Sending..."
 	if id == "" {
-		words = "Starting a new session…"
+		words = "Starting a new session..."
 	}
 	sent := c.await(words)
 	return tui.Async(func() func() tea.Cmd {
 		ctx := c.kit.Env.Ctx
 		var err error
+		conversation := ""
 		if id == "" {
 			request.Left = left
 			var response *sessionsv1.CreateResponse
 			if response, err = c.desk.sessions.Create(ctx, &sessionsv1.CreateRequest{Directory: dir, Profile: profile}); err == nil {
 				id, profile = response.GetSession().GetId(), response.GetSession().GetProfile()
-				on = profile
+				conversation, on = cmp.Or(response.GetSession().GetConversationId(), id), profile
 			}
 			if err == nil && named != "" {
 				_, err = c.desk.sessions.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: named, Profile: profile})
@@ -1273,18 +1381,34 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 			if epoch != c.epoch {
 				return nil
 			}
-			// The message went through the session store, which may have something to tell, such as a database it set aside as it opened
-			cmds := []tea.Cmd{c.desk.hear()}
+			var cmds []tea.Cmd
 			if c.starting && id != "" {
-				c.id, c.named, c.profile = id, "", profile
-				cmds = append(cmds, c.watch(openingWords))
+				c.id, c.conversation, c.profile = id, conversation, profile
+				if c.named != "" {
+					c.title, c.named = c.named, ""
+				}
+				c.rekeyed()
+				c.desk.restatus()
+				// The session was made through the store, which may have something to tell, such as a database it set aside as it opened
+				cmds = append(cmds, c.watch(openingWords), c.desk.hear())
 			}
 			if err == nil && request.Left != "" {
 				c.left = ""
 			}
 			c.starting = false
-			if err != nil {
+			switch {
+			case err != nil && needsModel(err):
+				// A session with no model opens the Model step by itself, and says nothing else: the message waits in the box until a
+				// model is picked
+				if c.composer.Empty() {
+					cmds = append(cmds, c.composer.SetValue(text))
+				}
+				cmds = append(cmds, configapp.Alone(c.kit, c.desk.settings, on, agentconfig.Model))
+			case err != nil:
 				said := "**Your message was not sent.** " + strs.Sentence(tui.Reason(err))
+				if refused, ok := refusal(err); ok {
+					said = refused
+				}
 				if c.composer.Empty() {
 					said += " It is back in the message box."
 					cmds = append(cmds, c.composer.SetValue(text))
@@ -1296,76 +1420,80 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 			for _, next := range waiting {
 				cmds = append(cmds, c.post(next))
 			}
-			if strings.HasPrefix(text, "/") && err == nil {
-				cmds = append(cmds, c.retitle())
-			}
 			return tea.Batch(cmds...)
 		}
 	})
 }
 
-// Reads the title of the session again, off the UI loop: the session alone, by its id, never its messages, which a long session has many of
-func (c *chat) retitle() tea.Cmd {
-	id, epoch, on := c.id, c.epoch, c.on()
-	if id == "" {
-		return nil
+// The one line a refused write carries, as the server says it when another terminal or the server runs the session; false for any other
+// error
+func refusal(err error) (string, bool) {
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		return "", false
 	}
-	return tui.Async(func() func() tea.Cmd {
-		response, err := c.desk.sessions.Resolve(c.kit.Env.Ctx, &sessionsv1.ResolveRequest{Ref: id, Profile: on})
-		return func() tea.Cmd {
-			if err == nil && epoch == c.epoch && response.GetSession().GetTitle() != "" {
-				c.title = response.GetSession().GetTitle()
-			}
-			return nil
-		}
-	})
+	return tui.Reason(err), true
+}
+
+// needsModel reports whether the server sent a message back because its session has no model.
+func needsModel(err error) bool {
+	var refused *connect.Error
+	if !errors.As(err, &refused) {
+		return false
+	}
+	return slices.ContainsFunc(refused.Details(), func(detail *connect.ErrorDetail) bool { return detail.Type == agentconfig.NeedsModel })
+}
+
+// What a write that did not go through says: the line of a refusal alone, else what failed and why
+func failed(what string, err error) string {
+	if refused, ok := refusal(err); ok {
+		return refused
+	}
+	return "**" + what + "** " + strs.Sentence(tui.Reason(err))
+}
+
+// Who runs the session of a window that may not write it
+func (c *chat) runBy() string {
+	return runBy(c.log.state.GetOwner(), c.log.state.GetHolder(), c.desk.host)
 }
 
 func (c *chat) interrupt() tea.Cmd {
 	id, on := c.id, c.on()
-	if id == "" {
+	if id == "" || c.readOnly() {
 		return nil
 	}
-	stopping := c.await("Stopping the reply…")
+	stopping := c.await("Stopping the reply...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := c.desk.agents.Stop(c.kit.Env.Ctx, &agentv1.StopRequest{SessionId: id, Profile: on})
 		return func() tea.Cmd {
 			stopping()
 			if err != nil {
-				c.log.note("**The reply did not stop.** " + tui.Reason(err))
+				c.log.note(failed("The reply did not stop.", err))
 			}
 			return nil
 		}
 	})
 }
 
-func (c *chat) reset() {
-	// A new session of the chat starts on the profile its last one ran on, such as one /profile moved it to
-	c.profile = c.on()
-	c.desk.leave(c)
-	c.unedit()
-	// The messages the session left put aside stay in its file, and the chat puts aside in memory until its next session is made
-	c.composer.StashIn("", "")
-	c.tookUp = time.Now()
-	if c.stop != nil {
-		c.stop()
+// Clones the session into a new one this terminal runs, titled as given, which takes this window's place with its prompt holding the text:
+// the whole session, or with before the messages before that one. The session cloned goes on where it runs
+func (c *chat) clone(title string, before int64, text string) tea.Cmd {
+	id, on := c.id, c.on()
+	if id == "" {
+		return nil
 	}
-	c.epoch++
-	c.stopLine()
-	c.runs = nil
-	// The stream of the session left answers for nothing, so the chat stops saying it reads it
-	c.box.answered()
-	c.box = nil
-	c.id, c.title, c.named, c.folder, c.toward, c.left, c.stop, c.starting, c.waiting = "", "", "", "", "", "", nil, false, nil
-	c.log, c.folds, c.rendered, c.drawnBefore = transcript{}, map[string]bool{}, nil, markdownAt{}
-	c.painted, c.spawned, c.hud = painting{}, spawnDrawing{}, spawnReadout{}
-	c.streaming.Reset()
-	c.thought.Reset()
-	c.liveReply, c.liveThought, c.dueAt = pacing{}, pacing{}, time.Time{}
-	c.top, c.follow, c.held = 0, true, 0
-	c.docked = nil
-	c.spawn = spawnState{}
-	c.working.Store(false)
+	cloning := c.await("Cloning the session...")
+	return tui.Async(func() func() tea.Cmd {
+		response, err := c.desk.sessions.Branch(c.kit.Env.Ctx, &sessionsv1.BranchRequest{Id: id, Title: title, Before: before, Profile: on,
+			Source: "tui"})
+		return func() tea.Cmd {
+			cloning()
+			if err != nil {
+				c.log.note("**The session was not cloned.** " + strs.Sentence(tui.Reason(err)))
+				return nil
+			}
+			return c.desk.swap(c, response.GetSession(), text)
+		}
+	})
 }
 
 // Watches the session, the transcript saying the words given beside a spinner until the stream first answers. The events of the stream
@@ -1378,15 +1506,15 @@ func (c *chat) watch(reading string) tea.Cmd {
 	ctx, stop := context.WithCancel(c.kit.Env.Ctx)
 	c.stop = stop
 	id, epoch, on := c.id, c.epoch, c.on()
-	shown := tea.Batch(c.desk.showing(c), c.stashIn())
+	c.docksOf.Store(id)
 	go c.docking(ctx, id, on, epoch)
 	c.box.answered()
 	box := &inbox{reading: c.await(reading)}
 	c.box = box
-	// The chat alone is drawn again for what the stream brings, however many windows are open
+	// The window alone is drawn again for what the stream brings, however many windows are open
 	send := func() { c.kit.ApplyTo(c, func() tea.Cmd { return c.intake(epoch, box) }) }
-	return tea.Batch(shown, func() tea.Msg {
-		stream, err := c.desk.agents.Watch(ctx, &agentv1.WatchRequest{SessionId: id, Client: c.desk.client, Profile: on})
+	return tea.Batch(c.desk.remember(c), func() tea.Msg {
+		stream, err := c.desk.agents.Watch(ctx, &agentv1.WatchRequest{SessionId: id, Profile: on})
 		if err == nil {
 			defer stream.Close()
 		}
@@ -1398,7 +1526,7 @@ func (c *chat) watch(reading string) tea.Cmd {
 				first = false
 			}
 		}
-		// A stream the chat stopped ends without a word; one that ended on its own is taken in after every event that came before its end
+		// A stream the window stopped ends without a word; one that ended on its own is taken in after every event that came before its end
 		if ctx.Err() == nil {
 			box.end(err, send)
 		}
@@ -1407,17 +1535,24 @@ func (c *chat) watch(reading string) tea.Cmd {
 }
 
 // Takes in the events of the stream that came since the last frame, each in turn as it came, then the end of the stream once it ended; the
-// first of them end the wait the chat says it is in until the stream answers
+// first of them end the wait the window says it is in until the stream answers
 func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 	events, ended, err := box.take()
 	if len(events) > 0 || ended {
 		box.answered()
+	}
+	if len(events) > 0 {
+		c.redials = 0
 	}
 	cmds := make([]tea.Cmd, 0, len(events)+1)
 	inward := true
 	for _, event := range events {
 		cmds = append(cmds, c.received(epoch, event.response, event.replay))
 		inward = inward && within(event.response)
+	}
+	// An idle session's event may come with a new process, so its docks are read again.
+	if len(events) > 0 && !c.log.busy {
+		c.nudge()
 	}
 	if ended {
 		cmds = append(cmds, c.dropped(epoch, err))
@@ -1430,7 +1565,7 @@ func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Whether an event of the stream changes only what the chat itself shows: the words of a reply as they come, what a tool is doing, a
+// Whether an event of the stream changes only what the window itself shows: the words of a reply as they come, what a tool is doing, a
 // message or a notice added to the transcript. Any other may change what other cards show of the session
 func within(response *agentv1.WatchResponse) bool {
 	switch response.GetEvent().(type) {
@@ -1452,33 +1587,52 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 	}
 	busy := c.log.busy
 	waited := len(c.log.approvals) > 0 || c.log.questions != nil
+	mine := !c.readOnly()
 	taken := c.log.apply(response)
 	c.noted(response, replay, busy)
-	// The chat follows its session to the profile the server says it runs on, such as after /profile moved it
-	if on := c.log.state.GetProfile(); on != "" {
-		c.profile = on
+	var cmds []tea.Cmd
+	if state := response.GetState(); state != nil {
+		// The window follows its session to the profile the server says it runs on, such as after /profile moved it, and keeps its
+		// conversation
+		if on := state.GetProfile(); on != "" {
+			c.profile = on
+		}
+		if conversation := state.GetConversationId(); conversation != "" && conversation != c.conversation {
+			c.conversation = conversation
+			c.rekeyed()
+		}
+		// What is put aside goes to the session's file only while this window may write the session
+		cmds = append(cmds, c.stashIn(), c.fastClosing(), c.countAccounts(state.GetProvider()))
+		if c.desk.front == c && c.desk.display.at == toggle.StatusTop {
+			c.desk.restatus()
+		}
 	}
 	if !replay {
-		// Voice reads the reply to a message sent from this chat aloud as it is written, by its own rule
+		// Voice reads the reply to a message sent from this window aloud as it is written, by its own rule
 		c.desk.voice.reply(c, response, busy, c.log.busy)
 	}
 	// The page of the waiting messages lists them as they stand, each where it is now
 	if response.GetQueue() != nil && c.board != nil && c.board.id == c.id {
 		c.board.follow(c.log.queued)
 	}
-	if title := response.GetTitle(); title != "" {
+	if title := response.GetTitle(); title != "" && title != c.title {
 		c.title = title
+		if c.desk.front == c {
+			c.desk.terminal()
+		}
 	}
-	// The conversation went on in a new session after its context was compressed, which the chat follows
-	continued := false
+	// The conversation went on in a new session after its context was compressed: the window stays on the same conversation
 	if next := response.GetContinued(); next != "" && next != c.id {
-		c.id, continued = next, true
+		c.id = next
+		c.docksOf.Store(next)
+		c.rekeyed()
+		cmds = append(cmds, c.desk.remember(c))
 	}
 	if c.quiet && response.GetRewind() != nil {
 		c.quiet, taken = false, ""
 	}
 	// The bells, the tokens of the reply and the hint of the agents view (working.go), and the tip of a long tool (tips.go)
-	cmds := []tea.Cmd{c.worked(response, replay, busy, waited), c.tipLongTool(response, replay)}
+	cmds = append(cmds, c.worked(response, replay, busy, waited), c.tipLongTool(response, replay))
 	if response.GetRewind() != nil {
 		c.folds = map[string]bool{}
 	}
@@ -1497,21 +1651,32 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay bool)
 	if taken != "" && c.composer.Empty() {
 		cmds = append(cmds, c.composer.SetValue(taken))
 	}
-	if continued {
-		cmds = append(cmds, c.desk.remember(c), c.stashIn())
-	}
 	if busy != c.log.busy {
 		c.working.Store(c.log.busy)
 		c.nudge()
+		c.desk.restatus()
 	}
 	if busy && !c.log.busy {
 		c.unseen, c.answered = c.kit.Focused() != wm.Card(c), time.Now()
 		// The commands are listed again, as the turn may have started the code of an extension of the session's project that brings some
-		cmds = append(cmds, c.retitle(), c.desk.remember(c), c.reload())
-		// The fan-out of the turn that ended is kept for /replay, on disk as well
+		cmds = append(cmds, c.desk.remember(c), c.reload())
+		// The subagents of the turn that ended are kept for /replay, on disk as well
 		if tree := c.spawn.finish(c.id); tree != nil {
 			cmds = append(cmds, c.saveTree(tree))
 			c.tree.refresh()
+		}
+	}
+	// The terminal's title and status follow what the session in front does
+	if c.desk.front == c && (busy != c.log.busy || waited != (len(c.log.approvals) > 0 || c.log.questions != nil)) {
+		c.desk.terminal()
+	}
+	// A window that may no longer write its session lets go of what it was answering, and of the prompt
+	if mine != !c.readOnly() {
+		c.desk.restatus()
+		if c.readOnly() {
+			c.unedit()
+			c.typing, c.replying, c.replyTo, c.requeue = nil, false, "", ""
+			c.composer.Hint = c.hint()
 		}
 	}
 	return tea.Batch(append(cmds, kept, c.ask(), c.inquire(), c.moved(), c.relocated())...)
@@ -1522,24 +1687,29 @@ func (c *chat) dropped(epoch int, err error) tea.Cmd {
 		return nil
 	}
 	c.log.idle()
+	// The session is not found: a window of a new session takes this one's place, saying so. A window that never heard of its session on
+	// this connection, such as one reopened on another server, says it is not there rather than deleted
 	if connect.CodeOf(err) == connect.CodeNotFound {
-		c.log.note("**This session was deleted.** Send a message to start a new one.")
-		// The docks of the session stop being read with its stream
-		if c.stop != nil {
-			c.stop()
+		next := c.desk.start(nil, c.on())
+		if c.log.state == nil {
+			next.log.note("The session this window showed is not on this server.")
+		} else {
+			next.log.note("The session this window showed was deleted.")
 		}
-		c.id, c.title, c.folder, c.toward, c.stop = "", "", "", "", nil
-		return tea.Batch(c.ask(), c.inquire())
+		return c.kit.WM.Replace(c, next)
 	}
-	// The transcript says the chat connects again from the moment the stream dropped until the next one answers, or the chat leaves the
+	// The transcript says the window connects again from the moment the stream dropped until the next one answers, or the window leaves the
 	// session
 	if c.box != nil {
 		c.box.answered()
 		c.box.reading = c.await(reconnectWords)
 	}
+	// A server that stays away is asked less and less often, from the first wait up to the longest
+	wait := min(reconnect<<min(c.redials, 5), reconnectMost)
+	c.redials++
 	return tui.Async(func() func() tea.Cmd {
 		select {
-		case <-time.After(reconnect):
+		case <-time.After(wait):
 		case <-c.kit.Env.Ctx.Done():
 		}
 		return func() tea.Cmd {

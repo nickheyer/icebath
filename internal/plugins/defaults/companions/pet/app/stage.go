@@ -21,7 +21,7 @@ import (
 // Times a state goes through its frames on the stage before the next state shows
 const stageLoops = 2
 
-// A floating window that shows a pet go through every state it has in turn, drawn the way the pet is drawn beside the chats
+// A floating window that shows a pet go through every state it has in turn, drawn the way the pet is drawn beside the windows
 type stage struct {
 	c   *companion
 	kit *tui.Kit
@@ -145,7 +145,7 @@ func (s *stage) View(w, h int) string {
 	case s.err != nil:
 		return render.Bad(tui.Reason(s.err), t)
 	case s.looks == nil:
-		return render.Dim("Reading the pet…", t)
+		return render.Dim("Reading the pet...", t)
 	}
 	state := s.states[s.at]
 	l := s.looks[state]

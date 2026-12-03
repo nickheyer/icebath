@@ -258,7 +258,7 @@ func asked(names []string) (int, string) {
 	return 0, ""
 }
 
-// Sets the environment a login of the account has, so every folder this process works out before it becomes the account is the
+// Sets the environment a sign-in of the account has, so every folder this process works out before it becomes the account is the
 // account's: its home, its name and its shell; what sudo leaves behind goes
 func login(account server.Account) {
 	os.Setenv("HOME", account.Home)

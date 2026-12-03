@@ -19,8 +19,9 @@ import (
 )
 
 type Choice struct {
-	ID     string
-	Title  string
+	ID    string
+	Title string
+	// What the choice is, shown in the pane beside the list while it is in hand, never in the list
 	Detail string
 	// Heading the choice is listed under, the choices of one heading together in the order given; none for a list with no headings
 	Group string
@@ -29,23 +30,44 @@ type Choice struct {
 	Verb string
 }
 
-// Opens a list of choices over the hub, or in a hub of its own when hub is nil, the one in use marked on a list that has one. Each choice
-// shows what it means beside it, or under the list where the width cannot hold every meaning whole. Enter or the button labeled verb runs
-// pick with the highlighted choice and closes the list
+// Opens a list of choices by their titles over the hub, or in a hub of its own when hub is nil, the one in use marked on a list that has
+// one, what the choice in hand is in the pane beside the list. Enter or the button labeled verb runs pick with the highlighted choice and
+// closes the list
 func (k *Kit) Pick(hub *cards.Hub, title, verb string, choices []Choice, current string, pick func(choice Choice) tea.Cmd) tea.Cmd {
 	return k.PickFrom(hub, title, nil, verb, choices, current, pick)
 }
 
 // Pick with lines above the choices that say what is being chosen, for a title that does not
 func (k *Kit) PickFrom(hub *cards.Hub, title string, intro []string, verb string, choices []Choice, current string, pick func(choice Choice) tea.Cmd) tea.Cmd {
+	return k.PickAsked(hub, Ask{}, title, intro, verb, choices, current, pick)
+}
+
+// Emptying lets the empty key run the ask's Empty and close list, while list is on top of hub and current holds a choice.
+// A picker that builds its own list calls it right after it pushes the list.
+func (k *Kit) Emptying(hub *cards.Hub, list wm.Card, ask Ask, current string) {
+	if empty := ask.Empty; hub != nil && empty != nil && current != "" {
+		hub.Empties(list, func() tea.Cmd {
+			// A list that is the hub's first view closes with the hub, as a dialog of its own
+			if hub.Root() == list {
+				return tea.Batch(k.WM.DismissCard(hub), empty())
+			}
+			return tea.Batch(hub.Close(list), empty())
+		})
+	}
+}
+
+// PickAsked is PickFrom for a picker's ask. While the list is on top and a choice is held, the empty key runs the ask's Empty.
+func (k *Kit) PickAsked(hub *cards.Hub, ask Ask, title string, intro []string, verb string, choices []Choice, current string,
+	pick func(choice Choice) tea.Cmd) tea.Cmd {
 	own := hub == nil
 	var list *cards.List
-	list = k.choices(title, intro, verb, choices, current, func(choice Choice) tea.Cmd {
+	leave := func() tea.Cmd {
 		if own {
-			return tea.Batch(k.WM.DismissCard(hub), pick(choice))
+			return k.WM.DismissCard(hub)
 		}
-		return tea.Batch(hub.Close(list), pick(choice))
-	})
+		return hub.Close(list)
+	}
+	list = k.choices(title, intro, verb, choices, current, func(choice Choice) tea.Cmd { return tea.Batch(leave(), pick(choice)) })
 	var cmd tea.Cmd
 	if own {
 		hub = k.Hub(list.Key(), list)
@@ -53,11 +75,14 @@ func (k *Kit) PickFrom(hub *cards.Hub, title string, intro []string, verb string
 	} else {
 		cmd = hub.Push(list)
 	}
+	if empty := ask.Empty; empty != nil && current != "" {
+		hub.Empties(list, func() tea.Cmd { return tea.Batch(leave(), empty()) })
+	}
 	return cmd
 }
 
-// List to pick one of the choices from, the one in use marked and in hand, what each means beside it or under the list; enter or the button
-// labeled verb hands the choice in hand to pick
+// List to pick one of the choices from by their titles, the one in use marked and in hand, what that one is in the pane beside the list;
+// enter or the button labeled verb hands the choice in hand to pick
 func (k *Kit) choices(title string, intro []string, verb string, choices []Choice, current string, pick func(choice Choice) tea.Cmd) *cards.List {
 	var list *cards.List
 	var said func() []string
@@ -79,7 +104,7 @@ func (k *Kit) choices(title string, intro []string, verb string, choices []Choic
 		Intro:   said,
 		Group:   group,
 		Bar:     len(choices) > 8,
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
+		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		// The choices never change, so the rows are made once for each style and handed back as the very rows while it stays on, which the
 		// list takes as rows that did not change
 		Rows: func() [][]string {
@@ -88,12 +113,12 @@ func (k *Kit) choices(title string, intro []string, verb string, choices []Choic
 			}
 			look, rows = k.Env.Theme.ID(), make([][]string, len(choices))
 			for i, choice := range choices {
-				rows[i] = []string{k.Mark(current != "", choice.ID == current), choice.Title, render.Dim(choice.Detail, k.Env.Theme)}
+				rows[i] = []string{k.Mark(current != "", choice.ID == current), choice.Title}
 			}
 			return rows
 		},
 		Detail: func(i int) []string {
-			if list.Shows(2) || choices[i].Detail == "" {
+			if choices[i].Detail == "" {
 				return nil
 			}
 			return []string{choices[i].Detail}
@@ -152,6 +177,8 @@ type Ask struct {
 	Verb string
 	// Handed the values to keep, as YAML, by key; a value of null puts a default back. The asker ends the job once they are kept
 	Done func(values map[string]string) tea.Cmd
+	// Empty stores the setting's empty value. It is nil for a setting that can't be left empty.
+	Empty func() tea.Cmd
 }
 
 // Texts that values held as YAML name, by the value, as pickers last read them

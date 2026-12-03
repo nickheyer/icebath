@@ -41,7 +41,7 @@ var (
 // Key the size goes under for each style
 var sizeKeys = map[string]string{"image_size_preset": "image_size", "gpt_literal": "image_size", "aspect_ratio": "aspect_ratio"}
 
-const defaultPicture = "fal-ai/flux-2/klein/9b"
+const defaultPicture = falconfig.DefaultModel
 
 // FAL's picture models in the order the picker lists them
 var pictures = func() []picture {

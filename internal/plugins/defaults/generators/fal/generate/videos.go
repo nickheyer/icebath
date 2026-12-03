@@ -37,7 +37,7 @@ type family struct {
 	fixed              map[string]any
 }
 
-const defaultFamily = "pixverse-v6"
+const defaultFamily = falconfig.DefaultVideoModel
 
 var (
 	six       = []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}

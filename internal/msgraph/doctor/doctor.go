@@ -117,12 +117,12 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 			Key: "ended:" + s.Owner, Repair: c.keep(cfg)})
 	}
 	if looked := c.graph.Looked(cfg); time.Since(looked) > unkept && len(c.graph.Wants(cfg)) > 0 {
-		last := "never"
+		detail := ""
 		if !looked.IsZero() {
-			last = looked.Local().Format(time.DateTime)
+			detail = "Last look " + looked.Local().Format(time.DateTime)
 		}
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Nothing looked after the subscriptions of Microsoft Graph lately",
-			Detail: "Last look " + last,
+			Detail: detail,
 			Fix:    "Start icebath server, or bring the service up with /services up msgraph. Repair looks now.", Key: "unkept",
 			Repair: c.keep(cfg)})
 	}

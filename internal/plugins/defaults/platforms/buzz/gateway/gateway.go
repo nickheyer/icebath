@@ -320,7 +320,7 @@ func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (
 	cfg := link.Config
 	a := &account{link: link, terminal: host, relay: strings.TrimSpace(cfg.GetString(buzzconfig.RelayURL)),
 		key: strings.TrimSpace(cfg.GetString(buzzconfig.PrivateKey)), approval: strings.TrimSpace(cfg.GetString(buzzconfig.AuthTag)),
-		every: max(cfg.GetDuration(buzzconfig.PollInterval), time.Second), transport: cfg.GetString(buzzconfig.Transport),
+		every: cfg.GetDuration(buzzconfig.PollInterval), transport: cfg.GetString(buzzconfig.Transport),
 		hosts: map[string]bool{}, reactOnly: map[string]bool{}, watched: map[string]*channel{}, restricted: map[string]bool{},
 		titles: map[string]string{}, about: map[string]string{}, people: map[string]label{}, rosters: map[string]roster{},
 		digests: map[string]string{}, roots: map[string]string{}, done: make(chan struct{})}

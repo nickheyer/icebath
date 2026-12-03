@@ -115,6 +115,8 @@ message Job {
   google.protobuf.Timestamp resume_at = 49;
   // How fast its provider serves its runs: normal, slow, fast or ultrafast; empty for Speed of the jobs settings
   string speed = 50;
+  // Folders its runs change without asking, besides the session's folder
+  repeated string writable = 51;
 }
 
 // A provider's limit that holds the jobs which run on it until it lifts
@@ -255,6 +257,8 @@ message Changes {
   optional string paused_reason = 26;
   // normal, slow, fast, ultrafast, or empty for Speed of the jobs settings
   optional string speed = 27;
+  // Folders its runs change without asking, besides the session's folder
+  Names writable = 28;
 }
 
 message SaveRequest {

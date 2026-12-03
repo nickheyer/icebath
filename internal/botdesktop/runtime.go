@@ -557,9 +557,9 @@ func (d *Desktop) Running(ctx context.Context, cfg *config.Config) (bool, error)
 	return published["DISPLAY"] != "", err
 }
 
-// Size of the screen, 1440x900 by default
+// geometry returns the screen size setting.
 func geometry(cfg *config.Config) string {
-	return cmp.Or(strings.TrimSpace(cfg.GetString(bdconfig.Geometry)), bdconfig.DefaultGeometry)
+	return strings.TrimSpace(cfg.GetString(bdconfig.Geometry))
 }
 
 // Status of the profile's screen, the sandbox's when it lives there. The launcher of a screen of this machine is looked at once, and what it

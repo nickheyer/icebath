@@ -15,7 +15,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1/extensionsv1connect"
@@ -91,7 +90,7 @@ func plain(text string) string {
 // The extensions of the profile, the one with the name among them, nil when it has none such
 func find(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient, name string) (*extensionsv1.ListResponse,
 	*extensionsv1.Extension, error) {
-	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,7 +104,7 @@ func find(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 
 // Prints the extensions of the profile with how each stands
 func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient) error {
-	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{})
 	if err != nil {
 		return err
 	}
@@ -228,7 +227,7 @@ func catalog(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			response, err := service.Catalog(cmd.Context(), &extensionsv1.CatalogRequest{Profile: picked.Picked(cmd.Context()), Fresh: fresh})
+			response, err := service.Catalog(cmd.Context(), &extensionsv1.CatalogRequest{Fresh: fresh})
 			if err != nil {
 				return err
 			}
@@ -278,7 +277,8 @@ func install(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Example: "  icebath extensions install clock\n  icebath extensions install owner/repo#extensions/clock --ref v1.0",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			profile := picked.Picked(cmd.Context())
+			// The server answers on the profile of the window the command comes from
+			const profile = ""
 			r, err := service.Inspect(cmd.Context(), &extensionsv1.InspectRequest{Profile: profile, Source: args[0], Ref: ref})
 			if err != nil {
 				return err
@@ -415,7 +415,7 @@ func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			response, err := service.CheckUpdates(cmd.Context(), &extensionsv1.CheckUpdatesRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.CheckUpdates(cmd.Context(), &extensionsv1.CheckUpdatesRequest{})
 			if err != nil {
 				return err
 			}
@@ -451,7 +451,8 @@ func update(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			"those installed once you agree. Something dangerous the scan finds stops it unless --anyway is given.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			profile := picked.Picked(cmd.Context())
+			// The server answers on the profile of the window the command comes from
+			const profile = ""
 			r, err := service.Update(cmd.Context(), &extensionsv1.UpdateRequest{Profile: profile, Name: args[0]})
 			if err != nil {
 				return err
@@ -483,7 +484,7 @@ func turn(service extensionsv1connect.ExtensionServiceClient, on bool) *cobra.Co
 			if e == nil {
 				return c.Fail("No extension is called " + args[0] + ".")
 			}
-			if _, err := service.Turn(cmd.Context(), &extensionsv1.TurnRequest{Profile: picked.Picked(cmd.Context()), Name: args[0], On: on}); err != nil {
+			if _, err := service.Turn(cmd.Context(), &extensionsv1.TurnRequest{Name: args[0], On: on}); err != nil {
 				return err
 			}
 			if on {
@@ -521,7 +522,7 @@ func remove(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				c.Say("Nothing changed.")
 				return cli.Exit(1)
 			}
-			if _, err := service.Remove(cmd.Context(), &extensionsv1.RemoveRequest{Profile: picked.Picked(cmd.Context()), Name: args[0],
+			if _, err := service.Remove(cmd.Context(), &extensionsv1.RemoveRequest{Name: args[0],
 				Purge: purge}); err != nil {
 				return err
 			}
@@ -541,7 +542,7 @@ func verify(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			response, err := service.Verify(cmd.Context(), &extensionsv1.VerifyRequest{Profile: picked.Picked(cmd.Context()), Name: args[0]})
+			response, err := service.Verify(cmd.Context(), &extensionsv1.VerifyRequest{Name: args[0]})
 			if err != nil {
 				return err
 			}
@@ -562,7 +563,7 @@ func restart(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			if _, err := service.Restart(cmd.Context(), &extensionsv1.RestartRequest{Profile: picked.Picked(cmd.Context()), Name: args[0]}); err != nil {
+			if _, err := service.Restart(cmd.Context(), &extensionsv1.RestartRequest{Name: args[0]}); err != nil {
 				return err
 			}
 			c.Success(args[0] + " started again.")
@@ -576,7 +577,7 @@ func shows(spec *protocolv1.Widget) string {
 	if spec.GetMode() == protocolv1.Mode_MODE_MODAL {
 		return "Over the windows"
 	}
-	return "Beside the chat"
+	return "Beside the window"
 }
 
 func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
@@ -588,7 +589,7 @@ func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			response, err := service.Widgets(cmd.Context(), &extensionsv1.WidgetsRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Widgets(cmd.Context(), &extensionsv1.WidgetsRequest{})
 			if err != nil {
 				return err
 			}
@@ -619,7 +620,9 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 		Args:    cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			ctx, profile, extension, key := cmd.Context(), picked.Picked(cmd.Context()), args[0], args[1]
+			// The server answers on the profile of the window the command comes from
+			const profile = ""
+			ctx, extension, key := cmd.Context(), args[0], args[1]
 			listed, err := service.Widgets(ctx, &extensionsv1.WidgetsRequest{Profile: profile})
 			if err != nil {
 				return err
@@ -697,7 +700,7 @@ func styles(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			response, err := service.Skins(cmd.Context(), &extensionsv1.SkinsRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Skins(cmd.Context(), &extensionsv1.SkinsRequest{})
 			if err != nil {
 				return err
 			}
@@ -724,7 +727,7 @@ func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			stream, err := service.Watch(cmd.Context(), &extensionsv1.WatchRequest{Profile: picked.Picked(cmd.Context())})
+			stream, err := service.Watch(cmd.Context(), &extensionsv1.WatchRequest{})
 			if err != nil {
 				return err
 			}

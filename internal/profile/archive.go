@@ -77,7 +77,7 @@ func credentialStore(rel string) bool {
 	return private(parts(rel)) || buried(parts(rel))
 }
 
-// Stores no export carries wherever they lie in a profile, not only at its top: logins, keys and the credential folders of an account
+// Stores no export carries wherever they lie in a profile, not only at its top: sign-ins, keys and the credential folders of an account
 var buriedStores = []string{"auth.json", ".env", "bot-desktop", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud",
 	".envrc"}
 
@@ -504,9 +504,13 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 }
 
 // Makes a profile of an archive holding one top folder, named as asked or for that folder, without the stores of another machine's package
-// manager, its config.yaml and .env kept to their owner
+// manager, its config.yaml and .env kept to their owner. The archive is unpacked beside the profiles and published with one rename, while
+// every other act on profiles of every process waits
 func (p *Profiles) Import(data []byte, name string) (string, error) {
-	staging, err := os.MkdirTemp("", "icebath_profile_import_")
+	if err := fsx.MakeUserDir(p.root(), 0o700); err != nil {
+		return "", err
+	}
+	staging, err := os.MkdirTemp(p.root(), ".import-")
 	if err != nil {
 		return "", err
 	}
@@ -540,9 +544,6 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 			"another name.", p.Dir(Default))}
 	}
 	dir := p.Dir(canon)
-	if fsx.Lexists(dir) {
-		return "", taken(canon)
-	}
 	extracted := filepath.Join(staging, root)
 	if !fsx.IsDir(extracted) {
 		return "", &ValueError{"The folder at the top of the archive, " + root + ", is missing or is not a folder."}
@@ -559,16 +560,19 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 			}
 		}
 	}
-	if err := fsx.MakeUserDir(p.root(), 0o700); err != nil {
+	check := func() error {
+		if fsx.Lexists(dir) {
+			return taken(canon)
+		}
+		return nil
+	}
+	_, err = p.act(actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
+		return true, os.Rename(extracted, dir)
+	})
+	if err != nil {
 		return "", err
 	}
-	if err := os.Rename(extracted, dir); err != nil {
-		if err := copyTree(extracted, dir, func(string, fs.DirEntry) bool { return false }); err != nil {
-			os.RemoveAll(dir)
-			return "", err
-		}
-	}
-	// The folder takes the mode and the owner the home asks, as the folders of every profile do
+	// The folder takes the mode and the owner the settings folder asks, as the folders of every profile do
 	p.secureProfile(filepath.Base(dir))
 	return dir, nil
 }

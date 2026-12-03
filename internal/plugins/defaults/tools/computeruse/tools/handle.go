@@ -105,7 +105,7 @@ func text(args map[string]any, key, def string) string {
 func show(v any) string {
 	switch t := v.(type) {
 	case nil:
-		return "None"
+		return "nothing"
 	case string:
 		return "'" + t + "'"
 	case bool:

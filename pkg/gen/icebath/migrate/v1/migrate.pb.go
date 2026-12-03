@@ -686,7 +686,7 @@ func (x *Source) GetCleans() bool {
 
 type SourcesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Which profile is asked about, the window's, else the one in use, when empty
+	// Which profile is asked about, the terminal's, else the one in use, when empty
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

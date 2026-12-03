@@ -19,7 +19,7 @@ import (
 )
 
 // Help under the name a new program is asked for
-const nameHelp = "A name for the command: lower case letters, digits, - and _, such as my-whisper."
+const nameHelp = "A name for the command: lower case letters, digits, - and _."
 
 // What is wrong with a name typed for a program before it is sent, empty when it may be one
 func nameCheck(name string) string {
@@ -47,7 +47,7 @@ func (p *page) addProgram(k kind, list *cards.List) tea.Cmd {
 		name := strings.ToLower(strings.TrimSpace(named["name"]))
 		field := cards.Field{ID: "command", Label: "Command", Help: p.commandHelp(k)}
 		return f.Ask("", []cards.Field{field}, "Add", func(values map[string]string) tea.Cmd {
-			p.hub.Busy("Adding the command " + name + "…")
+			p.hub.Busy("Adding the command " + name + "...")
 			return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
 				ctx := p.kit.Env.Ctx
 				reply, err := p.service.AddProgram(ctx, &speechv1.AddProgramRequest{Profile: p.profile, Kind: k.kind, Name: name,
@@ -88,7 +88,7 @@ func (p *page) inHand(list *cards.List, name string) tea.Cmd {
 func (p *page) removeProgram(k kind, l *cards.List, name string) tea.Cmd {
 	question := cards.Question{Text: "Remove the command " + name + "? Its settings go with it.", Verb: "Remove", Deletes: true}
 	l.Confirm(question, func() tea.Cmd {
-		p.hub.Busy("Removing the command " + name + "…")
+		p.hub.Busy("Removing the command " + name + "...")
 		return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
 			return p.service.RemoveProgram(p.kit.Env.Ctx, &speechv1.RemoveProgramRequest{Profile: p.profile, Kind: k.kind, Name: name})
 		}, func(reply *speechv1.ProgramReply) tea.Cmd {
@@ -262,15 +262,8 @@ func fieldDetail(field *configv1.Setting) []string {
 	if help := field.GetHelp(); help != "" {
 		lines = append(lines, help)
 	}
-	var facts []string
-	if zero := field.GetZero(); zero != "" {
-		facts = append(facts, "Empty: "+zero)
-	}
 	if bounds := field.GetBounds(); bounds != "" {
-		facts = append(facts, bounds)
-	}
-	if len(facts) > 0 {
-		lines = append(lines, strings.Join(facts, " · "))
+		lines = append(lines, bounds)
 	}
 	return lines
 }
@@ -303,12 +296,6 @@ func (p *page) changeField(k kind, name string, field *configv1.Setting) tea.Cmd
 // shown under the field
 func (p *page) typeField(k kind, name string, field *configv1.Setting) tea.Cmd {
 	help := field.GetHelp()
-	if zero := field.GetZero(); zero != "" && !field.GetNeed() {
-		help = strings.TrimSpace(help + " Leave it empty for: " + zero + ".")
-	}
-	if field.GetKind() == configv1.Kind_KIND_DURATION {
-		help = strings.TrimSpace(help + " A length such as 30s, 5m or 2h.")
-	}
 	kind := cards.FieldText
 	if field.GetKind() == configv1.Kind_KIND_NUMBER {
 		kind = cards.FieldNumber
@@ -346,7 +333,7 @@ func typedValue(field *configv1.Setting, text string) any {
 
 // Saves a value of a field of a program through the server's checks, the form closing once it is kept and showing a refusal under its field
 func (p *page) saveTyped(k kind, name string, field *configv1.Setting, value string, form *cards.Form) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	form.SetBusy(true)
 	return tui.Async(func() func() tea.Cmd {
 		_, err := p.service.ChangeProgram(p.kit.Env.Ctx, &speechv1.ChangeProgramRequest{Profile: p.profile, Kind: k.kind, Name: name,
@@ -365,7 +352,7 @@ func (p *page) saveTyped(k kind, name string, field *configv1.Setting, value str
 
 // Saves a value of a field of a program through the server's checks
 func (p *page) saveField(k kind, name string, field *configv1.Setting, value string) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
 		return p.service.ChangeProgram(p.kit.Env.Ctx, &speechv1.ChangeProgramRequest{Profile: p.profile, Kind: k.kind, Name: name,
 			Field: field.GetKey(), Value: value})
@@ -421,14 +408,14 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 		if len(items) > 0 {
 			value, _ = encode(items)
 		}
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
 			return p.service.ChangeProgram(p.kit.Env.Ctx, &speechv1.ChangeProgramRequest{Profile: p.profile, Kind: k.kind, Name: name,
 				Field: field.GetKey(), Value: value})
 		}, func(*speechv1.ProgramReply) tea.Cmd { return tea.Batch(p.hub.Done(note), p.load(nil)) })
 	}
 	ask := func(title, was, verb string, done func(item string) tea.Cmd) tea.Cmd {
-		help := "The name of a variable of your environment, such as HF_TOKEN."
+		help := "The name of a variable of your environment."
 		return p.kit.Ask(p.hub, title, cards.Field{Label: label, Value: was, Help: help, Select: was != ""}, verb, func(item string) tea.Cmd {
 			return done(strings.ToUpper(item))
 		})
@@ -443,7 +430,7 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 		Columns: []render.Column{{Flex: 1}},
 		// The very rows while the value of the field reads as before, so the list compares nothing
 		Rows:  held,
-		Empty: func() string { return "No " + noun + "s yet. " + p.kit.Env.Keys.Display("hub.add") + " adds one." },
+		Empty: func() string { return "No " + noun + "s yet. " + p.kit.Env.Keys.Reach("hub.add") + " adds one." },
 		Free:  map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
@@ -487,7 +474,7 @@ func (p *page) rename(k kind, name string) tea.Cmd {
 		Submit: "Rename",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			to := strings.ToLower(strings.TrimSpace(values["value"]))
-			p.hub.Busy("Renaming…")
+			p.hub.Busy("Renaming...")
 			form.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				reply, err := p.service.ChangeProgram(p.kit.Env.Ctx, &speechv1.ChangeProgramRequest{Profile: p.profile, Kind: k.kind, Name: name, Rename: to})

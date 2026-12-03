@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -84,17 +85,11 @@ func (s seeder) Summarize(cfg *config.Config) profile.Summary {
 	return profile.Summary{Skills: skillNames(s.registry.Scope(cfg, "").Dir())}
 }
 
-// What a skills folder was last found to hold: the names, every folder the walk went into with when it last changed, and when the walk
-// began
+// What a skills folder was last found to hold: the names, and every folder the walk went into with its version then (fsx.Settled)
 type summed struct {
 	names   []string
-	folders map[string]time.Time
-	walked  time.Time
+	folders map[string]string
 }
-
-// How long a folder has to have been left alone before a walk for the walk to be trusted, as a change within one tick of the clock of
-// a coarse file system leaves the time of the folder as it was
-const summarySettle = 2 * time.Second
 
 // Most skills folders whose names are kept before they are all let go of
 const summariesKept = 256
@@ -106,12 +101,13 @@ var summaries = struct {
 }{}
 
 // Whether the folder holds what the walk found: a skill comes or goes only by a change of the folder that holds it, which moves the
-// time of that folder, and every folder that can hold one was walked. So while each folder walked is there, left alone since and was
-// left alone a while before the walk, the names stand, at the cost of a look at each folder rather than a reading of each
+// version of that folder, and every folder that can hold one was walked. A walk is kept only when every folder was settled as it was
+// walked, so while each folder walked is there and keeps its version the names stand, at the cost of a look at each folder rather than a
+// reading of each
 func (k summed) current() bool {
-	for folder, changed := range k.folders {
+	for folder, version := range k.folders {
 		info, err := os.Lstat(folder)
-		if err != nil || !info.IsDir() || !info.ModTime().Equal(changed) || k.walked.Sub(changed) < summarySettle {
+		if err != nil || !info.IsDir() || fsx.Version(folder) != version {
 			return false
 		}
 	}
@@ -126,8 +122,8 @@ func skillNames(dir string) []string {
 	if known && kept.current() {
 		return slices.Clone(kept.names)
 	}
-	found := summed{folders: map[string]time.Time{}, walked: time.Now()}
-	whole := true
+	found := summed{folders: map[string]string{}}
+	whole, settled := true, true
 	filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			whole = false
@@ -137,13 +133,13 @@ func skillNames(dir string) []string {
 			return filepath.SkipDir
 		}
 		if entry.IsDir() {
-			// The time of the folder is taken before it is read, so a change during the reading shows as a change after the walk
-			info, err := entry.Info()
-			if err != nil {
+			// The version of the folder is taken before it is read, so a change during the reading shows as a change after the walk
+			version, still := fsx.Settled(at)
+			if version == "" {
 				whole = false
 				return nil
 			}
-			found.folders[at] = info.ModTime()
+			found.folders[at], settled = version, settled && still
 			return nil
 		}
 		if entry.Name() != "SKILL.md" {
@@ -163,8 +159,8 @@ func skillNames(dir string) []string {
 	})
 	summaries.Lock()
 	switch {
-	case !whole:
-		// A walk that could not read all of the folder is made again the next time
+	case !whole || !settled:
+		// A walk that could not read all of the folder, or went into one changed a moment ago, is made again the next time
 		delete(summaries.kept, dir)
 	default:
 		if summaries.kept == nil || len(summaries.kept) >= summariesKept {

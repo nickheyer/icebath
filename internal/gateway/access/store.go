@@ -102,11 +102,10 @@ type thread struct {
 	At       time.Time `json:"at"`
 }
 
-// One file as it was last read: what it held, and the size and time it had then
+// One file as it was last read: what it held, and its version then (fsx.Settled), kept only from a settled file
 type read struct {
-	size  int64
-	stamp time.Time
-	held  any
+	version string
+	held    any
 }
 
 // What one profile keeps of who may write to its chat apps, in the folder of the profile. Every change is made under the lock file of the
@@ -123,22 +122,22 @@ func Folder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), folder)
 }
 
-// The file of the name as it stands, read again only when its size or time changed since. A file that is missing holds nothing, and one
-// that does not read is an error that names it
+// The file of the name as it stands, read again only when its version changed since, and on each load while it changed a moment ago, as a
+// change right after it may keep its version: who may write must never be read from a file older than it is. A file that is missing holds
+// nothing, and one that does not read is an error that names it
 func load[T any](s *store, name string) (T, error) {
 	var zero T
 	path := filepath.Join(s.dir, name)
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
+	version, settled := fsx.Settled(path)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return zero, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return zero, err
 	}
 	s.mu.Lock()
 	last, ok := s.reads[name]
 	s.mu.Unlock()
-	if ok && last.size == info.Size() && last.stamp.Equal(info.ModTime()) {
+	if ok && settled && last.version == version {
 		return last.held.(T), nil
 	}
 	data, err := os.ReadFile(path)
@@ -155,7 +154,11 @@ func load[T any](s *store, name string) (T, error) {
 		}
 	}
 	s.mu.Lock()
-	s.reads[name] = read{size: info.Size(), stamp: info.ModTime(), held: held}
+	if settled {
+		s.reads[name] = read{version: version, held: held}
+	} else {
+		delete(s.reads, name)
+	}
 	s.mu.Unlock()
 	return held, nil
 }

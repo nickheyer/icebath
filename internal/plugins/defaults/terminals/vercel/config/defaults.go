@@ -9,7 +9,7 @@ import (
 var runtimeTitles = map[string]string{"node24": "Node.js 24", "node22": "Node.js 22", "python3.13": "Python 3.13"}
 
 func Register(cfg *config.Config) {
-	runtimes := []config.Option{{Value: "", Title: "Image", About: "Sandboxes start from the Image setting"}}
+	var runtimes []config.Option
 	for _, runtime := range Runtimes {
 		title := runtimeTitles[runtime]
 		if title == "" {
@@ -33,8 +33,8 @@ func Register(cfg *config.Config) {
 			{Key: Image, Title: "Image", About: "The image that Vercel sandboxes start from.", Help: "An image that Vercel manages, or a VCR repository[:tag].",
 				Default: DefaultImage, Env: []string{"TERMINAL_VERCEL_IMAGE"}},
 			{Key: Runtime, Title: "Runtime", About: "Which language runtime sandboxes start from in place of the image.",
-				Help: "Vercel no longer recommends runtimes.", Default: "", Env: []string{"TERMINAL_VERCEL_RUNTIME"}, Options: config.Options(runtimes...),
-				Advanced: true},
+				Help: "Vercel no longer recommends runtimes.", Default: "", Empty: true, Env: []string{"TERMINAL_VERCEL_RUNTIME"},
+				Options: config.Options(runtimes...), Advanced: true},
 			{Key: OIDCToken, Title: "OIDC", About: "Your Vercel OIDC token, for work on this computer only.",
 				Help: "Used in place of the access token. The token names its own project and team.", Default: "", Env: []string{"VERCEL_OIDC_TOKEN"},
 				Secret: true, Advanced: true},

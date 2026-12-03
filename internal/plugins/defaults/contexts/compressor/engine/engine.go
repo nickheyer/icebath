@@ -92,14 +92,18 @@ func read(cfg *config.Config) settings {
 	if s.tailMode != contextsconfig.TailLegacy {
 		s.tailMode = contextsconfig.TailLean
 	}
+	// The base leaves the shares inside the table as written, so each is held to the declared field's bounds here
+	var share config.Setting
+	if _, table, _ := cfg.Setting(contextsconfig.ModelThresholds); table.Entry != nil && len(table.Entry.Fields) == 1 {
+		share = table.Entry.Fields[0]
+	}
 	for model, value := range cast.ToStringMap(cfg.Get(contextsconfig.ModelThresholds)) {
-		switch n := value.(type) {
-		case int:
-			s.modelThresholds[model] = float64(n)
-		case int64:
-			s.modelThresholds[model] = float64(n)
-		case float64:
-			s.modelThresholds[model] = n
+		if kept, err := share.Check(value); err == nil && kept != nil {
+			if n, ok := kept.(float64); ok {
+				s.modelThresholds[model] = n
+			} else if n, err := cast.ToFloat64E(kept); err == nil {
+				s.modelThresholds[model] = n
+			}
 		}
 	}
 	if s.checkpoint && s.micro {

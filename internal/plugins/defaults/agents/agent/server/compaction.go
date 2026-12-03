@@ -17,11 +17,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
+	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -39,7 +39,7 @@ const (
 		"/new, or check the summary model with /settings summaries, then try /compress."
 	// Reply of a turn whose compaction left only the reference handoff to answer
 	handoffSkipReply = "Older messages were summarized. The last reply was already complete, so the agent waits for your next message."
-	// Failure texts a turn ends with when the conversation can't be made to fit
+	// Failure texts a turn ends with when the session can't be made to fit
 	overflowCopy = "This session has grown too long for %s, and icebath couldn't summarize enough of it. Start a new session with /new, " +
 		"which keeps this one, or try /compress again.\nA model with a bigger context window also works."
 	tooLargeCopy = "This session, its attachments included, has grown too large to send to %s, and icebath couldn't make it small enough. " +
@@ -132,7 +132,7 @@ type compaction struct {
 	told string
 	// When the session last did anything, for the compaction of a session resumed after a long pause
 	active time.Time
-	// The provider refused its own compaction of the conversation, so this session no longer asks for it
+	// The provider refused its own compaction of the session, so this session no longer asks for it
 	nativeOff bool
 	// Output cap a refusal of too large an output clamped the next request to, 0 for none
 	outputCap int
@@ -172,15 +172,19 @@ func (a *Agent) Counting(ctx context.Context, settings *config.Config, name, mod
 	if !ok || a.tokenizers == nil {
 		return "Estimated from the length of the text."
 	}
-	route, err := a.credentials.Glance(instance, model)
+	route, err := a.looking()(instance, model)
 	if err != nil {
 		return "Estimated from the length of the text."
 	}
 	if by := a.tokenizers.Counter(settings, route).By(); by != "" {
 		return "Counted with the model's own tokenizer, " + by + "."
 	}
-	if len(a.tokenizers.Tokenizers(ctx, settings, route)) > 0 {
-		return "Estimated until the model's tokenizer is downloaded, which starts with the first count."
+	switch {
+	case len(a.tokenizers.Tokenizers(ctx, settings, route)) == 0:
+	case !settings.GetBool(tokenizersconfig.Fetch):
+		return "Estimated from the length of the text, as Offer downloads is off under Tokenizers."
+	default:
+		return "Estimated until you agree to download the model's tokenizer, which the session asks at your next message."
 	}
 	return "Estimated from the length of the text, as no tokenizer of this model is published."
 }
@@ -192,11 +196,8 @@ func (r *run) counted() contexts.Counter {
 	return r.cx.counter
 }
 
-// Window of the route's model: the profile's own setting, else what icebath knows of the model
+// Window of the route's model, as icebath knows the model
 func (a *Agent) window(ctx context.Context, settings *config.Config, route provider.Route) int {
-	if n := settings.GetInt(agentconfig.ContextLength); n > 0 {
-		return n
-	}
 	if host := a.models.Host(); host != nil && route.Model != "" {
 		return host.ContextLength(ctx, settings, route)
 	}
@@ -239,7 +240,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 }
 
 // Engine of the session bound to the env, opened the first time; nil when no engine is registered, and for a route whose provider keeps
-// the session's conversation itself within the model's window, such as the Codex app
+// the session's messages itself within the model's window, such as the Codex app
 func (a *Agent) engine(r *run, env *contexts.Env) contexts.Engine {
 	if a.contexts == nil || a.transports.Holds(env.Route) {
 		return nil

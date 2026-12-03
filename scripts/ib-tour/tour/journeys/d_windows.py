@@ -1,14 +1,8 @@
-"""The windows of the app: chats and terminals side by side, the keys after the leader key that arrange them, tabs, spaces, reading a
-window's text, a terminal, and the mouse."""
-
 import time
 
-from . import journey
+from . import LEADER, journey
 from ..world import LIVED
 
-LEADER = "ctrl+x"
-
-# Keys after the leader, in an order that shows each on what the ones before it left: (key, name, what it shows, key that puts it back)
 ARRANGING = (
     ("o", "next window", "The next window in front", None),
     (",", "previous window", "The window before in front", None),
@@ -40,9 +34,8 @@ ARRANGING = (
 
 
 def three(trip):
-    """Opens a second chat and a terminal beside the chat the app starts with."""
     trip.app.clear()
-    trip.press("alt+n")
+    trip.press(LEADER, "n")
     trip.app.clear()
     trip.command("New terminal")
     trip.session.type("ls -la /media/icebath")
@@ -52,7 +45,6 @@ def three(trip):
 
 
 def lead(trip, key):
-    """Presses the leader key and then the key after it."""
     trip.did(f"{LEADER} {key}")
     trip.session.press(LEADER)
     time.sleep(0.15)
@@ -63,15 +55,15 @@ def lead(trip, key):
 @journey("side by side", "windows", base=LIVED)
 def side_by_side(trip):
     trip.app.clear()
-    trip.shot("one", "One chat")
-    trip.press("alt+n")
+    trip.shot("one", "One session")
+    trip.press(LEADER, "n")
     trip.app.clear()
-    trip.shot("two", "Two chats side by side")
+    trip.shot("two", "Two sessions side by side")
     trip.command("New terminal")
     trip.session.type("ls -la /media/icebath")
     trip.press("enter")
     time.sleep(0.8)
-    trip.shot("three", "A terminal beside the chats")
+    trip.shot("three", "A terminal beside the sessions")
     trip.press(LEADER)
     trip.shot("leader", "The keys after the leader key")
     trip.press("esc")
@@ -83,8 +75,8 @@ def side_by_side(trip):
             trip.steps = []
     lead(trip, "q")
     trip.shot("close window", "A window closed")
-    trip.press("alt+w")
-    trip.shot("closed again", "Another closed with its own key")
+    lead(trip, "q")
+    trip.shot("closed again", "Another window closed")
 
 
 @journey("spaces", "windows", base=LIVED)
@@ -92,15 +84,15 @@ def spaces(trip):
     trip.app.clear()
     lead(trip, "c")
     trip.shot("new space", "A second space, empty")
-    trip.press("alt+n")
+    trip.press(LEADER, "n")
     trip.app.clear()
-    trip.shot("space two", "A chat in the second space")
+    trip.shot("space two", "A session in the second space")
     lead(trip, "[")
     trip.shot("previous space", "The space before")
     lead(trip, "]")
     trip.shot("next space", "The next space")
-    trip.press("alt+1")
-    trip.shot("space one", "The first space by its number")
+    lead(trip, "1")
+    trip.shot("space one", "The first space by its number after the leader")
     lead(trip, "2")
     trip.shot("space two again", "The second space by its number after the leader")
     lead(trip, "Q")
@@ -122,12 +114,12 @@ def spaces(trip):
     trip.shot("resumed", "fg brings icebath back")
 
 
-@journey("reading a chat", "windows", base=LIVED)
+@journey("reading a session", "windows", base=LIVED)
 def reading(trip):
     trip.app.clear()
     trip.ask("Give me a long reply")
     lead(trip, "v")
-    trip.shot("read mode", "The chat in read mode")
+    trip.shot("read mode", "The session in read mode")
     for key, name, title in (("g", "top", "The start of the text"), ("]", "next prompt", "The next message of the person"),
                              ("ctrl+d", "half page", "Half a page down"), ("pgdown", "page", "A page down"),
                              ("G", "end", "The end of the text"), ("[", "previous prompt", "The message before")):
@@ -162,20 +154,44 @@ def terminal(trip):
     trip.press("enter")
     time.sleep(1)
     trip.shot("output", "A command run in the terminal")
-    for key, name, title, back in (
-            ("shift+pgup", "page up", "Scrolled up a page", None), ("shift+home", "oldest", "The oldest line", None),
-            ("shift+end", "live", "Back at the live screen", None), ("ctrl+shift+f", "search", "Searching the screen and what scrolled away", "esc"),
-            ("ctrl+shift+s", "read mode", "The terminal in read mode", "esc"), ("ctrl+shift+a", "select all", "Everything selected", "esc"),
-            ("ctrl+shift+c", "copy", "The screen copied", None), ("ctrl+shift+l", "lock keys", "Every key goes to the shell", "ctrl+shift+l"),
-            ("ctrl+shift+k", "clear", "What scrolled away cleared", None), ("ctrl+shift+r", "restart", "The shell restarted", None)):
-        trip.press(key)
+    for keys, name, title, back in (
+            (("shift+pgup",), "page up", "Scrolled up a page", None), (("shift+home",), "oldest", "The oldest line", None),
+            (("shift+end",), "live", "Back at the live screen", None),
+            ((LEADER, "/"), "search", "Searching the screen and what scrolled away", ("esc",)),
+            ((LEADER, "v"), "read mode", "The terminal in read mode", ("esc",)),
+            ((LEADER, "A"), "select all", "Everything selected, and the button offers ctrl+c to copy it", None),
+            (("ctrl+c",), "copy", "ctrl+c copies the selection, and goes to the shell when nothing is selected", ("esc",)),
+            ((LEADER, "ctrl+k"), "lock keys", "Every key goes to the shell, the leader too", (LEADER, "ctrl+k")),
+            ((LEADER, "ctrl+l"), "clear", "What scrolled away cleared", None),
+            ((LEADER, "Z"), "restart", "An idle shell restarts at once", None)):
+        trip.press(*keys)
         if name == "search":
             trip.type("line 7")
         time.sleep(0.4)
         trip.shot(name, title)
         if back:
-            trip.press(back)
+            trip.press(*back)
             trip.steps = []
+    # cat -v shows each control key it gets, so the shots show where the leader went
+    trip.session.type("cat -v")
+    trip.press("enter")
+    trip.press(LEADER)
+    trip.shot("leader", "The leader's keys over a terminal")
+    time.sleep(1.5)
+    trip.app.look()
+    trip.shot("leader passed", "Nothing followed the leader, so the program got it after the wait")
+    trip.press(LEADER, "ctrl+k")
+    trip.press(LEADER)
+    time.sleep(0.4)
+    trip.shot("locked leader", "Locked, the leader goes straight to the program")
+    trip.press("ctrl+k")
+    time.sleep(0.4)
+    trip.shot("unlocked", "The lock's key right after the leader gives the keys back")
+    trip.press(LEADER, "Z")
+    trip.shot("restart asks", "A program runs in the shell, so restart asks first")
+    trip.press("y")
+    time.sleep(1)
+    trip.shot("restarted", "The shell restarted after the question")
     trip.session.type("exit")
     trip.press("enter")
     time.sleep(1)
@@ -185,7 +201,7 @@ def terminal(trip):
 @journey("the mouse", "windows", base=LIVED)
 def mouse(trip):
     trip.app.clear()
-    trip.press("alt+n")
+    trip.press(LEADER, "n")
     trip.app.clear()
     cols, rows = trip.world.stage.cols, trip.world.stage.rows
 
@@ -221,7 +237,7 @@ def mouse(trip):
     trip.session.wheel(cols // 2, rows // 2, down=False, steps=10)
     trip.did("turn the wheel up")
     trip.app.look()
-    trip.shot("wheel", "The wheel scrolls the chat")
+    trip.shot("wheel", "The wheel scrolls the session")
     trip.session.send(b"\x1b[<0;%d;%dM" % (10, 12))
     for column in range(10, 60, 5):
         trip.session.send(b"\x1b[<32;%d;%dM" % (column, 14))
@@ -236,13 +252,13 @@ def mouse(trip):
 def many(trip):
     trip.app.clear()
     for count in range(2, 13):
-        trip.did("alt+n")
-        trip.session.press("alt+n")
+        trip.did(f"{LEADER} n")
+        trip.session.press(LEADER, "n")
         trip.app.clear()
         if count in (4, 6, 9, 12):
-            trip.shot(f"{count} windows", f"{count} chats in one space")
+            trip.shot(f"{count} windows", f"{count} sessions in one space")
     lead(trip, "w")
-    trip.shot("main column", "Twelve chats in the main column layout")
+    trip.shot("main column", "Twelve sessions in the main column layout")
     lead(trip, ">")
     lead(trip, ">")
     trip.shot("three main", "Three of them in the main column")
@@ -260,23 +276,23 @@ def small(trip):
             trip.did(f"a terminal of {cols} columns by {rows} rows")
             trip.start()
             trip.app.clear()
-            trip.shot(f"{cols} by {rows} chat", f"A chat in a terminal of {cols} by {rows}", calm=True)
+            trip.shot(f"{cols} by {rows} session", f"A session in a terminal of {cols} by {rows}", calm=True)
             trip.slash("/settings")
             trip.shot(f"{cols} by {rows} settings", f"The settings in a terminal of {cols} by {rows}")
             trip.press("enter")
             trip.shot(f"{cols} by {rows} page", f"A page of the settings in a terminal of {cols} by {rows}")
             trip.app.clear()
-            trip.session.press("alt+space")
+            trip.session.press("ctrl+g")
             trip.app.look()
-            trip.did("alt+space")
+            trip.did("ctrl+g")
             trip.shot(f"{cols} by {rows} palette", f"The palette in a terminal of {cols} by {rows}")
             trip.session.press("esc")
             trip.app.clear()
-            trip.press("alt+n")
+            trip.press(LEADER, "n")
             trip.app.clear()
-            trip.press("alt+n")
+            trip.press(LEADER, "n")
             trip.app.clear()
-            trip.shot(f"{cols} by {rows} windows", f"Three chats in a terminal of {cols} by {rows}")
+            trip.shot(f"{cols} by {rows} windows", f"Three sessions in a terminal of {cols} by {rows}")
             trip.did("ctrl+q")
             trip.app.quit()
         trip.start()

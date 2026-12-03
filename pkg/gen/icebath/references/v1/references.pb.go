@@ -23,9 +23,9 @@ const (
 
 type CompleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the session runs on, the one of the window for none
+	// Profile the session runs on, the one of the terminal for none
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session the prompt is of, empty for a chat whose session is not made yet
+	// Session the prompt is of, empty for a window whose session is not made yet
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Word typed, from its @ to the cursor, such as @file:src/ma
 	Word string `protobuf:"bytes,3,opt,name=word,proto3" json:"word,omitempty"`

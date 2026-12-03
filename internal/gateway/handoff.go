@@ -17,8 +17,8 @@ import (
 )
 
 // Hands a session over to a chat app of its profile, where it goes on in the app's home chat: the icebath that holds the profile's
-// connection to the app takes it over within a few seconds. Only a session the person types into can go, never one that something nobody
-// types into started, such as a schedule or the chat of a chat app. What the person is told, or why the session can't go there
+// connection to the app takes it over within a few seconds. Only a session the person types into on the computer now can go, never one
+// that a chat app or something nobody types into, such as a schedule, has. What the person is told, or why the session can't go there
 func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app string) (string, error) {
 	store, err := g.store(cfg)
 	if err != nil {
@@ -28,7 +28,7 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 	if err != nil {
 		return "", err
 	}
-	if g.unattended(cfg, held.GetSource()) {
+	if g.unattended(cfg, sessions.Surface(held)) {
 		return "", errors.New("Only a session you type into on your computer can be handed over. Open icebath there and type /handoff with " +
 			"the name of the chat app.")
 	}
@@ -62,6 +62,12 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 		if _, err := link.connection(); err == nil {
 			return "Handed over to " + platform.Title + ". The session goes on in your home chat there within a few seconds, and what you " +
 				"write here from now on is not seen there.", nil
+		}
+	}
+	// The icebath connected to the app runs the session from then on, which it can only take once this one lets go of it
+	if agent, ok := g.agent(); ok {
+		if err := agent.Release(ctx, session); err != nil {
+			return "", err
 		}
 	}
 	return "Handed over to " + platform.Title + ". The session goes on in your home chat there as soon as an icebath connected to " +
@@ -137,7 +143,17 @@ func (g *Gateway) handed(ctx context.Context, link *Link) {
 		case err != nil:
 			failure = strs.Full(err.Error())
 		default:
-			if err := g.adopt(ctx, link, store, session); err != nil {
+			err := g.adopt(ctx, link, store, session)
+			// The icebath the session was handed over from lets go of it once the command's note is told: until then, and for as long as a
+			// reply it stops may take, the hand-over waits to be claimed again
+			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere && link.awaiting(id) {
+				if err := store.ReturnHandoff(ctx, id); err != nil {
+					link.Log().Warn().Str("session", id).Err(err).Msg("A session handed to a chat app could not wait again")
+				}
+				continue
+			}
+			link.handedOver(id)
+			if err != nil {
 				failure = strs.Full(err.Error())
 				g.sessions.TellIn(link.Profile(), "The session "+titled(session)+" could not be handed over to "+link.Platform.Title+". "+failure)
 			}
@@ -146,6 +162,43 @@ func (g *Gateway) handed(ctx context.Context, link *Link) {
 			link.Log().Warn().Str("session", id).Err(err).Msg("A session handed to a chat app could not be marked as taken")
 		}
 	}
+}
+
+// Longest a session handed to the app waits for the icebath it was handed over from to let go of it
+const handoffWait = time.Minute
+
+// Takes out the route a hand-over made for the chat and could not use, from those the gateway keeps and from the store
+func (g *Gateway) forget(ctx context.Context, store sessions.Store, link *Link, r *route) {
+	g.mu.Lock()
+	if g.routes[r.Key] == r {
+		delete(g.routes, r.Key)
+	}
+	g.mu.Unlock()
+	if err := store.DeleteRoute(context.WithoutCancel(ctx), r.Platform, r.Key); err != nil {
+		link.Log().Warn().Err(err).Msg("A chat's route could not be taken out after a failed hand-over")
+	}
+}
+
+// Whether the session handed to the app may wait again for the icebath it was handed over from, as it has waited less than handoffWait
+func (link *Link) awaiting(session string) bool {
+	link.mu.Lock()
+	defer link.mu.Unlock()
+	if link.awaited == nil {
+		link.awaited = map[string]time.Time{}
+	}
+	first, seen := link.awaited[session]
+	if !seen {
+		link.awaited[session] = time.Now()
+		return true
+	}
+	return time.Since(first) < handoffWait
+}
+
+// Forgets the wait of a session handed to the app, once it was taken over or failed
+func (link *Link) handedOver(session string) {
+	link.mu.Lock()
+	defer link.mu.Unlock()
+	delete(link.awaited, session)
 }
 
 // Has the session handed to the connection's app go on in the app's home chat: in a thread started for it there where the app starts
@@ -196,7 +249,8 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	key := g.key(link, chat, from)
 	g.mu.Lock()
 	r := g.routes[key]
-	if r == nil {
+	created := r == nil
+	if created {
 		r = &route{Key: key, Profile: link.Profile(), Platform: link.Platform.Name, Chat: chat, User: from, Updated: time.Now()}
 		g.routes[key] = r
 	}
@@ -212,17 +266,63 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	r.mu.Lock()
 	left := r.Session
 	r.mu.Unlock()
-	if session.GetEnded() != nil {
-		if err := store.Reopen(ctx, session.GetId()); err != nil {
+	// The session goes on in this icebath, which takes it before a chat is bound to it: one another icebath still runs stays there
+	id := session.GetId()
+	agent, held := g.agent()
+	if held {
+		if err := agent.Hold(ctx, id); err != nil {
+			if created {
+				g.forget(ctx, store, link, r)
+			}
 			return err
 		}
 	}
-	if err := g.bind(ctx, link, r, store, session.GetId()); err != nil {
-		return err
+	// A hand-over that fails from here leaves the session as it was: the chat talks to what it talked to, the session is ended again when
+	// it was ended, and this icebath lets go of it unless it ran it before
+	bound, reopened := false, false
+	undo := func(failure error) error {
+		quiet := context.WithoutCancel(ctx)
+		switch {
+		case bound && left != "":
+			if err := g.bind(quiet, link, r, store, left); err != nil {
+				link.Log().Warn().Str("session", left).Err(err).Msg("A chat could not go back to its session after a failed hand-over")
+			}
+		case created:
+			g.forget(quiet, store, link, r)
+		case bound:
+			r.mu.Lock()
+			r.Session = ""
+			r.mu.Unlock()
+			if err := g.save(quiet, link.Config, r); err != nil {
+				link.Log().Warn().Err(err).Msg("A chat could not let go of a session after a failed hand-over")
+			}
+		}
+		if reopened {
+			if err := store.End(quiet, id, session.GetEndReason()); err != nil {
+				link.Log().Warn().Str("session", id).Err(err).Msg("A session could not be ended again after a failed hand-over")
+			}
+		}
+		if held && !session.GetOwner().GetHere() {
+			if err := agent.Drop(quiet, id); err != nil {
+				link.Log().Warn().Str("session", id).Err(err).Msg("A session could not be let go of after a failed hand-over")
+			}
+		}
+		return failure
 	}
+	if session.GetEnded() != nil {
+		if err := store.Reopen(ctx, id); err != nil {
+			return undo(err)
+		}
+		reopened = true
+	}
+	if err := g.bind(ctx, link, r, store, id); err != nil {
+		bound = true
+		return undo(err)
+	}
+	bound = true
 	platform := link.Platform.Name
-	if err := store.Update(ctx, session.GetId(), sessions.Change{Source: &platform, Peer: g.peer(r)}); err != nil {
-		return err
+	if err := store.Update(ctx, id, sessions.Change{Surface: &platform, Peer: g.peer(r)}); err != nil {
+		return undo(err)
 	}
 	if agent, ok := g.agent(); ok && left != "" && left != session.GetId() {
 		if err := agent.Leave(ctx, left, session.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {

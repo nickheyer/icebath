@@ -56,6 +56,11 @@ func Register(registries *plugins.Registries) {
 		registries.Trajectories,
 	)
 	agent.Hears(registries.Gateway)
+	agent.Attended(registries.Windows)
+	// A sudo password a session's command asks for is asked of the window that holds the session alone
+	registries.Terminal.Host().Holding(agent.HeldBy)
+	// No session of a profile is taken while an act moves or removes the profile's folder
+	agent.Halting(registries.Profile.Halted)
 	hooks.Register(registries.Hooks)
 	agent.Counts(registries.Tokenizers.Host())
 	agent.Refers(registries.References.Host())

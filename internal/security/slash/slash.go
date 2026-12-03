@@ -49,14 +49,15 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 		return nil, err
 	}
 	cfg := c.config.In(session.GetProfile())
-	if access.Local(session.GetSource()) {
+	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	source := sessions.Surface(session)
+	if access.Local(source) {
 		if named == "" {
 			return cfg, nil
 		}
 		return c.config.Of(named)
 	}
 	peer := session.GetPeer()
-	source := strings.ToLower(strings.TrimSpace(session.GetSource()))
 	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) && (named == "" || named == cfg.Profile()) {
 		return cfg, nil
 	}
@@ -181,7 +182,7 @@ func Repaired(repaired []security.Repaired) string {
 	return strings.Join(lines, "\n")
 }
 
-// The report as a chat reads it: when it was made and how many findings stand at each severity, every finding numbered with what to do
+// The report as a session reads it: when it was made and how many findings stand at each severity, every finding numbered with what to do
 // about it, then the checks that could not look
 func Said(report security.Report) string {
 	var b strings.Builder

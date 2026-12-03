@@ -369,11 +369,11 @@ type Mode struct {
 	SilenceDuration float64 `protobuf:"fixed64,12,opt,name=silence_duration,json=silenceDuration,proto3" json:"silence_duration,omitempty"`
 	// Level under which audio counts as silence
 	SilenceThreshold int32 `protobuf:"varint,13,opt,name=silence_threshold,json=silenceThreshold,proto3" json:"silence_threshold,omitempty"`
-	// Phrases that end a voice chat when said alone, lower case
+	// Phrases that end voice mode when said alone, lower case
 	StopPhrases []string `protobuf:"bytes,14,rep,name=stop_phrases,json=stopPhrases,proto3" json:"stop_phrases,omitempty"`
 	// Soft blips play while the agent works
 	ThinkingSound bool `protobuf:"varint,15,opt,name=thinking_sound,json=thinkingSound,proto3" json:"thinking_sound,omitempty"`
-	// Transcripts show in the chat before they are sent
+	// Transcripts show in the session before they are sent
 	EchoTranscripts bool `protobuf:"varint,16,opt,name=echo_transcripts,json=echoTranscripts,proto3" json:"echo_transcripts,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -925,7 +925,9 @@ type SpeakRequest struct {
 	// Speech text, cleaned with the whole of the reply it was cut from: read as it is
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	// PCM while it is made when the voice streams
-	Live          bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
+	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
+	// Session whose approvals ask before a missing program installs
+	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -981,6 +983,13 @@ func (x *SpeakRequest) GetLive() bool {
 	return false
 }
 
+func (x *SpeakRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
 // One part of the speech: the start of a clip, then its bytes
 type Audio struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -988,6 +997,7 @@ type Audio struct {
 	//
 	//	*Audio_Clip
 	//	*Audio_Data
+	//	*Audio_Install
 	Part          isAudio_Part `protobuf_oneof:"part"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1048,6 +1058,15 @@ func (x *Audio) GetData() []byte {
 	return nil
 }
 
+func (x *Audio) GetInstall() *Install {
+	if x != nil {
+		if x, ok := x.Part.(*Audio_Install); ok {
+			return x.Install
+		}
+	}
+	return nil
+}
+
 type isAudio_Part interface {
 	isAudio_Part()
 }
@@ -1060,9 +1079,16 @@ type Audio_Data struct {
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
+type Audio_Install struct {
+	// A program the person did not let the speech install
+	Install *Install `protobuf:"bytes,3,opt,name=install,proto3,oneof"`
+}
+
 func (*Audio_Clip) isAudio_Part() {}
 
 func (*Audio_Data) isAudio_Part() {}
+
+func (*Audio_Install) isAudio_Part() {}
 
 type Clip struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1118,20 +1144,77 @@ func (x *Clip) GetRate() int32 {
 	return 0
 }
 
+// A program the person did not let a voice action install, which turns voice off in the app
+type Install struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the program, as Programs and PackageService.Install know it
+	Program string `protobuf:"bytes,1,opt,name=program,proto3" json:"program,omitempty"`
+	// What it is and its download size, for the question
+	About         string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Install) Reset() {
+	*x = Install{}
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Install) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Install) ProtoMessage() {}
+
+func (x *Install) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Install.ProtoReflect.Descriptor instead.
+func (*Install) Descriptor() ([]byte, []int) {
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Install) GetProgram() string {
+	if x != nil {
+		return x.Program
+	}
+	return ""
+}
+
+func (x *Install) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
 type TranscribeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// The recording's bytes
 	Audio []byte `protobuf:"bytes,2,opt,name=audio,proto3" json:"audio,omitempty"`
 	// Its file extension, such as wav or aac
-	Format        string `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
+	Format string `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
+	// Session whose approvals ask before a missing program installs
+	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TranscribeRequest) Reset() {
 	*x = TranscribeRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[11]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1143,7 +1226,7 @@ func (x *TranscribeRequest) String() string {
 func (*TranscribeRequest) ProtoMessage() {}
 
 func (x *TranscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[11]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1156,7 +1239,7 @@ func (x *TranscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscribeRequest.ProtoReflect.Descriptor instead.
 func (*TranscribeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{11}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TranscribeRequest) GetProfile() string {
@@ -1180,6 +1263,13 @@ func (x *TranscribeRequest) GetFormat() string {
 	return ""
 }
 
+func (x *TranscribeRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
 type Transcript struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Success bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
@@ -1194,14 +1284,16 @@ type Transcript struct {
 	// Pieces an upload too large for one request was cut into
 	Segments int32 `protobuf:"varint,7,opt,name=segments,proto3" json:"segments,omitempty"`
 	// Why nothing claimed the configured recognizer
-	Kind          string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
+	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
+	// A program the person did not let the recognition install
+	Install       *Install `protobuf:"bytes,9,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Transcript) Reset() {
 	*x = Transcript{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[12]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1213,7 +1305,7 @@ func (x *Transcript) String() string {
 func (*Transcript) ProtoMessage() {}
 
 func (x *Transcript) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[12]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1226,7 +1318,7 @@ func (x *Transcript) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Transcript.ProtoReflect.Descriptor instead.
 func (*Transcript) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{12}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Transcript) GetSuccess() bool {
@@ -1285,6 +1377,13 @@ func (x *Transcript) GetKind() string {
 	return ""
 }
 
+func (x *Transcript) GetInstall() *Install {
+	if x != nil {
+		return x.Install
+	}
+	return nil
+}
+
 type ListenRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -1296,7 +1395,7 @@ type ListenRequest struct {
 
 func (x *ListenRequest) Reset() {
 	*x = ListenRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[13]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1308,7 +1407,7 @@ func (x *ListenRequest) String() string {
 func (*ListenRequest) ProtoMessage() {}
 
 func (x *ListenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[13]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1321,7 +1420,7 @@ func (x *ListenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListenRequest.ProtoReflect.Descriptor instead.
 func (*ListenRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{13}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListenRequest) GetProfile() string {
@@ -1353,7 +1452,7 @@ type Heard struct {
 
 func (x *Heard) Reset() {
 	*x = Heard{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[14]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1365,7 +1464,7 @@ func (x *Heard) String() string {
 func (*Heard) ProtoMessage() {}
 
 func (x *Heard) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[14]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1378,7 +1477,7 @@ func (x *Heard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heard.ProtoReflect.Descriptor instead.
 func (*Heard) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{14}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Heard) GetEvent() isHeard_Event {
@@ -1466,7 +1565,7 @@ type Opened struct {
 
 func (x *Opened) Reset() {
 	*x = Opened{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[15]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1478,7 +1577,7 @@ func (x *Opened) String() string {
 func (*Opened) ProtoMessage() {}
 
 func (x *Opened) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[15]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1491,7 +1590,7 @@ func (x *Opened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Opened.ProtoReflect.Descriptor instead.
 func (*Opened) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{15}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Opened) GetId() string {
@@ -1524,7 +1623,7 @@ type FeedRequest struct {
 
 func (x *FeedRequest) Reset() {
 	*x = FeedRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[16]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1536,7 +1635,7 @@ func (x *FeedRequest) String() string {
 func (*FeedRequest) ProtoMessage() {}
 
 func (x *FeedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[16]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1549,7 +1648,7 @@ func (x *FeedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedRequest.ProtoReflect.Descriptor instead.
 func (*FeedRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{16}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *FeedRequest) GetId() string {
@@ -1595,7 +1694,7 @@ type FeedReply struct {
 
 func (x *FeedReply) Reset() {
 	*x = FeedReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[17]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1607,7 +1706,7 @@ func (x *FeedReply) String() string {
 func (*FeedReply) ProtoMessage() {}
 
 func (x *FeedReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[17]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1620,13 +1719,13 @@ func (x *FeedReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FeedReply.ProtoReflect.Descriptor instead.
 func (*FeedReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{17}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{18}
 }
 
 type LeaseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the lease, such as the window that holds it
+	// Name of the lease, such as the terminal that holds it
 	Lease string `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
 	// Takes the lease, else drops it
 	Active        bool `protobuf:"varint,3,opt,name=active,proto3" json:"active,omitempty"`
@@ -1636,7 +1735,7 @@ type LeaseRequest struct {
 
 func (x *LeaseRequest) Reset() {
 	*x = LeaseRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[18]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1648,7 +1747,7 @@ func (x *LeaseRequest) String() string {
 func (*LeaseRequest) ProtoMessage() {}
 
 func (x *LeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[18]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1661,7 +1760,7 @@ func (x *LeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseRequest.ProtoReflect.Descriptor instead.
 func (*LeaseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{18}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *LeaseRequest) GetProfile() string {
@@ -1693,7 +1792,7 @@ type LeaseReply struct {
 
 func (x *LeaseReply) Reset() {
 	*x = LeaseReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[19]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1705,7 +1804,7 @@ func (x *LeaseReply) String() string {
 func (*LeaseReply) ProtoMessage() {}
 
 func (x *LeaseReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[19]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1817,7 @@ func (x *LeaseReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseReply.ProtoReflect.Descriptor instead.
 func (*LeaseReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{19}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{20}
 }
 
 type ServicesRequest struct {
@@ -1730,7 +1829,7 @@ type ServicesRequest struct {
 
 func (x *ServicesRequest) Reset() {
 	*x = ServicesRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[20]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1742,7 +1841,7 @@ func (x *ServicesRequest) String() string {
 func (*ServicesRequest) ProtoMessage() {}
 
 func (x *ServicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[20]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1755,7 +1854,7 @@ func (x *ServicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServicesRequest.ProtoReflect.Descriptor instead.
 func (*ServicesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{20}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ServicesRequest) GetProfile() string {
@@ -1780,7 +1879,7 @@ type ServicesReply struct {
 
 func (x *ServicesReply) Reset() {
 	*x = ServicesReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[21]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1792,7 +1891,7 @@ func (x *ServicesReply) String() string {
 func (*ServicesReply) ProtoMessage() {}
 
 func (x *ServicesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[21]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1805,7 +1904,7 @@ func (x *ServicesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServicesReply.ProtoReflect.Descriptor instead.
 func (*ServicesReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{21}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ServicesReply) GetVoices() []*Service {
@@ -1876,7 +1975,7 @@ type Service struct {
 
 func (x *Service) Reset() {
 	*x = Service{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[22]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1888,7 +1987,7 @@ func (x *Service) String() string {
 func (*Service) ProtoMessage() {}
 
 func (x *Service) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[22]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1901,7 +2000,7 @@ func (x *Service) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Service.ProtoReflect.Descriptor instead.
 func (*Service) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{22}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Service) GetName() string {
@@ -2014,7 +2113,7 @@ type AddProgramRequest struct {
 
 func (x *AddProgramRequest) Reset() {
 	*x = AddProgramRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[23]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2026,7 +2125,7 @@ func (x *AddProgramRequest) String() string {
 func (*AddProgramRequest) ProtoMessage() {}
 
 func (x *AddProgramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[23]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2039,7 +2138,7 @@ func (x *AddProgramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddProgramRequest.ProtoReflect.Descriptor instead.
 func (*AddProgramRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{23}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AddProgramRequest) GetProfile() string {
@@ -2086,7 +2185,7 @@ type ChangeProgramRequest struct {
 
 func (x *ChangeProgramRequest) Reset() {
 	*x = ChangeProgramRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2098,7 +2197,7 @@ func (x *ChangeProgramRequest) String() string {
 func (*ChangeProgramRequest) ProtoMessage() {}
 
 func (x *ChangeProgramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[24]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2111,7 +2210,7 @@ func (x *ChangeProgramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeProgramRequest.ProtoReflect.Descriptor instead.
 func (*ChangeProgramRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{24}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ChangeProgramRequest) GetProfile() string {
@@ -2167,7 +2266,7 @@ type RemoveProgramRequest struct {
 
 func (x *RemoveProgramRequest) Reset() {
 	*x = RemoveProgramRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2278,7 @@ func (x *RemoveProgramRequest) String() string {
 func (*RemoveProgramRequest) ProtoMessage() {}
 
 func (x *RemoveProgramRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[25]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2291,7 @@ func (x *RemoveProgramRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveProgramRequest.ProtoReflect.Descriptor instead.
 func (*RemoveProgramRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{25}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RemoveProgramRequest) GetProfile() string {
@@ -2228,7 +2327,7 @@ type ProgramReply struct {
 
 func (x *ProgramReply) Reset() {
 	*x = ProgramReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2240,7 +2339,7 @@ func (x *ProgramReply) String() string {
 func (*ProgramReply) ProtoMessage() {}
 
 func (x *ProgramReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[26]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2253,7 +2352,7 @@ func (x *ProgramReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProgramReply.ProtoReflect.Descriptor instead.
 func (*ProgramReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{26}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ProgramReply) GetName() string {
@@ -2278,7 +2377,7 @@ type MicrophonesRequest struct {
 
 func (x *MicrophonesRequest) Reset() {
 	*x = MicrophonesRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2290,7 +2389,7 @@ func (x *MicrophonesRequest) String() string {
 func (*MicrophonesRequest) ProtoMessage() {}
 
 func (x *MicrophonesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[27]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2303,7 +2402,7 @@ func (x *MicrophonesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MicrophonesRequest.ProtoReflect.Descriptor instead.
 func (*MicrophonesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{27}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{28}
 }
 
 type MicrophonesReply struct {
@@ -2317,7 +2416,7 @@ type MicrophonesReply struct {
 
 func (x *MicrophonesReply) Reset() {
 	*x = MicrophonesReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2329,7 +2428,7 @@ func (x *MicrophonesReply) String() string {
 func (*MicrophonesReply) ProtoMessage() {}
 
 func (x *MicrophonesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[28]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2342,7 +2441,7 @@ func (x *MicrophonesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MicrophonesReply.ProtoReflect.Descriptor instead.
 func (*MicrophonesReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{28}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *MicrophonesReply) GetMicrophones() []*Microphone {
@@ -2375,7 +2474,7 @@ type Microphone struct {
 
 func (x *Microphone) Reset() {
 	*x = Microphone{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2387,7 +2486,7 @@ func (x *Microphone) String() string {
 func (*Microphone) ProtoMessage() {}
 
 func (x *Microphone) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[29]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2400,7 +2499,7 @@ func (x *Microphone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Microphone.ProtoReflect.Descriptor instead.
 func (*Microphone) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{29}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Microphone) GetName() string {
@@ -2446,7 +2545,7 @@ type Choice struct {
 
 func (x *Choice) Reset() {
 	*x = Choice{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2458,7 +2557,7 @@ func (x *Choice) String() string {
 func (*Choice) ProtoMessage() {}
 
 func (x *Choice) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[30]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2471,7 +2570,7 @@ func (x *Choice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Choice.ProtoReflect.Descriptor instead.
 func (*Choice) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{30}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Choice) GetSetting() string {
@@ -2533,7 +2632,7 @@ type Setup struct {
 
 func (x *Setup) Reset() {
 	*x = Setup{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2545,7 +2644,7 @@ func (x *Setup) String() string {
 func (*Setup) ProtoMessage() {}
 
 func (x *Setup) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[31]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2558,7 +2657,7 @@ func (x *Setup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Setup.ProtoReflect.Descriptor instead.
 func (*Setup) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{31}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Setup) GetKeys() []string {
@@ -2649,7 +2748,7 @@ type Program struct {
 
 func (x *Program) Reset() {
 	*x = Program{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2661,7 +2760,7 @@ func (x *Program) String() string {
 func (*Program) ProtoMessage() {}
 
 func (x *Program) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[32]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2674,7 +2773,7 @@ func (x *Program) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Program.ProtoReflect.Descriptor instead.
 func (*Program) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{32}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Program) GetName() string {
@@ -2703,7 +2802,7 @@ type ValuesRequest struct {
 
 func (x *ValuesRequest) Reset() {
 	*x = ValuesRequest{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2715,7 +2814,7 @@ func (x *ValuesRequest) String() string {
 func (*ValuesRequest) ProtoMessage() {}
 
 func (x *ValuesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[33]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2728,7 +2827,7 @@ func (x *ValuesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValuesRequest.ProtoReflect.Descriptor instead.
 func (*ValuesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{33}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ValuesRequest) GetProfile() string {
@@ -2770,7 +2869,7 @@ type ValuesReply struct {
 
 func (x *ValuesReply) Reset() {
 	*x = ValuesReply{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2782,7 +2881,7 @@ func (x *ValuesReply) String() string {
 func (*ValuesReply) ProtoMessage() {}
 
 func (x *ValuesReply) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[34]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2795,7 +2894,7 @@ func (x *ValuesReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValuesReply.ProtoReflect.Descriptor instead.
 func (*ValuesReply) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{34}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ValuesReply) GetValues() []*Value {
@@ -2825,7 +2924,7 @@ type Value struct {
 
 func (x *Value) Reset() {
 	*x = Value{}
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2837,7 +2936,7 @@ func (x *Value) String() string {
 func (*Value) ProtoMessage() {}
 
 func (x *Value) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_speech_v1_speech_proto_msgTypes[35]
+	mi := &file_icebath_speech_v1_speech_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2850,7 +2949,7 @@ func (x *Value) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Value.ProtoReflect.Descriptor instead.
 func (*Value) Descriptor() ([]byte, []int) {
-	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{35}
+	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Value) GetValue() string {
@@ -2951,22 +3050,28 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\":\n" +
 	"\x06Phrase\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
-	"\x06phrase\x18\x02 \x01(\tR\x06phrase\"P\n" +
+	"\x06phrase\x18\x02 \x01(\tR\x06phrase\"j\n" +
 	"\fSpeakRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x12\n" +
-	"\x04live\x18\x03 \x01(\bR\x04live\"T\n" +
+	"\x04live\x18\x03 \x01(\bR\x04live\x12\x18\n" +
+	"\asession\x18\x04 \x01(\tR\asession\"\x8c\x01\n" +
 	"\x05Audio\x12-\n" +
 	"\x04clip\x18\x01 \x01(\v2\x17.icebath.speech.v1.ClipH\x00R\x04clip\x12\x14\n" +
-	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\x06\n" +
+	"\x04data\x18\x02 \x01(\fH\x00R\x04data\x126\n" +
+	"\ainstall\x18\x03 \x01(\v2\x1a.icebath.speech.v1.InstallH\x00R\ainstallB\x06\n" +
 	"\x04part\"2\n" +
 	"\x04Clip\x12\x16\n" +
 	"\x06format\x18\x01 \x01(\tR\x06format\x12\x12\n" +
-	"\x04rate\x18\x02 \x01(\x05R\x04rate\"[\n" +
+	"\x04rate\x18\x02 \x01(\x05R\x04rate\"9\n" +
+	"\aInstall\x12\x18\n" +
+	"\aprogram\x18\x01 \x01(\tR\aprogram\x12\x14\n" +
+	"\x05about\x18\x02 \x01(\tR\x05about\"u\n" +
 	"\x11TranscribeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05audio\x18\x02 \x01(\fR\x05audio\x12\x16\n" +
-	"\x06format\x18\x03 \x01(\tR\x06format\"\xd5\x01\n" +
+	"\x06format\x18\x03 \x01(\tR\x06format\x12\x18\n" +
+	"\asession\x18\x04 \x01(\tR\asession\"\x8b\x02\n" +
 	"\n" +
 	"Transcript\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x12\n" +
@@ -2976,7 +3081,8 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\tno_speech\x18\x05 \x01(\bR\bnoSpeech\x12\x1a\n" +
 	"\bfiltered\x18\x06 \x01(\bR\bfiltered\x12\x1a\n" +
 	"\bsegments\x18\a \x01(\x05R\bsegments\x12\x12\n" +
-	"\x04kind\x18\b \x01(\tR\x04kind\"=\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\x124\n" +
+	"\ainstall\x18\t \x01(\v2\x1a.icebath.speech.v1.InstallR\ainstall\"=\n" +
 	"\rListenRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04rate\x18\x02 \x01(\x05R\x04rate\"\xb0\x01\n" +
@@ -3137,7 +3243,7 @@ func file_icebath_speech_v1_speech_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_speech_v1_speech_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_speech_v1_speech_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_icebath_speech_v1_speech_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_icebath_speech_v1_speech_proto_goTypes = []any{
 	(Lack)(0),                    // 0: icebath.speech.v1.Lack
 	(Kind)(0),                    // 1: icebath.speech.v1.Kind
@@ -3152,33 +3258,34 @@ var file_icebath_speech_v1_speech_proto_goTypes = []any{
 	(*SpeakRequest)(nil),         // 10: icebath.speech.v1.SpeakRequest
 	(*Audio)(nil),                // 11: icebath.speech.v1.Audio
 	(*Clip)(nil),                 // 12: icebath.speech.v1.Clip
-	(*TranscribeRequest)(nil),    // 13: icebath.speech.v1.TranscribeRequest
-	(*Transcript)(nil),           // 14: icebath.speech.v1.Transcript
-	(*ListenRequest)(nil),        // 15: icebath.speech.v1.ListenRequest
-	(*Heard)(nil),                // 16: icebath.speech.v1.Heard
-	(*Opened)(nil),               // 17: icebath.speech.v1.Opened
-	(*FeedRequest)(nil),          // 18: icebath.speech.v1.FeedRequest
-	(*FeedReply)(nil),            // 19: icebath.speech.v1.FeedReply
-	(*LeaseRequest)(nil),         // 20: icebath.speech.v1.LeaseRequest
-	(*LeaseReply)(nil),           // 21: icebath.speech.v1.LeaseReply
-	(*ServicesRequest)(nil),      // 22: icebath.speech.v1.ServicesRequest
-	(*ServicesReply)(nil),        // 23: icebath.speech.v1.ServicesReply
-	(*Service)(nil),              // 24: icebath.speech.v1.Service
-	(*AddProgramRequest)(nil),    // 25: icebath.speech.v1.AddProgramRequest
-	(*ChangeProgramRequest)(nil), // 26: icebath.speech.v1.ChangeProgramRequest
-	(*RemoveProgramRequest)(nil), // 27: icebath.speech.v1.RemoveProgramRequest
-	(*ProgramReply)(nil),         // 28: icebath.speech.v1.ProgramReply
-	(*MicrophonesRequest)(nil),   // 29: icebath.speech.v1.MicrophonesRequest
-	(*MicrophonesReply)(nil),     // 30: icebath.speech.v1.MicrophonesReply
-	(*Microphone)(nil),           // 31: icebath.speech.v1.Microphone
-	(*Choice)(nil),               // 32: icebath.speech.v1.Choice
-	(*Setup)(nil),                // 33: icebath.speech.v1.Setup
-	(*Program)(nil),              // 34: icebath.speech.v1.Program
-	(*ValuesRequest)(nil),        // 35: icebath.speech.v1.ValuesRequest
-	(*ValuesReply)(nil),          // 36: icebath.speech.v1.ValuesReply
-	(*Value)(nil),                // 37: icebath.speech.v1.Value
-	nil,                          // 38: icebath.speech.v1.Wake.SettingsEntry
-	(*v1.Setting)(nil),           // 39: icebath.config.v1.Setting
+	(*Install)(nil),              // 13: icebath.speech.v1.Install
+	(*TranscribeRequest)(nil),    // 14: icebath.speech.v1.TranscribeRequest
+	(*Transcript)(nil),           // 15: icebath.speech.v1.Transcript
+	(*ListenRequest)(nil),        // 16: icebath.speech.v1.ListenRequest
+	(*Heard)(nil),                // 17: icebath.speech.v1.Heard
+	(*Opened)(nil),               // 18: icebath.speech.v1.Opened
+	(*FeedRequest)(nil),          // 19: icebath.speech.v1.FeedRequest
+	(*FeedReply)(nil),            // 20: icebath.speech.v1.FeedReply
+	(*LeaseRequest)(nil),         // 21: icebath.speech.v1.LeaseRequest
+	(*LeaseReply)(nil),           // 22: icebath.speech.v1.LeaseReply
+	(*ServicesRequest)(nil),      // 23: icebath.speech.v1.ServicesRequest
+	(*ServicesReply)(nil),        // 24: icebath.speech.v1.ServicesReply
+	(*Service)(nil),              // 25: icebath.speech.v1.Service
+	(*AddProgramRequest)(nil),    // 26: icebath.speech.v1.AddProgramRequest
+	(*ChangeProgramRequest)(nil), // 27: icebath.speech.v1.ChangeProgramRequest
+	(*RemoveProgramRequest)(nil), // 28: icebath.speech.v1.RemoveProgramRequest
+	(*ProgramReply)(nil),         // 29: icebath.speech.v1.ProgramReply
+	(*MicrophonesRequest)(nil),   // 30: icebath.speech.v1.MicrophonesRequest
+	(*MicrophonesReply)(nil),     // 31: icebath.speech.v1.MicrophonesReply
+	(*Microphone)(nil),           // 32: icebath.speech.v1.Microphone
+	(*Choice)(nil),               // 33: icebath.speech.v1.Choice
+	(*Setup)(nil),                // 34: icebath.speech.v1.Setup
+	(*Program)(nil),              // 35: icebath.speech.v1.Program
+	(*ValuesRequest)(nil),        // 36: icebath.speech.v1.ValuesRequest
+	(*ValuesReply)(nil),          // 37: icebath.speech.v1.ValuesReply
+	(*Value)(nil),                // 38: icebath.speech.v1.Value
+	nil,                          // 39: icebath.speech.v1.Wake.SettingsEntry
+	(*v1.Setting)(nil),           // 40: icebath.config.v1.Setting
 }
 var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	0,  // 0: icebath.speech.v1.Hindrance.lack:type_name -> icebath.speech.v1.Lack
@@ -3188,53 +3295,55 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	8,  // 4: icebath.speech.v1.VoiceReply.wake:type_name -> icebath.speech.v1.Wake
 	2,  // 5: icebath.speech.v1.Recognition.hindrance:type_name -> icebath.speech.v1.Hindrance
 	2,  // 6: icebath.speech.v1.Speaking.hindrance:type_name -> icebath.speech.v1.Hindrance
-	38, // 7: icebath.speech.v1.Wake.settings:type_name -> icebath.speech.v1.Wake.SettingsEntry
+	39, // 7: icebath.speech.v1.Wake.settings:type_name -> icebath.speech.v1.Wake.SettingsEntry
 	9,  // 8: icebath.speech.v1.Wake.profiles:type_name -> icebath.speech.v1.Phrase
 	12, // 9: icebath.speech.v1.Audio.clip:type_name -> icebath.speech.v1.Clip
-	17, // 10: icebath.speech.v1.Heard.opened:type_name -> icebath.speech.v1.Opened
-	14, // 11: icebath.speech.v1.Heard.final:type_name -> icebath.speech.v1.Transcript
-	24, // 12: icebath.speech.v1.ServicesReply.voices:type_name -> icebath.speech.v1.Service
-	24, // 13: icebath.speech.v1.ServicesReply.recognizers:type_name -> icebath.speech.v1.Service
-	33, // 14: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
-	32, // 15: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
-	2,  // 16: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
-	39, // 17: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
-	1,  // 18: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	1,  // 19: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	1,  // 20: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	31, // 21: icebath.speech.v1.MicrophonesReply.microphones:type_name -> icebath.speech.v1.Microphone
-	34, // 22: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
-	1,  // 23: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
-	37, // 24: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
-	3,  // 25: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
-	10, // 26: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
-	13, // 27: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
-	15, // 28: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
-	18, // 29: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
-	20, // 30: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
-	22, // 31: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
-	25, // 32: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
-	26, // 33: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
-	27, // 34: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
-	29, // 35: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
-	35, // 36: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
-	4,  // 37: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
-	11, // 38: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
-	14, // 39: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
-	16, // 40: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
-	19, // 41: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
-	21, // 42: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
-	23, // 43: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
-	28, // 44: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
-	28, // 45: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
-	28, // 46: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
-	30, // 47: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
-	36, // 48: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
-	37, // [37:49] is the sub-list for method output_type
-	25, // [25:37] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	13, // 10: icebath.speech.v1.Audio.install:type_name -> icebath.speech.v1.Install
+	13, // 11: icebath.speech.v1.Transcript.install:type_name -> icebath.speech.v1.Install
+	18, // 12: icebath.speech.v1.Heard.opened:type_name -> icebath.speech.v1.Opened
+	15, // 13: icebath.speech.v1.Heard.final:type_name -> icebath.speech.v1.Transcript
+	25, // 14: icebath.speech.v1.ServicesReply.voices:type_name -> icebath.speech.v1.Service
+	25, // 15: icebath.speech.v1.ServicesReply.recognizers:type_name -> icebath.speech.v1.Service
+	34, // 16: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
+	33, // 17: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
+	2,  // 18: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
+	40, // 19: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
+	1,  // 20: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	1,  // 21: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	1,  // 22: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	32, // 23: icebath.speech.v1.MicrophonesReply.microphones:type_name -> icebath.speech.v1.Microphone
+	35, // 24: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
+	1,  // 25: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
+	38, // 26: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
+	3,  // 27: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
+	10, // 28: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
+	14, // 29: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
+	16, // 30: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
+	19, // 31: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
+	21, // 32: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
+	23, // 33: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
+	26, // 34: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
+	27, // 35: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
+	28, // 36: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
+	30, // 37: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
+	36, // 38: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
+	4,  // 39: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
+	11, // 40: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
+	15, // 41: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
+	17, // 42: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
+	20, // 43: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
+	22, // 44: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
+	24, // 45: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
+	29, // 46: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
+	29, // 47: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
+	29, // 48: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
+	31, // 49: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
+	37, // 50: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
+	39, // [39:51] is the sub-list for method output_type
+	27, // [27:39] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_icebath_speech_v1_speech_proto_init() }
@@ -3245,8 +3354,9 @@ func file_icebath_speech_v1_speech_proto_init() {
 	file_icebath_speech_v1_speech_proto_msgTypes[9].OneofWrappers = []any{
 		(*Audio_Clip)(nil),
 		(*Audio_Data)(nil),
+		(*Audio_Install)(nil),
 	}
-	file_icebath_speech_v1_speech_proto_msgTypes[14].OneofWrappers = []any{
+	file_icebath_speech_v1_speech_proto_msgTypes[15].OneofWrappers = []any{
 		(*Heard_Opened)(nil),
 		(*Heard_Partial)(nil),
 		(*Heard_Final)(nil),
@@ -3258,7 +3368,7 @@ func file_icebath_speech_v1_speech_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_speech_v1_speech_proto_rawDesc), len(file_icebath_speech_v1_speech_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   37,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

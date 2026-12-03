@@ -71,9 +71,9 @@ func (c commands) processes(ctx context.Context, call *slash.Call) (string, erro
 	return "", errUsage
 }
 
-// Origins of the sessions a person works in at this computer: the app, icebath chat at a terminal, with one question or many, and a
-// code editor, a window on the sessions it follows. A session of a subagent, of a schedule, of a chat app or of a program that names an
-// origin of its own is none of them
+// Surfaces a person works in at this computer: the app, the icebath chat command at a shell, with one question or many, and a code
+// editor, which shows the sessions it follows. A session a subagent, a schedule, a chat app or a program that names a surface of its own has now is none of
+// them
 var here = map[string]bool{"": true, "tui": true, "cli": true, "oneshot": true, "local": true, "desktop": true, "acp": true}
 
 // Whether the session is one of the profile that the person at this computer works in, who may see and kill the processes of every
@@ -84,7 +84,7 @@ func (c commands) own(ctx context.Context, cfg *config.Config, session string) b
 		return false
 	}
 	found, err := store.Get(ctx, session)
-	return err == nil && found.GetProfile() == cfg.Profile() && here[strings.ToLower(strings.TrimSpace(found.GetSource()))]
+	return err == nil && found.GetProfile() == cfg.Profile() && here[sessions.Surface(found)]
 }
 
 // The process of the id, or the one whose id starts with it as the processes screen reads a short one, a bare tail standing for proc_ and
@@ -188,7 +188,8 @@ func heading(id string, titles map[string]string) string {
 	case titles[id] != "":
 		return titles[id]
 	}
-	return "Untitled session"
+	// A session with no title is named by the start of its id
+	return strs.Head(id, 8)
 }
 
 // How the process stands: running and for how long, or how it ended and how long ago

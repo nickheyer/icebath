@@ -1,5 +1,5 @@
-// The built-in memory: the memory tool over the notes of each profile and the tools of the outside services, how the chat shows the memory
-// tool, the parts of the prompt about memory, what memory does around each turn, the reviews of a conversation for what to keep and /refine
+// The built-in memory: the memory tool over the notes of each profile and the tools of the outside services, how a window shows the memory
+// tool, the parts of the prompt about memory, what memory does around each turn, the reviews of a session for what to keep and /refine
 package notes
 
 import (

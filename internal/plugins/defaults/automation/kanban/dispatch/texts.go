@@ -283,8 +283,8 @@ func stuckText(slug string, passes int, held string) string {
 // Why ready tasks of a profile wait rather than start
 const (
 	offWait    = "Start tasks is off under Task board in /settings, so ready tasks wait until it is on."
-	nobodyWait = "The task has no profile, and no default profile takes tasks nobody was given. Give it one with /kanban assign, or pick a " +
-		"Default profile under Task board in /settings."
+	nobodyWait = "The task has no profile, and no fallback profile takes tasks nobody was given. Give it one with /kanban assign, or pick a " +
+		"Fallback profile under Task board in /settings."
 	missingWait  = "There is no profile named %s on this computer, so its tasks wait in ready. Give them to another with /kanban assign."
 	barredWait   = "The profile %s is not among the Allowed profiles under Task board in /settings, so its tasks wait in ready."
 	unservedWait = "No icebath runs the profile %s now, so its tasks wait in ready until one does. Switch a window to it on /profiles, " +

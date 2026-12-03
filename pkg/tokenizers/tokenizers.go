@@ -21,7 +21,7 @@ type Tokenizer interface {
 	Roles() map[string]string
 }
 
-// Where counts of stretches of text are kept between calls, so a text that grows, such as a conversation, is counted only where it changed
+// Where counts of stretches of text are kept between calls, so a text that grows, such as a session's messages, is counted only where it changed
 type Memo interface {
 	Get(key string) (int, bool)
 	Put(key string, n int)

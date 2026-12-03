@@ -408,7 +408,8 @@ func (c *client) watchdogs(ctx context.Context, p *prepared) watchdogs {
 			w.firstEvent = max(w.firstEvent, flexBound)
 		}
 	}
-	idleSet := strings.TrimSpace(cfg.GetString(codexconfig.EventTimeout)) != ""
+	// An empty Silence limit picks the limit from the request, and a 0 sets no limit
+	idleSet := cfg.Present(codexconfig.EventTimeout)
 	w.idle = idle
 	if idleSet {
 		w.idle = cfg.GetDuration(codexconfig.EventTimeout)

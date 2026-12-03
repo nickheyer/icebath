@@ -11,7 +11,7 @@ import (
 
 // What of access iMessage has: group chats, where the agent is named by the words the profile sets or by answering one of its
 // messages, and people known by their phone number
-var Shape = access.Shape{Env: "PHOTON", Groups: true, Mentions: true, ID: "a phone number with its country code, such as +15551234567"}
+var Shape = access.Shape{Env: "PHOTON", Groups: true, Mentions: true, ID: "a phone number with a plus sign and its country code"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
@@ -45,17 +45,18 @@ func Register(cfg *config.Config) {
 			Help: "Turn it off to run the program yourself from the sidecar folder of the profile, on the port and with the token " +
 				"below.", Default: true, Env: []string{"PHOTON_SIDECAR_AUTOSTART"}, Advanced: true},
 		config.Setting{Key: Node, Title: "Node program", About: "Where Node is on this computer.",
-			Help: "Leave it as it is to have icebath install its own.", Default: "", Zero: "Installed for you",
+			Help: "Leave it as it is to have icebath install its own.", Default: "", Empty: true,
 			Path: &config.Path{Kind: config.PathProgram, Exists: true}, Env: []string{"PHOTON_NODE_BIN"}, Advanced: true},
 		config.Setting{Key: Port, Title: "Port", About: "The port the program beside icebath listens on.",
-			Help: "Set one when you run the program yourself.", Default: 0, Zero: "Any free port", Counts: "port", Least: config.Num(0),
-			Most: config.Num(65535), Env: []string{"PHOTON_SIDECAR_PORT"}, Advanced: true},
+			Help: "Empty takes a free port, so set one when you run the program yourself.", Default: 0, Empty: true, Counts: "port",
+			Least: config.Num(1),
+			Most:  config.Num(65535), Env: []string{"PHOTON_SIDECAR_PORT"}, Advanced: true},
 		config.Setting{Key: Token, Title: "Program token", About: "What every call to the program carries, which it checks.",
 			Help: "Left as it is, a new one is made each time icebath starts the program.", Default: "", Secret: true,
 			Env: []string{"PHOTON_SIDECAR_TOKEN"}, Advanced: true},
-		config.Setting{Key: ProbeInterval, Title: "Check every", About: "How often Photon is checked for whether it still answers.",
-			Help: "Photon is checked only once nothing arrived for this long.", Default: 10 * time.Minute, Zero: "Never",
-			Min: config.Bound(0), Advanced: true},
+		config.Setting{Key: ProbeInterval, Title: "Quiet check", About: "How long the line may stay quiet before Photon is asked whether it still answers.",
+			Help: "A connection can die without a word, and this check finds it.", Default: 10 * time.Minute, Empty: true,
+			Min: config.Bound(time.Second), Advanced: true},
 		config.Setting{Key: ProbeTimeout, Title: "Check timeout", About: "How long a check waits for Photon before it counts as hung.",
 			Default: 10 * time.Second, Min: config.Bound(time.Second), Advanced: true},
 		config.Setting{Key: ProbeFailures, Title: "Failed checks",

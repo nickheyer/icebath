@@ -316,6 +316,49 @@ func TestListWrittenAsOneTextIsOneItem(t *testing.T) {
 	}
 }
 
+func TestOneReferenceHoldsManyRules(t *testing.T) {
+	t.Setenv("APPROVALS_TEST_DENIES", "rm -rf *\ngit push --force *")
+	t.Setenv("APPROVALS_TEST_ALLOWED", "make test\nnpm run *")
+	a, cfg, path := approving(t, "approvals:\n  deny: ${APPROVALS_TEST_DENIES}\n  allowlist: ${APPROVALS_TEST_ALLOWED}\n")
+	before := file(t, path)
+	// Every line the variable holds is a rule of its own, said as the reference that holds it
+	for _, command := range []string{"rm -rf build", "git push --force origin main"} {
+		if got := reading(cfg).userDeny(cfg, command); got != "${APPROVALS_TEST_DENIES}" {
+			t.Fatalf("%s is blocked by %q", command, got)
+		}
+	}
+	if got := reading(cfg).userDeny(cfg, "git push origin main"); got != "" {
+		t.Fatalf("a command no line matches is blocked by %q", got)
+	}
+	if !allowlisted(cfg, "make test") || !allowlisted(cfg, "npm run build") || allowlisted(cfg, "make release") {
+		t.Fatal("the lines of an allowed reference are not each allowed")
+	}
+	// Listed once, by the broadest of what it lets through
+	listed := a.Listed(cfg, nil)
+	if len(listed) != 1 || listed[0].Value != "${APPROVALS_TEST_ALLOWED}" || listed[0].Kind != KindPattern {
+		t.Fatalf("the allowlist is listed as %+v", listed)
+	}
+	// Unblocking one line of the reference would unblock the other too, so nothing is unblocked
+	if took, err := a.Unforbid(cfg, []string{"rm -rf *"}); took || err == nil || !strings.Contains(err.Error(), "${APPROVALS_TEST_DENIES}") ||
+		strings.Contains(err.Error(), "git push --force") {
+		t.Fatalf("unblocking one line of the reference took %v: %v", took, err)
+	}
+	// Nor is one line of an allowed reference changed in its place
+	if err := a.Change(cfg, "make test", "make check"); err == nil || !strings.Contains(err.Error(), "${APPROVALS_TEST_ALLOWED}") {
+		t.Fatalf("changing one line of the reference says %v", err)
+	}
+	if got := file(t, path); got != before {
+		t.Fatalf("a refused change wrote the file:\n%s", got)
+	}
+	// The reference as written is unblocked whole
+	if took, err := a.Unforbid(cfg, []string{"${APPROVALS_TEST_DENIES}"}); !took || err != nil {
+		t.Fatalf("unblocking the reference took %v: %v", took, err)
+	}
+	if got := reading(cfg).userDeny(cfg, "rm -rf build"); got != "" {
+		t.Fatalf("an unblocked reference still blocks by %q", got)
+	}
+}
+
 func TestModeIsSaidAsWritten(t *testing.T) {
 	t.Setenv("APPROVALS_TEST_MODE", "off")
 	t.Setenv("APPROVALS_BAD_MODE", "sometimes-never-shown")

@@ -16,15 +16,15 @@ import (
 // kept until the last step succeeds; the new server is then in hand and the note says what was made
 func (p *page) add() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add")
-	name := cards.Field{ID: "name", Label: "Name", Help: "A name for this server, such as gopls.", Check: p.free}
-	command := cards.Field{ID: "command", Label: "Command", Help: "The command that starts it, such as gopls serve.", Check: commandLine}
-	types := cards.Field{ID: "types", Label: "Types", Help: "The file endings it checks, such as .go, .mod.", Check: endings}
+	name := cards.Field{ID: "name", Label: "Name", Help: "A name for this server.", Check: p.free}
+	command := cards.Field{ID: "command", Label: "Command", Help: "The command that starts it, with its arguments.", Check: commandLine}
+	types := cards.Field{ID: "types", Label: "Types", Help: "The file endings it checks, with their dots, separated by commas.", Check: endings}
 	return f.Ask("", []cards.Field{name}, "", func(named map[string]string) tea.Cmd {
 		return f.Ask("", []cards.Field{command}, "", func(run map[string]string) tea.Cmd {
 			return f.Ask("", []cards.Field{types}, "Add", func(checks map[string]string) tea.Cmd {
 				request := &lspv1.AddRequest{Profile: p.profile, Name: strings.TrimSpace(named["name"]), Command: strings.TrimSpace(run["command"]),
 					Types: checks["types"]}
-				p.hub.Busy("Adding " + request.GetName() + "…")
+				p.hub.Busy("Adding " + request.GetName() + "...")
 				return tui.Call(p.hub, func() (*lspv1.AddResponse, error) {
 					return p.service.Add(p.kit.Env.Ctx, request)
 				}, func(*lspv1.AddResponse) tea.Cmd {

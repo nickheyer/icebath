@@ -184,7 +184,7 @@ func (e *status) Error() string {
 func download(ctx context.Context, call *tools.Call, address string, media kind) ([]byte, error) {
 	limit := 60 * time.Second
 	if media == images {
-		limit = max(call.Env.Config.GetDuration(auxiliary.Task{Name: visionconfig.Task}.Key(visionconfig.DownloadTimeout)), time.Second)
+		limit = call.Env.Config.GetDuration(auxiliary.Task{Name: visionconfig.Task}.Key(visionconfig.DownloadTimeout))
 	}
 	var last error
 	for attempt := range 3 {

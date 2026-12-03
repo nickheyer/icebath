@@ -41,7 +41,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	count := status.Row{Label: "Sessions", Value: strs.Count(int(stats.GetSessions()), "session") + " with " +
 		strs.Count(int(stats.GetMessages()), "message")}
 	for _, source := range stats.GetSources() {
-		count.Rows = append(count.Rows, status.Row{Label: strs.Filled(source.GetSource(), "Unnamed"), Value: strs.Count(int(source.GetSessions()),
+		count.Rows = append(count.Rows, status.Row{Label: source.GetSource(), Value: strs.Count(int(source.GetSessions()),
 			"session")})
 	}
 	kept := status.Row{Label: "Session store", Value: cfg.GetString(sessionsconfig.Store), Mark: status.Good}

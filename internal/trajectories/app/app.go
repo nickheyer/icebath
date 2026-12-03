@@ -200,7 +200,7 @@ func (p *page) open(argument string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the trajectories…")
+				p.hub.Busy("Reading the trajectories...")
 				p.reading = true
 				return p.load(nil)
 			},
@@ -209,7 +209,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the trajectories…")
+	p.hub.Busy("Reading the trajectories...")
 	p.reading = true
 	var then func() tea.Cmd
 	if argument == argCompress {
@@ -356,7 +356,7 @@ func (p *page) tick() tea.Cmd {
 // Turns saving every session as a trajectory on or off
 func (p *page) save() tea.Cmd {
 	on := !p.files.GetSaving()
-	p.hub.Busy("Changing it…")
+	p.hub.Busy("Changing it...")
 	return tui.Call(p.hub, func() (*trajectoriesv1.ChangeResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &trajectoriesv1.SaveRequest{Profile: p.profile, On: on})
 	}, func(changed *trajectoriesv1.ChangeResponse) tea.Cmd {
@@ -373,12 +373,11 @@ func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 		Fields: []cards.Field{
 			{ID: "public", Label: "Public", Kind: cards.FieldBool, Value: "false",
 				Help: "Make the dataset public if it is made now. It is private otherwise."},
-			{ID: "token", Label: "Token", Kind: cards.FieldSecret, Placeholder: "the profile's own",
-				Help: "A Hugging Face token that may write. Left empty, the one the profile keeps as HF_TOKEN is used."},
+			{ID: "token", Label: "Token", Kind: cards.FieldSecret, Help: "A Hugging Face token that may write."},
 		},
 		Submit: "Upload",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
-			p.hub.Busy("Sending to Hugging Face…")
+			p.hub.Busy("Sending to Hugging Face...")
 			f.SetBusy(true)
 			request := &trajectoriesv1.UploadRequest{Profile: p.profile, Path: file.GetPath(), Public: values["public"] == "true",
 				Token: strings.TrimSpace(values["token"])}
@@ -421,26 +420,21 @@ func fromYAML(value string) string {
 func (p *page) compress(input string) tea.Cmd {
 	defaults := p.files.GetDefaults()
 	fields := []cards.Field{
-		{ID: "input", Label: "Trajectories", Value: input, Required: true, Path: cards.PathFile, Placeholder: "trajectories.jsonl",
+		{ID: "input", Label: "Trajectories", Value: input, Required: true, Path: cards.PathFile,
 			Help: "A JSONL file of trajectories, or a folder of them."},
 		{ID: "target", Label: "Token budget", Kind: cards.FieldNumber, Value: number(int64(defaults.GetTarget())),
 			Help: "The most tokens a trajectory may hold once compressed."},
 		{ID: "tokenizer", Label: "Tokenizer", Value: defaults.GetTokenizer(),
 			Help: "The tokenizer of the model to train, a Hugging Face repository or a folder of its files."},
-		{ID: "model", Label: "Helper model", Kind: cards.FieldChoice, Picked: true, Says: func(value string) string {
-			if value == "" {
-				return "That of Trajectory summaries"
-			}
-			return value
-		}, Help: "The model that writes the summaries. Left as it is, the helper model of Trajectory summaries under Helper models does."},
+		{ID: "model", Label: "Helper model", Kind: cards.FieldChoice, Picked: true, Help: "The model that writes the summaries."},
 		{ID: "dry", Label: "Plan only", Kind: cards.FieldBool, Value: "false",
 			Help: "Count and plan without asking for summaries or writing anything."},
-		{ID: "output", Label: "Output", Path: cards.PathFile, Placeholder: "beside it, named with _compressed", More: true,
+		{ID: "output", Label: "Output", Path: cards.PathFile, More: true,
 			Help: "The file or folder the compressed trajectories go to."},
 		{ID: "summary", Label: "Summary size", Kind: cards.FieldNumber, Value: number(int64(defaults.GetSummary())), More: true,
 			Help: "The tokens a summary that takes the place of the middle aims at."},
-		{ID: "sample", Label: "Sample", Placeholder: "every one", More: true,
-			Help: "The percent of the trajectories to compress, chosen at random, such as 10."},
+		{ID: "sample", Label: "Sample", Unit: "%", More: true,
+			Help: "The trajectories to compress, chosen at random."},
 		{ID: "seed", Label: "Seed", Kind: cards.FieldNumber, Value: number(defaults.GetSeed()), More: true,
 			Help: "What the sample is drawn with, so the same seed draws the same sample."},
 	}
@@ -487,11 +481,11 @@ func (p *page) compress(input string) tea.Cmd {
 			if text := strings.TrimSuffix(strings.TrimSpace(values["sample"]), "%"); text != "" {
 				percent, err := strconv.ParseFloat(text, 64)
 				if err != nil {
-					return p.hub.Fail("The sample is a percent, such as 10.")
+					return p.hub.Fail("The sample is a percent. Type a number from 0 to 100.")
 				}
 				o.Sample = percent
 			}
-			p.hub.Busy("Starting the compression…")
+			p.hub.Busy("Starting the compression...")
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				started, err := p.service.Compress(p.kit.Env.Ctx, &trajectoriesv1.CompressRequest{Profile: p.profile, Options: o})
@@ -517,14 +511,14 @@ func (p *page) toggle(j *trajectoriesv1.Job) tea.Cmd {
 	case "done":
 		return p.hub.Done("The compression " + j.GetId() + " is done.")
 	case "running":
-		p.hub.Busy("Stopping it…")
+		p.hub.Busy("Stopping it...")
 		return tui.Call(p.hub, func() (*trajectoriesv1.ChangeResponse, error) {
 			return p.service.Stop(p.kit.Env.Ctx, request)
 		}, func(changed *trajectoriesv1.ChangeResponse) tea.Cmd {
 			return tea.Batch(p.hub.Done(changed.GetMessage()), p.load(nil))
 		})
 	}
-	p.hub.Busy("Going on with it…")
+	p.hub.Busy("Going on with it...")
 	return tui.Call(p.hub, func() (*trajectoriesv1.JobResponse, error) {
 		return p.service.Continue(p.kit.Env.Ctx, request)
 	}, func(*trajectoriesv1.JobResponse) tea.Cmd {
@@ -534,7 +528,7 @@ func (p *page) toggle(j *trajectoriesv1.Job) tea.Cmd {
 
 // Forgets a compression that ended
 func (p *page) forget(id string) tea.Cmd {
-	p.hub.Busy("Forgetting it…")
+	p.hub.Busy("Forgetting it...")
 	return tui.Call(p.hub, func() (*trajectoriesv1.ChangeResponse, error) {
 		return p.service.Remove(p.kit.Env.Ctx, &trajectoriesv1.JobRequest{Profile: p.profile, Id: id})
 	}, func(changed *trajectoriesv1.ChangeResponse) tea.Cmd {
@@ -612,7 +606,7 @@ func (p *page) sheet(id string) tea.Cmd {
 	sheet = cards.NewPage(p.kit.Env, cards.PageSpec{Title: "Compression " + id, Key: "trajectories.job",
 		Lines: func(w int) []string {
 			if job == nil {
-				return []string{render.Dim("Reading the compression…", p.kit.Env.Theme)}
+				return []string{render.Dim("Reading the compression...", p.kit.Env.Theme)}
 			}
 			var out []string
 			for _, line := range metrics(job, p.kit.Env.Theme) {

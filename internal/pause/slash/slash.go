@@ -49,7 +49,8 @@ func (c commands) who(ctx context.Context, call *slash.Call, name string) (strin
 	if err != nil {
 		return "", err
 	}
-	source := strings.ToLower(strings.TrimSpace(session.GetSource()))
+	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	source := sessions.Surface(session)
 	if access.Local(source) {
 		return strs.Filled(slash.By(ctx), "you in the app"), nil
 	}

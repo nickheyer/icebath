@@ -44,7 +44,7 @@ func copyLink(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	if link == "" {
 		return nil
 	}
-	hub.Busy("Copying the link…")
+	hub.Busy("Copying the link...")
 	return tui.Async(func() func() tea.Cmd {
 		ok := clip.WriteText(kit.Env.Ctx, link)
 		return func() tea.Cmd {
@@ -62,13 +62,13 @@ func paste(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, 
 		return nil
 	}
 	field := cards.Field{Label: "Address",
-		Help: "The address your browser showed after you approved, such as http://127.0.0.1:8765/callback?code=abc. It counts even if the page there failed to load."}
+		Help: "The address your browser showed after you approved. It counts even if the page there failed to load."}
 	return kit.Ask(hub, "Paste the address", field, "Send", func(text string) tea.Cmd {
-		hub.Busy("Sending the address…")
+		hub.Busy("Sending the address...")
 		return tui.Call(hub, func() (*mcpv1.CallbackResponse, error) {
 			return service.Callback(kit.Env.Ctx, &mcpv1.CallbackRequest{Profile: profile, Id: id, Pasted: text})
 		}, func(*mcpv1.CallbackResponse) tea.Cmd {
-			hub.Busy("Sent the address. Finishing the sign-in…")
+			hub.Busy("Sent the address. Finishing the sign-in...")
 			return nil
 		})
 	})
@@ -126,7 +126,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 				out = append(slices.Clone(noted), "")
 			}
 			if s.link == "" {
-				return append(out, cards.Spinning("Starting the sign-in…", s.since, t))
+				return append(out, cards.Spinning("Starting the sign-in...", s.since, t))
 			}
 			out = append(out, "Approve icebath in your browser at this link:")
 			if s.code != "" {

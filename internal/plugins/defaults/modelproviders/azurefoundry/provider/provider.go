@@ -12,8 +12,8 @@ var responsesPrefixes = []string{"gpt-5", "codex", "gpt-codex", "o1", "o3", "o4"
 
 // Ways of signing in to Azure Foundry
 var modes = []config.Option{
-	{Value: azurefoundryconfig.APIKey, Title: "API key", About: "Sign in with an API key"},
-	{Value: azurefoundryconfig.EntraID, Title: "Entra ID", About: "Sign in with Microsoft Entra ID"},
+	{Value: azurefoundryconfig.APIKey, Title: "API key"},
+	{Value: azurefoundryconfig.EntraID, Title: "Entra ID"},
 }
 
 // Types of deployment Microsoft prices the models at, by the share of the listed prices each bills at
@@ -41,12 +41,9 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          provider.ModelsURL(base),
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
-		AuthType:           provider.AuthTypeAPIKey,
 		KeyEnv:             []string{azurefoundryconfig.APIKeyEnv},
 		Aliases:            []string{"azure", "azure-ai-foundry", "azure-ai"},
 		DefaultModel:       azurefoundryconfig.DefaultModel,
-		ModelListing:       true,
-		HealthCheck:        true,
 		VisionToolMessages: true,
 		PerModelMode:       mode,
 		Resolve:            resolve,
@@ -65,21 +62,21 @@ func (specs) Specs() []provider.Spec {
 				Help:    "Global standard bills at the listed prices. A Data Zone deployment bills at 1.1 times them, and GPT-6 models in the EU zone at 1.2 times.",
 				Default: provider.AzureGlobal, Options: config.Options(deployments...)},
 			{Key: azurefoundryconfig.EntraScope, Title: "Entra scope", About: "The scope of the tokens that Microsoft Entra ID gives icebath.",
-				Help: "Left empty, the scope is https://ai.azure.com/.default.", Default: "", Zero: "Azure AI scope", Advanced: true},
+				Default: azurefoundryconfig.DefaultScope, Advanced: true},
 		},
 		Account: []config.Setting{
-			{Key: azurefoundryconfig.AuthMode, Title: "Sign-in method", About: "How this account signs in to Azure Foundry.", Default: "",
-				Options: config.Options(append([]config.Option{{Value: "", Title: "Same as the provider", About: "The method the provider is set to"}},
-					modes...)...)},
+			{Key: azurefoundryconfig.AuthMode, Title: "Sign-in method", About: "How this account signs in to Azure Foundry.",
+				Help: "Empty takes the provider's.", Default: "", Empty: true,
+				Options: config.Options(modes...)},
 			{Key: azurefoundryconfig.TenantID, Title: "Tenant ID", About: "The ID of the Microsoft Entra tenant that the service principal is in.",
-				Help: "Such as 72f988bf-86f1-41af-91ab-2d7cd011db47, from the Azure portal.", Default: "", Zero: "From AZURE_TENANT_ID"},
+				Help: "Empty reads AZURE_TENANT_ID.", Default: "", Empty: true},
 			{Key: azurefoundryconfig.ClientID, Title: "Client ID", About: "The app ID of the service principal or managed identity.",
-				Help: "Such as 0d4b6e1a-1b2c-4d3e-8f9a-0b1c2d3e4f5a, from the Azure portal.", Default: "", Zero: "From AZURE_CLIENT_ID"},
-			{Key: azurefoundryconfig.ClientSecret, Title: "Client secret", About: "Your client secret for the service principal.",
-				Help: "Left empty, the variable AZURE_CLIENT_SECRET is used.", Default: "", Secret: true},
+				Help: "Empty reads AZURE_CLIENT_ID.", Default: "", Empty: true},
+			{Key: azurefoundryconfig.ClientSecret, Title: "Client secret", About: "Your client secret for the service principal.", Default: "",
+				Secret: true},
 			azurefoundryconfig.CertificateFile,
 			{Key: azurefoundryconfig.CertificatePassword, Title: "Certificate password", About: "Your password for the certificate file.",
-				Help: "Left empty, the variable AZURE_CLIENT_CERTIFICATE_PASSWORD is used.", Default: "", Secret: true},
+				Default: "", Secret: true},
 		},
 	}}
 }

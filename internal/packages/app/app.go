@@ -171,7 +171,7 @@ func (p *page) load(busy bool, then func() tea.Cmd) tea.Cmd {
 	}
 	busy = busy && !p.hub.Waiting()
 	if busy {
-		p.hub.Busy("Reading the programs…")
+		p.hub.Busy("Reading the programs...")
 	}
 	read := tui.Async(func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &packagesv1.ListRequest{Profile: p.profile})

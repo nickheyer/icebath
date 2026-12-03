@@ -20,6 +20,8 @@ type leaderState struct {
 	n     int
 	wait  time.Duration
 	sheet leaderSheet
+	// key is the leader press that opened the sheet. A terminal gets it when no key follows.
+	key tea.KeyPressMsg
 }
 
 // The wait of the leader of the count ran out
@@ -49,15 +51,24 @@ func (m *Model) startsLeader(target *entry, msg tea.KeyPressMsg) bool {
 	return !raw(target.card) || passes(target.card, msg)
 }
 
+// rawLeaderWait is a terminal's leader wait when no wait is set.
+// Vim waits as long for the rest of a mapping.
+const rawLeaderWait = time.Second
+
 // Shows the keys after the leader, which then wait for a key; for no longer than the wait when one is set
-func (m *Model) beginLeader() tea.Cmd {
+func (m *Model) beginLeader(target *entry) tea.Cmd {
 	m.leader.on = true
 	m.leader.n++
-	if m.leader.wait <= 0 {
+	wait := m.leader.wait
+	// A terminal always has a wait, so its program gets a lone leader.
+	if wait <= 0 && target != nil && raw(target.card) {
+		wait = rawLeaderWait
+	}
+	if wait <= 0 {
 		return m.wake()
 	}
 	n := m.leader.n
-	return tea.Batch(m.wake(), tea.Tick(m.leader.wait, func(time.Time) tea.Msg { return leaderTickMsg{n: n} }))
+	return tea.Batch(m.wake(), tea.Tick(wait, func(time.Time) tea.Msg { return leaderTickMsg{n: n} }))
 }
 
 // Closes the keys after the leader once their wait ran out, unless a key, a click or another leader came first, which leaves what shows as
@@ -68,12 +79,21 @@ func (m *Model) leaderRanOut(msg leaderTickMsg) tea.Cmd {
 		return nil
 	}
 	m.leader.on = false
+	// A terminal gets the lone leader, which nano and Emacs use.
+	target := m.overlay
+	if target == nil {
+		target = m.focused()
+	}
+	if target != nil && raw(target.card) {
+		return tea.Batch(m.send(target, m.leader.key), m.wake())
+	}
 	return m.wake()
 }
 
-// Key after the leader: the leader again reaches the window as itself, for programs that use it; a key that cancels closes the keys and
-// does nothing more; a key after the leader fires the first of its actions and commands that does something for the window in hand; and
-// any other key closes the keys with nothing done, the window rattling so the press is felt
+// leaderKey handles the key after the leader.
+// The leader again reaches the window, and a cancel key closes the sheet.
+// A bound key fires its first action that works in the focused window.
+// A terminal gets any other key after the leader, and any other window rattles.
 func (m *Model) leaderKey(target *entry, msg tea.KeyPressMsg) tea.Cmd {
 	m.leader.on = false
 	second := m.keys.After(msg)
@@ -90,6 +110,10 @@ func (m *Model) leaderKey(target *entry, msg tea.KeyPressMsg) tea.Cmd {
 		if m.leads(id) {
 			return tea.Batch(m.Fire(id), m.wake())
 		}
+	}
+	// A terminal gets an unbound pair as typed, so Emacs still saves with C-x C-s.
+	if target != nil && raw(target.card) {
+		return tea.Batch(m.send(target, m.leader.key), m.send(target, msg), m.wake())
 	}
 	return tea.Batch(m.nudge(), m.wake())
 }

@@ -156,7 +156,7 @@ func (d desk) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 		screen, captured = cutools.ReadSummary(call.Result)
 	}
 	if !decoded && !captured {
-		// A result too long for the chat that went to a file, which the guard leaves to a view whose call carries a screenshot
+		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a screenshot
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	switch action {

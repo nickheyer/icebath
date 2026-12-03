@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -99,20 +100,42 @@ func (s *stoodLayer) stand() *stoodLayer {
 // or parse, an administrator's file Remote Config ignores
 var NoticeOut io.Writer = os.Stderr
 
-// Gives a warning about the file of settings at the path on the terminal, and to the log as a record the terminal never shows, so the
-// person at the terminal reads it once and the log keeps it whatever the terminal shows of the log
-func tell(notice, record, path string) {
-	fmt.Fprintln(NoticeOut, notice)
+// Gives a warning about the file of settings at the path to the person, and to the log as a record the terminal never shows: through the
+// teller once one is named, so it reaches the window of every profile, else on the terminal
+func (c *core) tell(notice, record, path string) {
+	c.toldMu.Lock()
+	teller := c.teller
+	c.toldMu.Unlock()
+	if teller != nil {
+		teller(record)
+	} else {
+		fmt.Fprintln(NoticeOut, notice)
+	}
 	log.Warn().Bool(logx.Told, true).Str("path", path).Msg(record)
 }
 
-// Version of a file as reads compare it, its time and size; empty when it is not there
+// Names how the warnings about the settings files reach the person from now on, such as a broken config.yaml found while a window runs:
+// the windows show it rather than the terminal they draw over
+func (c *Config) Telling(teller func(text string)) {
+	c.toldMu.Lock()
+	defer c.toldMu.Unlock()
+	c.teller = teller
+}
+
+// Version of a file as reads compare it, as fsx.Version stamps it; empty when it is not there
 func version(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return ""
+	return fsx.Version(path)
+}
+
+// Versions of the files at the paths as one stamp, and whether every one was settled (fsx.Settled), so what was read from them may be kept
+// while the stamp stays
+func versions(paths ...string) (string, bool) {
+	stamps, all := make([]string, len(paths)), true
+	for i, path := range paths {
+		stamp, settled := fsx.Settled(path)
+		stamps[i], all = stamp, all && settled
 	}
-	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
+	return strings.Join(stamps, "|"), all
 }
 
 // config.yaml of one scope, read again whenever its version changes: one stat for each read of a setting, as reads cache by the version of
@@ -122,12 +145,28 @@ type fileLayer struct {
 	core *core
 	path string
 	mu   sync.RWMutex
+	// Held by one goroutine's writes at a time, together with the lock beside the file (batch.go); a write nested inside another write of
+	// the same goroutine joins it
+	writing sync.Mutex
+	// Goroutine that holds writing, how many of its writes hold it now, and the release of the lock beside the file; under owning
+	owning sync.Mutex
+	owner  uint64
+	depth  int
+	unlock func()
 	// Settings of the file as last read, every name as the file spells it
 	tree map[string]any
 	// Names of each mapping of the file as last read in the order it writes them, by the names on the way to it
 	names map[string][]string
-	// Version of the file the last read saw
-	seen string
+	// Version of the file the last read saw, and whether it was settled then (fsx.Settled), so the read serves while the version stays;
+	// one of a file changed too lately to tell is read again
+	seen    string
+	settled bool
+	// Bytes the last good read parsed and what they gave, so a read of the same bytes again neither parses nor copies them
+	parsed      []byte
+	parsedTree  map[string]any
+	parsedNames map[string][]string
+	// Bytes the last read found, nil for a file not there, so a read that finds others tells Fresh before anything reads them
+	took []byte
 	// Whether the file was read once at all, and whether it parsed once in this process, so a broken file goes on serving what it held then
 	read, good bool
 }
@@ -185,17 +224,18 @@ func kindOf(doc any) string {
 	return "something else"
 }
 
-// Settings of the file as it is now and the order of their names, read again first when its version changed
+// Settings of the file as it is now and the order of their names, read again first when its version changed or the last read was of a
+// file changed too lately to tell
 func (f *fileLayer) current() (map[string]any, map[string][]string) {
 	f.mu.RLock()
-	tree, names, fresh := f.tree, f.names, f.read && f.seen == version(f.path)
+	tree, names, fresh := f.tree, f.names, f.read && f.settled && f.seen == version(f.path)
 	f.mu.RUnlock()
 	if fresh {
 		return tree, names
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.read || f.seen != version(f.path) {
+	if !f.read || !f.settled || f.seen != version(f.path) {
 		f.reread()
 	}
 	return f.tree, f.names
@@ -275,12 +315,23 @@ func (f *fileLayer) load() error {
 	return nil
 }
 
-// Reads the file under f.mu: a good read keeps a copy of it, a failed one falls back and is told
+// Reads the file under f.mu: a good read keeps a copy of it, a failed one falls back and is told. The same bytes the last good read parsed
+// serve as they are, as while the file changed too lately for its version to tell it is read at each look
 func (f *fileLayer) reread() {
-	f.read, f.seen = true, version(f.path)
+	f.read = true
+	f.seen, f.settled = fsx.Settled(f.path)
 	data, err := os.ReadFile(f.path)
+	// Other bytes than the last read found are told before the caller lets go of the lock and anything reads what they gave
+	if !bytes.Equal(data, f.took) {
+		defer f.core.freshened(f.core.profileOfFile(f.path))
+	}
+	f.took = data
 	if errors.Is(err, fs.ErrNotExist) {
-		f.tree, f.names, f.good = map[string]any{}, nil, true
+		f.tree, f.names, f.good, f.parsed = map[string]any{}, nil, true, nil
+		return
+	}
+	if err == nil && f.parsed != nil && bytes.Equal(data, f.parsed) {
+		f.tree, f.names = f.parsedTree, f.parsedNames
 		return
 	}
 	var doc *yaml.Node
@@ -290,6 +341,7 @@ func (f *fileLayer) reread() {
 	}
 	if err == nil {
 		f.tree, f.names, f.good = next, orderOf(doc), true
+		f.parsed, f.parsedTree, f.parsedNames = data, f.tree, f.names
 		Backup(f.path, Good, BackupKeep)
 		return
 	}
@@ -319,7 +371,7 @@ func (f *fileLayer) warn(err error, fallback string) {
 			message += " A copy of the broken file was saved to " + copied + "."
 		}
 	}
-	tell(fmt.Sprintf("⚠ %s\n  The error: %s.", message, details(err)), message+" The error: "+details(err)+".", f.path)
+	f.core.tell(fmt.Sprintf("⚠ %s\n  The error: %s.", message, details(err)), message+" The error: "+details(err)+".", f.path)
 }
 
 // The file as it is on disk now, under f.mu: its text, its document and the settings it holds; nothing for a file that is not there, the

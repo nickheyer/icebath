@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
@@ -32,11 +33,13 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Task boards", Value: "Can't be read", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
+	// The list leads with the default board even before it is made, and only made boards count
+	listed = slices.DeleteFunc(listed, func(b board.Board) bool { return !r.boards.Made(b.Slug) })
 	if len(listed) == 0 {
 		if ask.Depth == status.Brief {
 			return nil
 		}
-		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Task boards", Value: "None", Mark: status.Off}}}}
+		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Task boards", Mark: status.Off}}}}
 	}
 	_, running, _ := r.boards.Running(ctx)
 	row := status.Row{Label: "Task boards", Value: strs.Count(len(listed), "board") + ", " + strs.Agreeing(running, "task", "runs", "run") +

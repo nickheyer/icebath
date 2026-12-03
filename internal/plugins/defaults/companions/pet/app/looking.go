@@ -53,7 +53,7 @@ func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
 
 // Direction from the pet toward what is worth a look now, pet.Front for what lies over the pet itself, false for nothing or a pet not
 // drawn: the pointer while it moved lately, else the approval or the question that waits, else a toast that shows, else where the session
-// does what it does, as the chat says
+// does what it does, as the window says
 func (c *companion) lookAt(a tui.Activity, doing bool) (int, bool) {
 	l := c.shown
 	if !c.seat.ok || !c.inset.shown || l == nil {

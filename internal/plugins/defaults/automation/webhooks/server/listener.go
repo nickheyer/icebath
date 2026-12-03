@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -67,12 +68,12 @@ func inboxLock(cfg *config.Config) string { return filepath.Join(folder(cfg), "i
 
 // Address the listener takes as the settings say
 func (s *Service) wanted() string {
-	return cmp.Or(strings.TrimSpace(s.config.GetString(webhooksconfig.Address)), webhooksconfig.DefaultAddress)
+	return strings.TrimSpace(s.config.GetString(webhooksconfig.Address))
 }
 
 // Address the listener takes as the settings write it, every ${NAME} kept: what a person is told of it
 func (s *Service) written() string {
-	return cmp.Or(strings.TrimSpace(cast.ToString(s.config.Written(webhooksconfig.Address))), webhooksconfig.DefaultAddress)
+	return strings.TrimSpace(cast.ToString(s.config.Written(webhooksconfig.Address)))
 }
 
 // Whether the listener takes events from this computer alone
@@ -130,11 +131,35 @@ func (s *Service) Start(ctx context.Context, _ *runner.Runner) error {
 			log.Warn().Err(err).Msg("The webhook listener did not close cleanly")
 		}
 	}()
-	s.keep()
-	return runner.Every(ctx, func() time.Duration { return keepEvery }, func(context.Context) error {
-		s.keep()
-		return nil
+	// While the webhooks are off, only a settings change starts the next look
+	changed := make(chan struct{}, 1)
+	stop := s.config.Follow(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
 	})
+	defer stop()
+	for {
+		s.keep()
+		var t *time.Timer
+		var timer <-chan time.Time
+		if s.config.GetBool(webhooksconfig.Enabled) {
+			t = time.NewTimer(keepEvery)
+			timer = t.C
+		}
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		case <-timer:
+		}
+		if t != nil {
+			t.Stop()
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
 }
 
 // Why the webhooks are not ready: no icebath of this computer listens where services post to, with why; empty once one does, and while
@@ -293,6 +318,12 @@ func (s *Service) listen() {
 		return
 	}
 	address, written := s.wanted(), s.written()
+	// An address the settings can't take would listen at the default in its place
+	if err := tools.Unusable(s.config, webhooksconfig.Address, webhooksconfig.Public); err != nil {
+		s.say(listenerStatus{Address: address, Written: written, Problem: err.Error()})
+		release()
+		return
+	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		s.say(listenerStatus{Address: address, Written: written, Problem: fmt.Sprintf("Could not take %s: %v. Pick another address under "+

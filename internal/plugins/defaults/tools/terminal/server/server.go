@@ -1,4 +1,4 @@
-// Lines a person runs in a chat after a !: run in their own shell in the chat's folder on the machine the server runs on, what each prints
+// Lines a person runs in a window after a !: run in their own shell in the session's folder on the machine the server runs on, what each prints
 // told as it comes, its secrets masked, and kept beside the session for its transcript, never read by the model
 package server
 
@@ -56,8 +56,8 @@ func (s *service) Mount(services *connect.Server) {
 	linesv1connect.RegisterLineServiceHandler(services, s)
 }
 
-// Settings and folder of the chat: the profile asked for, else the window's, with the folder of its session when it has one, which must be
-// of that profile, else the folder given
+// Settings and folder of the window: the profile asked for, else the terminal's, with the folder of its session when it has one, which must
+// be of that profile, else the folder given
 func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*config.Config, string, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -90,10 +90,10 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	}
 	line := &linesv1.Line{Time: timestamppb.Now(), Command: request.GetLine(), Folder: folder}
 	if folder == "" || !fsx.IsDir(folder) {
-		line.Error = "The folder of this chat is not on this computer, so the line was not run."
+		line.Error = "The folder of this session is not on this computer, so the line was not run."
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
-	// The profile's environment as its commands get it, which carries the profile of the chat so an icebath the line starts works on that
+	// The profile's environment as its commands get it, which carries the profile of the session so an icebath the line starts works on that
 	// profile
 	env := s.terminal.ChildEnv(cfg, map[string]string{"TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat", "GIT_PAGER": "cat"})
 	cmd := shellCommand(request.GetShell(), request.GetLine(), env)
@@ -107,7 +107,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	}
 	p.Own(s.terminal.Supervisor)
 	defer p.Release()
-	terminal.RegisterChild(cfg, p.Pid(), "a line the person ran in a chat")
+	terminal.RegisterChild(cfg, p.Pid(), "a line the person ran in a window")
 	var output strings.Builder
 	var sent error
 	read := make(chan struct{})
@@ -202,9 +202,9 @@ func tail(output string) (string, bool) {
 	return kept, len(kept) < len(output)
 }
 
-// File of the lines a person ran in a session, beside its other files in the profile's sessions folder
+// File of the lines a person ran in a session, in the profile's folder of shell output
 func file(cfg *config.Config, session string) string {
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "sessions", session+".shell.jsonl")
+	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "shell-output", session+".jsonl")
 }
 
 // Adds the line to its session's file

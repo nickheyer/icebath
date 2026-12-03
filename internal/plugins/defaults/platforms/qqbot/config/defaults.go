@@ -15,8 +15,8 @@ func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: AppID, Title: "App id", About: "The app id of your QQ bot.",
 			Help: "Leave it and the secret out to make a bot here: icebath then shows an address whose code you scan with QQ.", Default: "",
-			Zero: "Made here", Env: []string{"QQ_APP_ID"}},
-		{Key: ClientSecret, Title: "Client secret", About: "The secret of the bot's app.", Default: "", Secret: true, Zero: "Made here",
+			Empty: true, Env: []string{"QQ_APP_ID"}},
+		{Key: ClientSecret, Title: "Client secret", About: "The secret of the bot's app.", Default: "", Secret: true, Empty: true,
 			Env: []string{"QQ_CLIENT_SECRET"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "QQ", gatewayconfig.Has{Reactions: true, Off: true, Quotes: true})...)

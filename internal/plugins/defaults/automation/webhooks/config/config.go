@@ -19,6 +19,12 @@ const (
 	Secret = Key + ".secret"
 )
 
+// CoalesceWindow and CoalesceMaxWait are a group's default quiet and longest wait, in seconds.
+const (
+	CoalesceWindow  = 30
+	CoalesceMaxWait = 300
+)
+
 // Settings of the one listener of this computer that services post the events of every profile to, kept once for every profile
 const (
 	ListenerKey = "webhook_listener"

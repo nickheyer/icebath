@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// How a chat shows the calls of one tool, for a tool whose arguments and text are not the best way to read it
+// How a window shows the calls of one tool, for a tool whose arguments and text are not the best way to read it
 type View struct {
 	// Tool shown this way, by name, or the view the tools of one kind name as theirs, such as those of MCP servers
 	Tool string
@@ -31,13 +31,13 @@ type View struct {
 	// Only the newest call of the tool in a reply shows its result, the others their line alone: for a tool whose every result holds all
 	// it keeps, such as a task list
 	Latest bool
-	// Settings the view reads, by key, which a chat hands it in Call.Settings as they change
+	// Settings the view reads, by key, which a window hands it in Call.Settings as they change
 	Settings []string
 	// How many tasks of its list a call of a tool that keeps one leaves done, and of how many; false for a call that tells none
 	Tasks func(call Call) (done, total int, ok bool)
 }
 
-// Call of a tool as a chat has it
+// Call of a tool as a window has it
 type Call struct {
 	Arguments string
 	// Text of the result, empty while the call runs: as the tool returned it, out of the block outside content is handed the model in, and
@@ -60,14 +60,14 @@ type Shown struct {
 	Rows   []string
 	// The rows show until the user folds them
 	Open bool
-	// Pictures among the rows, each drawn before the row it names by the chat through the kit's picture element, as its terminal draws
+	// Pictures among the rows, each drawn before the row it names by the window through the kit's picture element, as its terminal draws
 	// pictures and Images asks; none for rows of text alone
 	Pictures []*Picture
 }
 
 // Picture of a result and the row it is drawn before
 type Picture struct {
-	// Small copy of it as PNG or JPEG bytes, and the file of it at full size, which only a chat on the machine that made it can read
+	// Small copy of it as PNG or JPEG bytes, and the file of it at full size, which only a window on the machine that made it can read
 	Data []byte
 	Path string
 	// The same as base64 text in place of Data, for a picture handed as text: its bytes are decoded off the UI loop, as a picture is laid out
@@ -80,10 +80,11 @@ type Registrant interface {
 	Views() []View
 }
 
-// What a chat docks above its prompt for the session it shows, such as the background processes its commands left running: read again
-// every second and a half while the session works or something docked counts by the second, every ten seconds otherwise
+// What a window docks above its prompt for the session it shows, such as the background processes its commands left running: read again
+// every second and a half while the session works or something docked counts by the second, and otherwise only when the session tells
+// something
 type Dock struct {
-	// Reads what the dock shows of the session, off the UI loop, for the profile of the chat that shows it, which may be another than its
+	// Reads what the dock shows of the session, off the UI loop, for the profile of the window that shows it, which may be another than its
 	// window's; nil shows nothing
 	Load func(ctx context.Context, profile, session string) (Docked, error)
 }
@@ -91,13 +92,13 @@ type Dock struct {
 // What a dock shows of a session at a moment
 type Docked interface {
 	// Rows at the width, at most limit of what it lists, one line when folded; none when there is nothing to show. Asked on the UI loop on
-	// every frame the chat is drawn, so it lays out what Load read and reads nothing itself
+	// every frame the window is drawn, so it lays out what Load read and reads nothing itself
 	Rows(width, limit int, now time.Time, t theme.Theme, folded bool) []string
 	// Whether something it shows counts by the second, such as a process still running
 	Live(now time.Time) bool
 }
 
-// Registrant that docks rows in the chats, reading them through the connection. A registrant that docks says so by having this too
+// Registrant that docks rows in the windows, reading them through the connection. A registrant that docks says so by having this too
 type Docker interface {
 	Docks(conn *connect.Client) []Dock
 }
@@ -138,8 +139,8 @@ func (r *Registry) Docks(conn *connect.Client) []Dock {
 	return docks
 }
 
-// Places of what a chat shows around its transcript: over its four corners, in rows above it and in rows below it, and beside its bottom
-// right in room the chat makes for them
+// Places of what a window shows around its transcript: over its four corners, in rows above it and in rows below it, and beside its bottom
+// right in room the window makes for them
 const (
 	TopLeft     = "top-left"
 	TopRight    = "top-right"
@@ -171,19 +172,19 @@ func Room(width, rows, cols, height int) (gutter, band int) {
 	return 0, 0
 }
 
-// Ambient told the screen cell its boxes beside the transcript start at, their top left, each time the chat in view is drawn, and when
+// Ambient told the screen cell its boxes beside the transcript start at, their top left, each time the window in view is drawn, and when
 // they are not drawn: for an image the terminal places over them by position
 type Seated interface {
 	Seated(x, y int, shown bool)
 }
 
-// Corners of the transcript a chat lays boxes over, by the place each is
+// Corners of the transcript a window lays boxes over, by the place each is
 var corners = []struct {
 	place  string
 	corner render.Corner
 }{{TopLeft, render.TopLeft}, {TopRight, render.TopRight}, {BottomLeft, render.BottomLeft}, {BottomRight, render.BottomRight}}
 
-// What a chat shows around its transcript besides the docks of its session, such as the ambient widgets of extensions. Only the chat in
+// What a window shows around its transcript besides the docks of its session, such as the ambient widgets of extensions. Only the window in
 // view, the one focused last, shows it
 type Ambient interface {
 	// Rows of the place at the width: a stack of boxes for a corner, a transcript of the rows given under it; whole rows for a dock
@@ -191,18 +192,18 @@ type Ambient interface {
 	// Count that moves each time what it shows changed, so the rows drawn of it are drawn again only then
 	Version() uint64
 	// Moves what turns on its own, such as the spinner of a part whose first lines are on their way, by the seconds passed: whether what
-	// it shows changed. The chat in view steps it with its frames
+	// it shows changed. The window in view steps it with its frames
 	Animate(dt float64) bool
 	// Whether the frames have to keep coming for it, as while such a spinner turns
 	Awake() bool
 }
 
-// Registrant that shows things around the chats, reading them through the connection. A registrant that does says so by having this too
+// Registrant that shows things around the windows, reading them through the connection. A registrant that does says so by having this too
 type Ambienter interface {
 	Ambient(conn *connect.Client) Ambient
 }
 
-// What every registrant that has one shows around the chats, those of a registry registered into this one with them
+// What every registrant that has one shows around the windows, those of a registry registered into this one with them
 func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	var out []Ambient
 	for _, registrant := range r.registrants {
@@ -216,10 +217,10 @@ func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	return out
 }
 
-// Sizes a surround keeps the rows of before it lets go of them all, as a chat drawn at many sizes in turn would grow it without end
+// Sizes a surround keeps the rows of before it lets go of them all, as a window drawn at many sizes in turn would grow it without end
 const surroundKept = 32
 
-// What the ambients show around a chat: their rows kept and drawn again only once one of them changed, or at a size or look not drawn yet
+// What the ambients show around a window: their rows kept and drawn again only once one of them changed, or at a size or look not drawn yet
 type Surround struct {
 	ambients []Ambient
 	// Versions of the ambients the kept rows were drawn at, and those rows by where, at what size and in what look
@@ -241,7 +242,7 @@ func NewSurround(ambients []Ambient) *Surround {
 	return &Surround{ambients: ambients}
 }
 
-// Whether nothing shows around the chats
+// Whether nothing shows around the windows
 func (s *Surround) Empty() bool { return s == nil || len(s.ambients) == 0 }
 
 // Moves what the ambients turn on their own by the seconds passed: whether any of them changed what it shows
@@ -384,8 +385,8 @@ func (r *Registry) Settings() []string {
 // it does not show, which reads as Failure tells it, nor a result saved to a file for being too long, which reads as Saved tells it, unless
 // the tool put something of its own in Display to show in its place, such as a picture or the content an MCP server handed back; where it
 // shows nothing, the text the tool put in Display shows as Displayed lays it out. The views are made once and kept by tool, made again only
-// after another registrant came, and what a view makes of a call is kept by what the call holds, so a chat that draws a call again, as a
-// resize or a reply going on does, draws it from memory; the pictures it shows the chat draws as the kit lays them out
+// after another registrant came, and what a view makes of a call is kept by what the call holds, so a window that draws a call again, as a
+// resize or a reply going on does, draws it from memory; the pictures it shows the window draws as the kit lays them out
 func (r *Registry) View(tool string) (View, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -434,7 +435,7 @@ func (v View) guarded() View {
 	return v
 }
 
-// What the view's Result shows of a call, read as the tool returned it: where a result too long for the chat went, that it is the same as
+// What the view's Result shows of a call, read as the tool returned it: where a result too long for the window went, that it is the same as
 // the one before, the failure of a call the view does not show failed, else what the view shows, else what the tool put in Display
 func showing(result func(call Call, width int, look theme.Theme) *Shown, fails bool, call Call, width int, look theme.Theme) *Shown {
 	call.Result = tools.Unwrapped(call.Result)
@@ -476,7 +477,7 @@ type basis struct {
 // Seed of the sums of what is kept
 var seed = maphash.MakeSeed()
 
-// What is kept of the call by the view of the tool: the sum of its texts, read once for the very texts of the call before since the chat
+// What is kept of the call by the view of the tool: the sum of its texts, read once for the very texts of the call before since the window
 // asks for its line and its result one after the other, and of every setting the call is handed, each summed on its own and the sums
 // added, so their order does not matter and a view that reads one it did not name still sees it change
 func keyOf(kind int, tool string, call Call, width int, look theme.ID) basis {
@@ -570,7 +571,7 @@ func (m *memory[T]) keep(key basis, made T) {
 	m.newer[key] = made
 }
 
-// Views plugins register, read by the chats
+// Views plugins register, read by the windows
 type Views struct {
 	Registry
 }

@@ -21,7 +21,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
 	shellhooks "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	hooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1/hooksv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -150,7 +149,7 @@ func add(service hooksv1connect.HooksServiceClient) *cobra.Command {
 		Example: "  icebath hooks add pre_tool_call ~/hooks/check.sh --tools terminal\n  icebath hooks add session_start \"notify-send 'Session started'\"",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.Add(cmd.Context(), &hooksv1.AddRequest{Profile: picked.Picked(cmd.Context()), Event: args[0], Command: args[1],
+			response, err := service.Add(cmd.Context(), &hooksv1.AddRequest{Event: args[0], Command: args[1],
 				Matcher: tools, Timeout: int32(limit), FailClosed: block})
 			if err != nil {
 				return failed(cmd, err)
@@ -180,7 +179,7 @@ func consent(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, even
 		fmt.Fprintln(c.Out(), "It stays in your settings and does not run until you allow it.")
 		return nil
 	}
-	response, err := service.Allow(cmd.Context(), &hooksv1.AllowRequest{Profile: picked.Picked(cmd.Context()), Event: event, Command: command})
+	response, err := service.Allow(cmd.Context(), &hooksv1.AllowRequest{Event: event, Command: command})
 	if err != nil {
 		return failed(cmd, err)
 	}
@@ -200,7 +199,7 @@ func edit(service hooksv1connect.HooksServiceClient) *cobra.Command {
 		Example: "  icebath hooks edit pre_tool_call ~/hooks/check.sh --tools 'terminal|write_file' --time-limit 30",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			request := &hooksv1.EditRequest{Profile: picked.Picked(cmd.Context()), Event: args[0], Command: args[1], To: to, Matcher: tools,
+			request := &hooksv1.EditRequest{Event: args[0], Command: args[1], To: to, Matcher: tools,
 				Timeout: int32(limit), FailClosed: block}
 			for flag, field := range map[string]string{"command": shellconfig.Command, "tools": shellconfig.Matcher, "time-limit": shellconfig.Timeout,
 				"block-when-fails": shellconfig.Block} {
@@ -237,7 +236,7 @@ func remove(service hooksv1connect.HooksServiceClient) *cobra.Command {
 		Example: "  icebath hooks remove pre_tool_call ~/hooks/check.sh",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.Remove(cmd.Context(), &hooksv1.RemoveRequest{Profile: picked.Picked(cmd.Context()), Event: args[0], Command: args[1]})
+			response, err := service.Remove(cmd.Context(), &hooksv1.RemoveRequest{Event: args[0], Command: args[1]})
 			if err != nil {
 				return failed(cmd, err)
 			}
@@ -267,7 +266,7 @@ func allow(service hooksv1connect.HooksServiceClient) *cobra.Command {
 
 // Webhook the text names: its key, its name or its address; nil with a message when none does
 func findWebhook(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, text string) (*hooksv1.Webhook, error) {
-	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{})
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +302,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 		Example: "  icebath hooks webhooks add https://example.com/hooks --event post_tool_call --event session_end",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.AddWebhook(cmd.Context(), &hooksv1.AddWebhookRequest{Profile: picked.Picked(cmd.Context()), Url: args[0], Events: events})
+			response, err := service.AddWebhook(cmd.Context(), &hooksv1.AddWebhookRequest{Url: args[0], Events: events})
 			if err != nil {
 				return failed(cmd, err)
 			}
@@ -335,7 +334,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := service.EditWebhook(cmd.Context(), &hooksv1.EditWebhookRequest{Profile: picked.Picked(cmd.Context()), Key: webhook.GetKey(),
+			response, err := service.EditWebhook(cmd.Context(), &hooksv1.EditWebhookRequest{Key: webhook.GetKey(),
 				Field: field, Value: value})
 			if err != nil {
 				return failed(cmd, err)
@@ -354,7 +353,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := service.RemoveWebhook(cmd.Context(), &hooksv1.RemoveWebhookRequest{Profile: picked.Picked(cmd.Context()), Key: webhook.GetKey()})
+			response, err := service.RemoveWebhook(cmd.Context(), &hooksv1.RemoveWebhookRequest{Key: webhook.GetKey()})
 			if err != nil {
 				return failed(cmd, err)
 			}
@@ -372,7 +371,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			response, err := service.TestWebhook(cmd.Context(), &hooksv1.TestWebhookRequest{Profile: picked.Picked(cmd.Context()), Key: webhook.GetKey()})
+			response, err := service.TestWebhook(cmd.Context(), &hooksv1.TestWebhookRequest{Key: webhook.GetKey()})
 			if err != nil {
 				return failed(cmd, err)
 			}
@@ -436,7 +435,7 @@ func drifted(was, now time.Time) string {
 
 // Prints the hooks by event with their states, then the webhooks with theirs
 func listed(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error {
-	response, err := service.List(cmd.Context(), &hooksv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	response, err := service.List(cmd.Context(), &hooksv1.ListRequest{})
 	if err != nil {
 		return err
 	}
@@ -532,7 +531,7 @@ func listed(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error
 // Fires every hook of the event once on its sample event, the payload file's fields over it, and prints how each run went
 func tested(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, event, tool, file string) error {
 	out := cmd.OutOrStdout()
-	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{})
 	if err != nil {
 		return err
 	}
@@ -568,7 +567,7 @@ func tested(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, event
 			fmt.Fprintf(out, "⚠ %s does not hold a JSON object, so the made-up event is used as it is.\n", file)
 		}
 	}
-	response, err := service.Test(cmd.Context(), &hooksv1.TestRequest{Profile: picked.Picked(cmd.Context()), Event: event, Tool: tool, Payload: payload})
+	response, err := service.Test(cmd.Context(), &hooksv1.TestRequest{Event: event, Tool: tool, Payload: payload})
 	if err != nil {
 		return err
 	}
@@ -622,7 +621,7 @@ func printRun(out io.Writer, run *hooksv1.Run) {
 
 // Takes every allowlist entry of the command off and says how soon running icebaths stop running it
 func revoked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, command string) error {
-	response, err := service.Revoke(cmd.Context(), &hooksv1.RevokeRequest{Profile: picked.Picked(cmd.Context()), Command: command})
+	response, err := service.Revoke(cmd.Context(), &hooksv1.RevokeRequest{Command: command})
 	if err != nil {
 		return failed(cmd, err)
 	}
@@ -639,7 +638,7 @@ func revoked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, comm
 
 // Checks every hook for its script, consent, drift and answer, and counts the problems
 func checked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error {
-	response, err := service.Check(cmd.Context(), &hooksv1.CheckRequest{Profile: picked.Picked(cmd.Context())})
+	response, err := service.Check(cmd.Context(), &hooksv1.CheckRequest{})
 	if err != nil {
 		return err
 	}

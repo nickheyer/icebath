@@ -23,16 +23,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the runs
-const Screen = "runs"
-
-// Screen of the sessions list, which opens a session by its id in the chat in front
-const sessionsScreen = "sessions"
+// Screen of the runs, and the keymap context of its list
+const (
+	Screen      = "runs"
+	runsContext = "runs"
+)
 
 // How often the list of runs is read again while it is shown
 const refresh = 2 * time.Second
@@ -49,12 +50,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	known := Places{}
 	return []tui.Screen{{
 		ID:    Screen,
-		Group: tui.GroupSessions,
+		Group: tui.GroupAutomation,
 		Order: 60,
 		Title: "Runs",
 		Short: "See and stop replies that run with nobody watching",
 		Slash: []string{"runs"},
 		Usage: "[@profile]",
+		Where: map[string]string{runsContext: "runs"},
+		Actions: []keys.Action{{ID: "runs.clone", Context: runsContext, Label: "clone",
+			Doc: "Clone the session of the run into a new session of this terminal", Default: []string{"ctrl+t"}}},
 		Pickers: map[string]tui.Picker{runnerconfig.PickDeliver: {
 			Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 				return (&picker{kit: kit, hub: hub, service: service, ask: ask, known: known}).open()
@@ -204,13 +208,14 @@ func (r *runs) open() tea.Cmd {
 		Title:   "Runs",
 		Glyph:   t.Glyphs.Jobs,
 		Key:     Screen,
-		Context: cards.HubContext,
+		Context: runsContext,
+		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {}},
-		// The rows are made again only once the runs or the look changed, and once a second for how long each has run, the very rows handed
-		// back while they read the same
+		// The rows are made again only once the runs, what the server runs or the look changed, and once a second for how long each has run,
+		// the very rows handed back while they read the same
 		Rows: func() [][]string {
-			return r.table.of(r.gen, r.kit.Env.Theme.ID(), true, func() [][]string {
+			return r.table.of(r.gen+int(r.kit.SessionsVersion()), r.kit.Env.Theme.ID(), true, func() [][]string {
 				rows := make([][]string, len(r.rows))
 				for i, run := range r.rows {
 					rows[i] = r.cells(run)
@@ -244,8 +249,12 @@ func (r *runs) open() tea.Cmd {
 				return nil
 			}
 			var out []wm.Hint
-			if r.rows[i].GetSession() != "" {
-				out = append(out, wm.Hint{Action: "hub.use", Label: "open"})
+			switch {
+			case r.rows[i].GetSession() == "":
+			case r.runBy(r.rows[i]) != "":
+				out = append(out, wm.Hint{Action: "hub.use", Label: "view"}, wm.Hint{Action: "runs.clone"})
+			default:
+				out = append(out, wm.Hint{Action: "hub.use", Label: "open"}, wm.Hint{Action: "runs.clone"})
 			}
 			switch {
 			case i < r.live:
@@ -261,7 +270,13 @@ func (r *runs) open() tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				if session := r.rows[i].GetSession(); session != "" {
-					return tea.Batch(r.hub.Leave(), r.kit.Open(sessionsScreen, session))
+					return tea.Batch(r.hub.Leave(), r.kit.OpenSession(r.profile, session))
+				}
+				return nil
+			},
+			"runs.clone": func(_ *cards.List, i int) tea.Cmd {
+				if session := r.rows[i].GetSession(); session != "" {
+					return tea.Batch(r.hub.Leave(), r.kit.CloneSession(r.profile, session))
 				}
 				return nil
 			},
@@ -286,7 +301,7 @@ func (r *runs) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				r.hub.Busy("Reading the runs…")
+				r.hub.Busy("Reading the runs...")
 				r.reading = true
 				return r.load()
 			},
@@ -295,13 +310,29 @@ func (r *runs) open() tea.Cmd {
 	r.list.ToggleDetail()
 	hub, cmd := r.kit.Show(Screen, r.list)
 	r.hub = hub
-	r.hub.Busy("Reading the runs…")
+	// Who runs each session follows what the server runs while the list shows
+	unwatch := r.kit.WatchSessions(func() tea.Cmd { return r.kit.WM.Touch(r.hub) })
+	r.hub.OnClose(func() tea.Cmd {
+		unwatch()
+		return nil
+	})
+	r.hub.Busy("Reading the runs...")
 	r.reading = true
 	return tea.Batch(cmd, r.load(), r.watch())
 }
 
 func title(run *runnerv1.Run) string {
 	return cmp.Or(run.GetTitle(), run.GetSourceTitle(), run.GetSource())
+}
+
+// Who runs the session of the run when this terminal may not write it, empty when it may: a run going on in another icebath of this
+// computer is that icebath's
+func (r *runs) runBy(run *runnerv1.Run) string {
+	var owner *tui.Owner
+	if run.GetElsewhere() && run.GetState() == runner.Running {
+		owner = &tui.Owner{Process: "elsewhere"}
+	}
+	return r.kit.RunBy(run.GetSession(), owner)
 }
 
 // Cells of a row: what the run is, what started it and how it stands
@@ -354,6 +385,9 @@ func (r *runs) detail(run *runnerv1.Run) []string {
 		facts = append(facts, "Delivers to "+r.places.Said(run.GetDeliver()))
 	}
 	lines := []string{render.Dim(strings.Join(facts, " · "), t)}
+	if said := r.runBy(run); said != "" && run.GetSession() != "" {
+		lines = append(lines, render.Warm(said+" You can view it or clone it.", t))
+	}
 	if failure := run.GetFailure(); failure != "" {
 		lines = append(lines, render.Warm(strs.Full(failure), t))
 	}
@@ -481,7 +515,7 @@ func (r *runs) settle(run *runnerv1.Run, sent []*runnerv1.Sending, resend bool) 
 	if resend {
 		verb = "Sending again"
 	}
-	r.hub.Busy(verb + " the results of " + title(run) + "…")
+	r.hub.Busy(verb + " the results of " + title(run) + "...")
 	return tui.Call(r.hub, func() (string, error) {
 		var done string
 		for _, sending := range sent {
@@ -506,7 +540,7 @@ func (r *runs) settle(run *runnerv1.Run, sent []*runnerv1.Sending, resend bool) 
 }
 
 func (r *runs) stop(run *runnerv1.Run) tea.Cmd {
-	r.hub.Busy("Stopping " + title(run) + "…")
+	r.hub.Busy("Stopping " + title(run) + "...")
 	return tui.Call(r.hub, func() (*runnerv1.CancelResponse, error) {
 		return r.service.Cancel(r.kit.Env.Ctx, &runnerv1.CancelRequest{Profile: r.profile, Id: run.GetId()})
 	}, func(*runnerv1.CancelResponse) tea.Cmd {
@@ -538,7 +572,7 @@ func (p *picker) current() string {
 }
 
 func (p *picker) open() tea.Cmd {
-	p.hub.Busy("Reading the places to deliver to…")
+	p.hub.Busy("Reading the places to deliver to...")
 	return tui.Call(p.hub, func() (*runnerv1.TargetsResponse, error) {
 		return p.service.Targets(p.kit.Env.Ctx, &runnerv1.TargetsRequest{Profile: p.ask.Profile})
 	}, func(listed *runnerv1.TargetsResponse) tea.Cmd {
@@ -553,7 +587,7 @@ func (p *picker) open() tea.Cmd {
 			targets[target.GetKind()] = target
 			choices = append(choices, tui.Choice{ID: target.GetKind(), Title: target.GetTitle(), Detail: target.GetAbout(), Group: "Places"})
 		}
-		choices = append(choices, tui.Choice{ID: "typed", Title: "Several", Detail: "Addresses split by commas, such as origin,notice",
+		choices = append(choices, tui.Choice{ID: "typed", Title: "Several", Detail: "Addresses split by commas",
 			Group: "Places"})
 		current := p.current()
 		marked := current
@@ -563,7 +597,7 @@ func (p *picker) open() tea.Cmd {
 		if strings.Contains(current, ",") {
 			marked = "typed"
 		}
-		return p.kit.PickFrom(p.hub, cmp.Or(p.ask.Title, "Deliver to"), p.ask.Intro, cmp.Or(p.ask.Verb, "Choose"), choices, marked,
+		return p.kit.PickAsked(p.hub, p.ask, cmp.Or(p.ask.Title, "Deliver to"), p.ask.Intro, cmp.Or(p.ask.Verb, "Choose"), choices, marked,
 			func(choice tui.Choice) tea.Cmd {
 				target := targets[choice.ID]
 				switch {
@@ -589,13 +623,13 @@ func (p *picker) rest(target *runnerv1.Target, current string) tea.Cmd {
 // Asks the addresses as typed, a comma list
 func (p *picker) typed(current string) tea.Cmd {
 	field := cards.Field{ID: "addresses", Label: "Addresses", Value: current, Required: true,
-		Help: "Places split by commas, such as origin,notice or session:<id>,file:~/digest.md."}
+		Help: "Places split by commas."}
 	return p.kit.Ask(p.hub, "Deliver to", field, "Choose", func(text string) tea.Cmd { return p.checked(strings.TrimSpace(text)) })
 }
 
 // Hands the address back once the server finds nothing wrong with it
 func (p *picker) checked(address string) tea.Cmd {
-	p.hub.Busy("Checking the place…")
+	p.hub.Busy("Checking the place...")
 	return tui.Call(p.hub, func() (*runnerv1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &runnerv1.CheckRequest{Profile: p.ask.Profile, Addresses: address})
 	}, func(checked *runnerv1.CheckResponse) tea.Cmd {

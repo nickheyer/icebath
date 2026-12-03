@@ -236,11 +236,20 @@ func (c *child) listed() *agentv1.LiveSubagent {
 		Transcript: c.transcript.path, SessionId: c.session(), TaskIndex: int32(c.index), TaskCount: int32(c.count)}
 }
 
-// Live subagents of the session's spawn tree with the pause, the limits and the session's failed background delegations
+// Live subagents of the session's spawn tree with the pause, the limits and the session's failed background delegations; a look that never
+// takes the session
 func (a *Agent) Subagents(ctx context.Context, session string) (*agentv1.SubagentsResponse, error) {
-	r, err := a.run(session)
-	if err != nil {
-		return nil, err
+	r := a.here(session)
+	if r == nil {
+		store, err := a.store()
+		if err != nil {
+			return nil, err
+		}
+		record, err := store.Get(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		r = a.detached(record)
 	}
 	return a.subagentsOf(ctx, r, session), nil
 }
@@ -373,18 +382,23 @@ func safeName(name string) string {
 
 // Keeps a finished spawn tree of the session, a tree kept again under its time keeping its one index entry
 func (a *Agent) SaveTree(session string, tree *agentv1.SpawnTree) (string, error) {
-	if len(tree.GetSubagents()) == 0 {
-		return "", connect.NewError(connect.CodeInvalidArgument, "There were no subagents, so nothing was saved.")
-	}
 	r, err := a.run(session)
 	if err != nil {
 		return "", err
+	}
+	return a.saveTree(r, session, tree)
+}
+
+// Keeps a finished spawn tree of the session the run is of, in the folder of its profile
+func (a *Agent) saveTree(r *run, session string, tree *agentv1.SpawnTree) (string, error) {
+	if len(tree.GetSubagents()) == 0 {
+		return "", connect.NewError(connect.CodeInvalidArgument, "There were no subagents, so nothing was saved.")
 	}
 	if tree.Finished == nil {
 		tree.Finished = timestamppb.Now()
 	}
 	tree.SessionId = session
-	dir := a.treesDir(r.profile, session)
+	dir := a.treesDir(r.profileName(), session)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -415,11 +429,20 @@ func (a *Agent) SaveTree(session string, tree *agentv1.SpawnTree) (string, error
 	return path, nil
 }
 
-// Spawn trees kept for the session, or every session of its profile, newest first, with the subagents each holds
+// Spawn trees kept for the session, or every session of its profile, newest first, with the subagents each holds; a look that never takes
+// the session
 func (a *Agent) Trees(session string, every bool, limit int) ([]*agentv1.SpawnTree, []int32, error) {
-	r, err := a.run(session)
-	if err != nil {
-		return nil, nil, err
+	r := a.here(session)
+	if r == nil {
+		store, err := a.store()
+		if err != nil {
+			return nil, nil, err
+		}
+		record, err := store.Get(a.ctx, session)
+		if err != nil {
+			return nil, nil, err
+		}
+		r = a.detached(record)
 	}
 	trees, counts := a.treesOf(r, session, every, limit)
 	return trees, counts, nil
@@ -428,8 +451,10 @@ func (a *Agent) Trees(session string, every bool, limit int) ([]*agentv1.SpawnTr
 // A file of a kept spawn tree as a listing of them finds it: its path, what a look at it said, the second its name says the tree finished
 // at, and what it lists as once it is read
 type treeFile struct {
-	path    string
-	info    os.FileInfo
+	path string
+	// Version of the file and whether it is settled (fsx.Settled), from one look before it is read
+	version string
+	settled bool
 	stamp   time.Time
 	name    string
 	named   bool
@@ -463,14 +488,14 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 	for _, dir := range dirs {
 		paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 		for _, path := range paths {
-			info, err := os.Stat(path)
-			if err != nil {
+			version, settled := fsx.Settled(path)
+			if version == "" {
 				continue
 			}
-			file := &treeFile{path: path, info: info}
+			file := &treeFile{path: path, version: version, settled: settled}
 			file.stamp, file.name, file.named = stampOf(path)
-			if file.listing = a.listings.kept(call, path, info); file.listing == nil && !file.named {
-				file.listing = a.listings.read(call, path, info)
+			if file.listing = a.listings.kept(call, path, version, settled); file.listing == nil && !file.named {
+				file.listing = a.listings.read(call, path, version, settled)
 			}
 			files = append(files, file)
 		}
@@ -504,7 +529,7 @@ func (a *Agent) treesOf(r *run, session string, every bool, limit int) ([]*agent
 		if !misnamed && len(newest) >= limit && !file.stamp.Add(time.Second).After(newest[limit-1]) {
 			break
 		}
-		file.listing = a.listings.read(call, file.path, file.info)
+		file.listing = a.listings.read(call, file.path, file.version, file.settled)
 		if file.listing.tree != nil {
 			known(file.listing.tree)
 			misnamed = misnamed || wrong(file)
@@ -542,8 +567,7 @@ const treeListingsKept = 1024
 
 // A kept spawn tree as the list of them shows it, read from its file, with the size and time the file had when it was read
 type treeListing struct {
-	size     int64
-	modified time.Time
+	version string
 	// The tree without its subagents, and how many it holds; nil for a file that holds no tree that could be read
 	tree  *agentv1.SpawnTree
 	count int32
@@ -551,7 +575,8 @@ type treeListing struct {
 	seen uint64
 }
 
-// Listings of the kept spawn trees read so far, by file, which a file keeps while its size and time stay what they were when it was read
+// Listings of the kept spawn trees read so far, by file, which a file keeps while its version stays what it was when it was read, kept only
+// from a settled file
 type treeListings struct {
 	mu    sync.Mutex
 	files map[string]*treeListing
@@ -566,25 +591,29 @@ func (l *treeListings) begin() uint64 {
 	return l.calls
 }
 
-// What the file lists as, kept from when it was read as the look at it finds it now; nil when it was not read so
-func (l *treeListings) kept(call uint64, path string, info os.FileInfo) *treeListing {
+// What the file lists as, kept from when it was read with the version the look at it finds now; nil when it was not read so or changed a
+// moment ago
+func (l *treeListings) kept(call uint64, path, version string, settled bool) *treeListing {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	k := l.files[path]
-	if k == nil || k.size != info.Size() || !k.modified.Equal(info.ModTime()) {
+	if k == nil || !settled || k.version != version {
 		return nil
 	}
 	k.seen = call
 	return k
 }
 
-// Reads what the file lists as, kept under the size and time the look at it found
-func (l *treeListings) read(call uint64, path string, info os.FileInfo) *treeListing {
-	k := &treeListing{size: info.Size(), modified: info.ModTime(), seen: call}
+// Reads what the file lists as, kept under the version the look at it found when the file is settled
+func (l *treeListings) read(call uint64, path, version string, settled bool) *treeListing {
+	k := &treeListing{version: version, seen: call}
 	if tree, err := readTree(path); err == nil {
 		k.count = int32(len(tree.GetSubagents()))
 		tree.Subagents, tree.Path = nil, path
 		k.tree = tree
+	}
+	if !settled {
+		return k
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -656,22 +685,42 @@ func maxChildren(settings *config.Config) int {
 }
 
 func (s *service) Subagents(ctx context.Context, request *agentv1.SubagentsRequest) (*agentv1.SubagentsResponse, error) {
-	r, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId())
+	r, err := s.agent.look(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
 	return s.agent.subagentsOf(ctx, r, request.GetSessionId()), nil
 }
 
+// Stops one subagent of the session: only the process that runs the session runs its subagents
 func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptRequest) (*agentv1.InterruptResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	if s.agent.here(request.GetSessionId()) == nil {
+		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
+			return nil, err
+		}
+		return &agentv1.InterruptResponse{}, nil
+	}
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	return &agentv1.InterruptResponse{Found: s.agent.Interrupt(ctx, request.GetSessionId(), request.GetSubagentId())}, nil
 }
 
+// Sends guidance to the reply running in the session: refused where another process runs it, as only that process runs its reply
 func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*agentv1.SteerResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	if s.agent.here(request.GetSessionId()) == nil {
+		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
+			return nil, err
+		}
+		return &agentv1.SteerResponse{Reason: "No reply is running, so there is nothing to steer. Send the text as a message instead."}, nil
+	}
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	queued, reason := s.agent.Steer(ctx, request.GetSessionId(), request.GetSubagentId(), request.GetText())
@@ -679,7 +728,7 @@ func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*ag
 }
 
 func (s *service) Pause(ctx context.Context, request *agentv1.PauseRequest) (*agentv1.PauseResponse, error) {
-	r, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId())
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -698,10 +747,11 @@ func (s *service) Tail(ctx context.Context, request *agentv1.TailRequest) (*agen
 }
 
 func (s *service) SaveTree(ctx context.Context, request *agentv1.SaveTreeRequest) (*agentv1.SaveTreeResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetTree().GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetTree().GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	path, err := s.agent.SaveTree(request.GetTree().GetSessionId(), request.GetTree())
+	path, err := s.agent.saveTree(r, request.GetTree().GetSessionId(), request.GetTree())
 	if err != nil {
 		return nil, err
 	}
@@ -709,7 +759,7 @@ func (s *service) SaveTree(ctx context.Context, request *agentv1.SaveTreeRequest
 }
 
 func (s *service) Trees(ctx context.Context, request *agentv1.TreesRequest) (*agentv1.TreesResponse, error) {
-	r, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId())
+	r, err := s.agent.look(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}

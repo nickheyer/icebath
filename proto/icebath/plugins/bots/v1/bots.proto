@@ -5,19 +5,19 @@ package icebath.plugins.bots.v1;
 import "google/protobuf/timestamp.proto";
 
 service BotsService {
-  // The bots of this icebath and of the peers of the profile, each with its Bot Chat and how its messages stand
+  // The bots of this icebath and of the peers of the profile, each with its Bot Session and how its messages stand
   rpc Roster(RosterRequest) returns (RosterResponse);
-  // One bot: its Bot Chat with its newest message, how its messages stand, and the newest of them
+  // One bot: its Bot Session with its newest message, how its messages stand, and the newest of them
   rpc Bot(BotRequest) returns (BotResponse);
   // Makes a profile of this icebath a bot, or gives a bot another title
   rpc Add(AddRequest) returns (AddResponse);
-  // Takes a profile of this icebath off the roster; its Bot Chat stays
+  // Takes a profile of this icebath off the roster; its Bot Session stays
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // The Bot Chat of a bot of this icebath, made when it has none
+  // The Bot Session of a bot of this icebath, made when it has none
   rpc Chat(ChatRequest) returns (ChatResponse);
-  // Puts the Bot Chat of a bot of this icebath aside, so its next message starts a new one
+  // Puts the Bot Session of a bot of this icebath aside, so its next message starts a new one
   rpc Fresh(FreshRequest) returns (FreshResponse);
-  // Sends a message to a bot, which answers it in its Bot Chat; waits a while for the answer when asked
+  // Sends a message to a bot, which answers it in its Bot Session; waits a while for the answer when asked
   rpc Send(SendRequest) returns (SendResponse);
   // Messages to and from the bots of this icebath, or of one bot, newest first
   rpc Messages(MessagesRequest) returns (MessagesResponse);
@@ -27,7 +27,7 @@ service BotsService {
   rpc Stop(StopRequest) returns (StopResponse);
   // Sends a message that did not get through again, under a new id
   rpc Resend(ResendRequest) returns (ResendResponse);
-  // Lets the messages of bots into the Bot Chat of a bot again before the pause of its loop guard is over
+  // Lets the messages of bots into the Bot Session of a bot again before the pause of its loop guard is over
   rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
   // Runs words of /bots and gives what they answered
   rpc Command(CommandRequest) returns (CommandResponse);
@@ -49,19 +49,19 @@ message Bot {
   string description = 7;
   // The bot of the profile the peer stands for, which the peer's name alone addresses
   bool own = 8;
-  // Its Bot Chat is told who its teammates are and may message them
+  // Its Bot Session is told who its teammates are and may message them
   bool teammate = 9;
-  // Its Bot Chat, unset before it has one and for a bot of a peer
+  // Its Bot Session, unset before it has one and for a bot of a peer
   Chat chat = 10;
   // How its messages stand, unset for a bot of a peer
   Standing standing = 11;
   // The bot of the profile the request names
   bool self = 12;
-  // The newest session of its profile a person picks from, its Bot Chat aside, unset for none and for a bot of a peer
+  // The newest session of its profile a person picks from, its Bot Session aside, unset for none and for a bot of a peer
   Chat newest = 13;
 }
 
-// The Bot Chat of a bot
+// The Bot Session of a bot
 message Chat {
   string session = 1;
   // Last activity
@@ -70,7 +70,7 @@ message Chat {
   int64 messages = 3;
   // A reply runs in it, or a message waits for one
   bool busy = 4;
-  // Newest message of it on one line, filled by Bot alone for a Bot Chat; the start of its first message for the newest session
+  // Newest message of it on one line, filled by Bot alone for a Bot Session; the start of its first message for the newest session
   string preview = 5;
   // Title of the session
   string title = 6;
@@ -78,7 +78,7 @@ message Chat {
 
 // How the messages of a bot stand
 message Standing {
-  // Messages waiting for its Bot Chat, and being answered there
+  // Messages waiting for its Bot Session, and being answered there
   int32 queued = 1;
   int32 running = 2;
   // Until when its loop guard refuses the messages of bots, unset while it does not
@@ -190,7 +190,7 @@ message ChatRequest {
 
 message ChatResponse {
   string session = 1;
-  // Profile the Bot Chat runs on
+  // Profile the Bot Session runs on
   string profile = 2;
 }
 
@@ -200,7 +200,7 @@ message FreshRequest {
 }
 
 message FreshResponse {
-  // It had a Bot Chat, which was put aside
+  // It had a Bot Session, which was put aside
   bool existed = 1;
 }
 
@@ -278,7 +278,7 @@ message UnpauseResponse {
 
 message CommandRequest {
   string profile = 1;
-  // Session of the chat in front, whose profile the words run for
+  // Session of the window in front, whose profile the words run for
   string session = 2;
   string words = 3;
 }

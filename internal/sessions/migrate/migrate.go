@@ -125,7 +125,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		if len(transcripts) == 0 {
 			return nil
 		}
-		response, err := store.Import(ctx, transcripts)
+		response, err := store.Import(ctx, cfg.Profile(), transcripts)
 		if err != nil {
 			return err
 		}

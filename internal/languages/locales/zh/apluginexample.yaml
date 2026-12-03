@@ -1,6 +1,6 @@
 # Simplified Chinese words of the example plugin, the template every feature's translation follows
 "Example plugin": "示例插件"
-"Asking the example plugin for its greeting…": "正在向示例插件请求问候语…"
+"Asking the example plugin for its greeting...": "正在向示例插件请求问候语..."
 "The example plugin did not answer. %s": "示例插件没有回应。%s"
 "Greeting": "问候语"
 "Shows how a plugin adds settings of its own": "展示插件如何添加自己的设置"

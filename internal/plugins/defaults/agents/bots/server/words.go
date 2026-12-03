@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters an answer to words typed in a chat holds
+// Most characters an answer to /bots typed in a session or a chat app holds, which one message of a chat app takes
 const chatLength = 3800
 
 // Messages /bots messages and /bots show list, and most seconds /bots send waits for an answer
@@ -30,17 +30,17 @@ const overview = "[list|show|messages|message|send|stop|resend|add|title|remove|
 const guide = "**/bots**: the profiles that are bots, which message each other, and the bots of your peers.\n" +
 	"\n" +
 	"  `list`                          The bots of this icebath and of your peers, with how their messages stand\n" +
-	"  `show <bot>`                    A bot: its role, its Bot Chat and its newest messages\n" +
+	"  `show <bot>`                    A bot: its role, its Bot Session and its newest messages\n" +
 	"  `messages [bot]`                The newest messages to and from the bots, or to and from one\n" +
 	"  `message <id>`                  One message whole, with its reply or why it got none\n" +
-	"  `send [--wait <s>] <bot> <text>` Send a message the bot answers in its Bot Chat; --wait waits for the answer\n" +
+	"  `send [--wait <s>] <bot> <text>` Send a message the bot answers in its Bot Session; --wait waits for the answer\n" +
 	"  `stop <id>`                     Stop a message that waits or is being answered\n" +
 	"  `resend <id>`                   Send a message that did not get through again\n" +
 	"  `add <profile> [title]`         Make a profile of this icebath a bot, with the title it shows\n" +
 	"  `title <bot> [title]`           Give a bot another title, or none\n" +
-	"  `remove <bot>`                  Take a bot off the roster; its profile and its Bot Chat stay\n" +
-	"  `chat <bot>`                    The Bot Chat of a bot, to open in /sessions\n" +
-	"  `fresh <bot>`                   Put the Bot Chat of a bot aside, so its next message starts a new one\n" +
+	"  `remove <bot>`                  Take a bot off the roster; its profile and its Bot Session stay\n" +
+	"  `chat <bot>`                    The Bot Session of a bot, to open in /sessions\n" +
+	"  `fresh <bot>`                   Put the Bot Session of a bot aside, so its next message starts a new one\n" +
 	"  `unpause <bot>`                 Let the messages of other bots in again before the pause of its loop guard is over\n" +
 	"\n" +
 	"A bot is named by its handle, such as @icebath, by its title, or as peer/handle for a bot of a peer. `/bots help <command>` shows " +
@@ -88,7 +88,7 @@ func (v *Verbs) catalog() []verb {
 }
 
 // Runs the words that follow /bots: what they answered, or ok false with what the verb takes when they are not understood. Typed in a
-// chat, the answer is cut to what a chat shows
+// session or a chat app, the answer is cut to what one message of a chat app takes
 func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool, error) {
 	said, ok, err := v.answered(ctx, from, words)
 	if !from.Chat {
@@ -100,7 +100,7 @@ func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool,
 	return clipped(said), ok, nil
 }
 
-// The answer as a chat shows it: at most chatLength characters, its start and its end kept and the cut said between them
+// The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
 func clipped(text string) string {
 	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
 		return fmt.Sprintf("\n… (%d characters left out here; the Bots screen of the terminal app shows the whole answer)\n", omitted)
@@ -294,7 +294,7 @@ func (v *Verbs) listing(c *call) (string, error) {
 	return b.String(), nil
 }
 
-// A bot whole: its role, its Bot Chat, how its messages stand and its newest messages
+// A bot whole: its role, its Bot Session, how its messages stand and its newest messages
 func (v *Verbs) showing(c *call) (string, error) {
 	word, err := c.One("Name the bot to show.")
 	if err != nil {
@@ -311,21 +311,21 @@ func (v *Verbs) showing(c *call) (string, error) {
 	}
 	if bot.Bot.Peer == "" {
 		if bot.Bot.Teammate {
-			b.WriteString("\nIts Bot Chat knows its teammates and may message them.")
+			b.WriteString("\nIts Bot Session knows its teammates and may message them.")
 		} else {
-			b.WriteString("\nIts teammate rules are off, so its Bot Chat does not message other bots.")
+			b.WriteString("\nIts teammate rules are off, so its Bot Session does not message other bots.")
 		}
 		if bot.Chat != nil {
-			fmt.Fprintf(&b, "\nBot Chat: session `%s`, %s, last active %s. `/sessions @%s %s` opens it.", bot.Chat.GetId(),
+			fmt.Fprintf(&b, "\nBot Session: session `%s`, %s, last active %s. `/sessions @%s %s` opens it.", bot.Chat.GetId(),
 				strs.Count(int(bot.Chat.GetMessages()), "message"), when(bot.Chat.GetUpdated().AsTime()), bot.Bot.Profile, bot.Chat.GetId())
 			if bot.Preview != "" {
 				b.WriteString("\nNewest: " + bot.Preview)
 			}
 		} else {
-			b.WriteString("\nNo Bot Chat yet: its first message makes one.")
+			b.WriteString("\nNo Bot Session yet: its first message makes one.")
 		}
 		if newest := bot.Newest; newest != nil {
-			fmt.Fprintf(&b, "\nNewest chat: %s, last active %s.", strs.Filled(newest.GetTitle(), strs.Clip(strs.Line(newest.GetPreview()), 60),
+			fmt.Fprintf(&b, "\nNewest session: %s, last active %s.", strs.Filled(newest.GetTitle(), strs.Clip(strs.Line(newest.GetPreview()), 60),
 				newest.GetId()), when(newest.GetUpdated().AsTime()))
 		}
 	}
@@ -517,13 +517,13 @@ func (v *Verbs) removing(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("@%s is off the roster. Its profile and its Bot Chat stay, and `/bots add %s` makes it a bot again.", bot.Handle,
+	return fmt.Sprintf("@%s is off the roster. Its profile and its Bot Session stay, and `/bots add %s` makes it a bot again.", bot.Handle,
 		bot.Profile), nil
 }
 
-// The Bot Chat of the bot, made when it has none
+// The Bot Session of the bot, made when it has none
 func (v *Verbs) chatting(c *call) (string, error) {
-	word, err := c.One("Name the bot whose Bot Chat to give.")
+	word, err := c.One("Name the bot whose Bot Session to give.")
 	if err != nil {
 		return "", err
 	}
@@ -531,13 +531,13 @@ func (v *Verbs) chatting(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("The Bot Chat of @%s is the session `%s`. `/sessions @%s %s` opens it.", bot.Handle, chat.GetId(), bot.Profile,
+	return fmt.Sprintf("The Bot Session of @%s is the session `%s`. `/sessions @%s %s` opens it.", bot.Handle, chat.GetId(), bot.Profile,
 		chat.GetId()), nil
 }
 
-// Puts the Bot Chat of the bot aside
+// Puts the Bot Session of the bot aside
 func (v *Verbs) freshening(c *call) (string, error) {
-	word, err := c.One("Name the bot whose Bot Chat to put aside.")
+	word, err := c.One("Name the bot whose Bot Session to put aside.")
 	if err != nil {
 		return "", err
 	}
@@ -546,12 +546,12 @@ func (v *Verbs) freshening(c *call) (string, error) {
 		return "", err
 	}
 	if !had {
-		return "@" + bot.Handle + " has no Bot Chat yet: its first message makes one.", nil
+		return "@" + bot.Handle + " has no Bot Session yet: its first message makes one.", nil
 	}
-	return "The Bot Chat of @" + bot.Handle + " was put aside, archived. Its next message starts a new one.", nil
+	return "The Bot Session of @" + bot.Handle + " was put aside, archived. Its next message starts a new one.", nil
 }
 
-// Lets the messages of bots into the Bot Chat of the bot again
+// Lets the messages of bots into the Bot Session of the bot again
 func (v *Verbs) unpausing(c *call) (string, error) {
 	word, err := c.One("Name the bot whose loop guard to lift.")
 	if err != nil {

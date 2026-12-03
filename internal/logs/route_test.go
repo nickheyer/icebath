@@ -164,7 +164,7 @@ func TestTheTerminalShowsTheLogOnlyAsTheSettingsSay(t *testing.T) {
 			t.Errorf("the log of the profile does not keep %q", message)
 		}
 	}
-	for key, value := range map[string]string{logsconfig.Level: logsconfig.Info, logsconfig.Terminal: ""} {
+	for key, value := range map[string]string{logsconfig.Level: logsconfig.Info, logsconfig.Terminal: logsconfig.Auto} {
 		if err := cfg.Set(key, value); err != nil {
 			t.Fatal(err)
 		}

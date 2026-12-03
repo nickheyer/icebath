@@ -9,6 +9,7 @@ const (
 	Key              = toolsconfig.Key + ".vision"
 	EmbedTargetBytes = Key + ".embed_target_bytes"
 	MaxCallsPerImage = Key + ".max_calls_per_image"
+	SubagentLooks    = Key + ".subagent_calls_per_image"
 	Video            = Key + ".video"
 	Debug            = Key + ".debug"
 )

@@ -334,7 +334,7 @@ func (h *home) Send(ctx context.Context, _ gateway.Chat, out gateway.Outgoing) (
 	if strings.TrimSpace(out.Text) == "" {
 		return gateway.Sent{}, gateway.Refuse(errors.New("Home Assistant's notifications carry text alone."))
 	}
-	service := strs.Filled(h.link.Config.GetString(hassconfig.NotifyService), hassconfig.DefaultNotify)
+	service := strings.TrimSpace(h.link.Config.GetString(hassconfig.NotifyService))
 	domain, name, ok := strings.Cut(service, ".")
 	if !ok || domain == "" || name == "" {
 		return gateway.Sent{}, gateway.Refuse(fmt.Errorf("%q is no service of Home Assistant. Name one as notify.mobile_app_my_phone in "+

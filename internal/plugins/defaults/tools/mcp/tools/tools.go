@@ -54,21 +54,19 @@ func (m *Manager) Prepare(env *tools.Env) {
 		return
 	}
 	p := m.pool(env.Config)
+	p.ask(tools.ConsentOf(env))
 	run := p.discover(env.Cwd)
 	// The servers a program lent the session connect beside the profile's own
 	lent := run
 	if held := m.lentTo(env.Config, env.Cwd); held != nil {
+		held.ask(tools.ConsentOf(env))
 		lent = held.discover(env.Cwd)
 	}
-	key, fallback := mcpconfig.DiscoveryTimeout, 1.5
+	key := mcpconfig.DiscoveryTimeout
 	if env.OneShot {
-		key, fallback = mcpconfig.SingleQueryTimeout, 15
+		key = mcpconfig.SingleQueryTimeout
 	}
-	wait, ok := seconds(env.Config.Get(key))
-	if !ok || wait <= 0 {
-		wait = fallback
-	}
-	t := time.NewTimer(duration(wait))
+	t := time.NewTimer(env.Config.GetDuration(key))
 	defer t.Stop()
 	for _, pass := range []*discovery{run, lent} {
 		select {

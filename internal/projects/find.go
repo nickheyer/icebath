@@ -156,7 +156,7 @@ func innermost(projects []Project, path string) (Project, bool) {
 	return found, longest >= 0
 }
 
-// Project the profile of the settings works in, as Where new sessions start names it by its id; false for none, or one archived or deleted
+// Active returns the live project that Start project names, and false for none.
 func (p *Projects) Active(cfg *config.Config) (Project, bool) {
 	value := strings.TrimSpace(cfg.GetString(projectsconfig.Active))
 	if value == "" {
@@ -227,7 +227,7 @@ func (p *Projects) options() []config.Option {
 	return options
 }
 
-// Project not archived a value of Where new sessions start names, by its id, slug or name; false for no value
+// chosen finds the unarchived project a Start project value names by id, slug or name.
 func (p *Projects) chosen(value any) (Project, bool, error) {
 	text := ""
 	if value != nil {
@@ -246,8 +246,8 @@ func (p *Projects) chosen(value any) (Project, bool, error) {
 	return project, true, nil
 }
 
-// Project a write of Where new sessions start names, as chosen finds it: one written as a reference to a variable is the project the
-// variable names, and a refusal of it names the reference, never the variable's value
+// judged finds the project a Start project write names, as chosen does.
+// A refusal of a variable reference names the reference, never the variable's value.
 func (p *Projects) judged(cfg *config.Config, value any) (Project, bool, error) {
 	written, _ := value.(string)
 	if !config.Referencing(written) {
@@ -261,13 +261,13 @@ func (p *Projects) judged(cfg *config.Config, value any) (Project, bool, error) 
 	return project, ok, nil
 }
 
-// Why a value of Where new sessions start can't be kept: it names no project, or one archived
+// checkActive refuses a Start project value that names no live project.
 func (p *Projects) checkActive(cfg *config.Config, _ string, value any) error {
 	_, _, err := p.judged(cfg, value)
 	return err
 }
 
-// Keeps a value of Where new sessions start as the id of the project it names, so a slug or name typed in /settings is kept as the id,
+// Keeps a value of Start project as the id of the project it names, so a slug or name typed in /settings is kept as the id,
 // under the lock of the projects so none is archived meanwhile; no value is left to the write every setting has, and so is a reference to
 // a variable, which is kept as it is written and names the project the variable gives each time it is read
 func (p *Projects) writeActive(cfg *config.Config, key string, value any) (bool, error) {

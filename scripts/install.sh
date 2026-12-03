@@ -170,11 +170,9 @@ Options go after sh -s --, such as:  curl -fsSL $SITE | sh -s -- --channel main
                         the archive, checksums.txt and checksums.txt.sig
   --checkout DIR        Publish the program built in a source checkout of icebath, as
                         setup-icebath.sh there does
-  --without NAME        Leave a program out of those icebath installs the first time it
-                        starts, such as chromium; give it again for more
   --skip-browser        The same as --without chromium
   --skip-computer-use   The same as --without cua-driver
-  --no-modify-path      Change no shell startup file
+  --modify-path         Change the shell startup files
   --insecure-skip-signature
                         Install a release whose signature can't be checked here, by its
                         checksum alone
@@ -182,7 +180,7 @@ Options go after sh -s --, such as:  curl -fsSL $SITE | sh -s -- --channel main
   -h, --help            Show this help
 
 Variables: ICEBATH_INSTALL_CHANNEL, ICEBATH_VERSION, ICEBATH_INSTALL_DIR,
-ICEBATH_INSTALL_BIN, ICEBATH_REPO_URL, ICEBATH_INSTALL_FROM, ICEBATH_NO_MODIFY_PATH=1 and
+ICEBATH_INSTALL_BIN, ICEBATH_REPO_URL, ICEBATH_INSTALL_FROM, ICEBATH_MODIFY_PATH=1 and
 ICEBATH_INSTALL_UNSIGNED=1 stand for the options. GITHUB_TOKEN or ICEBATH_GITHUB_TOKEN lifts
 GitHub's limit of requests; https_proxy and no_proxy name a proxy. ICEBATH_HOME, set where
 icebath runs, names another folder for its settings.
@@ -210,6 +208,29 @@ absolute() {
 # Whether anything is at the path, a link that leads nowhere included
 present() {
 	[ -e "$1" ] || [ -h "$1" ]
+}
+
+in_path() {
+	if [ -z "$1" ]; then
+		return 1
+	fi
+	seek=$(cd "$1" 2>/dev/null && pwd -P) || seek=$1
+	left=${PATH:-}:
+	while [ -n "$left" ]; do
+		part=${left%%:*}
+		left=${left#*:}
+		while [ "$part" != / ] && [ "${part%/}" != "$part" ]; do
+			part=${part%/}
+		done
+		case $part in
+		/*) ;;
+		*) continue ;;
+		esac
+		if [ "$part" = "$1" ] || [ "$(cd "$part" 2>/dev/null && pwd -P)" = "$seek" ]; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 # Whether any of the paths is there
@@ -277,9 +298,9 @@ parse() {
 	from=${ICEBATH_INSTALL_FROM:-}
 	checkout=''
 	without=''
-	modify_path=1
-	case ${ICEBATH_NO_MODIFY_PATH:-} in
-	1 | true | yes) modify_path=0 ;;
+	modify_path=0
+	case ${ICEBATH_MODIFY_PATH:-} in
+	1 | true | yes) modify_path=1 ;;
 	esac
 	unsigned=0
 	case ${ICEBATH_INSTALL_UNSIGNED:-} in
@@ -331,7 +352,7 @@ parse() {
 		--without) add_without "$value" ;;
 		--skip-browser) add_without chromium ;;
 		--skip-computer-use) add_without cua-driver ;;
-		--no-modify-path) modify_path=0 ;;
+		--modify-path) modify_path=1 ;;
 		--insecure-skip-signature) unsigned=1 ;;
 		-q | --quiet) quiet=1 ;;
 		-h | --help)
@@ -344,7 +365,6 @@ parse() {
 	check_options
 }
 
-# Adds a program to those the first start leaves out, once
 add_without() {
 	if ! shaped "$1" '^[a-z0-9][a-z0-9._-]{0,63}$'; then
 		fail "$1 is no name of a program. Programs are named in lower case, such as chromium or cua-driver."
@@ -692,8 +712,20 @@ decide_places() {
 			bin=${PREFIX:-/data/data/com.termux/files/usr}/bin
 		elif [ "$system" = 1 ] && [ "$tree" = /usr/local/lib/icebath ]; then
 			bin=/usr/local/bin
+			if [ "$modify_path" = 0 ] && ! in_path "$bin"; then
+				bin=''
+			fi
 		else
-			bin=$HOME/.local/bin
+			bin=''
+			if [ "$modify_path" = 1 ]; then
+				bin=$HOME/.local/bin
+			fi
+			for usual in "$HOME/.local/bin" "$HOME/bin" /usr/local/bin; do
+				if in_path "$usual" && [ -d "$usual" ] && [ -w "$usual" ]; then
+					bin=$usual
+					break
+				fi
+			done
 		fi
 	fi
 	bin=${bin%/}
@@ -703,7 +735,7 @@ decide_places() {
 	if [ -e "$tree" ] && [ ! -d "$tree" ]; then
 		fail "$tree is a file, not a folder. Pass --dir to put icebath in another folder."
 	fi
-	if [ -d "$bin/icebath" ]; then
+	if [ -n "$bin" ] && [ -d "$bin/icebath" ]; then
 		fail "$bin/icebath is a folder, so no command of that name can go there. Pass --bin to put the command in another folder."
 	fi
 	check_launcher
@@ -712,6 +744,10 @@ decide_places() {
 # Whether the command icebath of the folder of commands may be replaced: missing, a link that leads nowhere or to an icebath an installer
 # of icebath placed, or a program of icebath copied there by hand; another program's command is never touched
 check_launcher() {
+	launcher=''
+	if [ -z "$bin" ]; then
+		return 0
+	fi
 	launcher=$bin/icebath
 	if ! present "$launcher"; then
 		return 0
@@ -749,6 +785,9 @@ tell_existing() {
 		if [ -f "$tree/icebath" ]; then
 			note "icebath is installed in $tree already, so this install replaces it there."
 		fi
+		return 0
+	fi
+	if [ -z "$bin" ]; then
 		return 0
 	fi
 	if [ "$existing_method" = checkout ]; then
@@ -1464,6 +1503,9 @@ place_program() {
 # Makes the command icebath of the folder of commands a link to the program, by the rename of a new link so a shell never finds none
 place_launcher() {
 	program=$tree/icebath
+	if [ -z "$launcher" ]; then
+		return 0
+	fi
 	if [ -h "$launcher" ] && [ "$(resolve "$launcher")" = "$program" ]; then
 		return 0
 	fi
@@ -1647,8 +1689,6 @@ login_shell() {
 	fi
 }
 
-# Whether the person uses the family, as Used of internal/install says: their login shell, or a startup file of it is there; the POSIX
-# shells always, as logins and display managers read .profile
 uses() {
 	if [ "$1" = sh ] || [ "$1" = "$login_family" ]; then
 		return 0
@@ -1690,13 +1730,10 @@ put_on_path() {
 	# Every shell the person uses finds the folder from its next start, through a line written now or one there already
 	path_set=0
 	on_path=0
-	case ":${PATH:-}:" in
-	*":$bin:"*) on_path=1 ;;
-	esac
+	if in_path "$bin"; then
+		on_path=1
+	fi
 	if [ "$modify_path" = 0 ]; then
-		if [ "$on_path" = 0 ]; then
-			note "The startup files of your shells were left as they are, as asked. Put $bin on your PATH to run icebath by its name."
-		fi
 		return 0
 	fi
 	if [ "$termux" = 1 ] && [ "$bin" = "${PREFIX:-/data/data/com.termux/files/usr}/bin" ]; then
@@ -1715,7 +1752,7 @@ put_on_path() {
 			if append_marked "$profile" "$line" && chmod 644 "$profile"; then
 				record_rc "$profile"
 				path_set=1
-				good "Logins put $bin on PATH through $profile"
+				good "Every sign-in puts $bin on PATH through $profile"
 			else
 				warn "$profile could not be written. Put $bin on PATH to run icebath by its name."
 			fi
@@ -1820,7 +1857,9 @@ write_stamp() {
 		if [ "$channel_given" = 1 ] && [ -n "$channel" ]; then
 			printf 'channel=%s\n' "$channel"
 		fi
-		printf 'launcher=%s\n' "$launcher"
+		if [ -n "$launcher" ]; then
+			printf 'launcher=%s\n' "$launcher"
+		fi
 		printf '%s\n' "$kept" | grep '^launcher=' || true
 		if [ -n "$recorded" ]; then
 			printf '%s\n' "$recorded" | sed 's/^/rc=/'
@@ -1849,8 +1888,15 @@ tell_next() {
 	else
 		good "icebath ${tag#v} is installed"
 	fi
-	case ":${PATH:-}:" in
-	*":$bin:"*) say_next "Run icebath to start." ;;
+	if [ -z "$launcher" ]; then
+		launcher=$tree/icebath
+	fi
+	reached=0
+	if in_path "$bin"; then
+		reached=1
+	fi
+	case $reached in
+	1) say_next "Run icebath to start." ;;
 	*)
 		reload=". ~/.profile"
 		case $login_family in
@@ -1870,7 +1916,7 @@ tell_next() {
 			reload=". /etc/profile.d/icebath.sh"
 		fi
 		if [ "$path_set" = 0 ]; then
-			say_next "Run $launcher to start, or put $bin on your PATH to run icebath by its name."
+			printf '%s\n' "$launcher"
 		else
 			say_next "Open a new terminal, or run $reload in this one, then run icebath to start."
 		fi
@@ -1881,13 +1927,6 @@ tell_next() {
 	fi
 	if [ "$container" = 1 ]; then
 		note "In a container a command run with docker exec reads no startup file, so run $launcher by its whole path there."
-	fi
-	if [ -z "$checkout" ]; then
-		if [ -n "$without" ]; then
-			note "The first time it starts, icebath installs the programs its features use, but $(printf '%s' "$without" | tr '\n' ' ' | sed 's/ $//; s/ /, /g'), and writes the completions of your shells."
-		else
-			note "The first time it starts, icebath installs the programs its features use, such as Chromium for its browser, and writes the completions of your shells. /programs lists them."
-		fi
 	fi
 	note "To remove icebath, open it and type /uninstall."
 }

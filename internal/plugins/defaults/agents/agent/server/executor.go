@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
-	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
@@ -90,20 +89,15 @@ type executor struct {
 	tail func() string
 	// Longest a batch of calls together, and one call alone, may take; zero for no limit
 	batch, single time.Duration
-	// Characters the results of the reply stored so far take in the chat, against the budget of all of them
+	// Characters the results of the reply stored so far take in the session, against the budget of all of them
 	spent int
 	// A result of the batch held a million characters of text or more, whose memory goes back to the system once the batch is done
 	large bool
 }
 
-// Limits of tool calls the profile's settings set
+// toolLimits returns the batch and single call limits.
 func toolLimits(settings *config.Config) (batch, single time.Duration) {
-	batch = settings.GetDuration(agentconfig.ToolBatchTimeout)
-	single = batch
-	if value := settings.Get(agentconfig.ToolCallTimeout); value != nil && strings.TrimSpace(cast.ToString(value)) != "" {
-		single = settings.GetDuration(agentconfig.ToolCallTimeout)
-	}
-	return batch, single
+	return settings.GetDuration(agentconfig.ToolBatchTimeout), settings.GetDuration(agentconfig.ToolCallTimeout)
 }
 
 // Runs every call of the reply, storing a result for each. Once a call moved the session, such as into a project, the calls after it are
@@ -605,7 +599,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 			// Kept on the result, so a session read again and its exports show it, and told to every hearer, the session's notice among
 			// them (heard.go)
 			found := prompt.Found{Profile: env.Config.Profile(), Session: x.r.sessionID(), Source: prompt.SourceTool,
-				From: "the result of " + p.def.Label(), Threats: threats, Did: prompt.DidFence, See: "Open the call's result in the chat to read it."}
+				From: "the result of " + p.def.Label(), Threats: threats, Did: prompt.DidFence, See: "Open the call's result in the session to read it."}
 			injections = append(injections, &sessionsv1.Injection{From: found.From, Threats: threats, Did: found.Did})
 			x.a.prompts.Report(ctx, found)
 		}

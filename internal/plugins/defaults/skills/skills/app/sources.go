@@ -84,12 +84,11 @@ func (s *screen) addSource(list *cards.List) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Add a source")
 	repository := cards.Field{ID: "repo", Label: "Repository", Required: true, Check: func(typed string) string {
 		if owner, name, ok := strings.Cut(strings.TrimSpace(typed), "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-			return "Write the repository as owner/name, such as openai/skills."
+			return "owner/name"
 		}
 		return ""
-	}, Help: "A GitHub repository of skills, written owner/name, such as openai/skills."}
-	folder := cards.Field{ID: "folder", Label: "Folder", Placeholder: "skills/",
-		Help: "The folder of the repository that holds its skills, such as tools/skills/. Empty reads skills/, or keeps the folder of a source you added already."}
+	}, Help: "A GitHub repository of skills."}
+	folder := cards.Field{ID: "folder", Label: "Folder", Help: "The folder of the repository that holds its skills."}
 	return f.Ask("", []cards.Field{repository, folder}, "Add", func(values map[string]string) tea.Cmd {
 		repo := strings.TrimSpace(values["repo"])
 		return tea.Batch(f.End(), s.tap(repo, values["folder"], false, func() {
@@ -108,7 +107,7 @@ func (s *screen) removeSource(l *cards.List, repo string) tea.Cmd {
 // Adds a source with the folder of its skills, gives one there already the folder, or removes it, the note saying what happened; once it
 // was added and the sources are read again, after puts it in hand
 func (s *screen) tap(repo, folder string, remove bool, after func()) tea.Cmd {
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	known := slices.ContainsFunc(s.taps, func(tap *skillsv1.SkillTap) bool { return tap.GetRepo() == repo })
 	request := &skillsv1.TapRequest{Scope: s.scope(), Repo: repo, Path: strings.TrimSpace(folder), Remove: remove}
 	return tui.Call(s.hub, func() (*skillsv1.TapResponse, error) {

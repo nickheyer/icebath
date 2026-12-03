@@ -43,7 +43,7 @@ func (d *desk) modelAt(ctx context.Context, profile, key string) (name, model, s
 		return plain(response.GetSetting().GetValue())
 	}
 	name, model, shown = used(prefix+"provider"), used(prefix+"model"), written(prefix+"model")
-	if name == auxiliaryconfig.Auto || name == auxiliaryconfig.Main || name == auxiliaryconfig.Custom {
+	if name == auxiliaryconfig.Auto || name == auxiliaryconfig.Main {
 		name = ""
 	}
 	if model == "" && name == "" && prefix != agentconfig.Key+"." {
@@ -106,18 +106,18 @@ func effortChoices(first []tui.Choice, detail *providerv1.Model) []tui.Choice {
 // Lists how hard the model can think over the hub, to pick one; done is handed the effort, empty for a choice before the efforts. The
 // model is looked up by the name it is used by, and named by shown, as its setting writes it. The note under the hub says the model is
 // being looked up until the list shows
-func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, profile, name, model, shown string, first []tui.Choice, current string,
+func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, name, model, shown string, current string,
 	done func(effort string) tea.Cmd) tea.Cmd {
 	lookingUp(hub)
 	return tui.Async(func() func() tea.Cmd {
-		detail := d.modelDetail(kit.Env.Ctx, profile, name, model)
+		detail := d.modelDetail(kit.Env.Ctx, ask.Profile, name, model)
 		return func() tea.Cmd {
 			lookedUp(hub)
 			intro := "How hard the model thinks before it answers."
 			if shown != "" {
 				intro = "How hard " + shown + " thinks before it answers."
 			}
-			return pickMarked(kit, hub, "Reasoning effort", []string{intro}, effortChoices(first, detail), current, done)
+			return pickMarkedAsked(kit, hub, ask, "Reasoning effort", []string{intro}, effortChoices(ask.First, detail), current, done)
 		}
 	})
 }
@@ -125,16 +125,31 @@ func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, profile, name, model, 
 // Id of the choice that keeps nothing, which a list must mark as in use while nothing is kept
 const unpicked = ":none"
 
-// Kit.PickFrom of choices where the first, keeping nothing, has no id: it is marked as in use while current is empty, and done is handed
-// an empty id for it
+// pickMarked is Kit.PickFrom for choices that start with an empty choice without an id.
+// That choice is marked while current is empty, and done gets an empty id for it.
+// The empty key picks it too.
 func pickMarked(kit *tui.Kit, hub *cards.Hub, title string, intro []string, choices []tui.Choice, current string, done func(id string) tea.Cmd) tea.Cmd {
+	return pickMarkedAsked(kit, hub, tui.Ask{}, title, intro, choices, current, done)
+}
+
+// pickMarkedAsked is pickMarked for a picker's ask.
+// The empty key runs the ask's Empty while something is kept.
+// An ask with no Empty has the empty key pick the choice that keeps nothing.
+func pickMarkedAsked(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, title string, intro []string, choices []tui.Choice, current string,
+	done func(id string) tea.Cmd) tea.Cmd {
 	choices = slices.Clone(choices)
 	for i := range choices {
 		if choices[i].ID == "" {
 			choices[i].ID = unpicked
+			if ask.Empty == nil {
+				ask.Empty = func() tea.Cmd { return done("") }
+			}
 		}
 	}
-	return kit.PickFrom(hub, title, intro, "choose", choices, cmp.Or(current, unpicked), func(choice tui.Choice) tea.Cmd {
+	if current == "" {
+		ask.Empty = nil
+	}
+	return kit.PickAsked(hub, ask, title, intro, "choose", choices, cmp.Or(current, unpicked), func(choice tui.Choice) tea.Cmd {
 		if choice.ID == unpicked {
 			return done("")
 		}
@@ -145,7 +160,7 @@ func pickMarked(kit *tui.Kit, hub *cards.Hub, title string, intro []string, choi
 // Note under the hub while the efforts of a model are looked up, before their list can show
 func lookingUp(hub *cards.Hub) {
 	if hub != nil {
-		hub.Busy("Looking up the reasoning efforts of the model…")
+		hub.Busy("Looking up the reasoning efforts of the model...")
 	}
 }
 
@@ -165,7 +180,7 @@ func (d *desk) effortPicker() tui.Picker {
 			// The effort marked is the one the setting holds as it is written, none for one that names a variable
 			current := plain(ask.Values[ask.Key])
 			return func() tea.Cmd {
-				return d.chooseEffort(kit, hub, ask.Profile, name, model, shown, ask.First, current, func(effort string) tea.Cmd {
+				return d.chooseEffort(kit, hub, ask, name, model, shown, current, func(effort string) tea.Cmd {
 					return picked(ask, quoted(effort))
 				})
 			}
@@ -195,7 +210,7 @@ func (d *desk) methodPicker() tui.Picker {
 	return tui.Picker{Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		options := configapp.NewRows(kit, hub, d.settings, ask.Profile)
 		if hub != nil {
-			hub.Busy("Reading the methods…")
+			hub.Busy("Reading the methods...")
 		}
 		return options.Load(func() tea.Cmd {
 			if hub != nil && hub.Waiting() {
@@ -210,7 +225,7 @@ func (d *desk) methodPicker() tui.Picker {
 			for _, option := range setting.GetOptions() {
 				choices = append(choices, tui.Choice{ID: option.GetValue(), Title: option.GetTitle(), Detail: option.GetDescription()})
 			}
-			return kit.PickFrom(hub, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+			return kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 				everyday, advanced := options.Own(delegation.SettingsKey(choice.ID))
 				if len(everyday)+len(advanced) == 0 {
 					return picked(ask, quoted(choice.ID))

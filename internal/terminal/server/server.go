@@ -29,7 +29,7 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 // Lists the processes of the profile the request names, its window's for a request that names none, else the one in use. A session's
-// process of another profile, such as one started before its chat moved there, is not listed, so processes run for one profile stay out
+// process of another profile, such as one started before its session moved there, is not listed, so processes run for one profile stay out
 // of reach of a window of another on a shared server
 func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*terminalv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())

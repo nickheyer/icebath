@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -40,7 +38,7 @@ const (
 	ttlAuth    = 5 * time.Minute
 	ttlLimit   = time.Hour
 	ttlDefault = time.Hour
-	// An account with nothing else to rotate to is tried again soon
+	// An account with nothing else to move to is tried again soon
 	ttlSole = time.Minute
 	// A model the account's plan doesn't include stays benched until its limits are reset by hand
 	ttlEntitlement = 365 * 24 * time.Hour
@@ -65,12 +63,12 @@ var (
 	resetsSeconds = regexp.MustCompile(`(?i)resets_in_seconds\W{1,4}(\d+(?:\.\d+)?)`)
 )
 
-// Registrant whose credentials expire and that it renews, such as an OAuth sign in
+// Registrant whose credentials expire and that it renews, such as an OAuth sign-in
 type Renewer interface {
 	// Whether the account's credential is close enough to expiring to be renewed before it is used
 	Due(account Account) bool
-	// Renews the account's credential now, keeping what it renewed in the account's fields or where the program it came from keeps it;
-	// false when the account holds nothing it renews
+	// Renews the account's credential now, keeping what it renewed in the account or where the program it came from keeps it; false
+	// when the account holds nothing it renews
 	Renew(ctx context.Context, account Account) (bool, error)
 }
 
@@ -79,9 +77,10 @@ type Staler interface {
 	Stale(account Account, failure *provider.APIError) bool
 }
 
-// Registrant that can tell an account's limit lifted before the time it was given, such as a Codex plan whose window reset early
+// Registrant that can tell an account's limit lifted before the time it was given, such as a Codex plan whose window reset early; status
+// is what icebath learned of the account
 type Restorer interface {
-	Restored(ctx context.Context, account Account) bool
+	Restored(ctx context.Context, account Account, status Status) bool
 }
 
 // Registrant that can say why it has no credential for an account of a kind it keeps, such as what the token service it asked answered;
@@ -90,10 +89,9 @@ type Explainer interface {
 	Why(account Account) (string, bool)
 }
 
-// Why the account has no credential, as the first of its registrants with something to say says it, a registry nested in this one among
-// them; false when none says
+// Why the account has no credential, as the first of its registrants with something to say says it; false when none says
 func (r *Registry) Why(account Account) (string, bool) {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if explainer, ok := registrant.(Explainer); ok {
 			if reason, ok := explainer.Why(account); ok {
 				return reason, true
@@ -109,33 +107,25 @@ func (r *Registry) why(account Account) string {
 	return reason
 }
 
-// What the registries of one host share: the config they renew credentials under, the renewals and leases under way, and the renewals made
-// behind a glance with the context they run in, which ends as the host closes
+// What the registries of one host share: the settings they renew credentials under, the renewals under way, the locks new seats are chosen
+// under, what counts the sessions on each account, the ledgers of account states as last read, and the hooks told of an account benched
 type pool struct {
 	config   *config.Config
 	mu       sync.Mutex
 	renewing map[string]*sync.Mutex
-	leases   map[string]int
-	ctx      context.Context
-	stop     context.CancelFunc
-	behind   map[string]catchUp
-	// Hooks that hear of an account benched, nil while none are handed over
-	told *hooks.Hooks
-}
-
-// Renewal made behind a glance at one provider: whether it runs, and when it last ended
-type catchUp struct {
-	running bool
-	ended   time.Time
+	// One choice of a new account at a time for each profile and provider, held by a send and waited for under the request's context
+	picking map[string]chan struct{}
+	count   Sessions
+	ledgers ledgers
+	told    *hooks.Hooks
 }
 
 func newPool() *pool {
-	ctx, stop := context.WithCancel(context.Background())
-	return &pool{renewing: map[string]*sync.Mutex{}, leases: map[string]int{}, ctx: ctx, stop: stop, behind: map[string]catchUp{}}
+	return &pool{renewing: map[string]*sync.Mutex{}, picking: map[string]chan struct{}{}}
 }
 
 // Key of an account across every profile of the host: its profile, then the account, so accounts of the same name in two profiles never
-// share a renewal or a count of leases
+// share a renewal
 func key(account Account) string {
 	if account.Name == "" {
 		return account.Fields.Profile() + ":" + account.Provider.Settings.Prefix() + "#" + account.Spec()
@@ -162,7 +152,12 @@ func (p *pool) hold(ctx context.Context, account Account) (func(), error) {
 	}
 	// The lock lies in the folder of the account's profile, as everything else the account keeps does
 	sum := sha256.Sum256([]byte(k))
-	folder := p.config.ProfileDir(cmp.Or(account.Fields.Profile(), p.config.Profile()))
+	profile := account.Fields.Profile()
+	if profile == "" {
+		local.Unlock()
+		return nil, errors.New("The account names no profile, so its sign-in can't be renewed.")
+	}
+	folder := p.config.ProfileDir(profile)
 	unlock, err := fsx.Lock(ctx, filepath.Join(folder, "locks", "credentials", hex.EncodeToString(sum[:8])+".lock"), renewWait)
 	if err != nil {
 		local.Unlock()
@@ -171,73 +166,7 @@ func (p *pool) hold(ctx context.Context, account Account) (func(), error) {
 	return func() { unlock(); local.Unlock() }, nil
 }
 
-// What icebath last found of an account's limits
-type Status struct {
-	// Exhausted while it waits out a limit, Dead once its credential was refused for good, empty while nothing stands against it
-	State   string
-	At      time.Time
-	Code    int
-	Reason  string
-	Message string
-	// When the limit lifts, zero when the provider didn't say
-	Resets time.Time
-	// Models the account may not use until the time each gives, its other models unaffected
-	Cooldowns map[string]time.Time
-}
-
-func millis(value any) time.Time {
-	if ms := cast.ToInt64(value); ms > 0 {
-		return time.UnixMilli(ms)
-	}
-	return time.Time{}
-}
-
-func stamp(t time.Time) any {
-	if t.IsZero() {
-		return nil
-	}
-	return t.UnixMilli()
-}
-
-// Status kept in the account's fields
-func StatusOf(account Account) Status {
-	if account.Name == "" {
-		return Status{}
-	}
-	stored := cast.ToStringMap(account.Fields.Get(providerconfig.Status))
-	status := Status{State: cast.ToString(stored["state"]), At: millis(stored["at"]), Code: cast.ToInt(stored["code"]), Reason: cast.ToString(stored["reason"]),
-		Message: cast.ToString(stored["message"]), Resets: millis(stored["resets"]), Cooldowns: map[string]time.Time{}}
-	for _, row := range cast.ToSlice(stored["cooldowns"]) {
-		entry := cast.ToStringMap(row)
-		if model, until := cast.ToString(entry["model"]), millis(entry["until"]); model != "" && !until.IsZero() {
-			status.Cooldowns[model] = until
-		}
-	}
-	return status
-}
-
-// Keeps the status in the account's fields, none when nothing stands against it
-func (s Status) save(account Account) error {
-	if account.Name == "" {
-		return nil
-	}
-	var cooldowns []any
-	for model, until := range s.Cooldowns {
-		if time.Now().Before(until) {
-			cooldowns = append(cooldowns, map[string]any{"model": model, "until": until.UnixMilli()})
-		}
-	}
-	if s.State == "" && len(cooldowns) == 0 {
-		return account.Fields.Set(providerconfig.Status, nil)
-	}
-	stored := map[string]any{"state": s.State, "at": stamp(s.At), "code": s.Code, "reason": s.Reason, "message": s.Message, "resets": stamp(s.Resets)}
-	if len(cooldowns) > 0 {
-		stored["cooldowns"] = cooldowns
-	}
-	return account.Fields.Set(providerconfig.Status, stored)
-}
-
-// Wait of a limit with no end given, by what refused the account and whether it has another to rotate to
+// Wait of a limit with no end given, by what refused the account and whether it has another to move to
 func ttl(code int, reason string, sole bool) time.Duration {
 	if code == 401 {
 		return ttlAuth
@@ -294,7 +223,7 @@ func (r *Registry) State(account Account) (string, time.Time) {
 	if !ok || credential.APIKey == "" && credential.Sign == nil {
 		return Unavailable, time.Time{}
 	}
-	status := StatusOf(account)
+	status := r.Status(account)
 	oauth := credential.Auth == provider.AuthOAuth
 	if status.State == Dead {
 		if oauth {
@@ -314,30 +243,21 @@ func (r *Registry) State(account Account) (string, time.Time) {
 	return Ready, time.Time{}
 }
 
-// Whether the provider has at most one account whose credential may still work, which then has nothing to rotate to
+// Whether the provider has at most one account whose credential may still work, which then has nothing to move to
 func (r *Registry) sole(instance provider.Instance) bool {
 	live := 0
 	for _, name := range instance.Accounts {
-		if StatusOf(Of(instance, name)).State != Dead {
+		if r.Status(Of(instance, name)).State != Dead {
 			live++
 		}
 	}
 	return live <= 1
 }
 
-// Clears what stands against the account: its limit and its held back models, the reset another process sees too. Whether there was any
-func Reset(account Account) (bool, error) {
-	status := StatusOf(account)
-	if status.State == "" && len(status.Cooldowns) == 0 {
-		return false, nil
-	}
-	return true, Status{}.save(account)
-}
-
-// Accounts the profile's choice puts first, and the ones a provider held to one account moves on to when it may. The credential outside
+// Accounts the provider's choice puts first, and the ones a provider held to one account moves on to when it may. The credential outside
 // the accounts comes after them where every account is tried in order, and where a provider held to one account moves on to the accounts
-// outside the rotation. Turning is which of the two the accounts that take turns are, 0 or 1, the rotation order picking among them; -1
-// when neither is, and each is tried in its order
+// outside the rotation. Turning is which of the two the accounts that take turns are, 0 or 1, a new session taking the one of them with
+// the fewest sessions on it; -1 when neither is, and each is tried in its order
 func rows(instance provider.Instance) (first, spare []Account, turning int) {
 	var rotation, others []Account
 	for _, name := range instance.Accounts {
@@ -372,10 +292,10 @@ type blocked struct {
 	until   time.Time
 }
 
-// Account a request for the model goes out with, by the profile's choice among the provider's accounts, the rotation order picking among
-// the accounts that take turns, and its credential. Accounts named in skip are left out. With renew, a credential about to expire is
-// renewed and a limit that lifted early is found and cleared; without, everything is read as it is kept, so a view of the provider changes
-// nothing another process or program shares
+// Account a request for the model goes out with by the provider's choice among its accounts, and its credential: the first usable account
+// of the rows the choice gives, the accounts that take turns ordered by the sessions on each, fewest first. Accounts named in skip are left
+// out. With renew, a credential about to expire is renewed and a limit that lifted early is found and cleared; without, everything is read
+// as it is kept, so a view of the provider changes nothing another process or program shares
 func (r *Registry) choose(ctx context.Context, instance provider.Instance, model string, renew bool, skip ...string) (Account, Credential, error) {
 	if len(instance.Accounts) == 0 {
 		account := Outside(instance)
@@ -413,7 +333,7 @@ func (r *Registry) choose(ctx context.Context, instance provider.Instance, model
 		}
 		account := usable[0]
 		if turn == turning {
-			account = pick(instance, usable)
+			account = r.fewest(ctx, instance, usable)
 		}
 		return account, credentials[account.Name], nil
 	}
@@ -423,11 +343,53 @@ func (r *Registry) choose(ctx context.Context, instance provider.Instance, model
 	return Account{}, Credential{}, r.unconnected(instance)
 }
 
+// The account of those given with the fewest ongoing sessions on it, the one taken longest ago among equals, then the first in order
+func (r *Registry) fewest(ctx context.Context, instance provider.Instance, usable []Account) Account {
+	counts := r.pool.seated(ctx, instance.Settings.Profile(), instance.ID)
+	used := map[string]time.Time{}
+	for _, account := range usable {
+		used[account.Name] = r.Status(account).Used
+	}
+	ordered := slices.Clone(usable)
+	slices.SortStableFunc(ordered, func(a, b Account) int {
+		return cmp.Or(cmp.Compare(counts[a.Name], counts[b.Name]), used[a.Name].Compare(used[b.Name]))
+	})
+	return ordered[0]
+}
+
+// The held account of the provider with its credential, while the provider's choice still allows it and it can take a request for the model
+func (r *Registry) holding(ctx context.Context, instance provider.Instance, model, held string, renew bool) (Account, Credential, bool) {
+	// A provider with no accounts is held on the credential outside them, as choose takes it, so its requests never choose again
+	if len(instance.Accounts) == 0 {
+		if held != "" {
+			return Account{}, Credential{}, false
+		}
+		account := Outside(instance)
+		if instance.Spec.Local || instance.Spec.Auth == provider.AuthNone {
+			credential, _ := r.Credential(account)
+			return account, credential, true
+		}
+		// One that ran out, is cooling down for the model or was turned away is not held, so choose says why and until when
+		credential, ok, _ := r.usable(ctx, account, model, true, renew)
+		return account, credential, ok
+	}
+	first, spare, _ := rows(instance)
+	at := slices.IndexFunc(slices.Concat(first, spare), func(account Account) bool { return account.Name == held })
+	if at < 0 {
+		return Account{}, Credential{}, false
+	}
+	account := slices.Concat(first, spare)[at]
+	credential, ok, _ := r.usable(ctx, account, model, r.sole(instance), renew)
+	return account, credential, ok
+}
+
 // Why a provider can't take a request now: whole, as a refusal of the request says it; as the first line of its page says it, the one
-// thing wrong and the one thing to do; and the other way out, said in the pane of the option whose setting is named below the provider
+// thing wrong and the one thing to do; the other way out, said in the pane of the option whose setting is named below the provider; and
+// when the first account it may use frees up, zero when that isn't known
 type Unready struct {
 	Text, Short string
 	Instead, Of string
+	Frees       time.Time
 }
 
 func (u *Unready) Error() string { return u.Text }
@@ -529,27 +491,52 @@ func (r *Registry) Missing(account Account) string {
 	return "It " + lacks(account) + ". It was never connected, or what it signed in with was removed."
 }
 
-// Whether a request can go to the provider now: nil when it can, else why not in words a person acts on. With the account it goes out
-// with, the one with no name being the credential outside the accounts, and that credential, which a server of your own may do without.
-// With wires given, a provider whose API is none that icebath sends is not ready either. Read from what is kept alone: nothing is renewed,
-// probed or written, so the screens that show it never renew a sign-in another process or program shares, the request renewing it instead
-func (r *Registry) Ready(instance provider.Instance, wires map[provider.APIMode]provider.Factory) (Account, Credential, error) {
-	route := base(instance, "")
+// What a request to a provider would go out with now: its route, the account and the credential, the account with no name being the
+// credential outside the accounts
+type Viewed struct {
+	Route      provider.Route
+	Account    Account
+	Credential Credential
+}
+
+// What a request to the provider for the model would go out with now, read from what is kept alone: nothing is renewed, probed or written,
+// so a page that shows it never renews a sign-in another process or program shares. Held is the name of the account a session is on, as
+// its record keeps it, empty for none: the view keeps to it while the provider's choice allows it and it can take a request. With wires
+// given, a provider whose API is none that icebath sends is not ready either. Nil while a request can go to the provider, else why not in
+// words a person acts on
+func (r *Registry) View(instance provider.Instance, model, held string, wires map[provider.APIMode]provider.Factory) (Viewed, error) {
+	route := base(instance, model)
 	if !instance.Known {
-		return Account{}, Credential{}, unknown(instance)
+		return Viewed{Route: route}, unknown(instance)
 	}
 	if _, wired := wires[instance.Spec.Mode]; wires != nil && !wired {
-		return Account{}, Credential{}, fmt.Errorf("%s takes requests in the %s format, which icebath can't send yet.", instance.Label(),
+		return Viewed{Route: route}, fmt.Errorf("%s takes requests in the %s format, which icebath can't send yet.", instance.Label(),
 			format(instance.Spec.Mode))
 	}
-	account, credential, err := r.choose(context.Background(), instance, route.Model, false)
-	if err != nil {
-		return account, credential, err
+	account, credential, ok := Account{}, Credential{}, false
+	if held != "" {
+		account, credential, ok = r.holding(context.Background(), instance, route.Model, held, false)
 	}
-	if _, err := r.routed(instance, route, account, credential, &episode{renewals: map[string]int{}}); err != nil {
-		return account, credential, err
+	if !ok {
+		var err error
+		account, credential, err = r.choose(context.Background(), instance, route.Model, false)
+		if err != nil {
+			return Viewed{Route: route, Account: account, Credential: credential}, err
+		}
 	}
-	return account, credential, nil
+	viewed, err := r.routed(instance, route, account, credential, nil, &episode{renewals: map[string]int{}})
+	viewed.Keeper = nil
+	return Viewed{Route: viewed, Account: account, Credential: credential}, err
+}
+
+// When the first account the provider's choice allows frees up, while none can take a request for the model now; false while one can, or
+// when nothing says when one frees up
+func (r *Registry) Frees(instance provider.Instance, model string) (time.Time, bool) {
+	_, err := r.View(instance, model, "", nil)
+	if unready, ok := errors.AsType[*Unready](err); ok && !unready.Frees.IsZero() {
+		return unready.Frees, true
+	}
+	return time.Time{}, false
 }
 
 // Refusal of a provider whose kind no plugin registers
@@ -577,7 +564,7 @@ func (r *Registry) usable(ctx context.Context, account Account, model string, so
 	if !ok || credential.APIKey == "" && credential.Sign == nil {
 		return credential, false, nil
 	}
-	status := StatusOf(account)
+	status := r.Status(account)
 	if status.State == Dead {
 		return credential, false, &blocked{account: account.Name, status: status}
 	}
@@ -591,32 +578,16 @@ func (r *Registry) usable(ctx context.Context, account Account, model string, so
 		if !renew {
 			return credential, true, nil
 		}
-		status.State, status.At, status.Code, status.Reason, status.Message, status.Resets = "", time.Time{}, 0, "", "", time.Time{}
-		if err := status.save(account); err != nil {
+		if err := r.save(account, func(status *Status) {
+			status.State, status.At, status.Code, status.Reason, status.Message, status.Resets = "", time.Time{}, 0, "", "", time.Time{}
+		}); err != nil {
 			log.Warn().Str("account", account.Fields.Prefix()).Err(err).Msg("An account's lifted limit could not be cleared")
 		}
 	}
 	return credential, true, nil
 }
 
-// One of the usable accounts by the provider's rotation strategy, in the order they are tried
-func pick(instance provider.Instance, usable []Account) Account {
-	switch instance.Settings.GetString(providerconfig.Strategy) {
-	case providerconfig.Random:
-		return usable[rand.IntN(len(usable))]
-	case providerconfig.LeastUsed:
-		return slices.MinFunc(usable, func(a, b Account) int {
-			return cmp.Compare(a.Fields.GetInt(providerconfig.Requests), b.Fields.GetInt(providerconfig.Requests))
-		})
-	case providerconfig.RoundRobin:
-		return slices.MinFunc(usable, func(a, b Account) int {
-			return cmp.Compare(cast.ToInt64(a.Fields.Get(providerconfig.Used)), cast.ToInt64(b.Fields.Get(providerconfig.Used)))
-		})
-	}
-	return usable[0]
-}
-
-// Error naming why no account of the provider can be used now and what to do about it
+// Error naming why no account of the provider can be used now and what to do about it, with when the first frees up
 func refusal(instance provider.Instance, stopped []blocked, reason string) error {
 	label := instance.Label()
 	added := label + " is not connected. Add an account."
@@ -639,7 +610,7 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 		return &Unready{Text: fmt.Sprintf("The account %s of %s has reached its limit until %s: %s. Pick another account, or set When an account "+
 			"runs out to Move on.", b.account, label, until, strings.TrimSuffix(why(b), ".")),
 			Short:   b.account + " reached its limit until " + until + ". Pick another account to go on.",
-			Instead: "Move on would go on with the next account by itself.", Of: providerconfig.OnExhausted}
+			Instead: "Move on would go on with the next account by itself.", Of: providerconfig.OnExhausted, Frees: b.until}
 	}
 	var next time.Time
 	for _, b := range stopped {
@@ -653,7 +624,7 @@ func refusal(instance provider.Instance, stopped []blocked, reason string) error
 	}
 	until := next.Local().Format("15:04")
 	return &Unready{Text: fmt.Sprintf("Every account of %s is at its limit, and the first frees up at %s. Add another account, or forget the "+
-		"limit of one.", label, until), Short: "Every account reached its limit until " + until + ". Add another account."}
+		"limit of one.", label, until), Short: "Every account reached its limit until " + until + ". Add another account.", Frees: next}
 }
 
 func statusText(code int) string {
@@ -676,7 +647,7 @@ func (r *Registry) renewDue(ctx context.Context, account Account) {
 }
 
 func (r *Registry) Due(account Account) bool {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if renewer, ok := registrant.(Renewer); ok && renewer.Due(account) {
 			return true
 		}
@@ -685,7 +656,7 @@ func (r *Registry) Due(account Account) bool {
 }
 
 func (r *Registry) Renew(ctx context.Context, account Account) (bool, error) {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if renewer, ok := registrant.(Renewer); ok {
 			if renewed, err := renewer.Renew(ctx, account); renewed || err != nil {
 				return renewed, err
@@ -696,7 +667,7 @@ func (r *Registry) Renew(ctx context.Context, account Account) (bool, error) {
 }
 
 func (r *Registry) Stale(account Account, failure *provider.APIError) bool {
-	for _, registrant := range r.registrants {
+	for _, registrant := range r.root().registrants {
 		if staler, ok := registrant.(Staler); ok && staler.Stale(account, failure) {
 			return true
 		}
@@ -712,8 +683,9 @@ func (r *Registry) early(ctx context.Context, account Account) bool {
 }
 
 func (r *Registry) Restored(ctx context.Context, account Account) bool {
-	for _, registrant := range r.registrants {
-		if restorer, ok := registrant.(Restorer); ok && restorer.Restored(ctx, account) {
+	status := r.Status(account)
+	for _, registrant := range r.root().registrants {
+		if restorer, ok := registrant.(Restorer); ok && restorer.Restored(ctx, account, status) {
 			return true
 		}
 	}
@@ -753,9 +725,9 @@ func (r *Registry) refresh(ctx context.Context, account Account, force bool, use
 	switch {
 	case err != nil:
 		if failure, ok := errors.AsType[*AuthError](err); ok && failure.Relogin && account.Name != "" {
-			status := StatusOf(account)
-			status.State, status.At, status.Reason, status.Message = Dead, time.Now(), cmp.Or(failure.Code, "invalid_grant"), failure.Message
-			if saved := status.save(account); saved != nil {
+			if saved := r.save(account, func(status *Status) {
+				status.State, status.At, status.Reason, status.Message = Dead, time.Now(), cmp.Or(failure.Code, "invalid_grant"), failure.Message
+			}); saved != nil {
 				return errors.Join(err, saved)
 			}
 		}
@@ -763,14 +735,11 @@ func (r *Registry) refresh(ctx context.Context, account Account, force bool, use
 	case !renewed:
 		return ErrNotRenewable
 	}
-	if account.Name == "" {
-		return nil
-	}
 	// A renewed sign-in clears the limit its old token ran into
-	status := StatusOf(account)
-	if status.State == Dead || status.Code == 401 {
-		status.State, status.At, status.Code, status.Reason, status.Message, status.Resets = "", time.Time{}, 0, "", "", time.Time{}
-		return status.save(account)
+	if status := r.Status(account); status.State == Dead || status.Code == 401 {
+		return r.save(account, func(status *Status) {
+			status.State, status.At, status.Code, status.Reason, status.Message, status.Resets = "", time.Time{}, 0, "", "", time.Time{}
+		})
 	}
 	return nil
 }
@@ -782,134 +751,74 @@ type episode struct {
 	renewals map[string]int
 }
 
-// Route of a request to the provider with the account the profile's choice and rotation give for the model, renewed when due, and a
-// keeper that renews it or moves on to the next account when the provider refuses it
-func (r *Registry) Route(instance provider.Instance, model string) (provider.Route, error) {
+// Route of a request to the provider for the model, renewed when due, with a keeper that renews it or moves on to the next account when the
+// provider refuses it. A seat keeps the session on its account: the route goes out with the account the seat holds while the provider's
+// choice allows it and it can take the request, else with one chosen anew, which the seat keeps on the session's record. A nil seat is a
+// request of no session, which goes out with the account the choice gives now
+func (r *Registry) Route(ctx context.Context, instance provider.Instance, model string, seat *Seat) (provider.Route, error) {
 	route := base(instance, model)
 	if !instance.Known {
 		return route, unknown(instance)
 	}
-	account, credential, err := r.choose(context.Background(), instance, route.Model, true)
+	account, credential, err := r.seated(ctx, instance, route.Model, seat)
 	if err != nil {
 		return route, err
 	}
-	return r.routed(instance, route, account, credential, &episode{renewals: map[string]int{}})
+	return r.routed(instance, route, account, credential, seat, &episode{renewals: map[string]int{}})
 }
 
-// Route of a request to the provider with one account, held to it whatever the profile's choice, for a session pinned to it
-func (r *Registry) RouteWith(instance provider.Instance, model, name string) (provider.Route, error) {
-	route := base(instance, model)
-	if !instance.Known {
-		return route, unknown(instance)
-	}
-	if !slices.Contains(instance.Accounts, name) {
-		return route, fmt.Errorf("%s has no account named %s.", instance.Label(), name)
-	}
-	pinned := instance
-	pinned.Account, pinned.Pinned, pinned.Rotate = name, true, false
-	account, credential, err := r.choose(context.Background(), pinned, route.Model, true)
-	if err != nil {
-		return route, err
-	}
-	return r.routed(pinned, route, account, credential, &episode{renewals: map[string]int{}})
-}
-
-// Route a request for the model would take now, as Route gives it but read from what is kept alone: nothing renewed, probed or written,
-// and no keeper, so a screen that shows it, or a reading of the account's usage on the way to one, never renews a sign-in another process
-// or program shares
-func (r *Registry) Peek(instance provider.Instance, model string) (provider.Route, error) {
-	route := base(instance, model)
-	if !instance.Known {
-		return route, unknown(instance)
-	}
-	account, credential, err := r.choose(context.Background(), instance, route.Model, false)
-	if err != nil {
-		return route, err
-	}
-	route, err = r.routed(instance, route, account, credential, &episode{renewals: map[string]int{}})
-	route.Keeper = nil
-	return route, err
-}
-
-// Fewest time between two renewals made behind a glance at one provider, and the most providers whose last one is remembered
-const (
-	catchUpGap   = 30 * time.Second
-	catchUpLimit = 256
-)
-
-// Route a request for the model would take now, as Peek reads it, for a page that shows whether the provider can be used rather than a
-// request about to go out: nothing is renewed, probed or written while the page waits. When an account the route may take has a sign-in
-// due for renewal, or a limit that lifted or that its registrant may tell lifted early, what the next request would do of that is done
-// behind, as that request would do it and kept where it would keep it, so the next look shows it: one at a time for each provider, at
-// most once in half a minute, and ended as the host closes
-func (r *Registry) Glance(instance provider.Instance, model string) (provider.Route, error) {
-	route, err := r.Peek(instance, model)
-	if instance.Known {
-		r.catchUp(instance, base(instance, model).Model)
-	}
-	return route, err
-}
-
-// Starts behind the renewals and the checks of limits the next request to the provider would make, when an account it may take has one to
-// make and none runs or ended a moment ago for the provider
-func (r *Registry) catchUp(instance provider.Instance, model string) {
-	if r.pool == nil || r.pool.ctx.Err() != nil || !r.lagging(instance) {
-		return
-	}
-	k := key(Outside(instance))
-	now := time.Now()
-	r.pool.mu.Lock()
-	last := r.pool.behind[k]
-	if last.running || now.Sub(last.ended) < catchUpGap {
-		r.pool.mu.Unlock()
-		return
-	}
-	for other, job := range r.pool.behind {
-		if !job.running && now.Sub(job.ended) >= catchUpGap {
-			delete(r.pool.behind, other)
+// Account a request of the seat goes out with on the provider: the one it holds while it can take the request, else one chosen anew and
+// kept on the seat, under the lock new seats of the provider are chosen under. Accounts named in skip are left out
+func (r *Registry) seated(ctx context.Context, instance provider.Instance, model string, seat *Seat, skip ...string) (Account, Credential, error) {
+	if held, holds := seat.on(instance.ID); holds && !slices.Contains(skip, held) {
+		if account, credential, ok := r.holding(ctx, instance, model, held, true); ok {
+			return account, credential, nil
 		}
 	}
-	if len(r.pool.behind) >= catchUpLimit {
-		r.pool.mu.Unlock()
-		return
+	if seat == nil {
+		return r.choose(ctx, instance, model, true, skip...)
 	}
-	r.pool.behind[k] = catchUp{running: true}
-	r.pool.mu.Unlock()
-	go func() {
-		defer func() {
-			r.pool.mu.Lock()
-			r.pool.behind[k] = catchUp{ended: time.Now()}
-			r.pool.mu.Unlock()
-		}()
-		r.choose(r.pool.ctx, instance, model, true)
-	}()
-}
-
-// Whether an account the provider may take has something the next request would do before it goes out: a sign-in its registrant says is
-// due for renewal, or a limit with an end, which that request clears once it passed or its registrant tells it lifted early
-func (r *Registry) lagging(instance provider.Instance) bool {
-	if len(instance.Accounts) == 0 {
-		return r.Due(Outside(instance))
+	release, err := r.pool.choosing(ctx, instance)
+	if err != nil {
+		return Account{}, Credential{}, err
 	}
-	first, spare, _ := rows(instance)
-	sole := r.sole(instance)
-	for _, account := range slices.Concat(first, spare) {
-		if r.Due(account) || !StatusOf(account).Until(sole).IsZero() {
-			return true
+	unlock := sync.OnceFunc(release)
+	defer unlock()
+	// The seat is chosen among the accounts ready as they are kept, so sessions choosing meanwhile never wait on a renewal; only when none
+	// is ready are renewals and limits that lifted early looked for here
+	account, credential, err := r.choose(ctx, instance, model, false, skip...)
+	if err != nil {
+		account, credential, err = r.choose(ctx, instance, model, true, skip...)
+	}
+	if err != nil {
+		return account, credential, err
+	}
+	if err := seat.move(instance.ID, account.Name); err != nil {
+		return account, credential, err
+	}
+	if err := r.save(account, func(status *Status) { status.Used = time.Now() }); err != nil {
+		log.Warn().Str("account", account.Fields.Prefix()).Err(err).Msg("When a session took an account could not be kept")
+	}
+	unlock()
+	// A credential about to expire is renewed once the seat is taken, outside the lock
+	if r.Due(account) {
+		r.renewDue(ctx, account)
+		if renewed, ok := r.Credential(account); ok {
+			credential = renewed
 		}
 	}
-	return false
+	return account, credential, nil
 }
 
 // Route of the kind as the provider has it, before any credential, its model named as the kind names it
 func base(instance provider.Instance, model string) provider.Route {
 	spec := instance.Spec
 	return provider.Route{Provider: instance.ID, Spec: spec.Name, Model: spec.NativeModel(cmp.Or(model, spec.DefaultModel)), BaseURL: spec.BaseURL,
-		Address: instance.Address, Headers: spec.Headers, Mode: spec.Mode, Auth: spec.Auth, Local: spec.Local}
+		Address: instance.Address, Headers: spec.Headers, Mode: spec.Mode, Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
 }
 
 // The route with the account's credential and the keeper of both
-func (r *Registry) routed(instance provider.Instance, route provider.Route, account Account, credential Credential, ep *episode) (provider.Route, error) {
+func (r *Registry) routed(instance provider.Instance, route provider.Route, account Account, credential Credential, seat *Seat, ep *episode) (provider.Route, error) {
 	route.APIKey = credential.APIKey
 	route.BaseURL = cmp.Or(credential.BaseURL, route.BaseURL)
 	// An address the account's own settings give is shown as they write it; one made from the provider's keeps the provider's
@@ -968,14 +877,13 @@ func (r *Registry) routed(instance provider.Instance, route provider.Route, acco
 	if credential.APIKey != "" || credential.Sign != nil {
 		model := route.Model
 		route.Keeper = &provider.Keeper{
-			Sent: func() { r.sent(instance, account) },
 			Lifted: func() {
-				if _, err := Reset(account); err != nil {
+				if _, err := r.Reset(account); err != nil {
 					log.Warn().Str("account", account.Fields.Prefix()).Err(err).Msg("An account's lifted limit could not be cleared")
 				}
 			},
 			Recover: func(ctx context.Context, failure *provider.APIError) (provider.Route, bool) {
-				return r.recover(ctx, instance, model, account, credential.APIKey, ep, failure)
+				return r.recover(ctx, instance, model, account, credential.APIKey, seat, ep, failure)
 			},
 		}
 	}
@@ -1002,38 +910,21 @@ func mode(instance provider.Instance, model string, current provider.APIMode) pr
 	return cmp.Or(perModel, current)
 }
 
-// Counts a request that went out with the account, for the strategies that pick by use
-func (r *Registry) sent(instance provider.Instance, account Account) {
-	if account.Name == "" {
-		return
-	}
-	var err error
-	switch instance.Settings.GetString(providerconfig.Strategy) {
-	case providerconfig.LeastUsed:
-		err = account.Fields.Set(providerconfig.Requests, account.Fields.GetInt(providerconfig.Requests)+1)
-	case providerconfig.RoundRobin:
-		err = account.Fields.Set(providerconfig.Used, time.Now().UnixMilli())
-	}
-	if err != nil {
-		log.Warn().Str("account", account.Fields.Prefix()).Err(err).Msg("A request could not be counted on its account")
-	}
-}
-
 // Route to send a refused request again with: the account's credential renewed after a 401 or a stale credential, else the next account
-// after its limit; false when nothing would do better
-func (r *Registry) recover(ctx context.Context, instance provider.Instance, model string, account Account, used string, ep *episode,
+// after its limit, which the seat moves to; false when nothing would do better
+func (r *Registry) recover(ctx context.Context, instance provider.Instance, model string, account Account, used string, seat *Seat, ep *episode,
 	failure *provider.APIError) (provider.Route, bool) {
 	ep.mu.Lock()
 	defer ep.mu.Unlock()
 	text := strings.ToLower(failure.Message)
 	status := failure.StatusCode
-	// A plugin's classification decides whether the account is rotated past
+	// A plugin's classification decides whether the account is moved past
 	if failure.Rotate != nil {
 		if !*failure.Rotate || account.Name == "" {
 			return provider.Route{}, false
 		}
 		r.exhaust(instance, account, failure)
-		return r.next(instance, model, account, ep)
+		return r.next(ctx, instance, model, account, seat, ep)
 	}
 	switch {
 	case status == 401 || status == 403 || failure.Kind == provider.ErrAuth:
@@ -1042,26 +933,26 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 				Msg("An entitlement refusal can't be fixed by renewing the sign-in")
 			return provider.Route{}, false
 		}
-		if route, ok := r.renewed(ctx, instance, model, account, used, ep); ok {
+		if route, ok := r.renewed(ctx, instance, model, account, used, seat, ep); ok {
 			return route, true
 		}
 		if account.Name == "" {
 			return provider.Route{}, false
 		}
 		r.exhaust(instance, account, failure)
-		return r.next(instance, model, account, ep)
+		return r.next(ctx, instance, model, account, seat, ep)
 	case status == 402:
 		if account.Name == "" {
 			return provider.Route{}, false
 		}
 		r.exhaust(instance, account, failure)
-		return r.next(instance, model, account, ep)
+		return r.next(ctx, instance, model, account, seat, ep)
 	case status == 400 && strings.Contains(text, entitlementMarker):
 		if account.Name == "" || model == "" {
 			return provider.Route{}, false
 		}
 		r.cool(account, model, time.Now().Add(ttlEntitlement))
-		return r.next(instance, model, account, ep)
+		return r.next(ctx, instance, model, account, seat, ep)
 	case status == 429 || failure.Kind == provider.ErrRateLimit:
 		if account.Name == "" || instance.Spec.Aggregator && (strings.Contains(text, "upstream") || strings.Contains(text, "provider_name")) {
 			return provider.Route{}, false
@@ -1069,23 +960,24 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 		// Anthropic limits one model of an account at a time, so only that model waits
 		if instance.Spec.Mode == provider.ModeAnthropicMessages && model != "" && !strings.Contains(text, "billing") && !strings.Contains(text, "credit") {
 			r.cool(account, model, resets(failure, time.Now().Add(ttl(429, "", r.sole(instance)))))
-			return r.next(instance, model, account, ep)
+			return r.next(ctx, instance, model, account, seat, ep)
 		}
 		usage := strings.Contains(text, "usage_limit_reached") || strings.Contains(text, "gousagelimit") || strings.Contains(text, "usage limit")
-		if StatusOf(account).State != Exhausted && !usage && !ep.retried {
+		if r.Status(account).State != Exhausted && !usage && !ep.retried {
 			ep.retried = true
 			return provider.Route{}, false
 		}
 		r.exhaust(instance, account, failure)
-		return r.next(instance, model, account, ep)
+		return r.next(ctx, instance, model, account, seat, ep)
 	case r.Stale(account, failure):
-		return r.renewed(ctx, instance, model, account, used, ep)
+		return r.renewed(ctx, instance, model, account, used, seat, ep)
 	}
 	return provider.Route{}, false
 }
 
 // The account's route with its credential renewed, at most twice in a run of refusals
-func (r *Registry) renewed(ctx context.Context, instance provider.Instance, model string, account Account, used string, ep *episode) (provider.Route, bool) {
+func (r *Registry) renewed(ctx context.Context, instance provider.Instance, model string, account Account, used string, seat *Seat,
+	ep *episode) (provider.Route, bool) {
 	if ep.renewals[account.Name] >= maxRenewals {
 		log.Warn().Str("provider", instance.ID).Str("account", account.Name).
 			Msg("A sign-in is still refused after renewing it, so the failure is left to the fallbacks")
@@ -1102,18 +994,18 @@ func (r *Registry) renewed(ctx context.Context, instance provider.Instance, mode
 	if !ok {
 		return provider.Route{}, false
 	}
-	route, err := r.routed(instance, base(instance, model), account, credential, ep)
+	route, err := r.routed(instance, base(instance, model), account, credential, seat, ep)
 	return route, err == nil
 }
 
-// Route with the next account the provider may take for the model, leaving out the one that failed
-func (r *Registry) next(instance provider.Instance, model string, failed Account, ep *episode) (provider.Route, bool) {
-	account, credential, err := r.choose(context.Background(), instance, model, true, failed.Name)
+// Route with the next account the provider may take for the model, leaving out the one that failed; the seat moves to it
+func (r *Registry) next(ctx context.Context, instance provider.Instance, model string, failed Account, seat *Seat, ep *episode) (provider.Route, bool) {
+	account, credential, err := r.seated(ctx, instance, model, seat, failed.Name)
 	if err != nil || account.Name == failed.Name {
 		return provider.Route{}, false
 	}
 	log.Info().Str("provider", instance.ID).Str("from", failed.Name).Str("to", account.Name).Msg("Moved on to the next account")
-	route, err := r.routed(instance, base(instance, model), account, credential, ep)
+	route, err := r.routed(instance, base(instance, model), account, credential, seat, ep)
 	return route, err == nil
 }
 
@@ -1168,22 +1060,28 @@ func Delay(message string) (time.Duration, bool) {
 
 // Benches the account after a refusal: dead when the refusal is for good, else exhausted until its limit lifts
 func (r *Registry) exhaust(instance provider.Instance, account Account, failure *provider.APIError) {
-	status := StatusOf(account)
 	reason := reasonOf(failure)
-	status.State, status.At, status.Code, status.Reason, status.Message = Exhausted, time.Now(), failure.StatusCode, reason, failure.Message
-	status.Resets = resets(failure, time.Time{})
-	if failure.StatusCode == 401 && terminal[reason] {
-		status.State = Dead
+	dead := failure.StatusCode == 401 && terminal[reason]
+	var kept Status
+	err := r.save(account, func(status *Status) {
+		status.State, status.At, status.Code, status.Reason, status.Message = Exhausted, time.Now(), failure.StatusCode, reason, failure.Message
+		status.Resets = resets(failure, time.Time{})
+		if dead {
+			status.State = Dead
+		}
+		kept = *status
+	})
+	if dead {
 		log.Warn().Str("provider", instance.ID).Str("account", account.Name).Str("reason", reason).
-			Msg("An account's sign-in was refused for good, so it leaves the rotation until it is signed in again")
+			Msg("An account's sign-in was refused for good, so it is not used until it is signed in again")
 	} else {
 		log.Info().Str("provider", instance.ID).Str("account", account.Name).Int("status", failure.StatusCode).
 			Msg("An account reached its limit, so the next one is tried")
 	}
-	if err := status.save(account); err != nil {
+	if err != nil {
 		log.Warn().Str("account", account.Fields.Prefix()).Err(err).Msg("An account's limit could not be kept")
 	}
-	r.benched(instance, account, status)
+	r.benched(instance, account, kept)
 }
 
 // Hands over the hooks host, whose hooks hear of an account benched as it reached a limit or its sign-in was refused
@@ -1195,23 +1093,23 @@ func (c *Credentials) Hooking(host *hooks.Hooks) {
 // again, why, and the other accounts of the provider ready to take its place
 func (r *Registry) benched(instance provider.Instance, account Account, status Status) {
 	p := r.pool
-	if p == nil || p.told == nil || p.config == nil {
+	if p == nil || p.told == nil || p.config == nil || account.Fields.Profile() == "" {
 		return
 	}
-	cfg := p.config.In(cmp.Or(account.Fields.Profile(), p.config.Profile()))
-	if !p.told.Has(cfg, hooks.LoginExhausted) {
+	cfg := p.config.In(account.Fields.Profile())
+	if !p.told.Has(cfg, hooks.AccountExhausted) {
 		return
 	}
-	event := hooks.Benched{Provider: instance.ID, Login: hooks.Login{ID: account.Name, Name: account.Name}, Reason: status.Reason,
-		Ready: []hooks.Login{}}
+	event := hooks.Benched{Provider: instance.ID, Account: hooks.Account{ID: account.Name, Name: instance.AccountTitle(account.Name)},
+		Reason: status.Reason, Ready: []hooks.Account{}}
 	if until := status.Until(r.sole(instance)); !until.IsZero() {
 		at := until.Unix()
 		event.Resets = &at
 	}
 	for _, name := range instance.Accounts {
-		other := StatusOf(Of(instance, name))
+		other := r.Status(Of(instance, name))
 		if name != account.Name && other.State != Dead && (other.State != Exhausted || time.Now().After(other.Until(r.sole(instance)))) {
-			event.Ready = append(event.Ready, hooks.Login{ID: name, Name: name})
+			event.Ready = append(event.Ready, hooks.Account{ID: name, Name: instance.AccountTitle(name)})
 		}
 	}
 	go p.told.Fire(context.Background(), cfg, event)
@@ -1219,9 +1117,7 @@ func (r *Registry) benched(instance provider.Instance, account Account, status S
 
 // Holds the model back on the account until the time given
 func (r *Registry) cool(account Account, model string, until time.Time) {
-	status := StatusOf(account)
-	status.Cooldowns[model] = until
-	if err := status.save(account); err != nil {
+	if err := r.save(account, func(status *Status) { status.Cooldowns[model] = until }); err != nil {
 		log.Warn().Str("account", account.Fields.Prefix()).Err(err).Msg("A model's limit could not be kept on its account")
 	}
 }
@@ -1237,53 +1133,4 @@ func reasonOf(failure *provider.APIError) string {
 		return "billing"
 	}
 	return string(failure.Kind)
-}
-
-// Holds an account of the provider for one stream of requests, such as a delegated agent's, so that parallel ones spread across the
-// accounts: the one asked for, else the usable one least held. Its route and the releaser
-func (r *Registry) Lease(instance provider.Instance, model, name string) (provider.Route, func(), error) {
-	if name == "" && len(instance.Accounts) > 1 && r.pool != nil {
-		r.pool.mu.Lock()
-		held := map[string]int{}
-		for _, account := range instance.Accounts {
-			held[account] = r.pool.leases[key(Of(instance, account))]
-		}
-		r.pool.mu.Unlock()
-		order := slices.Clone(instance.Accounts)
-		slices.SortStableFunc(order, func(a, b string) int { return cmp.Compare(held[a], held[b]) })
-		first, spare, _ := rows(instance)
-		taken := slices.Concat(first, spare)
-		for _, account := range order {
-			if slices.ContainsFunc(taken, func(other Account) bool { return other.Name == account }) {
-				if _, ok, _ := r.usable(context.Background(), Of(instance, account), model, r.sole(instance), true); ok {
-					name = account
-					break
-				}
-			}
-		}
-	}
-	var route provider.Route
-	var err error
-	if name == "" {
-		route, err = r.Route(instance, model)
-	} else {
-		route, err = r.RouteWith(instance, model, name)
-	}
-	if err != nil || route.Account == "" || r.pool == nil {
-		return route, func() {}, err
-	}
-	k := key(Of(instance, route.Account))
-	r.pool.mu.Lock()
-	r.pool.leases[k]++
-	r.pool.mu.Unlock()
-	var once sync.Once
-	return route, func() {
-		once.Do(func() {
-			r.pool.mu.Lock()
-			defer r.pool.mu.Unlock()
-			if r.pool.leases[k]--; r.pool.leases[k] <= 0 {
-				delete(r.pool.leases, k)
-			}
-		})
-	}, nil
 }

@@ -44,7 +44,7 @@ func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: kind.what + " name the service " + unregistered.Name + ", which no plugin brings",
 				Key: "unknown:" + string(kind.kind), Fix: "Pick a service in " + kind.page + ".",
 				Repair: func(context.Context) (string, error) {
-					return kind.what + " go to the first service set up", cfg.Set(setting, "")
+					return kind.what + " go to the first service set up", cfg.Set(setting, generationconfig.Auto)
 				}})
 		case err != nil:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: kind.what + " have no service set up", Key: "none:" + string(kind.kind),

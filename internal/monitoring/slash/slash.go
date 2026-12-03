@@ -43,7 +43,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 
 // /monitoring says how the export and the scrape stand; measures lists the measures as they stand, those whose names hold the word given;
 // events lists the events told lately; test sends what the export would send now. Outside the terminal app what a person named is said as
-// the id it leaves as, so a chat several people read learns no profile's name from it; a person a chat limits to some commands may not send
+// the id it leaves as, so a chat several people read learns no profile's name from it; a person a chat app limits to some commands may not send
 // a test, which sends data to another computer
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
@@ -71,7 +71,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case verb == "test" && len(given.Words) == 1:
 		if call.Commands != nil {
 			return "", errors.New("A test sends what icebath measures to another computer, so this chat does not offer it. Send /monitoring " +
-				"test in a window of icebath, or where you may run every command.")
+				"test in a terminal of icebath, or where you may run every command.")
 		}
 		return c.test(ctx), nil
 	}

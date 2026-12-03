@@ -45,7 +45,7 @@ const (
 var options = []migrate.Option{
 	{ID: optMemory, Title: "Instructions and memories", About: "Its AGENTS.md and memories, as the agent's notes"},
 	{ID: optModel, Title: "Model and reasoning", About: "The model it answered with and how hard it reasoned"},
-	{ID: optProviders, Title: "Providers of its own", About: "Providers its config adds, at their addresses"},
+	{ID: optProviders, Title: "Own providers", About: "Providers its config adds, at their addresses"},
 	{ID: optKeys, Title: "Keys", About: "Its OpenAI API key, into the profile's .env", Keys: true},
 	{ID: optSignIn, Title: "ChatGPT sign-in", About: "An account of ChatGPT that uses the sign-in Codex keeps"},
 	{ID: optApprovals, Title: "How it asks", About: "Its approval policy, as the approval mode"},

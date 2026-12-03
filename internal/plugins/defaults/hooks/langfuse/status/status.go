@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
@@ -50,11 +51,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	share := strconv.FormatFloat(standing.Sample*100, 'f', -1, 64) + "%"
 	secret := status.Row{Label: "Secret key", Secret: standing.Secret}
 	if standing.Secret == "" {
-		secret.Value, secret.Mark = "Not set", status.Off
+		secret.Mark = status.Off
 	}
 	row.Rows = append(row.Rows,
 		status.Row{Label: "Address", Value: standing.Shown},
-		status.Row{Label: "Public key", Value: strs.Filled(standing.Public, "Not set")},
+		status.Row{Label: "Public key", Value: strings.TrimSpace(standing.Public)},
 		secret,
 		status.Row{Label: "Content", Value: strs.Full(traces.Carried(standing.Capture))},
 		status.Row{Label: "Share traced", Value: share},

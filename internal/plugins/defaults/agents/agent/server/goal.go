@@ -140,6 +140,8 @@ type goalState struct {
 	WaitSince         time.Time    `json:"waiting_since,omitzero"`
 	Contract          goalContract `json:"contract,omitzero"`
 	Gates             []goalGate   `json:"gates,omitempty"`
+	// When the goal was last kept as it was read, which a write of it checks the store still holds, so a change made meanwhile is never lost
+	read time.Time
 }
 
 // Whether the goal is set and not yet reached or cleared
@@ -164,9 +166,26 @@ func recordedGoal(session *sessionsv1.Session) *goalState {
 		return nil
 	}
 	if g := recorded.Goal; g != nil && strings.TrimSpace(g.Goal) != "" {
+		g.read = g.Updated
 		return g
 	}
 	return nil
+}
+
+// Refusal of a write of a goal another change of it went before, since it was read
+var errGoalMoved = errors.New("The goal changed while this change was made, so it was not kept. Look at the goal and try again.")
+
+// The goal the session's record keeps now, one cleared too, nil for none: what a new goal is written in place of
+func (a *Agent) recordedGoalOf(ctx context.Context, id string) (*goalState, error) {
+	store, err := a.store()
+	if err != nil {
+		return nil, err
+	}
+	session, err := store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return recordedGoal(session), nil
 }
 
 // The session's goal now, nil for none
@@ -182,19 +201,37 @@ func (a *Agent) loadGoal(ctx context.Context, id string) (*goalState, error) {
 	return goalOf(session), nil
 }
 
-// Keeps the goal with the session, nil letting go of it, and shows the windows how it stands; r.goalMu held
+// Keeps the goal with the session, nil letting go of the one read last, and shows the windows how it stands; r.goalMu held. Only the
+// process that runs the session keeps its goal, and only while the store holds the goal as it was read: a change made meanwhile is
+// refused with errGoalMoved
 func (a *Agent) saveGoal(ctx context.Context, r *run, g *goalState) error {
+	return a.swapGoal(ctx, r, g, g)
+}
+
+// Keeps the goal with the session in place of the one read, nil letting go of it, as saveGoal keeps it; r.goalMu held
+func (a *Agent) swapGoal(ctx context.Context, r *run, read, g *goalState) error {
 	store, err := a.store()
 	if err != nil {
 		return err
+	}
+	expected := ""
+	if read != nil && !read.read.IsZero() {
+		expected = read.read.Format(time.RFC3339Nano)
 	}
 	var value any
 	if g != nil {
 		g.Updated = time.Now()
 		value = g
 	}
-	if err := store.Update(context.WithoutCancel(ctx), r.sessionID(), sessions.Change{ModelConfig: map[string]any{goalKey: value}}); err != nil {
+	swapped, err := store.Swap(context.WithoutCancel(ctx), r.sessionID(), goalKey, "updated_at", expected, value)
+	if err != nil {
 		return err
+	}
+	if !swapped {
+		return errGoalMoved
+	}
+	if g != nil {
+		g.read = g.Updated
 	}
 	a.changed(r)
 	return nil
@@ -340,10 +377,8 @@ func (a *Agent) Goals(ctx context.Context, profile string, all bool) ([]*agentv1
 // Sessions the filter matches that may keep a goal, in the order the store lists them: those whose model settings hold the key of a goal,
 // where the store lists them without reading the others, else, or when that listing failed, every session the filter matches
 func goalSessions(ctx context.Context, store sessions.Store, filter *sessionsv1.Filter) ([]*sessionsv1.Session, error) {
-	if holder, ok := store.(sessions.HoldingLister); ok {
-		if found, err := holder.Holding(ctx, filter, goalKey); err == nil {
-			return found, nil
-		}
+	if found, err := store.Holding(ctx, filter, goalKey); err == nil {
+		return found, nil
 	}
 	listed, _, err := sessions.ListBare(ctx, store, filter)
 	return listed, err
@@ -364,11 +399,12 @@ func (a *Agent) goOn(ctx context.Context, r *run, note string, next goalNext) (s
 	if next.prompt == "" {
 		return note, nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	// The store is read before the run's lock
 	if err := a.blocked(ctx, r); err != nil {
 		return note + "\n\n" + refused(err), nil
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	item := queued{text: next.prompt, display: next.display, hidden: next.display == "", goal: next.display == ""}
 	if next.display != "" {
 		item.admission = a.admit(r, next.prompt)
@@ -499,7 +535,7 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 	headline, contract := text, goalContract{}
 	drafted := false
 	if drafting {
-		r.waiting("Drafting a completion contract…")
+		r.waiting("Drafting a completion contract...")
 		if c := a.draftContract(ctx, r, text); c != nil {
 			contract, drafted = *c, true
 		}
@@ -509,16 +545,20 @@ func (a *Agent) setGoal(ctx context.Context, r *run, text string, drafting, keep
 	}
 	headline = strs.Filled(headline, text)
 	r.goalMu.Lock()
-	previous, err := a.loadGoal(ctx, r.sessionID())
+	recorded, err := a.recordedGoalOf(ctx, r.sessionID())
 	if err != nil {
 		r.goalMu.Unlock()
 		return "", goalNext{}, err
+	}
+	var previous *goalState
+	if recorded != nil && recorded.Status != agentconfig.GoalCleared {
+		previous = recorded
 	}
 	g := &goalState{Goal: headline, Status: agentconfig.GoalActive, MaxTurns: goalTurns(a.settings(r)), Created: time.Now(), Contract: contract}
 	if keep && previous.held() {
 		g.keep(previous)
 	}
-	err = a.saveGoal(ctx, r, g)
+	err = a.swapGoal(ctx, r, recorded, g)
 	r.goalMu.Unlock()
 	if err != nil {
 		return "", goalNext{}, err
@@ -771,7 +811,7 @@ func (s *service) Goals(ctx context.Context, request *agentv1.GoalsRequest) (*ag
 }
 
 func (s *service) SetGoal(ctx context.Context, request *agentv1.SetGoalRequest) (*agentv1.SetGoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.SetGoal(ctx, request.GetSessionId(), request.GetText(), request.GetDraft(), request.GetKeep())
@@ -782,7 +822,7 @@ func (s *service) SetGoal(ctx context.Context, request *agentv1.SetGoalRequest) 
 }
 
 func (s *service) PauseGoal(ctx context.Context, request *agentv1.PauseGoalRequest) (*agentv1.PauseGoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.PauseGoal(ctx, request.GetSessionId())
@@ -793,7 +833,7 @@ func (s *service) PauseGoal(ctx context.Context, request *agentv1.PauseGoalReque
 }
 
 func (s *service) ResumeGoal(ctx context.Context, request *agentv1.ResumeGoalRequest) (*agentv1.ResumeGoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.ResumeGoal(ctx, request.GetSessionId())
@@ -804,7 +844,7 @@ func (s *service) ResumeGoal(ctx context.Context, request *agentv1.ResumeGoalReq
 }
 
 func (s *service) ClearGoal(ctx context.Context, request *agentv1.ClearGoalRequest) (*agentv1.ClearGoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, err := s.agent.ClearGoal(ctx, request.GetSessionId())
@@ -815,7 +855,7 @@ func (s *service) ClearGoal(ctx context.Context, request *agentv1.ClearGoalReque
 }
 
 func (s *service) UnwaitGoal(ctx context.Context, request *agentv1.UnwaitGoalRequest) (*agentv1.UnwaitGoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.UnwaitGoal(ctx, request.GetSessionId())
@@ -826,7 +866,7 @@ func (s *service) UnwaitGoal(ctx context.Context, request *agentv1.UnwaitGoalReq
 }
 
 func (s *service) AddSubgoal(ctx context.Context, request *agentv1.AddSubgoalRequest) (*agentv1.AddSubgoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.AddSubgoal(ctx, request.GetSessionId(), request.GetText())
@@ -837,7 +877,7 @@ func (s *service) AddSubgoal(ctx context.Context, request *agentv1.AddSubgoalReq
 }
 
 func (s *service) RemoveSubgoal(ctx context.Context, request *agentv1.RemoveSubgoalRequest) (*agentv1.RemoveSubgoalResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.RemoveSubgoal(ctx, request.GetSessionId(), int(request.GetIndex()))
@@ -848,7 +888,7 @@ func (s *service) RemoveSubgoal(ctx context.Context, request *agentv1.RemoveSubg
 }
 
 func (s *service) ClearSubgoals(ctx context.Context, request *agentv1.ClearSubgoalsRequest) (*agentv1.ClearSubgoalsResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.ClearSubgoals(ctx, request.GetSessionId())
@@ -859,7 +899,7 @@ func (s *service) ClearSubgoals(ctx context.Context, request *agentv1.ClearSubgo
 }
 
 func (s *service) AddGate(ctx context.Context, request *agentv1.AddGateRequest) (*agentv1.AddGateResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.AddGate(ctx, request.GetSessionId(), request.GetCommand())
@@ -870,7 +910,7 @@ func (s *service) AddGate(ctx context.Context, request *agentv1.AddGateRequest) 
 }
 
 func (s *service) RemoveGate(ctx context.Context, request *agentv1.RemoveGateRequest) (*agentv1.RemoveGateResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.RemoveGate(ctx, request.GetSessionId(), int(request.GetIndex()))
@@ -881,7 +921,7 @@ func (s *service) RemoveGate(ctx context.Context, request *agentv1.RemoveGateReq
 }
 
 func (s *service) ClearGates(ctx context.Context, request *agentv1.ClearGatesRequest) (*agentv1.ClearGatesResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, goal, err := s.agent.ClearGates(ctx, request.GetSessionId())

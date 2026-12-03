@@ -1,4 +1,4 @@
-// The autofill vault: logins, cards and addresses the agent may fill into web pages for the user, kept encrypted in the profile or read
+// The autofill vault: accounts, cards and addresses the agent may fill into web pages for the user, kept encrypted in the profile or read
 // from the password managers plugins bring, the agent only ever seeing their handles and metadata
 package vault
 
@@ -29,7 +29,7 @@ const localPrefix = "vault_"
 // Name of the profile's own store as people read it
 const OwnTitle = "icebath vault"
 
-// A password manager the vault reads website logins from beside its own store
+// A password manager the vault reads website accounts from beside its own store
 type Backend struct {
 	// Name of its settings, vault.<name>, and of its handles, <name>:
 	Name string
@@ -47,17 +47,17 @@ type Manager interface {
 	Ready() bool
 	// Signs in with the master password, answering the session token later calls carry
 	Unlock(ctx context.Context, master string) (string, error)
-	// Logins with a site, by their ids in the manager
+	// Accounts with a site, by their ids in the manager
 	Items(ctx context.Context, session string) ([]Item, error)
 	Password(ctx context.Context, session, id string) (string, error)
-	// Current one time code of the login, false when it has none
+	// Current one time code of the account, false when it has none
 	OTP(ctx context.Context, session, id string) (string, bool)
 }
 
 // A manager's answer that its session ended or never began, which locks it again
 var ErrLocked = errors.New("The password manager is locked.")
 
-// Login item of a password manager from what it keeps: every address saved on it as an origin, the first one its site and its label when
+// Account of a password manager from the Login item it keeps: every address saved on it as an origin, the first one its site and its label when
 // it has no title, the web ones the sites it may be filled on; false for an item with no usable address
 func Site(id, title, created, username string, urls []string) (Item, bool) {
 	var origins []string
@@ -244,12 +244,12 @@ func (b Backend) installed(cfg *config.Config) bool {
 	return b.Installed == nil || b.Installed(cfg)
 }
 
-// Whether the profile reads logins from the manager: its program is there and the profile did not turn it off
+// Whether the profile reads accounts from the manager: its program is there and the profile did not turn it off
 func (v *Vault) enabled(cfg *config.Config, b Backend) bool {
 	return b.installed(cfg) && cfg.GetBool(vaultconfig.Of(b.Name, vaultconfig.Enabled))
 }
 
-// A source of logins for a profile: its own store, or a password manager it reads
+// A source of accounts for a profile: its own store, or a password manager it reads
 type Login struct {
 	Name, Title string
 	vault       *Vault
@@ -258,7 +258,7 @@ type Login struct {
 	manager Manager
 }
 
-// A password manager with whether its program is there for the profile and whether the profile reads logins from it
+// A password manager with whether its program is there for the profile and whether the profile reads accounts from it
 type standing struct {
 	backend       Backend
 	installed, on bool
@@ -275,22 +275,22 @@ func (v *Vault) standings(cfg *config.Config) []standing {
 	return out
 }
 
-// The profile's own store as a source of logins
+// The profile's own store as a source of accounts
 func (v *Vault) local(cfg *config.Config) Login {
 	return Login{Name: "local", Title: OwnTitle, vault: v, cfg: cfg}
 }
 
-// The password manager, opened for the profile, as a source of logins
+// The password manager, opened for the profile, as a source of accounts
 func (v *Vault) opened(cfg *config.Config, b Backend) Login {
 	return Login{Name: b.Name, Title: b.Title, vault: v, cfg: cfg, manager: b.Open(cfg)}
 }
 
-// Sources of logins of the profile: its own store first, then every password manager it reads
+// Sources of accounts of the profile: its own store first, then every password manager it reads
 func (v *Vault) Logins(cfg *config.Config) []Login {
 	return v.logins(cfg, v.standings(cfg))
 }
 
-// Sources of logins of the profile from how each password manager stands: its own store first, then every manager it reads
+// Sources of accounts of the profile from how each password manager stands: its own store first, then every manager it reads
 func (v *Vault) logins(cfg *config.Config, standings []standing) []Login {
 	out := []Login{v.local(cfg)}
 	for _, s := range standings {
@@ -301,7 +301,7 @@ func (v *Vault) logins(cfg *config.Config, standings []standing) []Login {
 	return out
 }
 
-// Source of logins the handle is of, false when no source the profile reads owns it; of the password managers only the one whose handles
+// Source of accounts the handle is of, false when no source the profile reads owns it; of the password managers only the one whose handles
 // begin as the handle does is looked for
 func (v *Vault) Login(cfg *config.Config, handle string) (Login, bool) {
 	if own := v.local(cfg); own.Owns(handle) {
@@ -430,7 +430,7 @@ func (l Login) id(handle string) (string, error) {
 	return strings.TrimPrefix(handle, l.Prefix()), nil
 }
 
-// Password of the login, for a fill on the server only
+// Password of the account, for a fill on the server only
 func (l Login) Password(ctx context.Context, handle string) (string, error) {
 	if l.manager == nil {
 		secret, err := l.vault.Store(l.cfg).Secret(handle)
@@ -454,7 +454,7 @@ func (l Login) Password(ctx context.Context, handle string) (string, error) {
 	return password, nil
 }
 
-// Current one time code of the login, false when it keeps no authenticator key
+// Current one time code of the account, false when it keeps no authenticator key
 func (l Login) OTP(ctx context.Context, handle string) (string, bool, error) {
 	if l.manager == nil {
 		secret, err := l.vault.Store(l.cfg).Secret(handle)
@@ -479,7 +479,7 @@ func (l Login) OTP(ctx context.Context, handle string) (string, bool, error) {
 	return code, ok, nil
 }
 
-// Every value of the item by field, for a fill on the server only: a password manager's login is its password alone
+// Every value of the item by field, for a fill on the server only: a password manager's account is its password alone
 func (l Login) Secret(ctx context.Context, handle string) (map[string]string, error) {
 	if l.manager == nil {
 		return l.vault.Store(l.cfg).Secret(handle)
@@ -577,7 +577,12 @@ func (v *Vault) Stop(profile string) error {
 }
 
 // Keeps the keychain entry of a renamed profile's vault its own: the entry named the vault's old folder, which moved with the profile
-func (v *Vault) Rename(old, renamed string) error {
+func (v *Vault) Move(old, renamed string) ([]string, error) {
+	return nil, v.rekey(old, renamed)
+}
+
+// Points the keychain entry of the vault of the profile renamed from old at its new folder
+func (v *Vault) rekey(old, renamed string) error {
 	store := v.Store(v.config.In(renamed))
 	ref, err := readRef(store.refPath())
 	if err != nil || ref == nil {
@@ -642,7 +647,7 @@ func listing(ctx context.Context, logins []Login) ([]Listed, []string, error) {
 	return rows, locked, nil
 }
 
-// Everything the vault page shows of the profile's logins: the items of every source that is unlocked, its own first, the names of the
+// Everything the vault page shows of the profile's accounts: the items of every source that is unlocked, its own first, the names of the
 // password managers waiting to be unlocked, and every password manager with how it stands. The program of each manager is looked for and
 // each manager opened once for all of it
 func (v *Vault) Overview(ctx context.Context, cfg *config.Config) ([]Listed, []string, []Source, error) {
@@ -667,7 +672,7 @@ func (v *Vault) Sources(cfg *config.Config) []Source {
 	return sources(standings, v.logins(cfg, standings))
 }
 
-// How every password manager stands, each one the profile reads by the source of logins it was opened as among the logins
+// How every password manager stands, each one the profile reads by the source of accounts it was opened as among the sources
 func sources(standings []standing, logins []Login) []Source {
 	var out []Source
 	for _, s := range standings {
@@ -729,7 +734,7 @@ func keepWritten(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Turns a password manager on or off for the profile's logins, on being the absence of the opt out
+// Turns a password manager on or off for the profile's accounts, on being the absence of the opt out
 func (v *Vault) SetSource(cfg *config.Config, name string, on bool) (Backend, error) {
 	b, ok := v.backend(cfg, name)
 	if !ok {
@@ -780,7 +785,7 @@ func KindFields(kind string) []Field {
 func (v *Vault) Add(cfg *config.Config, kind, label, origin string, values map[string]string) (Item, error) {
 	fields := KindFields(kind)
 	if fields == nil {
-		return Item{}, &Error{fmt.Sprintf("The vault keeps logins, payment cards and addresses, not “%s”.", kind)}
+		return Item{}, &Error{fmt.Sprintf("The vault keeps accounts (login), payment cards (payment) and addresses (address), not “%s”.", kind)}
 	}
 	secret := map[string]string{}
 	for _, field := range fields {

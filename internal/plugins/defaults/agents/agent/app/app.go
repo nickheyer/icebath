@@ -31,12 +31,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1/slashv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
-	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of past sessions
-const sessionsScreen = "sessions"
+// Screens of the sessions list, of the session that waits for the person, and of the tree of this terminal's sessions
+const (
+	sessionsScreen = "sessions"
+	waitingScreen  = "waiting"
+	ongoingScreen  = "ongoing"
+)
+
+// Keymap context of a window whose session another terminal or the server runs
+const readOnlyContext = "session.readonly"
+
+// Actions of a session window: its model, and the clone of a session it may not write
+var sessionKeys = []keys.Action{
+	{ID: "session.model", Context: keys.Session, Label: "model", Doc: "Choose the model of this session"},
+	{ID: "session.clone", Context: readOnlyContext, Label: "clone", Doc: "Clone this session into a new session of this terminal",
+		Default: []string{"enter"}},
+}
 
 type desk struct {
 	// Sections and settings the pages inside the areas were last made of, read off the UI loop
@@ -51,35 +66,29 @@ type desk struct {
 	views     *toolsapp.Registry
 	// What completes the @ references typed in a prompt
 	references referencesv1connect.ReferencesServiceClient
-	// What plugins dock above the prompt of a chat for its session
+	// What plugins dock above the prompt of a window for its session
 	docks []toolsapp.Dock
 	// What runs a line a person types after a mark of its own, such as a line of their shell after !
 	liners []toolsapp.Liner
-	// What plugins show around the transcript of the chat in view, the one focused last, kept drawn until one of them changes
+	// What plugins show around the transcript of the window in view, the one focused last, kept drawn until one of them changes
 	around *toolsapp.Surround
 	front  *chat
 	// Values of the settings the tool views read, by key, and a count that moves as one of them changes, which draws the transcripts again
 	shown     map[string]string
 	shownRead int
-	chats     []*chat
-	opened    int
-	// Id of this window, which the server counts the sessions it holds open by
-	client string
-	// Sessions chats here left running on the server, by id, with the label notices name them by and the profile each runs on, and what
-	// every open session did at the last look
-	left   map[string]leftSession
-	phases map[string]string
-	// Open sessions no window here shows
-	unseen int
-	// Words of the dial that counts them, as last made
-	unseenSaid unseenWords
-	// This terminal keeps a breadcrumb of the session it shows, to continue it there
+	// Windows of sessions, each added once a window holds it, the count that numbers the windows of new sessions, and a count that moves as
+	// windows open and close
+	chats   []*chat
+	opened  int
+	windows int
+	// The sessions the server runs, and those of this terminal whose reply finished while no window in front showed them, by id
+	registry *registry
+	fresh    map[string]bool
+	// The first window was opened, or the windows of the last run came back, and whether the first window shows the newest session of the
+	// profile (resume.go)
+	booted, resumeLast bool
+	// This terminal keeps a breadcrumb of the session in front, to continue it there
 	crumbs bool
-	// The session the app was launched to resume is open, whether the first chat shows the newest session of its profile (resume.go), and
-	// whether chats of the windows the last run kept came back, which are the app's start in place of a new chat
-	resumed, resumeLast, reopened bool
-	// The look at what the server's open sessions do is running
-	polling bool
 	// What the launch of the app asked of the sessions it starts or resumes, and the sessions told so already
 	asked    *agentlaunch.Asked
 	mu       sync.Mutex
@@ -87,30 +96,28 @@ type desk struct {
 	// Speech of this machine, whose players and wake engines voice input runs on, and voice input itself
 	speech *speech.Speech
 	voice  *voicing
-	// The goal line each open chat shows above its prompt as last drawn, with what it was drawn for
-	goalLines map[*chat]goalLine
-	// The question each session whose account ran out shows, by the session's id, while it shows
-	exhausts map[string]*cards.Hub
 	// Reply summary is off, so no line closes a reply (summary.go)
 	unsummed bool
 	// Folder the messages put aside in each session are kept in (stash.go), empty keeping them in memory
 	stashes string
-	// How the chats show their transcripts and status lines, as Chat display says (display.go)
+	// How the windows show their transcripts and status lines, as Session display says (display.go)
 	display displaying
-	// What the chats do while the agent works, as While it works says (working.go)
+	// What the windows do while the agent works, as While it works says (working.go)
 	works works
-	// Profile the window started on, which a command line coming back to a session names no other, and the sessions written to that its
-	// chats left, which the summary as the app quits tells of (parting.go)
-	home    string
-	visited visits
-	// The tip of a long tool was told, or is being, since the window opened (tips.go)
+	// Profile the terminal started on and the one it works on now, and the sessions written to that its windows left, which the summary as
+	// the app quits tells of (parting.go)
+	home, here string
+	visited    visits
+	// The tip of a long tool was told, or is being, since the app opened (tips.go)
 	tipping bool
+	// Name of this computer, which tells a process here from one on another computer
+	host string
 }
 
 func Register(registry *app.Registry, views *toolsapp.Registry, asked *agentlaunch.Asked, sp *speech.Speech) {
 	views.Register(delegateView{})
-	registry.Register(&desk{views: views, asked: asked, launched: map[string]bool{}, speech: sp, goalLines: map[*chat]goalLine{},
-		exhausts: map[string]*cards.Hub{}})
+	registry.Register(&desk{views: views, asked: asked, launched: map[string]bool{}, speech: sp,
+		display: displaying{fields: agentconfig.FieldNames(), folds: toggle.FoldDetail}})
 }
 
 func (d *desk) Screens(conn *connect.Client) []tui.Screen {
@@ -121,11 +128,12 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 	d.settings = configv1connect.NewConfigServiceClient(conn)
 	d.tools = toolsv1connect.NewToolServiceClient(conn)
 	d.references = referencesv1connect.NewReferencesServiceClient(conn)
-	d.client = windowID()
 	d.docks = d.views.Docks(conn)
 	d.liners = d.views.Lines(conn)
 	d.around = toolsapp.NewSurround(d.views.Ambients(conn))
-	d.left, d.phases, d.shown = map[string]leftSession{}, map[string]string{}, map[string]string{}
+	d.shown = map[string]string{}
+	d.registry, d.fresh = newRegistry(d), map[string]bool{}
+	d.host = hostName()
 	d.stashes = stashFolder()
 	d.voice = d.voicing(conn, d.speech)
 	follows := map[string]func(*tui.Kit, string) tea.Cmd{sessionsconfig.TerminalContinue: d.follow, sessionsconfig.ResumeLast: d.followResume,
@@ -148,55 +156,58 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			return nil
 		}
 	}
-	// The chats follow how Chat display shows them
+	// The windows follow how Session display shows them
 	maps.Copy(follows, d.displayFollows())
 	maps.Copy(follows, d.worksFollows())
 	chatPlaces := map[string]string{approvalContext: "approvals", questionContext: "agent's questions", rewindContext: "rewind list",
-		spawnContext: "spawn tree"}
+		spawnContext: "subagents", readOnlyContext: "a session another terminal runs", limitContext: "account limit", factsContext: "session facts"}
+	chatKeys := slices.Concat(approvalKeys, questionKeys, rewindKeys, dockKeys, compactKeys, pasteKeys, spawnKeys, voiceKeys, sessionKeys, leading)
 	return append([]tui.Screen{
 		{
 			ID:      "chat",
 			Group:   tui.GroupSessions,
 			Order:   10,
-			Title:   "New chat",
-			Short:   "Open a new chat on this profile or another",
-			Keys:    []string{"alt+n"},
-			Actions: slices.Concat(approvalKeys, questionKeys, rewindKeys, dockKeys, compactKeys, pasteKeys, spawnKeys, voiceKeys, leading),
+			Title:   "New session",
+			Short:   "Start a session on this profile or another",
+			Actions: chatKeys,
 			Where:   chatPlaces,
 			Startup: true,
 			Suggest: true,
 			Follows: follows,
+			// The one way every screen opens, clones and tells the owner of a session, and the stream of what the server runs, from the start
+			// of the app
+			Start: func(kit *tui.Kit) tea.Cmd {
+				d.at(kit)
+				kit.SetSessionDesk(deskSessions{d})
+				return tea.Batch(d.registry.follow(), d.hear())
+			},
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
 				d.at(kit)
-				reopened := d.reopened
-				d.reopened = false
-				// A session the launch named opens, in the chat that shows it already where the windows of the last run brought one back
-				if id := sessions.Resumed(kit.Env.Ctx); id != "" && !d.resumed {
-					d.resumed = true
-					return tea.Batch(d.begin(), d.open(&sessionsv1.Session{Id: id}))
-				}
-				// The chats the windows of the last run brought back are the app's start, no new chat opened beside them
-				if reopened && argument == "" {
-					return d.begin()
-				}
 				name, _ := profile.Split(argument)
-				first := d.opened == 0
-				c := d.start(nil, name)
-				// The first chat of the window shows the newest session of its profile while Open the newest session says so (resume.go)
-				if first && d.resumeLast && argument == "" {
-					return tea.Batch(d.begin(), kit.WM.OpenHere(c), c.resumeNewest())
+				// The app's start: the session the launch named, else the windows of the last run that came back, else the newest session
+				// of the profile where Resume newest says so, else one new session
+				if !d.booted {
+					d.booted = true
+					if id := sessions.Resumed(kit.Env.Ctx); id != "" {
+						return d.openSession("", id)
+					}
+					if len(d.chats) > 0 && argument == "" {
+						return nil
+					}
+					if d.resumeLast && argument == "" {
+						return d.openNewest()
+					}
 				}
-				return tea.Batch(d.begin(), kit.WM.OpenHere(c))
+				return kit.WM.OpenHere(d.start(nil, name))
 			},
-			// A chat of the windows the last run kept, made again on the session it showed; one that showed none comes back as no window
+			// A window of the last run, made again on the session it showed; one that showed none comes back as no window
 			Reopen: func(kit *tui.Kit, key string, state json.RawMessage) wm.Card {
 				var st chatState
-				if !strings.HasPrefix(key, "chat:") || json.Unmarshal(state, &st) != nil || st.Session == "" {
+				if json.Unmarshal(state, &st) != nil || st.Session == "" {
 					return nil
 				}
 				d.at(kit)
-				d.reopened = true
-				return d.start(&sessionsv1.Session{Id: st.Session, Profile: st.Profile}, "")
+				return d.start(&sessionsv1.Session{Id: st.Session, Profile: st.Profile, ConversationId: st.Conversation}, "")
 			},
 		},
 		// The page of Voice, which the voice input of this app is shown and set up on
@@ -239,36 +250,42 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Short:   "Find a session and open, rename or archive it",
 			Slash:   []string{"sessions", "switch", "session"},
 			Usage:   "[@profile] [words to search]",
-			Keys:    []string{"alt+s"},
 			Actions: sessionsKeys,
 			Where:   map[string]string{sessionsContext: "sessions"},
 			Suggest: true,
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
+				d.at(kit)
 				from, _ := kit.Focused().(*chat)
 				named, argument := profile.Split(argument)
-				browse := &browser{desk: d.at(kit), from: from, profile: named}
-				// One long word is taken for a session id, which opens straight away when one matches
-				if words := strings.Fields(argument); len(words) == 1 && len(words[0]) >= 16 && from != nil {
-					return tea.Batch(d.begin(), browse.resume(words[0]))
+				// One long word is taken for a session id, which opens straight away
+				if words := strings.Fields(argument); len(words) == 1 && len(words[0]) >= 16 {
+					return d.openSession(named, words[0])
 				}
-				return tea.Batch(d.begin(), browse.open(argument))
+				return (&browser{desk: d, from: from, profile: named}).open(argument)
 			},
 		},
 		{
-			ID:    "model",
-			Group: tui.GroupModels,
-			Order: 10,
-			Title: "Model",
-			Short: "Switch the model of this chat",
-			Keys:  []string{"alt+m"},
-			// The job /model opens: the model of the chat in hand, or of new chats with no chat in hand
+			ID:    waitingScreen,
+			Group: tui.GroupSessions,
+			Order: 22,
+			Title: "Go to the waiting session",
+			Short: "Open the session that waits for you",
+			Ready: func(*tui.Kit) bool { return d.registry != nil && d.registry.waiting() != nil },
 			Open: func(kit *tui.Kit, _ string) tea.Cmd {
-				if target, ok := kit.Focused().(*chat); ok {
-					cmd, _ := target.model("")
-					return cmd
+				d.at(kit)
+				if s := d.registry.waiting(); s != nil {
+					return d.openSession(s.GetProfile(), s.GetSessionId())
 				}
-				return kit.Open(agentScreen, jobModel)
+				return nil
 			},
+		},
+		{
+			ID:    ongoingScreen,
+			Group: tui.GroupSessions,
+			Order: 21,
+			Title: "Sessions of this terminal",
+			Short: "See every session running in this terminal",
+			Open:  func(kit *tui.Kit, _ string) tea.Cmd { return d.at(kit).ongoing() },
 		},
 		d.goalList(),
 		d.agentArea(),
@@ -285,22 +302,39 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Opens a chat of the session, or of a session to be made on the profile
+// Has the bar ask what this plugin shows on it again
+func (d *desk) restatus() {
+	if d.kit != nil {
+		d.kit.Restatus()
+	}
+}
+
+// Makes a window of the session, or of a new session on the profile; the desk knows it once a window holds it
 func (d *desk) start(session *sessionsv1.Session, named string) *chat {
 	d.opened++
-	c := newChat(d, "chat:"+strconv.Itoa(d.opened), session, named)
+	c := newChat(d, "new:"+strconv.Itoa(d.opened), session, named)
 	d.adopt(c)
-	d.chats = append(d.chats, c)
 	return c
 }
 
+// Takes in a window that a window of the app now holds
+func (d *desk) hold(c *chat) {
+	if !slices.Contains(d.chats, c) {
+		d.chats = append(d.chats, c)
+		d.windows++
+		d.restatus()
+	}
+}
+
+// Lets go of a window that closed
 func (d *desk) closed(c *chat) tea.Cmd {
 	d.chats = slices.DeleteFunc(d.chats, func(open *chat) bool { return open == c })
-	delete(d.goalLines, c)
-	delete(d.display.own, c)
+	d.windows++
 	if d.front == c {
 		d.front = nil
+		d.terminal()
 	}
+	d.restatus()
 	// What the summary as the app quits says of its session is kept, when the person wrote to it here
 	d.remembered(c)
 	// Voice lets go of the window: a recording into it ends with its setting kept, and its reply is no longer read aloud
@@ -315,44 +349,137 @@ func (d *desk) Close() error {
 	return nil
 }
 
-// Opens the session in a window of its own, or focuses the window that already shows it
-func (d *desk) open(session *sessionsv1.Session) tea.Cmd {
+// The window that shows the session, by its id or its conversation's, nil for none
+func (d *desk) showing(id string) *chat {
+	if id == "" {
+		return nil
+	}
 	for _, c := range d.chats {
-		if c.id == session.GetId() {
-			return d.kit.WM.Focus(c)
+		if c.id == id || c.conversation == id {
+			return c
 		}
 	}
-	return d.kit.WM.OpenHere(d.start(session, ""))
+	return nil
 }
 
-// What the chats and voice show on the bar, asked for on every frame: a chat that is idle and read changes no lane, so only the chats that
-// work or hold an unread reply are looked up in the spaces
-func (d *desk) report(status *wm.Status) {
-	for _, c := range d.chats {
-		signal := wm.Idle
-		switch {
-		case c.log.busy:
-			signal = wm.Working
-		case c.unseen:
-			signal = wm.Fresh
-		}
-		if signal == wm.Idle {
-			continue
-		}
-		space := d.kit.WM.WorkspaceOf(c)
-		if space == nil {
-			continue
-		}
-		if lane := status.Lanes[space]; signal > lane.Signal {
-			lane.Signal = signal
-			status.Lanes[space] = lane
-		}
+// Opens the session of the profile, the terminal's for none, in a window of its own, or focuses the window that shows it. The session
+// is looked up first, so one continued in a newer session opens at that one
+func (d *desk) openSession(name, id string) tea.Cmd {
+	if c := d.showing(id); c != nil {
+		return d.kit.WM.Focus(c)
 	}
+	ctx := d.kit.Env.Ctx
+	return tui.Async(func() func() tea.Cmd {
+		response, err := d.sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: id, Tip: true, Profile: name})
+		return func() tea.Cmd {
+			if err != nil {
+				return d.kit.WM.Toast("The session could not be opened. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+			}
+			return d.show(response.GetSession())
+		}
+	})
+}
+
+// Opens a window on the session, or focuses the window that shows its conversation
+func (d *desk) show(session *sessionsv1.Session) tea.Cmd {
+	return d.kit.WM.OpenOrFocus(d.start(session, ""))
+}
+
+// Clones the session of the profile into a new session of this terminal and opens it in a window of its own
+func (d *desk) cloneSession(name, id string) tea.Cmd {
+	ctx := d.kit.Env.Ctx
+	return tui.Async(func() func() tea.Cmd {
+		response, err := d.sessions.Branch(ctx, &sessionsv1.BranchRequest{Id: id, Profile: name, Source: "tui"})
+		return func() tea.Cmd {
+			if err != nil {
+				return d.kit.WM.Toast("The session could not be cloned. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+			}
+			return d.show(response.GetSession())
+		}
+	})
+}
+
+// One line that says who runs the session when this terminal may not write it, empty when it may: no live process runs it, or the
+// server that answers runs it for this terminal
+func (d *desk) runByOf(id string, owner *sessionsv1.Owner) string {
+	live := d.registry.of(id)
+	switch {
+	case owner.GetProcess() != "" && !owner.GetHere():
+		return runBy(owner, live.GetHolder(), d.host)
+	case live != nil && !live.GetMine():
+		return runBy(owner, live.GetHolder(), d.host)
+	}
+	if c := d.showing(id); c != nil && c.readOnly() {
+		return c.runBy()
+	}
+	return ""
+}
+
+// Few words for who runs the session when this terminal may not write it, as a list's state column says it; empty when it may
+func (d *desk) runnerOf(id string, owner *sessionsv1.Owner) string {
+	live := d.registry.of(id)
+	switch {
+	case owner.GetProcess() != "" && !owner.GetHere():
+		return runner(owner, "")
+	case live != nil && !live.GetMine():
+		return runner(owner, live.GetHolder())
+	}
+	if c := d.showing(id); c != nil && c.readOnly() {
+		return runner(c.log.state.GetOwner(), c.log.state.GetHolder())
+	}
+	return ""
+}
+
+// The desk as every screen reaches it through the kit
+type deskSessions struct{ d *desk }
+
+func (s deskSessions) Open(profile, id string) tea.Cmd  { return s.d.openSession(profile, id) }
+func (s deskSessions) Clone(profile, id string) tea.Cmd { return s.d.cloneSession(profile, id) }
+
+func (s deskSessions) RunBy(id string, owner *tui.Owner) string {
+	return s.d.runByOf(id, stored(owner))
+}
+
+func (s deskSessions) Runner(id string, owner *tui.Owner) string {
+	return s.d.runnerOf(id, stored(owner))
+}
+
+func (s deskSessions) HeldElsewhere(id string) bool {
+	live := s.d.registry.of(id)
+	return live != nil && !live.GetMine() && live.GetHolder() != ""
+}
+
+func (s deskSessions) Watch(tell func() tea.Cmd) func() { return s.d.registry.watch(tell) }
+func (s deskSessions) Version() uint64                  { return s.d.registry.version + uint64(s.d.windows) }
+
+// The owner a screen read, as the session store names it; nil for none
+func stored(owner *tui.Owner) *sessionsv1.Owner {
+	if owner == nil {
+		return nil
+	}
+	return &sessionsv1.Owner{Process: owner.Process, Pid: owner.Pid, Purpose: owner.Purpose, Host: owner.Host, Here: owner.Here}
+}
+
+// Puts a window on the session in the place of the window given, its prompt holding the text; the session of that window goes on running
+// where it ran
+func (d *desk) swap(c *chat, session *sessionsv1.Session, text string) tea.Cmd {
+	next := d.start(session, "")
+	var cmds []tea.Cmd
+	if text != "" {
+		cmds = append(cmds, next.composer.SetValue(text))
+	}
+	return tea.Batch(append(cmds, d.kit.WM.Replace(c, next))...)
+}
+
+// What this plugin shows on the bar, asked again only after restatus: the sessions of this terminal, the voice, the facts of the session in
+// front while the status line sits on the bar, and the profile this terminal works on
+func (d *desk) report(status *wm.Status) {
+	d.entries(status)
 	d.voice.dial(status)
-	d.dial(status)
 	d.statusDials(status)
-	d.retitle()
-	d.restate()
+	if d.here != "" {
+		status.Dials = append(status.Dials, wm.Segment{Text: "@" + d.here, Style: wm.Dim, Action: "open.profiles"})
+	}
 }
 
 // Whether the session was told already what the launch of the app asked of it, which the first message this app sends it carries

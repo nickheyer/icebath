@@ -8,14 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"golang.org/x/sys/unix"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
@@ -26,10 +24,8 @@ import (
 const (
 	// How long the answer of whether scopes can be made holds before it is asked again
 	scopeProbeTTL = 60 * time.Second
-	// Memory a scope may use: the least taken, the most the machine's half may give, and the default when nothing is known
-	scopeMemoryMin     = 64 << 20
-	scopeMemoryCap     = 4 << 30
-	scopeMemoryDefault = 1 << 30
+	// scopeMemoryMin caps the probe scope's memory.
+	scopeMemoryMin = 64 << 20
 )
 
 // Whether background commands go in transient scopes of the user's systemd, and how systemd-run is called for them
@@ -131,61 +127,12 @@ func (r *Jobs) scope(cfg *config.Config, j *Job, command Command, suffix, label 
 	return command
 }
 
-// Memory cap of a scope: the least of this process's own cgroup limit and half the machine's memory within bounds, the profile's cap
-// below that when it sets one
+// scopeMemory returns the scope's memory cap in bytes, from the Cap setting or the fact it follows.
 func scopeMemory(cfg *config.Config) int64 {
-	var override int64
-	if mb := cfg.GetInt(terminalconfig.LocalMemoryMax); mb > 0 {
-		if bytes := int64(mb) << 20; bytes >= scopeMemoryMin {
-			override = bytes
-		} else {
-			log.Warn().Msgf("Ignoring %s=%v, because it must be at least %d MiB", terminalconfig.LocalMemoryMax,
-				cfg.Written(terminalconfig.LocalMemoryMax), scopeMemoryMin>>20)
-		}
-	}
-	var candidates []int64
-	if limit, ok := cgroupMemory(); ok && limit >= scopeMemoryMin {
-		candidates = append(candidates, limit)
-	}
-	var info unix.Sysinfo_t
-	if unix.Sysinfo(&info) == nil {
-		candidates = append(candidates, min(scopeMemoryCap, max(scopeMemoryMin, int64(info.Totalram)*int64(info.Unit)/2)))
-	}
-	safe := int64(scopeMemoryDefault)
-	if len(candidates) > 0 {
-		safe = candidates[0]
-		for _, candidate := range candidates[1:] {
-			safe = min(safe, candidate)
-		}
-	}
-	if override > 0 {
-		return min(override, safe)
-	}
-	return safe
+	return int64(cfg.GetInt(terminalconfig.LocalMemoryMax)) << 20
 }
 
-// memory.max of this process's cgroup v2, false when it can't be read or is unlimited
-func cgroupMemory() (int64, bool) {
-	data, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil {
-		return 0, false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		relative, ok := strings.CutPrefix(line, "0::")
-		if !ok {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", strings.TrimLeft(relative, "/"), "memory.max"))
-		if err != nil {
-			return 0, false
-		}
-		n, err := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff")), 10, 64)
-		return n, err == nil && n >= 0
-	}
-	return 0, false
-}
-
-// Environment with XDG_RUNTIME_DIR and the session bus that reach this user's systemd, even one that lingers with no login of its own
+// Environment with XDG_RUNTIME_DIR and the session bus that reach this user's systemd, even one that lingers with no sign-in of its own
 func userBus(env []string) []string {
 	values := map[string]string{}
 	for _, entry := range env {

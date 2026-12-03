@@ -17,7 +17,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Kind of context engine a plugin adds: what keeps a long conversation within the model's limit. Each session runs an engine of the kind
+// Kind of context engine a plugin adds: what keeps a long session within the model's limit. Each session runs an engine of the kind
 // the context.engine setting of its profile names
 type Kind struct {
 	Name  string
@@ -48,7 +48,7 @@ type Env struct {
 	Tokens Counter
 	// Time zone the dates a summary is anchored on are told in
 	Location *time.Location
-	// The provider compacts the conversation itself, so nothing is to be prepared for a compaction here
+	// The provider compacts the session itself, so nothing is to be prepared for a compaction here
 	Native bool
 	// The session ends with its turn, such as a one-shot run or a scheduled job
 	Ending bool
@@ -186,7 +186,7 @@ type Engine interface {
 	Compress(ctx context.Context, env *Env, request *Request) (*Result, error)
 	// The messages with old tool results cut down without summarising, and how many were; the same messages and 0 when none was
 	Prune(ctx context.Context, env *Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int)
-	// Messages the request is to carry in place of those given, picked from the conversation; nil keeps them
+	// Messages the request is to carry in place of those given, picked from the session's messages; nil keeps them
 	Select(request, conversation []*sessionsv1.Message, incoming *sessionsv1.Message, budget int) []*sessionsv1.Message
 	// Starts work ahead of the next compression, such as a summary prepared in the background, once the session nears the trigger
 	Prepare(ctx context.Context, env *Env, messages []*sessionsv1.Message, origin string)

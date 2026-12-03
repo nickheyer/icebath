@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: ForceIPv4, Title: "Prefer IPv4", About: "Reach other computers over IPv4 first, for networks whose IPv6 only times out.",
 				Default: false, Env: []string{ForceIPv4Variable},
-				Help: "Programs icebath starts follow it where they can, such as Node.js and ssh. It takes hold at once, with no restart."},
+				Help: "Programs that icebath starts follow it where they can. It takes hold at once, with no restart."},
 		},
 	}})
 }

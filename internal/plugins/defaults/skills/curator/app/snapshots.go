@@ -61,9 +61,9 @@ func (p *page) snapshots() tea.Cmd {
 	take := func() tea.Cmd {
 		f := p.kit.Flow(p.hub, "Take a snapshot")
 		return f.Ask("", []cards.Field{{ID: "reason", Label: "Reason", Kind: cards.FieldText,
-			Help: "Kept with the snapshot, such as Before I tidy by hand. Left empty, it reads Taken by hand."}}, "Take",
+			Help: "Kept with the snapshot."}}, "Take",
 			func(values map[string]string) tea.Cmd {
-				p.hub.Busy("Taking a snapshot…")
+				p.hub.Busy("Taking a snapshot...")
 				request := &curatorv1.TakeSnapshotRequest{Profile: p.profile, Reason: strings.TrimSpace(values["reason"])}
 				return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
 					return p.service.TakeSnapshot(p.kit.Env.Ctx, request)
@@ -146,7 +146,7 @@ func (p *page) snapshots() tea.Cmd {
 
 // Removes the snapshot of the id, then reads the snapshots again with what was asked once they are read
 func (p *page) removeSnapshot(id string, reread func() tea.Cmd) tea.Cmd {
-	p.hub.Busy("Removing…")
+	p.hub.Busy("Removing...")
 	request := &curatorv1.SnapshotRequest{Profile: p.profile, Id: id}
 	return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
 		return p.service.RemoveSnapshot(p.kit.Env.Ctx, request)
@@ -210,7 +210,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		}
 		l.Confirm(cards.Question{Text: text + " A snapshot of your skills as they are now is taken first, which takes this back.",
 			Verb: "Put back"}, func() tea.Cmd {
-			p.hub.Busy("Putting back…")
+			p.hub.Busy("Putting back...")
 			request := &curatorv1.RestoreSnapshotRequest{Profile: p.profile, Id: id, Folder: folder}
 			return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
 				return p.service.RestoreSnapshot(p.kit.Env.Ctx, request)
@@ -254,7 +254,6 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		Key:     Screen + ":snapshot:" + id,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Search:  "Search files",
 		Intro: func() []string {
 			if snap == nil {
 				return nil

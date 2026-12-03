@@ -2,9 +2,13 @@ package config
 
 const (
 	Key = "models"
-	// Where the models.dev registry of model details is read, the public one when empty
-	DevURL = Key + ".dev_url"
-	// Limits and abilities of models over what icebath knows of them, by provider and then model, _default filling what nothing knows
+	// DevEnabled and DevURL set whether and where models.dev is fetched.
+	DevEnabled = Key + ".dev_enabled"
+	DevURL     = Key + ".dev_url"
+	// KeptFor is how many minutes every fetched model list is used.
+	KeptFor = Key + ".kept_for_minutes"
+	// Limits and abilities of models over what icebath knows of them, by provider and then model: a provider's _default for every model of
+	// it, the _default at the top for a model nothing knows
 	Overrides = Key + ".overrides"
 )
 
@@ -15,12 +19,8 @@ const (
 	CatalogEnabled = CatalogKey + ".enabled"
 	// Address of the catalog
 	CatalogURL = CatalogKey + ".url"
-	// Minutes a fetched catalog is used before it is fetched again
-	CatalogTTL = CatalogKey + ".ttl_minutes"
 	// Catalogs of single providers over the main one, by provider and then url
 	CatalogProviders = CatalogKey + ".providers"
-	// Kinds of provider left out of the model pickers
-	CatalogExcluded = CatalogKey + ".excluded_providers"
 )
 
 // What a model picked goes through before it takes effect
@@ -59,9 +59,14 @@ const (
 const (
 	DefaultCatalogURL = "https://icebath.app/api/model-catalog.json"
 	// Copy of the same catalog where the repository keeps it, tried when the main address fails
-	MirrorCatalogURL  = "https://raw.githubusercontent.com/nickheyer/icebath/main/internal/models/model-catalog.json"
-	DefaultCatalogTTL = 20
+	MirrorCatalogURL = "https://raw.githubusercontent.com/nickheyer/icebath/main/internal/models/model-catalog.json"
 )
+
+// DefaultDevURL is the public models.dev registry.
+const DefaultDevURL = "https://models.dev/api.json"
+
+// DefaultKeptFor is KeptFor's default in minutes.
+const DefaultKeptFor = 4 * 60
 
 // Names of what an entry of the overrides sets for a model, and the name of the entry for every model of a provider
 const (

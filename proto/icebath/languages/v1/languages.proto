@@ -2,12 +2,12 @@ syntax = "proto3";
 
 package icebath.languages.v1;
 
-// The languages icebath speaks to people in: those of a profile and how complete each is, every text of one a window speaks it with, the
+// The languages icebath speaks to people in: those of a profile and how complete each is, every text of one a terminal speaks it with, the
 // language a value stands for, and the texts a language lacks written out for a translator
 service LanguageService {
   // The languages of a profile, English first
   rpc List(ListRequest) returns (ListResponse);
-  // Every text a language of the profile says in its own words, from all its layers, which a window speaks the language with
+  // Every text a language of the profile says in its own words, from all its layers, which a terminal speaks the language with
   rpc Catalog(CatalogRequest) returns (CatalogResponse);
   // The language of the profile a value stands for: an id, a name, a tag or a locale
   rpc Resolve(ResolveRequest) returns (ResolveResponse);

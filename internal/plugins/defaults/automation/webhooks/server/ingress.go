@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -299,7 +300,7 @@ func (s *Service) request(event *arrival, text string) runner.Request {
 	}
 	request := runner.Request{Profile: event.profile, Source: Source, Origin: hook.Name, Title: "Webhook " + hook.Name, Text: hint + text,
 		Display: "The webhook " + hook.Name + " took a " + event.event + " event.", Skills: hook.Skills, Unattended: true, Deliver: deliver,
-		Failure: deliver}
+		Failure: deliver, Settings: filesconfig.JobSettings(hook.Writable)}
 	if hook.Toolsets != nil {
 		request.Toolsets, request.Restricted = *hook.Toolsets, true
 	}

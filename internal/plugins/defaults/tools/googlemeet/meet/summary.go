@@ -69,7 +69,7 @@ func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 		return
 	}
 	client := &auxiliary.Client{Tasks: m.helpers.Tasks, Config: cfg, Providers: m.helpers.Providers, Transports: m.helpers.Transports,
-		Credentials: m.helpers.Credentials, State: m.learned}
+		Credentials: m.helpers.Credentials}
 	text, err := client.Complete(ctx, auxiliary.Request{Task: Task, Messages: []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_SYSTEM, Text: summaryPrompt},
 		{Role: sessionsv1.Role_ROLE_USER, Text: "Transcript of the call " + st.URL + ":\n\n" + excerpt(lines)},
@@ -97,7 +97,7 @@ func titleOf(address string) string {
 }
 
 // Delivers a summary: to the places named, else those of the settings, else to the chat of the session that asked for the call, posted
-// there when a chat app talks to it and noted in the session either way, else as a notice of the profile's windows. then is told what
+// there when a chat app talks to it and noted in the session either way, else as a notice of the profile's terminals. then is told what
 // became of it
 func (m *Meet) handOut(ctx context.Context, cfg *config.Config, places, session, title, body, origin string, then func(said string)) {
 	places = cmp.Or(strings.TrimSpace(places), strings.TrimSpace(cfg.GetString(meetconfig.Deliver)))
@@ -113,7 +113,7 @@ func (m *Meet) handOut(ctx context.Context, cfg *config.Config, places, session,
 		places = "session:" + session
 	}
 	if places == "" {
-		// Asked at a window with nothing named: a line in the chat in front of a window on the profile, or a toast
+		// Asked in a terminal with nothing named: a line in the session in front in a terminal on the profile, or a toast
 		places = "notice"
 	}
 	m.host.Deliver(nil, cfg, places, runner.Delivery{Title: title, Text: body, Source: Source, Origin: origin, Session: session},

@@ -297,13 +297,3 @@ func systemInstall(program string) string {
 	}
 	return "sudo apt install -y " + program
 }
-
-// The one rule of a value kept both for one service and for every service: the service's own while it holds one, else the one for every
-// service. A service's own value at its zero is what its setting's zero words call Same as Voice
-func Either[T comparable](own, general T) T {
-	var zero T
-	if own != zero {
-		return own
-	}
-	return general
-}

@@ -52,7 +52,7 @@ func (r registrant) Tools() []tools.Def {
 			"guess an id. run starts a job now in the background and returns at once, its result going where the job delivers, and an "+
 			"optional prompt adds context for that run alone. cancel stops a job's run going on and keeps its schedule. note sets a key of "+
 			"the job's notepad that its later runs read, an empty value removing it. suggest offers the user a job to take or dismiss, for "+
-			"when they did not ask to schedule anything.\n\nA job runs in a fresh session that knows nothing of this chat, unless "+
+			"when they did not ask to schedule anything.\n\nA job runs in a fresh session that knows nothing of this session, unless "+
 			"attach keeps one session for it, so its prompt must say everything the job needs. Its final answer is what gets delivered, "+
 			"and it can't ask questions. Jobs run on the main model unless the user names another.",
 			[]string{"action"},
@@ -71,10 +71,10 @@ func (r registrant) Tools() []tools.Def {
 					"such as 2026-06-01T09:00:00. The result says what the schedule means and its next runs, so check them."),
 				"name":   str("A name for the job a person reads."),
 				"repeat": map[string]any{"type": "integer", "description": "How many runs it makes. Left out, once for a one-time schedule and no end for the rest."},
-				"deliver": str("Where the result goes. Left out, where this job was made: this chat, as a note read when it is opened and by " +
+				"deliver": str("Where the result goes. Left out, where this job was made: this session, as a note read when it is opened and by " +
 					"its next reply. Else local (saved only), notice (a notice in the app), file:<path> (added to a file), session:<id> " +
-					"(a session of this profile), bot-chat (this profile's Bot Chat, whose bot reviews the result and acts on it), " +
-					"bot-chat:<bot> (the Bot Chat of another bot of this icebath) or github:<owner/repo#number> (a comment on a pull " +
+					"(a session of this profile), bot-chat (this profile's Bot Session, whose bot reviews the result and acts on it), " +
+					"bot-chat:<bot> (the Bot Session of another bot of this icebath) or github:<owner/repo#number> (a comment on a pull " +
 					"request). Join several with commas, such as origin,notice."),
 				"failure_deliver": str("Where failures alone go, in the forms of deliver. On update, an empty value clears it."),
 				"skills":          list("Skills each run loads, in order. On update, [] clears them."),

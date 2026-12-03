@@ -43,7 +43,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Scheduled jobs", Value: strs.Number(float64(on)) + " on of " + strs.Count(len(jobs), "job"), Mark: status.Good}
 	switch {
 	case len(jobs) == 0:
-		row.Value, row.Mark = "None", status.Off
+		row.Value, row.Mark = "", status.Off
 	case failing > 0:
 		row.Value += ", " + strs.Agreeing(failing, "job", "failed", "failed") + " last time"
 		row.Mark = status.Warn

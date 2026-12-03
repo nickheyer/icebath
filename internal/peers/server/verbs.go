@@ -21,7 +21,7 @@ type Verbs struct {
 }
 
 // Who runs words of /peers: the settings of the profile they are for, a person a chat app limits to commands that read, and words typed
-// in a chat, where a key would stay in the transcript
+// in a session, where a key would stay in the transcript
 type From struct {
 	Config        *config.Config
 	Limited, Chat bool
@@ -164,13 +164,13 @@ func (v *Verbs) readers() []string {
 	return append(names, "help")
 }
 
-// The key given with --key, refused when it was typed in a chat, whose transcript would keep it
+// The key given with --key, refused when it was typed in a session, whose transcript would keep it
 func (c *call) key() (string, error) {
 	if !c.Has("key") {
 		return "", nil
 	}
 	if c.from.Chat {
-		return "", errors.New("A key typed in a chat stays in the transcript of the session, so it is not taken here. Give it on the Peers " +
+		return "", errors.New("A key typed in a session stays in its transcript, so it is not taken here. Give it on the Peers " +
 			"screen, or put it in the .env of the profile.")
 	}
 	key := c.Value("key")

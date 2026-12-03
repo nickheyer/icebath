@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -35,10 +34,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 			if limit == 0 {
 				limit = 500
 			}
-			filter := &sessionsv1.Filter{Limit: int32(limit), Source: sourceFlag, Status: true, ByStart: true, Profile: picked.Picked(r.ctx())}
-			if sourceFlag == "" {
-				filter.ExcludeSources = []string{"tool"}
-			}
+			filter := &sessionsv1.Filter{Limit: int32(limit), Source: sourceFlag, Status: true, ByStart: true}
 			response, err := r.service.List(r.ctx(), &sessionsv1.ListRequest{Filter: filter})
 			if err != nil {
 				return err

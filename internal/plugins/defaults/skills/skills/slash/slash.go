@@ -53,7 +53,7 @@ func (c *commands) own() []slash.Command {
 	return []slash.Command{
 		{Name: "reload-skills", Aliases: []string{"reload_skills"}, Help: "Read the skills folders again", Run: c.reload},
 		{Name: "bundles", Help: "List the skill bundles", Run: c.bundles},
-		{Name: "learn", Usage: "<what to learn from>", Help: "Make a skill from a folder, a page or this chat", Run: c.learn},
+		{Name: "learn", Usage: "<what to learn from>", Help: "Make a skill from a folder, a page or this session", Run: c.learn},
 		{Name: "skills", Usage: waitingUsage, Help: "Review the changes to skills that wait for your approval", Run: c.waiting},
 	}
 }
@@ -218,7 +218,11 @@ func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error
 	}
 	lines := []string{fmt.Sprintf("**%s:**", strs.Count(len(bundles), "skill bundle"))}
 	for _, bundle := range bundles {
-		lines = append(lines, fmt.Sprintf("- `/%s`: %s, %s", bundle.Slug, cmp.Or(bundle.Description, "No description"), strs.Count(len(bundle.Skills), "skill")))
+		said := strs.Count(len(bundle.Skills), "skill")
+		if description := strings.TrimSpace(bundle.Description); description != "" {
+			said = description + ", " + said
+		}
+		lines = append(lines, fmt.Sprintf("- `/%s`: %s", bundle.Slug, said))
 	}
 	return strings.Join(append(lines, "", "Type the command of a bundle to load all its skills."), "\n"), nil
 }

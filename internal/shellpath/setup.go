@@ -6,12 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -25,14 +25,18 @@ type Line struct {
 // folder first on the user PATH), the marked line in the startup files of every family of shells the person uses that do not put that
 // folder on PATH, the folder of the profiles' commands on PATH when there are some, the lines icebath added for a folder that is gone and
 // the commands of profiles that are gone taken out, the completions written, and what it added recorded in the stamp of the install so an
-// uninstall removes it. What it did, line by line, and the words for the shell the person is in; an error when there is no program to set up
-func (s *ShellPath) SetUp(ctx context.Context) ([]Line, string, error) {
+// uninstall removes it. What it did, line by line, and the words for the shell the person is in; an error when there is no program to set up.
+// It writes only the given files, which the report's rows named (Report.Files).
+func (s *ShellPath) SetUp(ctx context.Context, files []string) ([]Line, string, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	l := s.look()
 	in := l.in
 	if in.Program == "" {
 		return nil, "", errors.New("This computer does not say where the program of icebath is, so nothing can put it on PATH.")
+	}
+	may := func(file string) bool {
+		return slices.ContainsFunc(files, func(given string) bool { return sameFolder(given, file) })
 	}
 	var lines []Line
 	say := func(state State, text string) { lines = append(lines, Line{Text: text, State: state}) }
@@ -41,6 +45,9 @@ func (s *ShellPath) SetUp(ctx context.Context) ([]Line, string, error) {
 	aliases, _ := profile.Aliases()
 	if runtime.GOOS == "windows" {
 		for _, dir := range windowsFolders(l, aliasDir, len(aliases) > 0) {
+			if !may(UserPath) {
+				break
+			}
 			added, err := install.AddUserPath(dir)
 			switch {
 			case err != nil:
@@ -54,7 +61,7 @@ func (s *ShellPath) SetUp(ctx context.Context) ([]Line, string, error) {
 		}
 	} else {
 		// A program a package manager holds keeps the command that package manager gives it when a shell finds that command already
-		if !l.stewarded {
+		if !l.stewarded && may(l.launcher) {
 			changed, err := install.Publish(in.Program, l.bin)
 			switch {
 			case err != nil:
@@ -71,10 +78,10 @@ func (s *ShellPath) SetUp(ctx context.Context) ([]Line, string, error) {
 			folders = append(folders, aliasDir)
 		}
 		for _, dir := range folders {
-			rcs = append(rcs, s.putOnPath(l, dir, say)...)
+			rcs = append(rcs, s.putOnPath(l, dir, say, may)...)
 		}
 		for _, gone := range staleLines(l.home) {
-			if fsx.IsDir(gone.dir) {
+			if fsx.IsDir(gone.dir) || !may(gone.rc) {
 				continue
 			}
 			if removed, err := install.RemoveShellLine(gone.rc, gone.line); err != nil {
@@ -85,7 +92,7 @@ func (s *ShellPath) SetUp(ctx context.Context) ([]Line, string, error) {
 		}
 	}
 	for name, alias := range aliases {
-		if s.config.Exists(name) {
+		if path, _ := profile.AliasPath(alias); s.config.Exists(name) || !may(path) {
 			continue
 		}
 		if removed, err := profile.RemoveAlias(alias); err != nil {
@@ -94,7 +101,7 @@ func (s *ShellPath) SetUp(ctx context.Context) ([]Line, string, error) {
 			say(Good, "Removed the shell command "+alias+", which opened the profile "+name+" that is gone.")
 		}
 	}
-	shells, err := s.writeCompletions(ctx, in)
+	shells, err := s.writeCompletions(ctx, in, may)
 	if err != nil {
 		say(Bad, err.Error())
 	}
@@ -131,16 +138,17 @@ func windowsFolders(l look, aliasDir string, aliases bool) []string {
 }
 
 // Puts the folder on the PATH of every family of shells the person uses, through the marked line in each file of the family that does not
-// put it there, or, for root and the folder of commands of everyone, through the login script of /etc/profile.d when no login has it: the
-// files it changed
-func (s *ShellPath) putOnPath(l look, dir string, say func(State, string)) []string {
+// put it there, or, for root and the folder of commands of everyone, through the startup script of /etc/profile.d when no sign-in has it on
+// PATH: the files it changed. It writes only the files may allows
+func (s *ShellPath) putOnPath(l look, dir string, say func(State, string), may func(string) bool) []string {
 	var changed []string
 	// Termux puts its bin folder on the PATH of every shell it starts
-	if prefix := proc.TermuxPrefix(); prefix != "" && sameFolder(dir, filepath.Join(prefix, "bin")) {
+	if termuxBin(dir) {
 		return nil
 	}
-	if os.Getuid() == 0 && sameFolder(dir, install.Bin(true)) {
-		if onPath(l.base, dir) || install.SetsPath(install.ProfileScript, dir, "") || !fsx.IsDir(filepath.Dir(install.ProfileScript)) {
+	if everyone(dir) {
+		if onPath(l.base, dir) || install.SetsPath(install.ProfileScript, dir, "") || !fsx.IsDir(filepath.Dir(install.ProfileScript)) ||
+			!may(install.ProfileScript) {
 			return nil
 		}
 		if _, err := install.AddShellLine(install.ProfileScript, install.PathLine(install.Sh, dir, "")); err != nil {
@@ -148,7 +156,7 @@ func (s *ShellPath) putOnPath(l look, dir string, say func(State, string)) []str
 			return nil
 		}
 		os.Chmod(install.ProfileScript, 0o644)
-		say(Good, "Logins put "+dir+" on PATH through "+install.ProfileScript+".")
+		say(Good, "Every sign-in puts "+dir+" on PATH through "+install.ProfileScript+".")
 		return []string{install.ProfileScript}
 	}
 	for _, shell := range install.Shells {
@@ -161,6 +169,9 @@ func (s *ShellPath) putOnPath(l look, dir string, say func(State, string)) []str
 			continue
 		}
 		for _, rc := range shell.Finds(dir, l.home, l.base).Lacking {
+			if !may(rc) {
+				continue
+			}
 			added, err := install.AddShellLine(rc, line)
 			switch {
 			case err != nil:

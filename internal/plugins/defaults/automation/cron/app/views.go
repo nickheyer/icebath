@@ -18,7 +18,7 @@ const jobsOpen = 10
 var acting = map[string]string{"create": "new", "list": "list", "update": "change", "pause": "pause", "resume": "resume", "remove": "remove",
 	"run": "run", "cancel": "stop", "note": "note", "suggest": "suggest"}
 
-// How the chat shows the jobs tool: what it does to which job beside its title, the jobs listed with when each runs next, and what became
+// How the window shows the jobs tool: what it does to which job beside its title, the jobs listed with when each runs next, and what became
 // of a job in a few words, with no id of a job shown
 type results struct{}
 
@@ -180,7 +180,7 @@ func jobsListed(listed []scheduled, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// When a job runs next, as the chat says a time: the time for today, else the day and the time; empty for none
+// When a job runs next, as the window says a time: the time for today, else the day and the time; empty for none
 func nextRun(stamp string) string {
 	at, err := time.Parse(time.RFC3339, stamp)
 	if err != nil {

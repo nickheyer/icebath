@@ -8,9 +8,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Lines of the file /prompt opens that are not sent: they start with this
-const promptComment = "<!--"
-
 // Opens the person's editor on a markdown file holding what is typed after /prompt, else what the composer holds, which moves there, and
 // sends what the file holds once the editor closes; nothing is sent when it is left empty, and what moved from the composer goes back to it
 // when the editor could not open
@@ -22,8 +19,9 @@ func (c *chat) compose(seed string) (tea.Cmd, bool) {
 			seed, moved = typed, c.composer.SetValue("")
 		}
 	}
-	id, typed := c.id, seed
-	text := seed + "\n\n" + promptComment + " Write your message above, then save and close the editor to send it. Leave it empty to send nothing. -->\n"
+	typed := seed
+	// The file has the message alone. Saving sends it, and an empty file sends nothing.
+	text := seed + "\n"
 	return tea.Batch(moved, tui.EditText(c.kit.Env.Ctx, "prompt.md", text, func(edited string, err error) tea.Cmd {
 		if err != nil {
 			c.say(echo, tui.Reason(err))
@@ -37,22 +35,13 @@ func (c *chat) compose(seed string) (tea.Cmd, bool) {
 			c.say(echo, "Nothing was written, so nothing was sent.")
 			return nil
 		}
-		if c.id != id {
-			c.say(echo, "The chat moved to another session while you wrote, so your message is in the composer instead.")
-			return c.composer.SetValue(text)
+		if c.readOnly() {
+			c.say(echo, c.runBy()+" Your message was not sent. Clone the session to send it there.")
+			return nil
 		}
 		return c.send(text)
 	})), true
 }
 
-// What the person wrote in the file /prompt opened: its lines without the comment lines, trimmed
-func promptText(data string) string {
-	var kept []string
-	for line := range strings.SplitSeq(data, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), promptComment) {
-			continue
-		}
-		kept = append(kept, line)
-	}
-	return strings.TrimSpace(strings.Join(kept, "\n"))
-}
+// promptText returns the edited file's text, trimmed.
+func promptText(data string) string { return strings.TrimSpace(data) }

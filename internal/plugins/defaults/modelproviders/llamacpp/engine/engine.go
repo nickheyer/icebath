@@ -51,11 +51,13 @@ type Engine struct {
 	unready string
 	// One start of the server at a time in this process, beside the lock every icebath takes
 	starting sync.Mutex
+	// spawned wakes this process's supervisor once a server it started is recorded.
+	spawned chan struct{}
 }
 
 func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, providers *provider.Registry, tk *tokenizers.Tokenizers) *Engine {
 	return &Engine{config: cfg, packages: pk, terminal: tm, providers: providers, tokenizers: tk, facts: map[string]facts{},
-		loading: map[string]Progress{}, used: map[string]time.Time{}}
+		loading: map[string]Progress{}, used: map[string]time.Time{}, spawned: make(chan struct{}, 1)}
 }
 
 // Folder of the server's record, key, presets and the rest every icebath of the settings folder shares
@@ -63,12 +65,9 @@ func (e *Engine) Dir() string {
 	return filepath.Join(e.config.Dir(), "localmodels")
 }
 
-// Folder the models are kept in: the settings', else the models folder of the settings folder
+// ModelsDir returns the models folder with its links resolved.
 func (e *Engine) ModelsDir() string {
-	if dir := strings.TrimSpace(e.config.GetString(llamacppconfig.ModelsDir)); dir != "" {
-		return fsx.Resolved(fsx.ExpandHome(dir))
-	}
-	return filepath.Join(e.config.Dir(), "models")
+	return fsx.Resolved(e.config.GetPath(llamacppconfig.ModelsDir))
 }
 
 // Folder of the companions of the models, the projectors of images and the drafts, which the server never mistakes for models
@@ -96,12 +95,9 @@ func (e *Engine) Enabled() bool {
 	return e.config.GetBool(llamacppconfig.Enabled)
 }
 
-// Port the server takes: the settings', else the default
+// port returns Server port, which its bounds keep between 1 and 65535.
 func (e *Engine) port() int {
-	if port := e.config.GetInt(llamacppconfig.Port); port > 0 && port < 65536 {
-		return port
-	}
-	return llamacppconfig.DefaultPort
+	return e.config.GetInt(llamacppconfig.Port)
 }
 
 // Where the server answers and the key it takes: the running one's address, else the one it starts at

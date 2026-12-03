@@ -97,7 +97,7 @@ const written = `providers:
     models:
       - a1
       - ${ACME_MODEL}
-    strategy: ${ACME_STRATEGY}
+    on_exhausted: ${ACME_EXHAUSTED}
     ignored:
       - ${ACME_SOURCE}
     accounts:
@@ -120,7 +120,7 @@ func referenced(t *testing.T) {
 	t.Setenv("ACME_HOST", "acme.example")
 	t.Setenv("ACME_TEAM", "Platform")
 	t.Setenv("ACME_MODEL", "a2")
-	t.Setenv("ACME_STRATEGY", "round_robin")
+	t.Setenv("ACME_EXHAUSTED", "rotate")
 	t.Setenv("ACME_SOURCE", "ACME_SECRET_SOURCE")
 	t.Setenv("ACME_FAMILY", "claude-sonnet")
 }
@@ -147,8 +147,8 @@ func TestListedAsWritten(t *testing.T) {
 		t.Fatalf("its default model is shown as %q", entry.GetDefaultModel())
 	case !slices.Equal(entry.GetModels(), []string{"a1", "${ACME_MODEL}"}):
 		t.Fatalf("its models are shown as %v", entry.GetModels())
-	case entry.GetStrategy() != "${ACME_STRATEGY}":
-		t.Fatalf("its rotation is shown as %q", entry.GetStrategy())
+	case entry.GetOnExhausted() != "${ACME_EXHAUSTED}":
+		t.Fatalf("what it does when an account runs out is shown as %q", entry.GetOnExhausted())
 	case !slices.Equal(entry.GetIgnored(), []string{"${ACME_SOURCE}"}):
 		t.Fatalf("what it leaves out is shown as %v", entry.GetIgnored())
 	case len(entry.GetAccounts()) != 1 || entry.GetAccounts()[0].GetTitle() != "${ACME_TEAM} work" || entry.GetAccounts()[0].GetKeyEnv() != "${ACME_SOURCE}":
@@ -159,7 +159,7 @@ func TestListedAsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"acme.example", "Platform", "round_robin", "ACME_SECRET_SOURCE"} {
+	for _, value := range []string{"acme.example", "Platform", "ACME_SECRET_SOURCE"} {
 		if strings.Contains(string(text), value) {
 			t.Fatalf("the listing tells %q:\n%s", value, text)
 		}

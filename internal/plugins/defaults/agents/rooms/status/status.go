@@ -54,7 +54,7 @@ func (r report) rooms(ctx context.Context, ask status.Ask) status.Row {
 	}
 	row := status.Row{Label: "Rooms", Value: strs.Count(len(hosted), "room") + " hosted here", Mark: status.Good}
 	if len(hosted) == 0 {
-		row.Value, row.Mark = "None", status.Off
+		row.Mark = status.Off
 		return row
 	}
 	remote, broken := 0, 0
@@ -132,7 +132,7 @@ func (r report) shared(ctx context.Context, ask status.Ask) []status.Row {
 		count int
 	}{{&shared, len(shares)}, {&kept, len(replicas)}, {&seated, len(guests)}} {
 		if each.count == 0 {
-			each.row.Value, each.row.Mark = "None", status.Off
+			each.row.Mark = status.Off
 		}
 	}
 	failing := 0

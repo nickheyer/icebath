@@ -22,9 +22,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Variable that turns installs on demand off, set by images and test harnesses
-const DisableLazyEnv = "ICEBATH_DISABLE_LAZY_INSTALLS"
-
 // A package found installed: the store holding its entry and the facts vouching for it
 type location struct {
 	store *store
@@ -170,12 +167,8 @@ func (h *Packages) Missing(name string) (string, error) {
 	return p.Missing(CurrentTarget()), nil
 }
 
-// Whether the profile lets features install what they need the first time they use it: ICEBATH_DISABLE_LAZY_INSTALLS turns that off for
-// every profile
+// LazyAllowed reports whether a feature may install a missing program on first use.
 func (h *Packages) LazyAllowed(cfg *config.Config) bool {
-	if config.Yes(cfg.Getenv(DisableLazyEnv)) {
-		return false
-	}
 	return cfg.GetBool(packagesconfig.LazyInstalls)
 }
 
@@ -189,6 +182,58 @@ func refuseLazy(ctx context.Context, name, what string, listed bool) *InstallErr
 	err := Failure(name, "It needs "+what+", and downloads when needed are off.", remedy)
 	receiptOf(ctx).refuse(err.Error())
 	return err
+}
+
+// Consent asks whether a feature may install a program it lacks. It returns nil on a yes.
+type Consent func(ctx context.Context, program, about string) error
+
+// consentKey is the context key of the Consent.
+type consentKey struct{}
+
+// WithConsent returns ctx carrying ask, which an install on first use calls before it downloads.
+func WithConsent(ctx context.Context, ask Consent) context.Context {
+	return context.WithValue(ctx, consentKey{}, ask)
+}
+
+// agree asks once for each missing program, before anything downloads.
+// The question shows a program's download size where its pins record every archive's size.
+func agree(ctx context.Context, name string, missing []*Package, pins func(p *Package) Archives) error {
+	for _, p := range missing {
+		about := p.Name
+		if size := pinnedSize(pins(p)); size > 0 {
+			about += ", " + strs.Size(float64(size))
+		}
+		if p.About != "" {
+			about += ": " + p.About
+		}
+		if err := agreeTo(ctx, name, p.Name, about); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pinnedSize returns the archives' total size, or 0 when any size is unknown.
+func pinnedSize(archives Archives) int64 {
+	var total int64
+	for _, a := range archives {
+		if a.Size <= 0 {
+			return 0
+		}
+		total += a.Size
+	}
+	return total
+}
+
+// agreeTo asks before one program downloads, and refuses where nobody can answer.
+func agreeTo(ctx context.Context, name, program, about string) error {
+	ask, _ := ctx.Value(consentKey{}).(Consent)
+	if ask == nil {
+		err := Failure(name, "It needs "+program+" installed, and no one was there to agree to the download.", "Install "+program+" in /programs.")
+		receiptOf(ctx).refuse(err.Error())
+		return err
+	}
+	return ask(ctx, program, about)
 }
 
 // How one pin is installed
@@ -627,6 +672,18 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 			names[i] = p.Name
 		}
 		return nil, refuseLazy(ctx, name, strs.And(names)+" installed", !chain[len(chain)-1].Internal)
+	}
+	// A feature in use asks before each download
+	if len(missing) > 0 && !opts.Explicit {
+		pins := func(p *Package) Archives {
+			if pinned := l.artifacts(p.Name, target); len(pinned) > 0 {
+				return pinned
+			}
+			return p.Pin.For(target)
+		}
+		if err := agree(ctx, name, missing, pins); err != nil {
+			return nil, err
+		}
 	}
 	if len(missing) > 0 {
 		// What Program answered before is forgotten once the installs end, whichever way they end

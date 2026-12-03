@@ -36,18 +36,17 @@ func (s *storage) saveJobs() []*job {
 
 // Asks what to export, in which format and where, then writes it on a job page
 func (s *storage) exportFlow() tea.Cmd {
-	folder := "the exports folder of the profile"
+	folder := ""
 	if dir := s.stats.GetExports(); dir != "" {
 		folder = fsx.Tilde(dir)
 	}
 	fields := []cards.Field{
 		{ID: "format", Label: "Format", Kind: cards.FieldChoice, Value: export.FormatMD, Choices: formats},
-		{ID: "session", Label: "Session", Help: "One session by its title or id. Leave it empty to export the sessions the conditions below match, " +
-			"or every session of the profile when they name nothing."},
+		{ID: "session", Label: "Session", Help: "One session by its title or id."},
 	}
 	fields = append(fields, conditions("")...)
 	fields = append(fields,
-		cards.Field{ID: "output", Label: "Output", Path: cards.PathFile, Placeholder: folder,
+		cards.Field{ID: "output", Label: "Output", Path: cards.PathFile, Value: folder,
 			Help: "The folder the files go in, or the file a JSONL export, a web page, or one session named is written to."},
 		cards.Field{ID: "redact", Label: "Redact", Kind: cards.FieldBool, Value: "true", Help: "Hide API keys, tokens and passwords in the files."},
 		cards.Field{ID: "preview", Label: "Preview", Kind: cards.FieldBool, Value: "false", More: true,
@@ -101,7 +100,7 @@ func (s *storage) exportFlow() tea.Cmd {
 
 // Sends the trace or the trajectory with the Hugging Face token of the profile, asking for one, and keeping it in the keys file when asked, when it has none
 func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cmd {
-	s.hub.Busy("Looking for your Hugging Face token…")
+	s.hub.Busy("Looking for your Hugging Face token...")
 	return tui.Call(s.hub, func() (bool, error) {
 		for _, name := range export.TokenVariables {
 			response, err := s.settings.Value(s.kit.Env.Ctx, &configv1.ValueRequest{Key: name, Profile: s.profile})
@@ -127,7 +126,7 @@ func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cm
 				if values["keep"] != "true" {
 					return tea.Batch(f.End(), s.export(request))
 				}
-				s.hub.Busy("Keeping the token…")
+				s.hub.Busy("Keeping the token...")
 				return tui.Call(s.hub, func() (*configv1.PutResponse, error) {
 					return s.settings.Put(s.kit.Env.Ctx, &configv1.PutRequest{Key: export.TokenVariables[0], Value: request.GetToken(), Profile: s.profile})
 				}, func(*configv1.PutResponse) tea.Cmd {

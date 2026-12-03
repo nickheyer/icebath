@@ -61,47 +61,6 @@ func NewSession(cmd *exec.Cmd) {
 
 func groupOf(pid int) (int, error) { return pid, nil }
 
-// Creation time of a process in centiseconds
-func StartTime(pid int) (int64, bool) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return 0, false
-	}
-	defer windows.CloseHandle(h)
-	var created, exited, kernel, user windows.Filetime
-	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return 0, false
-	}
-	return created.Nanoseconds() / 1e7, true
-}
-
-const stillActive = 259
-
-// Whether the process is still running
-func Running(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
-	}
-	defer windows.CloseHandle(h)
-	var code uint32
-	return windows.GetExitCodeProcess(h, &code) == nil && code == stillActive
-}
-
-func zombie(int) bool { return false }
-
-// Whether the process runs, and its start time with whether that could be read
-func standing(pid int) (bool, int64, bool) {
-	if !Running(pid) {
-		return false, 0, false
-	}
-	start, ok := StartTime(pid)
-	return true, start, ok
-}
-
 // Asks the process to end, its windows closed
 func terminate(pid int) { taskkill(false, false, pid) }
 
@@ -189,18 +148,6 @@ func killTree(p *HostProc) error {
 }
 
 func forceKillTree(p *HostProc) { killTree(p) }
-
-// Windows reports no inode, its creation time standing in for the change time
-func fileIdentity(path string) (uint64, int64) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return 0, 0
-	}
-	if sys, ok := st.Sys().(*syscall.Win32FileAttributeData); ok {
-		return 0, sys.CreationTime.Nanoseconds()
-	}
-	return 0, 0
-}
 
 func linkCount(os.FileInfo) uint64 { return 1 }
 

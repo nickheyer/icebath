@@ -84,7 +84,7 @@ type Mode int32
 
 const (
 	Mode_MODE_UNSPECIFIED Mode = 0
-	// Beside the chat
+	// Beside the window
 	Mode_MODE_AMBIENT Mode = 1
 	// Over the windows, taking every key
 	Mode_MODE_MODAL Mode = 2
@@ -17787,7 +17787,7 @@ func (x *SignInOut) GetHeld() *SignInHeld {
 	return nil
 }
 
-// Password manager the autofill vault reads website logins from beside its own store, turned on in the vault's settings as one of
+// Password manager the autofill vault reads website accounts from beside its own store, turned on in the vault's settings as one of
 // icebath's own. Asked LoginsUnlock when unlocks is set, answered LoginsUnlocked; LoginsItems, answered LoginsList; LoginsPassword and
 // LoginsCode, answered LoginsSecret
 type PasswordManager struct {
@@ -17958,7 +17958,7 @@ func (x *LoginsUnlocked) GetSession() string {
 	return ""
 }
 
-// The logins it holds with a site
+// The accounts it holds with a site
 type LoginsItems struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -18056,7 +18056,7 @@ func (x *LoginsList) GetLocked() bool {
 	return false
 }
 
-// One login: its id in the manager, title, when it was made, the name it signs in with, every address saved on it, and whether it keeps
+// One account: its id in the manager, title, when it was made, the name it signs in with, every address saved on it, and whether it keeps
 // an authenticator key
 type LoginsItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -18194,7 +18194,7 @@ func (x *LoginsPassword) GetId() string {
 	return ""
 }
 
-// Current one time code of the login
+// Current one time code of the account
 type LoginsCode struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -18250,7 +18250,7 @@ func (x *LoginsCode) GetId() string {
 type LoginsSecret struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	// The session ended or never began, and the login has none of it
+	// The session ended or never began, and the account has none of it
 	Locked        bool `protobuf:"varint,2,opt,name=locked,proto3" json:"locked,omitempty"`
 	None          bool `protobuf:"varint,3,opt,name=none,proto3" json:"none,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -20864,7 +20864,7 @@ func (x *BrowserHas) GetTask() string {
 	return ""
 }
 
-// Runs the script on the task's page; secret says the script carries a secret, such as a saved login it fills
+// Runs the script on the task's page; secret says the script carries a secret, such as a saved password it fills
 type BrowserEvaluate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -22642,7 +22642,7 @@ func (x *ApprovalTransport) GetAbout() string {
 	return ""
 }
 
-// A prompt to show a person, with everything the chat shows of it; an answer counts only bound to its id and digest
+// A prompt to show a person, with everything the window shows of it; an answer counts only bound to its id and digest
 type ApprovalPresent struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`

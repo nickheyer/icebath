@@ -29,8 +29,8 @@ const (
 	Indicator = Theme + ".indicator"
 )
 
-// What the window tells the terminal of itself, in Window: the title of the terminal's window and tab, whether the chat in front works or
-// waits on the person, and what it has the terminal show as a notification of the desktop
+// What the window tells the terminal of itself, in Window: the title of the terminal's window and tab, whether the session in front works
+// or waits on the person, and what it has the terminal show as a notification of the desktop
 const (
 	TerminalTitle  = Window + ".title"
 	TerminalStatus = Window + ".status"
@@ -39,6 +39,9 @@ const (
 
 // Value of Direction that keeps the app left to right whatever the language
 const LeftToRight = "ltr"
+
+// DirectionAuto draws the app right to left for a right-to-left language.
+const DirectionAuto = "auto"
 
 // Kind of thing the style setting names, which the app registers its picker under: the styles it draws with, those of the kit and those
 // the profile and its extensions bring

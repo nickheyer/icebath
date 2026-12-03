@@ -1,5 +1,5 @@
 // ByteRover as an outside memory service: a knowledge tree the brv program keeps for the profile, queried for each message and curated with
-// each finished exchange, the agent's notes and the conversation before a compaction
+// each finished exchange, the agent's notes and the session's messages before a compaction
 package memory
 
 import (
@@ -262,7 +262,7 @@ func (s *service) Wrote(_ context.Context, _ string, write memory.Write) error {
 	return nil
 }
 
-// Runs a call of one of the tools of ByteRover, which the chat lays out through the views of the plugin
+// Runs a call of one of the tools of ByteRover, which a window lays out through the views of the plugin
 func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	text := func(key string) string {
 		value, _ := call.Args[key].(string)

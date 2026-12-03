@@ -8,13 +8,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
+
+	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 )
 
 // Most events one request carries
 const batchSize = 512
-
-// How often the export reads the settings again while it waits, so a change of them holds without a start of the service
-const replan = 5 * time.Second
 
 // How long the first events that come wait for those that follow them, so they go in one request
 const gather = 2 * time.Second
@@ -27,14 +26,21 @@ const flushTime = 5 * time.Second
 // time it has
 func (m *Monitoring) Run(ctx context.Context) error {
 	m.secret()
+	// The plan is read again on a change of the settings, never on a timer
+	replanned := make(chan struct{}, 1)
+	stop := m.config.Follow(func() {
+		select {
+		case replanned <- struct{}{}:
+		default:
+		}
+	})
+	defer stop()
 	plan := m.Plan()
 	m.taken(plan.On && (plan.Events || plan.Spans), plan.On && plan.Logs, plan.Queue)
 	m.opening()
 	m.Tell(Event{Name: Started, Labels: map[string]string{"kind": string(m.Purpose())}})
-	var group sync.WaitGroup
-	for _, watcher := range m.watchers() {
-		group.Go(func() { watch(ctx, watcher, m.Tell) })
-	}
+	watchers := &watching{ctx: ctx, m: m}
+	watchers.set(m.watched(plan))
 	t := m.transport()
 	var totals sentTotals
 	due := time.Now()
@@ -47,28 +53,34 @@ running:
 		if plan.On {
 			m.sendEvents(ctx, t, plan)
 		}
-		wait := replan
+		// Only measures to send set a timer; with nothing to send the loop waits for an event or a change
+		var timer *time.Timer
+		var fire <-chan time.Time
 		if plan.On && plan.Metrics {
-			wait = min(wait, max(time.Until(due), 0))
+			timer = time.NewTimer(max(time.Until(due), 0))
+			fire = timer.C
 		}
-		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			break running
 		case <-m.wake:
-			timer.Stop()
 			// The first events of a burst wait a moment for the rest
 			select {
 			case <-ctx.Done():
 				break running
 			case <-time.After(gather):
 			}
-		case <-timer.C:
+		case <-replanned:
+		case <-fire:
+		}
+		if timer != nil {
+			timer.Stop()
 		}
 		plan = m.Plan()
 		m.taken(plan.On && (plan.Events || plan.Spans), plan.On && plan.Logs, plan.Queue)
+		watchers.set(m.watched(plan))
 	}
+	watchers.set(false)
 	m.Tell(Event{Name: Stopping, Labels: map[string]string{"kind": string(m.Purpose())}})
 	if plan.On {
 		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTime)
@@ -81,8 +93,36 @@ running:
 	}
 	m.taken(false, false, plan.Queue)
 	t.close()
-	group.Wait()
 	return nil
+}
+
+// watching runs the registrants' watchers while the plan has a use for their events.
+type watching struct {
+	ctx    context.Context
+	m      *Monitoring
+	cancel context.CancelFunc
+	group  sync.WaitGroup
+}
+
+// set starts the watchers when on and stops them, waiting for each, when off.
+func (w *watching) set(on bool) {
+	switch {
+	case on && w.cancel == nil:
+		ctx, cancel := context.WithCancel(w.ctx)
+		w.cancel = cancel
+		for _, watcher := range w.m.watchers() {
+			w.group.Go(func() { watch(ctx, watcher, w.m.Tell) })
+		}
+	case !on && w.cancel != nil:
+		w.cancel()
+		w.cancel = nil
+		w.group.Wait()
+	}
+}
+
+// watched reports whether the watchers' events have a use: the export takes events or measures, or /metrics is served.
+func (m *Monitoring) watched(plan Plan) bool {
+	return plan.On && (plan.Events || plan.Spans || plan.Logs || plan.Metrics) || m.config.GetBool(monitoringconfig.Scrape)
 }
 
 // One registrant looking at how its feature stands until the context ends, a panic of it said in the log and its looking over

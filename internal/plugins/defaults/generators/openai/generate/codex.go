@@ -39,8 +39,8 @@ const (
 var codexTypes = strs.Set("image/png", "image/jpeg", "image/gif", "image/webp")
 
 // Route of the Codex sign-in, false when there is none with a token
-func (s services) codex(cfg *config.Config) (provider.Route, bool) {
-	route, ok := s.creds.Kind(s.providers, cfg, openaicodexconfig.Name)
+func (s services) codex(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
+	route, ok := s.creds.Kind(ctx, s.providers, cfg, openaicodexconfig.Name)
 	if !ok {
 		return provider.Route{}, false
 	}
@@ -57,7 +57,7 @@ func (s services) drawCodex(ctx context.Context, job *generation.Job, request ge
 	if prompt == "" {
 		return generation.Call{Provider: openaiconfig.Codex, Aspect: aspect}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
 	}
-	route, ok := s.codex(cfg)
+	route, ok := s.codex(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: openaiconfig.Codex, Aspect: aspect}.Fail(codexNoAuth, "auth_required")
 	}
@@ -203,9 +203,6 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	}
 	if reply == nil {
 		return nil, "", 0, errors.New("Codex images API returned a non-object body")
-	}
-	if route.Keeper != nil && route.Keeper.Sent != nil {
-		route.Keeper.Sent()
 	}
 	return reply, strings.Join(response.Header.Values("x-codex-imagegen-request-id"), ", "), 0, nil
 }

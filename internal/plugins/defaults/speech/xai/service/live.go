@@ -189,16 +189,17 @@ var closeMeanings = map[int]string{
 
 // Close frame as text: its code, what the code means and its reason
 func closeFrame(code int, reason string) string {
-	meaning, ok := closeMeanings[code]
+	meaning := closeMeanings[code]
 	switch {
 	case code >= 3000 && code < 4000:
 		meaning = "registered"
 	case code >= 4000 && code < 5000:
 		meaning = "private use"
-	case !ok:
-		meaning = "unknown"
 	}
-	text := fmt.Sprintf("%d (%s)", code, meaning)
+	text := strconv.Itoa(code)
+	if meaning != "" {
+		text += " (" + meaning + ")"
+	}
 	if reason != "" {
 		text += " " + reason
 	}

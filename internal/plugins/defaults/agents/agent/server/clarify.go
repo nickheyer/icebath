@@ -219,7 +219,7 @@ func questionsEvent(set *agentv1.Questions) *agentv1.WatchResponse {
 }
 
 func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*agentv1.AnswerResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	remaining, err := s.agent.Answer(request.GetSessionId(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
@@ -230,7 +230,7 @@ func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*
 }
 
 func (s *service) Dismiss(ctx context.Context, request *agentv1.DismissRequest) (*agentv1.DismissResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	if err := s.agent.Dismiss(request.GetSessionId(), request.GetId()); err != nil {

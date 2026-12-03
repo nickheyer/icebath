@@ -52,8 +52,6 @@ type ListSpec struct {
 	Input *ListInput
 	// Columns that give way, first to last, when the width cannot hold every column at a readable width
 	Yield []int
-	// Words the empty filter field shows, such as "Search sessions"
-	Search string
 	// Runs when the words searched change: a search started, its words changed, or the search cleared to none
 	Searched func(l *List, query string) tea.Cmd
 	// A list to pick from: typing filters it from the first key and enter runs Primary on the highlighted row
@@ -188,7 +186,7 @@ var _ interface {
 func NewList(env *Env, spec ListSpec) *List {
 	l := &List{lister: &lister{env: env, title: spec.Title, glyph: spec.Glyph, id: spec.Key, ctx: spec.Context, primary: spec.Primary, cols: spec.Columns, rows: spec.Rows, detail: spec.Detail, free: spec.Free, empty: spec.Empty, follow: spec.Follow},
 		all: spec.Columns, allRows: spec.Rows, yield: spec.Yield, pick: spec.Pick}
-	l.bar.pinned, l.search, l.always = spec.Pick, spec.Search, spec.Bar
+	l.bar.pinned, l.always = spec.Pick, spec.Bar
 	l.intro, l.group, l.words = spec.Intro, spec.Group, spec.Words
 	l.layout = spec.Layout
 	l.fitted = len(spec.Yield) > 0 || spec.Layout != nil || slices.ContainsFunc(spec.Columns, func(c render.Column) bool { return c.Whole })

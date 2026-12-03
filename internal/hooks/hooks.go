@@ -73,7 +73,7 @@ const (
 	GatewayStartup                  = "on_gateway_startup"
 	PreCommand                      = "pre_command"
 	PostCompaction                  = "post_compaction"
-	LoginExhausted                  = "on_login_exhausted"
+	AccountExhausted                = "on_account_exhausted"
 	CronIncident                    = "on_cron_incident"
 )
 
@@ -96,7 +96,7 @@ type Point struct {
 var points = func() map[string]Point {
 	bounded := []string{PostToolCall, TransformTerminalOutput, TransformToolResult, TransformLLMOutput, PreLLMCall, PostLLMCall, PreAPIRequest,
 		PostAPIRequest, APIRequestError, PreAuxiliaryCall, PostAuxiliaryCall, PreVerify, SessionStart, SessionEnd, PostGatewayAdmission, PreCommand,
-		PostCompaction, GatewayStartup, LoginExhausted, CronIncident, PreGatewayDispatch, AgentLoopStopped}
+		PostCompaction, GatewayStartup, AccountExhausted, CronIncident, PreGatewayDispatch, AgentLoopStopped}
 	all := []string{PreToolCall, PostToolCall, TransformTerminalOutput, TransformToolResult, TransformLLMOutput, PreLLMCall, PostLLMCall,
 		StreamStart, StreamDelta, StreamEnd, InterimMessage, PreVerify, PreAPIRequest, PostAPIRequest, APIRequestError, PreAuxiliaryCall,
 		PostAuxiliaryCall, TransformAPIErrorClassification, SessionStart, SessionEnd, SessionFinalize, SessionReset, SessionMove, SessionDelete,
@@ -104,7 +104,7 @@ var points = func() map[string]Point {
 		SubagentStart, SubagentProgress, SubagentStop, PreGatewayDispatch, PostGatewayAdmission, AgentLoopStopped, PreApprovalRequest, PostApprovalResponse,
 		HumanInputRequest, HumanInputResolved, RoomMemberActivity, PreTranscription, KanbanTaskClaimed, KanbanTaskCompleted, KanbanTaskBlocked,
 		KanbanWorkerSpawned, KanbanWorkerExited, KanbanWorkerStaleClaim, KanbanTaskUpdated, KanbanDispatchTick, GatewayPlatformEvent, PreCommand,
-		PostCompaction, GatewayStartup, LoginExhausted, CronIncident}
+		PostCompaction, GatewayStartup, AccountExhausted, CronIncident}
 	out := map[string]Point{}
 	for _, name := range all {
 		out[name] = Point{Name: name, Bounded: slices.Contains(bounded, name), FailClosed: name == PreToolCall,

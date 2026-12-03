@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Lines of what a step that failed printed last shown in the chat, its end kept
+// Lines of what a step that failed printed last shown in the window, its end kept
 const tailRows = 20
 
 // Columns of the tables of a recipe and of a run
@@ -21,7 +21,7 @@ var (
 	runColumns    = []render.Column{{Title: "Step"}, {Title: "Result"}, {Title: "Time", Right: true}, {Title: "Command", Flex: 1}}
 )
 
-// How the chat shows the tool that verifies a project: the folder and the steps asked for beside its title, the recipe as a table of its
+// How the window shows the tool that verifies a project: the folder and the steps asked for beside its title, the recipe as a table of its
 // steps for a call that only reads it, else how each step went with the last lines of each that failed
 type results struct{}
 
@@ -61,7 +61,7 @@ func verifyLine(call toolsapp.Call) string {
 	return strings.Join(parts, " · ")
 }
 
-// What the tool answers, as far as the chat shows it
+// What the tool answers, as far as the window shows it
 type verified struct {
 	Source string `json:"source"`
 	Saved  string `json:"saved"`

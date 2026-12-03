@@ -60,7 +60,7 @@ message ReportRequest {
   Depth depth = 2;
   // Name of the one section to report, every section when empty
   string section = 3;
-  // Each secret shown only as set, as a report read in a chat or pasted shows it, rather than by its ends
+  // Each secret shown only as set, as a report read in a chat app or pasted shows it, rather than by its ends
   bool hidden = 4;
 }
 

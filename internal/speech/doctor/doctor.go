@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 
 // Whether the voice the profile reads with is one icebath has and can speak now; one not ready matters most where replies are read aloud
 func (c checks) voice(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	name := strs.Filled(cfg.GetString(speechconfig.TTSProvider), speechconfig.DefaultVoice)
+	name := cfg.GetString(speechconfig.TTSProvider)
 	found, ok := c.speech.Voice(cfg, name)
 	if !ok {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The voice " + name + " is none icebath has", Key: "unknown",
@@ -66,19 +67,21 @@ func (c checks) recognizer(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 	if !cfg.GetBool(speechconfig.STTEnabled) {
 		return nil, nil
 	}
-	name := cfg.GetString(speechconfig.STTProvider)
-	found, ok := c.speech.Recognizer(cfg, name)
-	if !ok {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer " + name + " is none icebath has", Key: "unknown",
+	// The recognizer that hears now, Automatic resolved to the service it stands for
+	heard := c.speech.Job(cfg).Recognition(ctx)
+	h := heard.Hindrance
+	switch {
+	case h == nil:
+		return []doctor.Finding{{Status: doctor.Good, Text: heard.Recognizer.Title + " can transcribe"}}, nil
+	case heard.Recognizer.Name == "" && heard.Chosen != "":
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer " + heard.Chosen + " is none icebath has", Key: "unknown",
 			Fix: "Pick a recognizer in /voice."}}, nil
+	case heard.Recognizer.Name == "":
+		return []doctor.Finding{{Status: doctor.Fail, Text: "No recognizer is ready", Key: "none", Fix: "Set one up in /voice."}}, nil
 	}
-	if found.Missing != nil {
-		if missing := found.Missing(ctx, c.speech.Job(cfg)); missing != "" {
-			return []doctor.Finding{{Status: doctor.Fail, Text: found.Title + " can't transcribe", Detail: strings.TrimSuffix(missing, "."),
-				Fix: strs.Full(missing) + " Set it up in /voice.", Key: "missing"}}, nil
-		}
-	}
-	return []doctor.Finding{{Status: doctor.Good, Text: found.Title + " can transcribe"}}, nil
+	missing := cmp.Or(heard.Standing.Missing, h.Sentence())
+	return []doctor.Finding{{Status: doctor.Fail, Text: heard.Recognizer.Title + " can't transcribe", Detail: strings.TrimSuffix(missing, "."),
+		Fix: strs.Full(missing) + " Set it up in /voice.", Key: "missing"}}, nil
 }
 
 // Whether the engine that hears the wake word is one icebath has with a build for this computer, when the wake word is on

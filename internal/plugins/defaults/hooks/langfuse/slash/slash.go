@@ -81,7 +81,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered("", slash.Wrong("langfuse", usage, "/langfuse does not know "+verb+"."))
 }
 
-// How the traces of the profile stand, as lines a chat reads
+// How the traces of the profile stand, as lines a session reads
 func said(standing traces.Standing) string {
 	var lines []string
 	if standing.On {

@@ -55,15 +55,15 @@ func Saved(messages []*sessionsv1.Message, mode string) []string {
 	return strs.Unique(lines)
 }
 
-// The note a review's lines make in the chat, empty for none
+// The note a review's lines make in the session, empty for none
 func SavedNote(lines []string, verbose bool) string {
 	switch {
 	case len(lines) == 0:
 		return ""
 	case verbose:
-		return "Saved from this conversation:\n- " + strings.Join(lines, "\n- ")
+		return "Saved from this session:\n- " + strings.Join(lines, "\n- ")
 	}
-	return "Saved from this conversation: " + strs.And(lines) + "."
+	return "Saved from this session: " + strs.And(lines) + "."
 }
 
 func savedLines(made call, data map[string]any, verbose bool) []string {

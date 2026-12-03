@@ -74,7 +74,7 @@ type runner struct {
 
 // What a session is made with under the settings, living at least as long as a command may run
 func paramsOf(cfg *config.Config, timeout time.Duration) createParams {
-	p := createParams{timeout: max(timeout, lifetime), runtime: setting(cfg, vercelconfig.Runtime), image: cmp.Or(setting(cfg, vercelconfig.Image), vercelconfig.DefaultImage)}
+	p := createParams{timeout: max(timeout, lifetime), runtime: setting(cfg, vercelconfig.Runtime), image: setting(cfg, vercelconfig.Image)}
 	if p.runtime != "" {
 		p.image = ""
 	}
@@ -138,9 +138,6 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	resources, err := terminal.SandboxResources(cfg)
 	if err != nil {
 		return nil, err
-	}
-	if resources.Disk != 0 && resources.Disk != defaultDisk {
-		return nil, errors.New("Vercel Sandbox does not support configurable container_disk. Use the default shared setting.")
 	}
 	creds, err := credentialsOf(cfg)
 	if err != nil {

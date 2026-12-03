@@ -29,9 +29,8 @@ const (
 	syncInterval = 5 * time.Second
 	// Forces every sync to run, rate limit or not
 	forceSyncEnv = "ICEBATH_FORCE_FILE_SYNC"
-	// Change key recorded for a file whose mtime is too recent to trust
-	racyKey    = "-1:-1:-1:-1"
-	racyWindow = 2 * time.Second
+	// Change key recorded for a file changed too recently to trust its version
+	racyKey = "-1:-1:-1:-1"
 	// Copies back from a sandbox: attempts, temp file names, and how old a left over temp file must be to go
 	syncBackAttempts = 3
 	syncBackPrefix   = "icebath-sync-back-"
@@ -75,20 +74,17 @@ func NewFileSync(cfg *config.Config, files func() []SyncFile, transport Transpor
 	return &FileSync{config: cfg, files: files, transport: transport, synced: map[string]string{}, pushed: map[string]string{}, uploadOnly: map[string]bool{}}
 }
 
-// Change key of a file from its mtime, size, inode and change time, false when it can't be read
+// Change key of a file, its version (fsx.Settled), false when it can't be read; racyKey for one changed a moment ago, as a change right
+// after it may keep its version, so it is looked at again on the next sync
 func fileKey(path string) (string, bool) {
-	st, err := os.Stat(path)
-	if err != nil {
+	version, settled := fsx.Settled(path)
+	switch {
+	case version == "":
 		return "", false
+	case !settled:
+		return racyKey, true
 	}
-	inode, ctime := fileIdentity(path)
-	return fmt.Sprintf("%d:%d:%d:%d", st.ModTime().UnixNano(), st.Size(), inode, ctime), true
-}
-
-func racy(key string) bool {
-	first, _, _ := strings.Cut(key, ":")
-	mtime, err := strconv.ParseInt(first, 10, 64)
-	return err == nil && time.Now().UnixNano()-mtime < int64(racyWindow)
+	return version, true
 }
 
 // Uploads changed files and deletes removed ones, at most every few seconds unless forced, its state rolled back when it fails
@@ -160,13 +156,10 @@ func (s *FileSync) plan(current []SyncFile) ([]SyncFile, map[string]string, []st
 	synced := maps.Clone(s.synced)
 	for _, f := range current {
 		key, ok := fileKey(f.Host)
-		if !ok || s.synced[f.Remote] == key {
+		if !ok || key != racyKey && s.synced[f.Remote] == key {
 			continue
 		}
 		synced[f.Remote] = key
-		if racy(key) {
-			synced[f.Remote] = racyKey
-		}
 		if pushed, ok := s.pushed[f.Remote]; ok {
 			digest, err := fsx.Digest(f.Host)
 			if err != nil {

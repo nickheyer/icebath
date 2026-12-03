@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -45,6 +47,47 @@ func (s *service) Get(ctx context.Context, request *pausev1.GetRequest) (*pausev
 		response.Holds = append(response.Holds, &pausev1.Hold{Title: hold.Title, Resume: hold.Resume, Waiting: int32(hold.Waiting)})
 	}
 	return response, nil
+}
+
+// holdsEvery is how often a watch rereads the features' waiting work while a stop is in force. Work can come to wait without any stop
+// changing.
+const holdsEvery = 5 * time.Second
+
+// Watch sends the stops now, and again each time a stop comes into force or is lifted, until the caller leaves.
+// While a stop is in force it rereads every holdsEvery, and sends only changes.
+func (s *service) Watch(ctx context.Context, request *pausev1.GetRequest, stream pausev1connect.PauseServiceWatchServerStream) error {
+	changed, stop := s.pause.Changes()
+	defer stop()
+	var last *pausev1.GetResponse
+	for {
+		response, err := s.Get(ctx, request)
+		if err != nil {
+			return err
+		}
+		if !proto.Equal(response, last) {
+			if err := stream.Send(response); err != nil {
+				return err
+			}
+			last = response
+		}
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if len(response.GetStops()) > 0 {
+			timer = time.NewTimer(holdsEvery)
+			tick = timer.C
+		}
+		select {
+		case <-ctx.Done():
+		case <-changed:
+		case <-tick:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
 }
 
 // Puts a stop in force over everything or over the profile, by the window that asked

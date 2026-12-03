@@ -12,7 +12,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rs/zerolog/log"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
@@ -26,7 +25,7 @@ import (
 )
 
 // How the splash comes into view: its rows rise from the foot of the banner up, a band of them at a time, each row drawn once as it is
-// at rest. The chat is drawn again only as a band comes, a handful of times however long the rise takes, and every cell of the banner is
+// at rest. The window is drawn again only as a band comes, a handful of times however long the rise takes, and every cell of the banner is
 // written to the terminal once, which is all a picture of as many colors as it has cells may cost
 const riseBands = 8
 
@@ -52,19 +51,19 @@ type restFor struct {
 	look  theme.ID
 }
 
-// The splash of a new chat while its profile shows one: the backdrop of Theme, its art in the bottom right corner of the window with its
+// The splash of a new window while its profile shows one: the backdrop of Theme, its art in the bottom right corner of the window with its
 // logo on it, by default the icebath banner, the bather in the tub drawn in cells from the art itself with the wordmark over the left end
 // of the tub. A logo with no art behind it stands in the middle of the window, icebath's as its name in text, and a backdrop with neither
-// shows nothing. It rises into view once for each new session the chat opens on
+// shows nothing. It rises into view once for each new session the window opens on
 type splash struct {
-	// Whether the profile of the chat shows it, read as the chat opens and as the setting changes
+	// Whether the profile of the window shows it, read as the window opens and as the setting changes
 	on bool
 	// How far it has risen, from 0 to 1, and the bands of its rows that show, of riseBands
 	rise  anim.Value
 	bands int
-	// Whether it rises now, and whether the last drawing of the chat had it
+	// Whether it rises now, and whether the last drawing of the window had it
 	playing, drawn bool
-	// The epoch of the chat it rose for, from 1, 0 before it ever did
+	// The epoch of the window it rose for, from 1, 0 before it ever did
 	played int
 	// The backdrop last drawn, none for one that holds no picture, whether it goes into the corner of the window rather than its middle,
 	// whether the name stands alone where it holds no picture, and what it was drawn for; the backdrop asked for last, and the count
@@ -193,7 +192,7 @@ func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.
 				switch {
 				case s.asked != want:
 				case err != nil:
-					log.Warn().Err(err).Msg("The backdrop of a new chat could not be drawn, so new chats show the name alone")
+					log.Warn().Err(err).Msg("The backdrop of a new session could not be drawn, so new sessions show the name alone")
 					s.broken = true
 				default:
 					s.banner, s.corner, s.alone, s.held = back.Cells, back.Corner, back.Named, want
@@ -230,7 +229,7 @@ func (s *splash) named(t theme.Theme) [][]mosaic.Cell {
 	return s.name
 }
 
-// Lets go of what the splash drew once the chat shows a transcript in its place, a banner being drawn for it dropped as it comes
+// Lets go of what the splash drew once the window shows a transcript in its place, a banner being drawn for it dropped as it comes
 func (s *splash) leave() {
 	if s.banner == nil && s.name == nil && s.asked == (bannerFor{}) {
 		return
@@ -252,8 +251,8 @@ func (s *splash) show(epoch int) {
 }
 
 // Steps the rise by the seconds, zero for a splash shown at rest at once, answering whether another band of its rows shows than when it
-// was last drawn: the chat is drawn again only then, a handful of times for the whole rise. It stops once the splash is drawn no more, so
-// a chat that filled up costs no frames
+// was last drawn: the window is drawn again only then, a handful of times for the whole rise. It stops once the splash is drawn no more, so
+// a window that filled up costs no frames
 func (s *splash) step(dt float64) bool {
 	if !s.playing {
 		return false
@@ -346,8 +345,8 @@ func colors(b *strings.Builder, fg, bg, nextFg, nextBg color.RGBA) {
 	b.WriteByte('m')
 }
 
-// Raises the splash while it shows, turns the spinners of what the chat waits on, goes on laying out the parts of the transcript still to
-// come and draws a stream drawn behind what came once its wait is over, while the chat is on the space in view, and pulses the send button
+// Raises the splash while it shows, turns the spinners of what the window waits on, goes on laying out the parts of the transcript still to
+// come and draws a stream drawn behind what came once its wait is over, while the window is on the space in view, and pulses the send button
 // while a reply runs, answering whether any of them drew anything new
 func (c *chat) Animate(dt float64) bool {
 	moved := c.intro.step(dt)
@@ -360,22 +359,22 @@ func (c *chat) Animate(dt float64) bool {
 	if (c.laying() || due) && c.kit.WM.WorkspaceOf(c) == c.kit.WM.Active() {
 		moved = true
 	}
-	// What shows around the chat in view turns with its frames
+	// What shows around the window in view turns with its frames
 	if c.desk.front == c && c.desk.around.Animate(dt) {
 		moved = true
 	}
 	return c.composer.Animate(dt) || moved
 }
 
-// Keeps the frames coming while the splash rises, which draws the chat again only as a band of its rows comes, the send button
-// pulses, a spinner of what the chat waits on turns, parts of the transcript are still to be laid out, a stream drawn behind what came
-// waits to be drawn again or something that shows around the chat in view turns
+// Keeps the frames coming while the splash rises, which draws the window again only as a band of its rows comes, the send button
+// pulses, a spinner of what the window waits on turns, parts of the transcript are still to be laid out, a stream drawn behind what came
+// waits to be drawn again or something that shows around the window in view turns
 func (c *chat) Awake() bool {
 	return c.intro.playing || c.composer.Awake() || len(c.errands) > 0 || c.laying() || !c.dueAt.IsZero() ||
 		c.desk.front == c && c.desk.around.Awake()
 }
 
-// Rows of an empty chat: why the agent can't answer yet, from the top, when it can't, and for a new chat whose profile shows the splash,
+// Rows of an empty window: why the agent can't answer yet, from the top, when it can't, and for a new window whose profile shows the splash,
 // the splash in the room under that, the banner in the bottom right corner of the window or the name alone in the middle
 func (c *chat) welcome(w int) []row {
 	t := c.kit.Env.Theme
@@ -413,22 +412,19 @@ func (c *chat) welcome(w int) []row {
 	return rows
 }
 
-// Reads whether the profile of the chat shows the splash, off the UI loop, as it shows by default. The setting is read as it is used, so
-// one written as ${NAME} is what its variable holds, and one that holds nothing or can't be read shows the splash. Only this chat shows
-// the answer, so only this chat is drawn again, and none is when the answer is the one the chat holds already or a later reading
-// overtook this one
+// readSplash reads off the UI loop whether the window's profile shows the splash.
+// An unreadable value shows no splash. Only this window is drawn again, and only when the answer changed.
 func (c *chat) readSplash() tea.Cmd {
 	on := c.on()
 	c.asked.splash++
 	turn := c.asked.splash
 	return tui.Reread(c, func() func() bool {
-		shown := true
+		shown := false
 		if value, err := app.Used(c.kit.Env.Ctx, c.desk.settings, agentconfig.Splash, on); err == nil {
-			var held any
-			shown = yaml.Unmarshal([]byte(value), &held) != nil || held == nil || app.On(value)
+			shown = app.On(value)
 		}
 		return func() bool {
-			// A read of a profile the chat moved off since answers for none it shows
+			// A read of a profile the window moved off since answers for none it shows
 			if turn != c.asked.splash || c.on() != on || c.intro.on == shown {
 				return false
 			}

@@ -85,7 +85,7 @@ func (e *ProviderError) Error() string {
 
 // Kind of model provider a person adds to a profile in /providers as one of icebath's own: icebath sends its requests over one of its wires
 // at the address it names with the quirks it declares, or the extension carries each one itself with Stream. Being a model provider sees
-// every request sent to it, with the conversation, the tools offered and the key of its accounts, so the manifest grants the kind provider:
+// every request sent to it, with the session's messages, the tools offered and the key of its accounts, so the manifest grants the kind provider:
 //
 //	grants:
 //	  kinds: [provider]

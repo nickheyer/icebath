@@ -291,7 +291,7 @@ message WatchResponse {
   string text = 2;
   string version = 3;
   string update = 4;
-  // Deadline it speaks of, such as when this window closes
+  // Deadline it speaks of, such as when this terminal closes
   google.protobuf.Timestamp until = 5;
   google.protobuf.Timestamp at = 6;
 }

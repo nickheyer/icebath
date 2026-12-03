@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Rows a list of them in a chat shows at most
+// Rows a list of them in a session or a chat app shows at most
 const chatRows = 50
 
-// Lines of a batch's log its page in a chat shows
+// Lines of a batch's log its page in a session or a chat app shows
 const chatLines = 12
 
 // The words of /batch as the chat apps and the HTTP API run them: each verb on the batches of the profile, answered in text a person reads

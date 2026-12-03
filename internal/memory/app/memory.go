@@ -203,7 +203,7 @@ func (p *memoryPage) cells(r memoryRow) []string {
 	case r.pending:
 		return []string{"Waiting", render.Dim(t.Glyphs.Forward, t), render.Warm(strs.Count(len(p.state.GetPending()), "change"), t)}
 	case r.none:
-		return []string{"None", p.kit.Mark(true, p.state.GetService() == ""), "Only the notes"}
+		return []string{"Notes alone", p.kit.Mark(true, p.state.GetService() == ""), "No memory service"}
 	case r.service != nil:
 		state := "Ready"
 		switch {
@@ -346,7 +346,7 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the state and the option rows again at the person's asking, the hub saying so until the state answers
 func (p *memoryPage) again() tea.Cmd {
-	p.hub.Busy("Reading memory again…")
+	p.hub.Busy("Reading memory again...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return tea.Batch(cmd, p.options.Load(nil))
@@ -373,8 +373,8 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 	var view *cards.List
 	add := func() tea.Cmd {
 		return p.kit.Ask(p.hub, "Add to "+title, cards.Field{ID: "text", Label: "Entry", Required: true,
-			Help: "One fact on one line, such as Uses pnpm, not npm."}, "Add", func(text string) tea.Cmd {
-			return p.change("Saving…", func() (*memoryv1.ChangeResponse, error) {
+			Help: "One fact on one line."}, "Add", func(text string) tea.Cmd {
+			return p.change("Saving...", func() (*memoryv1.ChangeResponse, error) {
 				return p.service.Add(p.kit.Env.Ctx, &memoryv1.AddRequest{Profile: p.profile, Target: name, Text: text})
 			})
 		})
@@ -458,7 +458,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 				entry := entries[i]
 				return p.kit.Ask(p.hub, "Change the entry", cards.Field{ID: "text", Label: "Entry", Value: entry, Required: true,
 					Help: "The new text. To drop the entry, remove it from the list instead."}, "Save", func(text string) tea.Cmd {
-					return p.change("Saving…", func() (*memoryv1.ChangeResponse, error) {
+					return p.change("Saving...", func() (*memoryv1.ChangeResponse, error) {
 						return p.service.Edit(p.kit.Env.Ctx, &memoryv1.EditRequest{Profile: p.profile, Target: name, Entry: entry, Text: text})
 					})
 				})
@@ -471,7 +471,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 				}
 				entry := entries[i]
 				l.Confirm(cards.Question{Text: "Remove “" + strs.Clip(memory.FirstLine(entry), 60) + "”?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
-					return p.change("Removing…", func() (*memoryv1.ChangeResponse, error) {
+					return p.change("Removing...", func() (*memoryv1.ChangeResponse, error) {
 						return p.service.Remove(p.kit.Env.Ctx, &memoryv1.RemoveRequest{Profile: p.profile, Target: name, Entry: entry})
 					})
 				})
@@ -572,7 +572,7 @@ func (p *memoryPage) approve(id string) tea.Cmd {
 	if id == "" {
 		return nil
 	}
-	return p.change("Saving…", func() (*memoryv1.ChangeResponse, error) {
+	return p.change("Saving...", func() (*memoryv1.ChangeResponse, error) {
 		return p.service.Approve(p.kit.Env.Ctx, &memoryv1.PendingRequest{Profile: p.profile, Id: id})
 	})
 }
@@ -581,14 +581,14 @@ func (p *memoryPage) reject(id string) tea.Cmd {
 	if id == "" {
 		return nil
 	}
-	return p.change("Dropping…", func() (*memoryv1.ChangeResponse, error) {
+	return p.change("Dropping...", func() (*memoryv1.ChangeResponse, error) {
 		return p.service.Reject(p.kit.Env.Ctx, &memoryv1.PendingRequest{Profile: p.profile, Id: id})
 	})
 }
 
 // Turns asking before saving on or off
 func (p *memoryPage) approval(on bool) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.WriteApproval, Value: strconv.FormatBool(on)})
 	}, func(*configv1.SetResponse) tea.Cmd {
@@ -602,7 +602,7 @@ func (p *memoryPage) approval(on bool) tea.Cmd {
 
 // Uses the service, none for the notes alone, and says so
 func (p *memoryPage) choose(name string) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
 	}, func(*configv1.SetResponse) tea.Cmd {
@@ -795,7 +795,7 @@ func (p *memoryPage) use(name string) tea.Cmd {
 	return f.Ask("", []cards.Field{{ID: "key", Label: "API key", Kind: cards.FieldSecret, Required: true, Help: help}}, "Use",
 		func(values map[string]string) tea.Cmd {
 			typed := strings.TrimSpace(values["key"])
-			p.hub.Busy("Saving…")
+			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 				ctx := p.kit.Env.Ctx
 				if _, err := p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: key.GetKey(), Value: strconv.Quote(typed)}); err != nil {

@@ -12,6 +12,8 @@ service PauseService {
   rpc Pause(PauseRequest) returns (PauseResponse);
   // Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
   rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
+  // How the stop stands now, then again as a stop comes into force or is lifted, until the caller leaves
+  rpc Watch(GetRequest) returns (stream GetResponse);
 }
 
 // A stop in force

@@ -42,7 +42,7 @@ func arguments(call toolsapp.Call) map[string]any {
 	return args
 }
 
-// Whether the chat shows changes to files as diffs, as the inline diffs setting says, on unless it is set off: a toggle written as ${NAME}
+// Whether a window shows changes to files as diffs, as the inline diffs setting says, on unless it is set off: a toggle written as ${NAME}
 // comes as the text its variable holds, which is off as the server reads it off
 func inline(call toolsapp.Call) bool {
 	var held any

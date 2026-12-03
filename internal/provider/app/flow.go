@@ -59,7 +59,7 @@ type adding struct {
 // written when the last step succeeds
 func (p *providers) add() tea.Cmd {
 	j := newJob(p.kit, p.hub, "Add a provider")
-	p.hub.Busy("Reading the kinds of provider you can add…")
+	p.hub.Busy("Reading the kinds of provider you can add...")
 	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
 		return p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
 	}, func(response *providerv1.SpecsResponse) tea.Cmd {
@@ -80,7 +80,7 @@ func (p *providers) add() tea.Cmd {
 // Adds a provider of the kind as a job that starts after its kind, as a list that names one kind asks; every kind is listed when the kind is
 // none icebath knows
 func (p *providers) addOf(kind string) tea.Cmd {
-	p.hub.Busy("Reading the kinds of provider…")
+	p.hub.Busy("Reading the kinds of provider...")
 	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
 		return p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
 	}, func(response *providerv1.SpecsResponse) tea.Cmd {
@@ -108,7 +108,6 @@ func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.S
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     len(specs) > 8,
-		Search:  "Search providers",
 		Intro:   func() []string { return []string{"Pick the company or server whose models you want the agent to use."} },
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		// The kinds never change, so the rows are made once for each look and handed back as the very rows while it stays on, which the list
@@ -176,7 +175,7 @@ func (p *providers) kindFacts(spec *providerv1.Spec) []string {
 				names[i] = entry.GetDisplayName()
 			}
 		}
-		lines = append(lines, "You have it already as "+strs.And(names)+". Add it again for a second setup, such as another address.")
+		lines = append(lines, "You have it already as "+strs.And(names)+". Add it again for a second setup with its own address or key.")
 	}
 	if url := spec.GetSignupUrl(); url != "" && spec.GetKeyed() && spec.GetDetectedOrigin() == providerv1.Origin_ORIGIN_UNSPECIFIED {
 		lines = append(lines, render.Dim("Get an API key at "+url, t))
@@ -189,8 +188,7 @@ func (p *providers) kindPicked(j *job, a *adding) tea.Cmd {
 	if !a.spec.GetNeedsAddress() {
 		return p.connectStep(j, a)
 	}
-	fields := []cards.Field{{ID: "address", Label: "Address", Value: a.address,
-		Help: "Where requests to the server go, such as http://localhost:8080/v1. It starts with http:// or https://.", Check: checkAddress}}
+	fields := []cards.Field{{ID: "address", Label: "Address", Value: a.address, Check: checkAddress}}
 	return j.Ask("The address of the server that runs the models.", fields, "", func(values map[string]string) tea.Cmd {
 		a.address = strings.TrimRight(strings.TrimSpace(values["address"]), "/")
 		return p.connectStep(j, a)
@@ -203,9 +201,9 @@ func checkAddress(value string) string {
 	value = strings.TrimSpace(value)
 	switch {
 	case value == "":
-		return "Type the address."
+		return "required"
 	case !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") && !(config.Referencing(value) && strings.HasPrefix(value, "${")):
-		return "Start the address with http:// or https://."
+		return "http:// or https://"
 	}
 	return ""
 }
@@ -249,7 +247,7 @@ func (p *providers) keepNew(ctx context.Context, a *adding, fields map[string]an
 
 // Ends the job of adding a provider: writes it when no account was kept for it, shows it in hand and says what was made
 func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) tea.Cmd {
-	p.hub.Busy("Adding " + a.spec.GetDisplayName() + "…")
+	p.hub.Busy("Adding " + a.spec.GetDisplayName() + "...")
 	return tui.Call(p.hub, func() (*providerv1.Provider, error) {
 		if a.made != nil {
 			return a.made, nil
@@ -288,11 +286,11 @@ func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea
 		if target.Account != nil || !sameWay(target.Provider, w) {
 			return w.Open(p.kit, p.kept(target, ""))
 		}
-		fields := []cards.Field{{ID: "name", Label: "Name", Help: "The name you know this account by, such as Work or Personal.", Check: func(value string) string {
+		fields := []cards.Field{{ID: "name", Label: "Name", Check: func(value string) string {
 			if config.Truthy(strings.TrimSpace(value)) {
 				return ""
 			}
-			return "Give the account a name."
+			return "required"
 		}}}
 		return j.Ask("Name this account, since "+target.Provider.GetDisplayName()+" has one that connects the same way.", fields, "",
 			func(values map[string]string) tea.Cmd {
@@ -409,7 +407,7 @@ func (p *providers) key(target Target) tea.Cmd {
 	}
 	field := cards.Field{ID: "key", Label: "API key", Kind: cards.FieldSecret, Help: help, Check: func(value string) string {
 		if strings.TrimSpace(value) == "" {
-			return "Paste the key."
+			return "required"
 		}
 		return ""
 	}}
@@ -420,17 +418,16 @@ func (p *providers) key(target Target) tea.Cmd {
 
 // Form of the variable an account reads its key from as a step, kept once sent
 func (p *providers) linked(target Target) tea.Cmd {
-	example := "PROVIDER_API_KEY"
+	field := cards.Field{ID: "key", Label: "Variable", Check: func(value string) string {
+		if !config.EnvName(strings.TrimSpace(value)) {
+			return "letters, digits and underscores"
+		}
+		return ""
+	}}
+	// The provider's own variable is the value the field starts with
 	if names := target.Provider.GetKeyEnv(); len(names) > 0 {
-		example = names[0]
+		field.Value = names[0]
 	}
-	field := cards.Field{ID: "key", Label: "Variable", Help: "The environment variable that holds the key, such as " + example + ".",
-		Check: func(value string) string {
-			if !config.EnvName(strings.TrimSpace(value)) {
-				return "A variable name has only letters, digits and underscores, and starts with a letter."
-			}
-			return ""
-		}}
 	return p.keepStep(target, "Name the variable that holds the API key of your "+target.Provider.GetDisplayName()+" account.", field,
 		func(value string) map[string]any { return map[string]any{providerconfig.KeyEnv: value} })
 }

@@ -102,22 +102,16 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	if err != nil {
 		return true, err
 	}
-	for field, value := range map[string]any{openaicodexconfig.AccessToken: tokens.Access, openaicodexconfig.RefreshToken: tokens.Refresh,
-		openaicodexconfig.LastRefresh: tokens.Refreshed} {
-		if err := account.Fields.Set(field, value); err != nil {
-			return true, err
-		}
-	}
-	return true, nil
+	return true, account.Rewrite(map[string]any{openaicodexconfig.AccessToken: tokens.Access, openaicodexconfig.RefreshToken: tokens.Refresh,
+		openaicodexconfig.LastRefresh: tokens.Refreshed})
 }
 
 // Whether an account a quota stopped has its quota back before the time it was given, asked of the Codex usage endpoint at most once in
 // five minutes for each token
-func (s *source) Restored(ctx context.Context, account credentials.Account) bool {
+func (s *source) Restored(ctx context.Context, account credentials.Account, status credentials.Status) bool {
 	if account.Spec() != openaicodexconfig.Name || account.Name == "" {
 		return false
 	}
-	status := credentials.StatusOf(account)
 	text := strings.ToLower(status.Reason + " " + status.Message)
 	if status.State != credentials.Exhausted || status.Code != 429 && !strings.Contains(text, "rate_limit") && !strings.Contains(text, "usage_limit") &&
 		!strings.Contains(text, "quota") && !strings.Contains(text, "rate limit") && !strings.Contains(text, "usage limit") {

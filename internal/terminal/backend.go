@@ -156,6 +156,8 @@ type Exec struct {
 	// Variables of this command alone, such as those naming the session it runs for, set over the session's own after its snapshot is
 	// sourced; a name given no value is unset
 	Env map[string]string
+	// Session the command runs for, whose own snapshot of exports it sources and leaves its exports in; the environment's own for none
+	Session string
 }
 
 // How a command ended

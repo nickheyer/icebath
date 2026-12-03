@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"io"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
@@ -172,7 +170,8 @@ func here() string {
 	return folder
 }
 
-// Profile a command acts for: the one its --profile names, else the one -p picked for icebath, else the one in use
-func named(cmd *cobra.Command, flag string) string {
-	return cmp.Or(flag, picked.Picked(cmd.Context()))
+// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// comes from, the one -p picked
+func named(_ *cobra.Command, flag string) string {
+	return flag
 }

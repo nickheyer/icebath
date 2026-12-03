@@ -34,7 +34,6 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -48,11 +47,7 @@ import (
 
 const (
 	// Source of a subagent's session
-	subagentSource = "subagent"
-	// Keys of a subagent session's model settings: its id in the spawn tree and its live transcript
-	subagentKey   = "_subagent_id"
-	transcriptKey = "_live_transcript"
-	delegatedKey  = "_delegate_from"
+	subagentSource = sessions.SourceSubagent
 	// How often a running subagent tells the session that delegated what it does, and the beats without progress, idle and inside a tool,
 	// after which it is given up as stale
 	heartbeatEvery = 30 * time.Second
@@ -107,11 +102,13 @@ type child struct {
 	transcript   *transcript
 	// Settings of the agent that delegated, which the delegation settings are read from
 	cfg *config.Config
-	// Surface the session that delegated is shown on, and the chat it talks in, which the subagent's tools see as theirs
+	// Surface the session that delegated is shown on, and the chat app it talks in, which the subagent's tools see as theirs
 	platform string
 	peer     *sessionsv1.Peer
 	// Git worktree it works in, nil for none
 	tree *worktrees.Tree
+	// Id its session was made under, by which its run is marked as held by its task until the task lets it go
+	marked string
 	// Lets go of the account the subagent holds of its provider
 	release func()
 	// Risky commands run without asking, else they are refused; background process news reach the parent
@@ -147,55 +144,30 @@ type delegatedSession struct {
 	id, session, transcript, parent string
 }
 
-// What a session's model settings say of it as a subagent, empty for a session of its own
+// What a stored session says of it as a subagent, empty for a session of its own
 func delegatedOf(session *sessionsv1.Session) delegatedSession {
-	var recorded struct {
-		Parent     string `json:"_delegate_from"`
-		ID         string `json:"_subagent_id"`
-		Transcript string `json:"_live_transcript"`
+	if session.GetRelation() != sessions.RelationSubagent {
+		return delegatedSession{session: session.GetId()}
 	}
-	if session.GetModelConfig() != "" {
-		json.Unmarshal([]byte(session.GetModelConfig()), &recorded)
-	}
-	return delegatedSession{id: recorded.ID, session: session.GetId(), transcript: recorded.Transcript, parent: recorded.Parent}
+	return delegatedSession{id: session.GetSubagentId(), session: session.GetId(), transcript: session.GetTranscriptPath(),
+		parent: session.GetParentId()}
 }
 
-// Sessions of subagents, every one stored
+// Sessions of subagents, every one stored: the first session of each subagent's conversation
 func subagentFilter() *sessionsv1.Filter {
-	return &sessionsv1.Filter{Source: subagentSource, IncludeChildren: true, IncludeHidden: true, IncludeArchived: true, IncludeEmpty: true,
-		IncludeOpen: true, IncludePinned: true}
-}
-
-// Subagents of every session, as their stored sessions keep them, by the session that delegated to them, each session's in the order the
-// store lists them; none read for its preview, which none of them shows
-func (a *Agent) delegatedBy(ctx context.Context, store sessions.Store) (map[string][]delegatedSession, error) {
-	children, _, err := sessions.ListBare(ctx, store, subagentFilter())
-	if err != nil {
-		return nil, err
-	}
-	return byParent(children), nil
+	return &sessionsv1.Filter{Relations: []string{sessions.RelationSubagent}, IncludeChildren: true, IncludeHidden: true, IncludeArchived: true,
+		IncludeEmpty: true, IncludeOwned: true, IncludePinned: true}
 }
 
 // Subagents of the sessions each call of the function names, by the session that delegated to them, each session's in the order the store
-// lists them, as delegatedBy gives them for those sessions. A store that lists the subagents of some sessions alone is asked for those of
-// each call; any other, or one whose listing failed, has every stored subagent listed once, which answers that call and the rest
+// lists them
 func (a *Agent) delegatedFrom(ctx context.Context, store sessions.Store) func(parents []string) (map[string][]delegatedSession, error) {
-	lister, narrow := store.(sessions.DelegatedLister)
-	var every map[string][]delegatedSession
 	return func(parents []string) (map[string][]delegatedSession, error) {
-		if narrow {
-			if children, err := lister.Delegated(ctx, subagentFilter(), parents); err == nil {
-				return byParent(children), nil
-			}
-			narrow = false
+		children, err := store.Subagents(ctx, subagentFilter(), parents)
+		if err != nil {
+			return nil, err
 		}
-		if every == nil {
-			var err error
-			if every, err = a.delegatedBy(ctx, store); err != nil {
-				return nil, err
-			}
-		}
-		return every, nil
+		return byParent(children), nil
 	}
 }
 
@@ -209,7 +181,7 @@ func byParent(children []*sessionsv1.Session) map[string][]delegatedSession {
 	return out
 }
 
-// Session the subagent runs in now, the one a compression of its chat continued in
+// Session the subagent runs in now, the one a compression of its session continued in
 func (c *child) session() string { return c.r.sessionID() }
 
 // Run of the session's own agent the subagent's spawn tree hangs from, whose windows show every subagent below it
@@ -323,7 +295,7 @@ func (c *child) toolStarted(name, args string) {
 	}
 }
 
-// Most characters of what a call works on that the chat names beside a tool's title
+// Most characters of what a call works on that a window names beside a tool's title
 const subjectShown = 200
 
 // Reports the titles of the tools the subagent ran together, each with how many times when it ran more than once
@@ -534,7 +506,7 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	}
 	maxDepth := maxSpawnDepth(b.cfg)
 	role := "leaf"
-	if b.cfg.GetBool(delegationconfig.OrchestratorEnabled) && depth < maxDepth {
+	if depth < maxDepth {
 		role = "orchestrator"
 	}
 	id := fmt.Sprintf("sa-%d-%s", t.index, strs.Random(4))
@@ -560,13 +532,35 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 			c.goal += c.tree.SubagentNote()
 		}
 	}
+	// A subagent that could not be made leaves nothing behind: its checkout, and its session once one was made
+	undo := func(session string) {
+		if c.tree != nil {
+			a.worktrees.FinishSubagent(b.cfg, *c.tree)
+			c.tree = nil
+		}
+		if session == "" {
+			return
+		}
+		a.subagentOf(session, false)
+		if store, err := a.store(); err == nil {
+			if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
+				log.Warn().Str("session", session).Err(err).Msg("Could not remove the session of a subagent that could not start")
+			}
+		}
+	}
 	brief := t.context
 	if t.schema != nil {
 		brief = withContract(brief, t.schema)
 	}
 	values := map[string]any{agentconfig.MaxTurns: b.cfg.GetInt(delegationconfig.MaxIterations)}
 	if !p.viaProfile {
+		// The subagent's prompt omits SOUL.md, skills and memory. It reads instruction files when the parent does.
 		values[agentconfig.IgnoreRules] = true
+		values[agentconfig.SubdirectoryHints] = b.cfg.GetBool(agentconfig.SubdirectoryHints) && !b.cfg.GetBool(agentconfig.IgnoreRules)
+	} else {
+		// hints.go passes delegated calls past IgnoreRules, so the profile's own rule decides here
+		own := a.config.In(p.profile)
+		values[agentconfig.SubdirectoryHints] = own.GetBool(agentconfig.SubdirectoryHints) && !own.GetBool(agentconfig.IgnoreRules)
 	}
 	if limit := compressionCap(b.cfg); limit > 0 {
 		values[contextsconfig.ThresholdTokens] = limit
@@ -576,76 +570,98 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	} else if p.pinned && !p.viaProfile {
 		values[agentconfig.Fallbacks] = []string{}
 	}
-	settings := a.config.In(p.profile).With((&sessions.Overrides{Values: values}).Layer())
 	name, model, effort := p.provider, p.model, p.effort
 	if !p.viaProfile && p.fixed == nil {
-		instance, route, err := a.current(parent)
-		if name == "" && err == nil {
-			name, model = instance.ID, cmp.Or(model, route.Model)
-			// An endpoint the parent runs on outside the profile's providers, such as a model shortcut's, the subagent runs on as it is
-			if own, ok := a.provider(settings, name); !ok || !a.reaches(own, model, route) {
-				fixed := route
-				fixed.Model = model
-				p.fixed, name = &fixed, ""
+		// The subagent runs on what its route names, else on the parent's own settings, never on a fallback, a mixture or a model the
+		// parent stands on for one reply; it keeps them as its own from the start, as any session keeps what it first ran on
+		own, _ := a.sessionValues(a.ownSettings(parent))
+		// A subagent's replies go through no mixture, whatever the profile later says
+		own[agentconfig.MixtureActive] = ""
+		for key, value := range own {
+			if _, set := values[key]; !set {
+				values[key] = value
 			}
+		}
+		if name == "" {
+			instance, route, err := a.parentRoute(parent, p)
+			if err != nil {
+				undo("")
+				return nil, err
+			}
+			name, model = instance.ID, cmp.Or(model, route.Model)
 		}
 		if effort == "" {
 			effort = a.inheritedEffort(parent, model)
 		}
-		if name != "" {
-			instance, ok := a.provider(settings, name)
-			if !ok {
-				return nil, fmt.Errorf("Cannot resolve delegation provider '%s'.", name)
-			}
-			leased, release, err := a.credentials.Lease(instance, model, "")
-			if err != nil {
-				return nil, err
-			}
-			c.release = release
-			if leased.Account != "" {
-				values[providerconfig.Key+"."+instance.ID+"."+providerconfig.Account] = leased.Account
-				if !instance.Pinned {
-					values[providerconfig.Key+"."+instance.ID+"."+providerconfig.OnExhausted] = providerconfig.Rotate
-				}
-			}
-			model = cmp.Or(model, leased.Model)
+		values[agentconfig.Provider] = name
+		if model != "" {
+			values[agentconfig.Model] = model
+		}
+		if effort != "" {
+			values[agentconfig.ReasoningEffort] = effort
 		}
 	}
-	if p.fixed != nil && effort == "" {
-		effort = a.inheritedEffort(parent, cmp.Or(model, p.fixed.Model))
+	if p.fixed != nil {
+		if effort == "" {
+			effort = a.inheritedEffort(parent, cmp.Or(model, p.fixed.Model))
+		}
+		// A backend runs the subagent its own way, on no provider of the profile, which is never looked for
+		values[agentconfig.Provider] = ""
 	}
-	recorded, err := json.Marshal(map[string]any{delegatedKey: parent.sessionID(), subagentKey: id, transcriptKey: writer.path,
-		"_settings": sessions.Overrides{Values: values}})
+	// What the subagent runs on is what it was started with, not a choice of a person, so a row of its session says so; a subagent made of
+	// a profile runs on that profile's settings as a new session of it takes them, fixed as it first runs, and any other's are fixed now
+	overrides := sessions.Overrides{Base: values, Fixed: !p.viaProfile}
+	settings := a.config.In(p.profile).With(overrides.Layer())
+	// On the parent's provider the subagent starts on the account the parent is on; on another the provider's choice gives it one. It holds
+	// that account from the start, so "Take turns" counts it there at once
+	account := ""
+	if name != "" && p.profile == parent.profileName() {
+		account = parent.seat.AccountOn(name)
+	}
+	kept := map[string]any{sessions.OverridesKey: overrides}
+	if name != "" && account != "" {
+		kept[seatsKey] = map[string]string{name: account}
+	}
+	recorded, err := json.Marshal(kept)
 	if err != nil {
-		c.release()
+		undo("")
 		return nil, err
 	}
 	store, err := a.store()
 	if err != nil {
-		c.release()
+		undo("")
 		return nil, err
 	}
-	created, err := store.Create(ctx, &sessionsv1.Session{Profile: p.profile, Source: subagentSource, ParentId: parent.sessionID(), Directory: directory,
-		ModelConfig: string(recorded)})
+	created, err := store.Create(ctx, &sessionsv1.Session{Profile: p.profile, Source: sessions.SourceSubagent, ParentId: parent.sessionID(),
+		Relation: sessions.RelationSubagent, SubagentId: id, TranscriptPath: writer.path, Directory: directory, ModelConfig: string(recorded),
+		Provider: name, Account: account})
 	if err != nil {
-		c.release()
+		undo("")
 		return nil, err
 	}
+	// Marked before its run is made, so no room made for another session and no grace lets go of the run before the task holds it
+	c.marked = created.GetId()
+	a.subagentOf(c.marked, true)
 	r, err := a.run(created.GetId())
 	if err != nil {
-		c.release()
+		undo(created.GetId())
 		return nil, err
 	}
+	// The subagent is held by the window that holds the session that started it
+	holder := parent.heldBy()
 	r.mu.Lock()
-	r.child, r.client, r.provider, r.model, r.effort = c, parent.shell(), name, model, effort
+	r.child, r.client, r.provider, r.model, r.effort, r.holder = c, parent.shell(), name, model, effort, holder
 	r.mu.Unlock()
 	c.r = r
+	// The list of the sessions this process runs shows the subagent with its task and holder from now on
+	a.stir()
 	c.model = cmp.Or(model, p.fixedModel(parent, a))
 	if a.terminal != nil {
 		a.terminal.Alias(settings, created.GetId(), parent.sessionID(), directory)
 	}
 	a.approvals.Restore(created.GetId(), a.approvals.Yolo(parent.sessionID()))
-	c.prompt = a.childPrompt(ctx, settings, brief, workspace, role, maxDepth, depth, !p.viaProfile)
+	// A subagent follows the project's instruction files exactly when its parent does
+	c.prompt = a.childPrompt(ctx, settings, brief, workspace, role, maxDepth, depth, !p.viaProfile && !b.cfg.GetBool(agentconfig.IgnoreRules))
 	a.tree.add(c)
 	// Guidance the person sent the reply running that its agent has not read yet reaches the new subagent at its first step too
 	c.inherit()
@@ -655,14 +671,8 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	return c, nil
 }
 
-// Whether the provider routes the model to the endpoint of the route, which the route so came from
-func (a *Agent) reaches(instance provider.Instance, model string, route provider.Route) bool {
-	own, err := a.credentials.Route(instance, model)
-	return err == nil && strings.TrimRight(own.BaseURL, "/") == strings.TrimRight(route.BaseURL, "/")
-}
-
-// Model of an endpoint route of its own, the parent's when the route names none; for a program that answers, none, which leaves the
-// choice to the program
+// Model of a route a backend runs its own way, the parent's own when the route names none; for a program that answers, none, which leaves
+// the choice to the program
 func (p *placement) fixedModel(parent *run, a *Agent) string {
 	if p.fixed == nil {
 		return ""
@@ -670,7 +680,7 @@ func (p *placement) fixedModel(parent *run, a *Agent) string {
 	if p.model != "" || p.fixed.Mode == provider.ModeACP {
 		return p.model
 	}
-	_, route, _ := a.current(parent)
+	_, route, _ := a.parentRoute(parent, p)
 	return route.Model
 }
 
@@ -903,8 +913,8 @@ func (c *child) parentDirectory() string {
 	return session.GetDirectory()
 }
 
-// Tells the session that delegated what the subagent does every beat, the same session that delegated being told nothing for idle beats in
-// a row giving it up as stale: it is stopped and its wait told so. The stop of the beats, and what is closed once it is given up
+// Records in the subagent's session what it does every beat, its making no progress for idle beats in a row giving it up as stale: it is
+// stopped and its wait told so. The stop of the beats, and what is closed once it is given up
 func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 	done, givenUp := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -942,9 +952,9 @@ func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 				close(givenUp)
 				return
 			}
+			maxIter := c.a.settings(c.r).GetInt(agentconfig.MaxTurns)
 			c.mu.Lock()
 			desc := fmt.Sprintf("Subagent %d is working.", c.index)
-			maxIter := c.a.settings(c.r).GetInt(agentconfig.MaxTurns)
 			step := fmt.Sprintf("step %d", c.calls)
 			if maxIter > 0 {
 				step += fmt.Sprintf(" of %d", maxIter)
@@ -956,8 +966,12 @@ func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 				desc = fmt.Sprintf("Subagent %d: %s, %s.", c.index, c.doing, step)
 			}
 			c.mu.Unlock()
+			// The subagent's own session says what it does, which the list of the sessions this process runs shows under the session that
+			// delegated; that session's own activity, such as an approval it waits on, stays its own
 			if store, err := c.a.store(); err == nil {
-				store.Update(c.a.ctx, c.owner, sessions.Change{Activity: &desc})
+				if err := store.Update(c.a.ctx, c.session(), sessions.Change{Activity: &desc}); err != nil {
+					log.Debug().Str("session", c.session()).Err(err).Msg("Could not record what the subagent does")
+				}
 			}
 		}
 	}()
@@ -965,13 +979,9 @@ func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 	return func() { once.Do(func() { close(done) }) }, givenUp
 }
 
-// How long the settings let a subagent go without progress, 0 for no limit, a limit set raised to the floor
+// childTimeout returns a subagent's idle limit. A limit of 0 means no limit.
 func childTimeout(settings *config.Config) time.Duration {
-	limit := settings.GetDuration(delegationconfig.ChildTimeout)
-	if limit <= 0 {
-		return 0
-	}
-	return max(limit, 30*time.Second)
+	return max(settings.GetDuration(delegationconfig.ChildTimeout), 0)
 }
 
 // Runs the subagent's turn, waiting for it while it makes progress within its idle limit, warned once near it, until the heartbeat gives
@@ -1127,12 +1137,12 @@ func (c *child) diagnose(timeout time.Duration, duration float64, worker string)
 	lines := []string{"# Subagent timeout diagnostic", "# Generated: " + now.Format("2006-01-02T15:04:05.000000"), "",
 		"## Timeout", fmt.Sprintf("  task_index:        %d", c.index), "  subagent_id:       " + c.id,
 		fmt.Sprintf("  configured_timeout: %ss", formatG(timeout.Seconds())), fmt.Sprintf("  actual_duration:   %.2fs", duration), "", "## Goal",
-		cmp.Or(strs.Clip(strings.TrimSpace(c.goal), 1000), "(empty)"), "", "## Child config",
+		strs.Clip(strings.TrimSpace(c.goal), 1000), "", "## Child config",
 		"  model: " + route.Model, "  provider: " + route.Provider, "  api_mode: " + string(route.Mode), "  base_url: " + route.Shown(),
 		fmt.Sprintf("  max_iterations: %d", settings.GetInt(agentconfig.MaxTurns)), "  platform: " + subagentSource, "  _delegate_role: " + c.role,
 		fmt.Sprintf("  _delegate_depth: %d", c.depth), "", "## Prompt / schema sizes",
 		fmt.Sprintf("  system_prompt_bytes: %d", len(c.prompt)), fmt.Sprintf("  system_prompt_chars: %d", utf8.RuneCountInString(c.prompt)),
-		"", "## Activity summary", fmt.Sprintf("  api_call_count: %d", calls), "  current_tool: " + cmp.Or(tool, "None"),
+		"", "## Activity summary", fmt.Sprintf("  api_call_count: %d", calls), "  current_tool: " + tool,
 		"  last_activity_desc: " + doing, "  last_activity_ts: " + last.Format(time.RFC3339), "", "## Worker thread stack at timeout"}
 	if worker == "" {
 		lines = append(lines, "  <no worker thread handle>")
@@ -1574,7 +1584,7 @@ func argumentSummary(settings *config.Config, arguments string) summary {
 		if !targetKeys[lower] {
 			continue
 		}
-		if cleaned := target(settings, lower, args[key]); cleaned != nil {
+		if cleaned := boundTarget(settings, lower, args[key]); cleaned != nil {
 			out.Targets[lower] = cleaned
 		}
 	}
@@ -1582,11 +1592,11 @@ func argumentSummary(settings *config.Config, arguments string) summary {
 }
 
 // One target of a call bounded and cleaned, nil when unusable
-func target(settings *config.Config, key string, value any) any {
+func boundTarget(settings *config.Config, key string, value any) any {
 	if list, ok := value.([]any); ok {
 		var cleaned []any
 		for _, item := range list[:min(16, len(list))] {
-			if c := target(settings, key, item); c != nil {
+			if c := boundTarget(settings, key, item); c != nil {
 				cleaned = append(cleaned, c)
 			}
 		}
@@ -1623,8 +1633,8 @@ func target(settings *config.Config, key string, value any) any {
 	return parsed.Scheme + "://" + host + parsed.Path
 }
 
-// Lets go of everything the subagent held: its heartbeat, its place in the spawn tree, its account lease, its session with its processes,
-// kernels and sandbox ties, and its tree when the task never got to settle it
+// Lets go of everything the subagent held: its heartbeat, its place in the spawn tree, its session with its processes, kernels and
+// sandbox ties, and its tree when the task never got to settle it. Its session stays stored, as the conversation of the subagent
 func (c *child) cleanup() {
 	c.a.tree.remove(c)
 	c.release()
@@ -1632,5 +1642,6 @@ func (c *child) cleanup() {
 		c.a.worktrees.FinishSubagent(c.cfg, *c.tree)
 		c.tree = nil
 	}
-	c.a.close(c.r, sessions.EndClosed, 0)
+	c.a.subagentOf(c.marked, false)
+	c.a.close(c.r, "")
 }

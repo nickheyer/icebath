@@ -66,14 +66,14 @@ func (p *page) uses(s *webv1.Backend) ([]tui.Choice, string) {
 	return choices, ""
 }
 
-// Title of the choice in use, None for none
+// usedWords returns the title of the choice in use, nothing for none.
 func usedWords(choices []tui.Choice, current string) string {
 	for _, c := range choices {
 		if c.ID == current {
 			return c.Title
 		}
 	}
-	return "None"
+	return ""
 }
 
 // First plan of a service that needs a key or an address it lacks, nil when it needs none
@@ -136,7 +136,7 @@ func keyField(s *webv1.Backend, plan *webv1.Plan) cards.Field {
 // Keeps the key typed under its setting, then the choice, then ends the job; a refusal of either is said and nothing more is written
 func (p *page) keyed(key, typed string, request *webv1.ChooseRequest, end func() tea.Cmd) tea.Cmd {
 	request.Profile = p.profile
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*webv1.ChooseResponse, error) {
 		ctx := p.kit.Env.Ctx
 		if _, err := p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: strconv.Quote(typed)}); err != nil {
@@ -203,7 +203,7 @@ func (p *page) planPick(name string) tea.Cmd {
 			}
 		}
 		request.Profile = p.profile
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*webv1.ChooseResponse, error) {
 			return p.service.Choose(p.kit.Env.Ctx, request)
 		}, func(response *webv1.ChooseResponse) tea.Cmd {

@@ -175,7 +175,7 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			Fix: "Check the address of the listener in /webhooks, and that no other program holds its port.", Key: "deaf"})
 	case !listener.GetServed():
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Nothing runs the events of the webhooks of this profile",
-			Fix: "Start icebath server, or keep a window of icebath on this profile open.", Key: "unserved"})
+			Fix: "Start icebath server, or keep a terminal of icebath on this profile open.", Key: "unserved"})
 	default:
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(active, "webhook", "takes", "take") + " events",
 			Detail: listener.GetAddress()})

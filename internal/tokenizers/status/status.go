@@ -28,9 +28,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Value = fmt.Sprintf("%s, %s", strs.Count(len(kept), "tokenizer"), strs.Size(float64(r.tokenizers.Size())))
 	}
 	if fetching {
-		row.Value += ", downloaded when a model needs one"
+		row.Value += ", offered for download when a model needs one"
 	} else {
-		row.Value += ", not downloaded, so other models' tokens are estimated"
+		row.Value += ", not offered for download, so other models' tokens are estimated"
 		row.Mark = status.Off
 	}
 	if ask.Depth == status.Brief {

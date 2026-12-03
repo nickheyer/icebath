@@ -328,8 +328,6 @@ type Setting struct {
 	Locked string `protobuf:"bytes,14,opt,name=locked,proto3" json:"locked,omitempty"`
 	// Unit the number of a length of time counts, such as s or min
 	Unit string `protobuf:"bytes,15,opt,name=unit,proto3" json:"unit,omitempty"`
-	// What the setting left unset means, such as no limit, when it has no default
-	Unset string `protobuf:"bytes,16,opt,name=unset,proto3" json:"unset,omitempty"`
 	// Up to two sentences more than the description
 	Help string `protobuf:"bytes,17,opt,name=help,proto3" json:"help,omitempty"`
 	// Changed by few people, and listed behind Advanced
@@ -338,10 +336,6 @@ type Setting struct {
 	Apply Apply `protobuf:"varint,19,opt,name=apply,proto3,enum=icebath.config.v1.Apply" json:"apply,omitempty"`
 	// Command that changes it as well, without its slash
 	Slash string `protobuf:"bytes,20,opt,name=slash,proto3" json:"slash,omitempty"`
-	// What is in effect while it holds zero_value, such as No limit, empty when that value means nothing of its own
-	Zero string `protobuf:"bytes,21,opt,name=zero,proto3" json:"zero,omitempty"`
-	// Value zero speaks of, as YAML
-	ZeroValue string `protobuf:"bytes,22,opt,name=zero_value,json=zeroValue,proto3" json:"zero_value,omitempty"`
 	// What a number counts, in the plural
 	Counts string `protobuf:"bytes,23,opt,name=counts,proto3" json:"counts,omitempty"`
 	// Least and most a number or a length of time may be, as YAML numbers, a length of time counting its unit; empty for no bound
@@ -373,7 +367,15 @@ type Setting struct {
 	// A list whose order matters, its items moved up and down where it is changed
 	Ordered bool `protobuf:"varint,38,opt,name=ordered,proto3" json:"ordered,omitempty"`
 	// Question asked before a switch is turned on, for one the person should agree to first; empty for one that flips at once
-	Consent       string `protobuf:"bytes,39,opt,name=consent,proto3" json:"consent,omitempty"`
+	Consent string `protobuf:"bytes,39,opt,name=consent,proto3" json:"consent,omitempty"`
+	// First part of the key an unset value follows, or computer. Empty for a value of its own.
+	From string `protobuf:"bytes,40,opt,name=from,proto3" json:"from,omitempty"`
+	// Its zero value is the empty value: the field shows nothing and an empty input stores it
+	Empty bool `protobuf:"varint,41,opt,name=empty,proto3" json:"empty,omitempty"`
+	// A file or a variable holds a value the setting can't take, so its default applies
+	Invalid bool `protobuf:"varint,42,opt,name=invalid,proto3" json:"invalid,omitempty"`
+	// An empty input stores null, which differs from 0
+	Nullable      bool `protobuf:"varint,43,opt,name=nullable,proto3" json:"nullable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -513,13 +515,6 @@ func (x *Setting) GetUnit() string {
 	return ""
 }
 
-func (x *Setting) GetUnset() string {
-	if x != nil {
-		return x.Unset
-	}
-	return ""
-}
-
 func (x *Setting) GetHelp() string {
 	if x != nil {
 		return x.Help
@@ -544,20 +539,6 @@ func (x *Setting) GetApply() Apply {
 func (x *Setting) GetSlash() string {
 	if x != nil {
 		return x.Slash
-	}
-	return ""
-}
-
-func (x *Setting) GetZero() string {
-	if x != nil {
-		return x.Zero
-	}
-	return ""
-}
-
-func (x *Setting) GetZeroValue() string {
-	if x != nil {
-		return x.ZeroValue
 	}
 	return ""
 }
@@ -679,6 +660,34 @@ func (x *Setting) GetConsent() string {
 		return x.Consent
 	}
 	return ""
+}
+
+func (x *Setting) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *Setting) GetEmpty() bool {
+	if x != nil {
+		return x.Empty
+	}
+	return false
+}
+
+func (x *Setting) GetInvalid() bool {
+	if x != nil {
+		return x.Invalid
+	}
+	return false
+}
+
+func (x *Setting) GetNullable() bool {
+	if x != nil {
+		return x.Nullable
+	}
+	return false
 }
 
 // What a setting's text names on this computer, and whether it must be there when the value is saved
@@ -2571,6 +2580,166 @@ func (x *SeedResponse) GetSeeded() bool {
 	return false
 }
 
+type WatchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose settings are watched, the terminal's when empty
+	Profile       string   `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Keys          []string `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRequest) Reset() {
+	*x = WatchRequest{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRequest) ProtoMessage() {}
+
+func (x *WatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
+func (*WatchRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *WatchRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WatchRequest) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type WatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Keys that changed, each with its value as Value answers it with raw set
+	Changes       []*ValueChange `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchResponse) Reset() {
+	*x = WatchResponse{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchResponse) ProtoMessage() {}
+
+func (x *WatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
+func (*WatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *WatchResponse) GetChanges() []*ValueChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
+type ValueChange struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Whether the key holds a value now
+	Found bool `protobuf:"varint,2,opt,name=found,proto3" json:"found,omitempty"`
+	// Value as JSON
+	Json          string `protobuf:"bytes,3,opt,name=json,proto3" json:"json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValueChange) Reset() {
+	*x = ValueChange{}
+	mi := &file_icebath_config_v1_config_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValueChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValueChange) ProtoMessage() {}
+
+func (x *ValueChange) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_config_v1_config_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValueChange.ProtoReflect.Descriptor instead.
+func (*ValueChange) Descriptor() ([]byte, []int) {
+	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *ValueChange) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ValueChange) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *ValueChange) GetJson() string {
+	if x != nil {
+		return x.Json
+	}
+	return ""
+}
+
 var File_icebath_config_v1_config_proto protoreflect.FileDescriptor
 
 const file_icebath_config_v1_config_proto_rawDesc = "" +
@@ -2579,7 +2748,7 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x06Option\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xec\b\n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"\x83\t\n" +
 	"\aSetting\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x14\n" +
@@ -2596,15 +2765,11 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x03env\x18\f \x03(\tR\x03env\x123\n" +
 	"\aoptions\x18\r \x03(\v2\x19.icebath.config.v1.OptionR\aoptions\x12\x16\n" +
 	"\x06locked\x18\x0e \x01(\tR\x06locked\x12\x12\n" +
-	"\x04unit\x18\x0f \x01(\tR\x04unit\x12\x14\n" +
-	"\x05unset\x18\x10 \x01(\tR\x05unset\x12\x12\n" +
+	"\x04unit\x18\x0f \x01(\tR\x04unit\x12\x12\n" +
 	"\x04help\x18\x11 \x01(\tR\x04help\x12\x1a\n" +
 	"\badvanced\x18\x12 \x01(\bR\badvanced\x12.\n" +
 	"\x05apply\x18\x13 \x01(\x0e2\x18.icebath.config.v1.ApplyR\x05apply\x12\x14\n" +
-	"\x05slash\x18\x14 \x01(\tR\x05slash\x12\x12\n" +
-	"\x04zero\x18\x15 \x01(\tR\x04zero\x12\x1d\n" +
-	"\n" +
-	"zero_value\x18\x16 \x01(\tR\tzeroValue\x12\x16\n" +
+	"\x05slash\x18\x14 \x01(\tR\x05slash\x12\x16\n" +
 	"\x06counts\x18\x17 \x01(\tR\x06counts\x12\x14\n" +
 	"\x05least\x18\x18 \x01(\tR\x05least\x12\x12\n" +
 	"\x04most\x18\x19 \x01(\tR\x04most\x12\x16\n" +
@@ -2621,7 +2786,11 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04path\x18$ \x01(\v2\x17.icebath.config.v1.PathR\x04path\x12\x19\n" +
 	"\bentry_of\x18% \x01(\tR\aentryOf\x12\x18\n" +
 	"\aordered\x18& \x01(\bR\aordered\x12\x18\n" +
-	"\aconsent\x18' \x01(\tR\aconsent\"O\n" +
+	"\aconsent\x18' \x01(\tR\aconsent\x12\x12\n" +
+	"\x04from\x18( \x01(\tR\x04from\x12\x14\n" +
+	"\x05empty\x18) \x01(\bR\x05empty\x12\x18\n" +
+	"\ainvalid\x18* \x01(\bR\ainvalid\x12\x1a\n" +
+	"\bnullable\x18+ \x01(\bR\bnullable\"O\n" +
 	"\x04Path\x12/\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1b.icebath.config.v1.PathKindR\x04kind\x12\x16\n" +
 	"\x06exists\x18\x02 \x01(\bR\x06exists\"\xc5\x01\n" +
@@ -2754,7 +2923,16 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"&\n" +
 	"\fSeedResponse\x12\x16\n" +
-	"\x06seeded\x18\x01 \x01(\bR\x06seeded*\x90\x01\n" +
+	"\x06seeded\x18\x01 \x01(\bR\x06seeded\"<\n" +
+	"\fWatchRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04keys\x18\x02 \x03(\tR\x04keys\"I\n" +
+	"\rWatchResponse\x128\n" +
+	"\achanges\x18\x01 \x03(\v2\x1e.icebath.config.v1.ValueChangeR\achanges\"I\n" +
+	"\vValueChange\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05found\x18\x02 \x01(\bR\x05found\x12\x12\n" +
+	"\x04json\x18\x03 \x01(\tR\x04json*\x90\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tKIND_TEXT\x10\x01\x12\x0f\n" +
@@ -2780,7 +2958,7 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x11APPLY_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12APPLY_NEXT_MESSAGE\x10\x01\x12\x16\n" +
 	"\x12APPLY_NEW_SESSIONS\x10\x02\x12\x11\n" +
-	"\rAPPLY_RESTART\x10\x032\x81\a\n" +
+	"\rAPPLY_RESTART\x10\x032\xcf\a\n" +
 	"\rConfigService\x12G\n" +
 	"\x04List\x12\x1e.icebath.config.v1.ListRequest\x1a\x1f.icebath.config.v1.ListResponse\x12D\n" +
 	"\x03Get\x12\x1d.icebath.config.v1.GetRequest\x1a\x1e.icebath.config.v1.GetResponse\x12D\n" +
@@ -2793,7 +2971,8 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04Show\x12\x1e.icebath.config.v1.ShowRequest\x1a\x1f.icebath.config.v1.ShowResponse\x12G\n" +
 	"\x04Read\x12\x1e.icebath.config.v1.ReadRequest\x1a\x1f.icebath.config.v1.ReadResponse\x12J\n" +
 	"\x05Write\x12\x1f.icebath.config.v1.WriteRequest\x1a .icebath.config.v1.WriteResponse\x12G\n" +
-	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponseB\xce\x01\n" +
+	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponse\x12L\n" +
+	"\x05Watch\x12\x1f.icebath.config.v1.WatchRequest\x1a .icebath.config.v1.WatchResponse0\x01B\xce\x01\n" +
 	"\x15com.icebath.config.v1B\vConfigProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1;configv1\xa2\x02\x03ICX\xaa\x02\x11Icebath.Config.V1\xca\x02\x11Icebath\\Config\\V1\xe2\x02\x1dIcebath\\Config\\V1\\GPBMetadata\xea\x02\x13Icebath::Config::V1b\x06proto3"
 
 var (
@@ -2809,7 +2988,7 @@ func file_icebath_config_v1_config_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_config_v1_config_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_icebath_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_icebath_config_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_icebath_config_v1_config_proto_goTypes = []any{
 	(Kind)(0),             // 0: icebath.config.v1.Kind
 	(Source)(0),           // 1: icebath.config.v1.Source
@@ -2847,6 +3026,9 @@ var file_icebath_config_v1_config_proto_goTypes = []any{
 	(*WriteResponse)(nil), // 33: icebath.config.v1.WriteResponse
 	(*SeedRequest)(nil),   // 34: icebath.config.v1.SeedRequest
 	(*SeedResponse)(nil),  // 35: icebath.config.v1.SeedResponse
+	(*WatchRequest)(nil),  // 36: icebath.config.v1.WatchRequest
+	(*WatchResponse)(nil), // 37: icebath.config.v1.WatchResponse
+	(*ValueChange)(nil),   // 38: icebath.config.v1.ValueChange
 }
 var file_icebath_config_v1_config_proto_depIdxs = []int32{
 	0,  // 0: icebath.config.v1.Setting.kind:type_name -> icebath.config.v1.Kind
@@ -2868,35 +3050,38 @@ var file_icebath_config_v1_config_proto_depIdxs = []int32{
 	27, // 16: icebath.config.v1.ShowResponse.skills:type_name -> icebath.config.v1.Shown
 	25, // 17: icebath.config.v1.CheckResponse.required:type_name -> icebath.config.v1.Variable
 	25, // 18: icebath.config.v1.CheckResponse.optional:type_name -> icebath.config.v1.Variable
-	10, // 19: icebath.config.v1.ConfigService.List:input_type -> icebath.config.v1.ListRequest
-	12, // 20: icebath.config.v1.ConfigService.Get:input_type -> icebath.config.v1.GetRequest
-	14, // 21: icebath.config.v1.ConfigService.Set:input_type -> icebath.config.v1.SetRequest
-	16, // 22: icebath.config.v1.ConfigService.Value:input_type -> icebath.config.v1.ValueRequest
-	18, // 23: icebath.config.v1.ConfigService.Put:input_type -> icebath.config.v1.PutRequest
-	20, // 24: icebath.config.v1.ConfigService.Unset:input_type -> icebath.config.v1.UnsetRequest
-	22, // 25: icebath.config.v1.ConfigService.Files:input_type -> icebath.config.v1.FilesRequest
-	24, // 26: icebath.config.v1.ConfigService.Check:input_type -> icebath.config.v1.CheckRequest
-	26, // 27: icebath.config.v1.ConfigService.Show:input_type -> icebath.config.v1.ShowRequest
-	30, // 28: icebath.config.v1.ConfigService.Read:input_type -> icebath.config.v1.ReadRequest
-	32, // 29: icebath.config.v1.ConfigService.Write:input_type -> icebath.config.v1.WriteRequest
-	34, // 30: icebath.config.v1.ConfigService.Seed:input_type -> icebath.config.v1.SeedRequest
-	11, // 31: icebath.config.v1.ConfigService.List:output_type -> icebath.config.v1.ListResponse
-	13, // 32: icebath.config.v1.ConfigService.Get:output_type -> icebath.config.v1.GetResponse
-	15, // 33: icebath.config.v1.ConfigService.Set:output_type -> icebath.config.v1.SetResponse
-	17, // 34: icebath.config.v1.ConfigService.Value:output_type -> icebath.config.v1.ValueResponse
-	19, // 35: icebath.config.v1.ConfigService.Put:output_type -> icebath.config.v1.PutResponse
-	21, // 36: icebath.config.v1.ConfigService.Unset:output_type -> icebath.config.v1.UnsetResponse
-	23, // 37: icebath.config.v1.ConfigService.Files:output_type -> icebath.config.v1.FilesResponse
-	29, // 38: icebath.config.v1.ConfigService.Check:output_type -> icebath.config.v1.CheckResponse
-	28, // 39: icebath.config.v1.ConfigService.Show:output_type -> icebath.config.v1.ShowResponse
-	31, // 40: icebath.config.v1.ConfigService.Read:output_type -> icebath.config.v1.ReadResponse
-	33, // 41: icebath.config.v1.ConfigService.Write:output_type -> icebath.config.v1.WriteResponse
-	35, // 42: icebath.config.v1.ConfigService.Seed:output_type -> icebath.config.v1.SeedResponse
-	31, // [31:43] is the sub-list for method output_type
-	19, // [19:31] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	38, // 19: icebath.config.v1.WatchResponse.changes:type_name -> icebath.config.v1.ValueChange
+	10, // 20: icebath.config.v1.ConfigService.List:input_type -> icebath.config.v1.ListRequest
+	12, // 21: icebath.config.v1.ConfigService.Get:input_type -> icebath.config.v1.GetRequest
+	14, // 22: icebath.config.v1.ConfigService.Set:input_type -> icebath.config.v1.SetRequest
+	16, // 23: icebath.config.v1.ConfigService.Value:input_type -> icebath.config.v1.ValueRequest
+	18, // 24: icebath.config.v1.ConfigService.Put:input_type -> icebath.config.v1.PutRequest
+	20, // 25: icebath.config.v1.ConfigService.Unset:input_type -> icebath.config.v1.UnsetRequest
+	22, // 26: icebath.config.v1.ConfigService.Files:input_type -> icebath.config.v1.FilesRequest
+	24, // 27: icebath.config.v1.ConfigService.Check:input_type -> icebath.config.v1.CheckRequest
+	26, // 28: icebath.config.v1.ConfigService.Show:input_type -> icebath.config.v1.ShowRequest
+	30, // 29: icebath.config.v1.ConfigService.Read:input_type -> icebath.config.v1.ReadRequest
+	32, // 30: icebath.config.v1.ConfigService.Write:input_type -> icebath.config.v1.WriteRequest
+	34, // 31: icebath.config.v1.ConfigService.Seed:input_type -> icebath.config.v1.SeedRequest
+	36, // 32: icebath.config.v1.ConfigService.Watch:input_type -> icebath.config.v1.WatchRequest
+	11, // 33: icebath.config.v1.ConfigService.List:output_type -> icebath.config.v1.ListResponse
+	13, // 34: icebath.config.v1.ConfigService.Get:output_type -> icebath.config.v1.GetResponse
+	15, // 35: icebath.config.v1.ConfigService.Set:output_type -> icebath.config.v1.SetResponse
+	17, // 36: icebath.config.v1.ConfigService.Value:output_type -> icebath.config.v1.ValueResponse
+	19, // 37: icebath.config.v1.ConfigService.Put:output_type -> icebath.config.v1.PutResponse
+	21, // 38: icebath.config.v1.ConfigService.Unset:output_type -> icebath.config.v1.UnsetResponse
+	23, // 39: icebath.config.v1.ConfigService.Files:output_type -> icebath.config.v1.FilesResponse
+	29, // 40: icebath.config.v1.ConfigService.Check:output_type -> icebath.config.v1.CheckResponse
+	28, // 41: icebath.config.v1.ConfigService.Show:output_type -> icebath.config.v1.ShowResponse
+	31, // 42: icebath.config.v1.ConfigService.Read:output_type -> icebath.config.v1.ReadResponse
+	33, // 43: icebath.config.v1.ConfigService.Write:output_type -> icebath.config.v1.WriteResponse
+	35, // 44: icebath.config.v1.ConfigService.Seed:output_type -> icebath.config.v1.SeedResponse
+	37, // 45: icebath.config.v1.ConfigService.Watch:output_type -> icebath.config.v1.WatchResponse
+	33, // [33:46] is the sub-list for method output_type
+	20, // [20:33] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_icebath_config_v1_config_proto_init() }
@@ -2910,7 +3095,7 @@ func file_icebath_config_v1_config_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_config_v1_config_proto_rawDesc), len(file_icebath_config_v1_config_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   32,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

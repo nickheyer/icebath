@@ -54,13 +54,14 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	}{Title: "icebath sessions", Layout: "layout-multi", Generated: time.Now().Format("2006-01-02 15:04:05"),
 		Nonce: strs.Token(16), Multi: len(transcripts) > 1}
 	if !data.Multi {
-		data.Title, data.Layout = cmp.Or(transcripts[0].GetSession().GetTitle(), "Untitled session"), "layout-single"
+		data.Title, data.Layout = transcripts[0].GetSession().GetTitle(), "layout-single"
 	}
 	for _, t := range transcripts {
 		s := t.GetSession()
-		link := strs.Fit(cmp.Or(s.GetTitle(), s.GetPreview(), "Untitled session"), 50, "…")
-		view := htmlSession{ID: s.GetId(), Anchor: url.PathEscape(s.GetId()), Title: cmp.Or(s.GetTitle(), "Untitled session"), Link: link,
-			Short: strs.Head(s.GetId(), 8), Date: "Unknown", Model: cmp.Or(s.GetModel(), "Unknown"), Started: "Unknown", Prompt: t.GetSystemPrompt()}
+		// A link needs words to click, so a session with no title or message is linked by the start of its id
+		link := strs.Fit(cmp.Or(s.GetTitle(), s.GetPreview(), strs.Head(s.GetId(), 8)), 50, "...")
+		view := htmlSession{ID: s.GetId(), Anchor: url.PathEscape(s.GetId()), Title: s.GetTitle(), Link: link,
+			Short: strs.Head(s.GetId(), 8), Model: s.GetModel(), Prompt: t.GetSystemPrompt()}
 		if s.GetCreated() != nil {
 			view.Date, view.Started = s.GetCreated().AsTime().Local().Format("2006-01-02"), s.GetCreated().AsTime().Local().Format("2006-01-02 15:04:05")
 		}
@@ -68,7 +69,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 			role := Role(m)
 			icon := map[string]string{"user": "user", "assistant": "bot", "system": "shield"}[role]
 			entry := htmlMessage{Class: "message-" + roleClass.ReplaceAllString(strings.ToLower(role), "-"), Role: role, Icon: cmp.Or(icon, "terminal"),
-				Time: "Unknown", Text: m.GetText(), Reasoning: m.GetReasoning(), Pre: role == "tool"}
+				Text: m.GetText(), Reasoning: m.GetReasoning(), Pre: role == "tool"}
 			if m.GetTime() != nil {
 				entry.Time = m.GetTime().AsTime().Local().Format("2006-01-02 15:04:05")
 			}
@@ -79,7 +80,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 				entry.Delay = strconv.FormatFloat(float64(i)*0.05, 'f', -1, 64) + "s"
 			}
 			for _, call := range m.GetToolCalls() {
-				entry.Calls = append(entry.Calls, htmlCall{Name: cmp.Or(call.GetName(), "Unknown tool"), Arguments: cmp.Or(call.GetArguments(), "{}")})
+				entry.Calls = append(entry.Calls, htmlCall{Name: call.GetName(), Arguments: cmp.Or(call.GetArguments(), "{}")})
 			}
 			entry.Attached = attached(m)
 			view.Messages = append(view.Messages, entry)

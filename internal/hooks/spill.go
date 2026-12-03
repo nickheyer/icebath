@@ -12,12 +12,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// Characters above which hook output is saved when the setting holds no usable number
-const spillDefault = 10000
 
 // Text a hook hands the turn, saved to a file of the session's under the hook output folder when it is longer than the profile allows and
 // a preview naming the file kept in its place: so many characters of its start and end, source naming what gave it
@@ -26,9 +22,6 @@ func Spill(cfg *config.Config, text, session, source string) string {
 		return text
 	}
 	limit := cfg.GetInt(hooksconfig.SpillMaxChars)
-	if limit <= 0 {
-		limit = spillDefault
-	}
 	total := utf8.RuneCountInString(text)
 	if total <= limit {
 		return text
@@ -56,10 +49,7 @@ func Spill(cfg *config.Config, text, session, source string) string {
 
 // Writes the text to a new file of the session's folder of hook output, the folder private and never a link
 func spill(cfg *config.Config, text, session string) (string, error) {
-	base := filepath.Join(cfg.ProfileDir(cfg.Profile()), "hook_outputs")
-	if dir := strings.TrimSpace(cfg.GetString(hooksconfig.SpillDirectory)); dir != "" {
-		base = fsx.ExpandHome(dir)
-	}
+	base := cfg.GetPath(hooksconfig.SpillDirectory)
 	segment := strings.NewReplacer("/", "_", `\`, "_", "..", "_").Replace(session)
 	if segment == "" {
 		segment = "no-session"

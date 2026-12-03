@@ -3,7 +3,7 @@ package app
 import "path/filepath"
 
 // Picture of the bytes of an image a result holds, drawn before the row at of the result's rows, the file of it at full size named when
-// that is a whole path; nil for no bytes. The chat draws it through the kit's picture element, as its terminal and Images draw pictures
+// that is a whole path; nil for no bytes. The window draws it through the kit's picture element, as its terminal and Images draw pictures
 func PictureOf(data []byte, file string, at int) *Picture {
 	if len(data) == 0 {
 		return nil

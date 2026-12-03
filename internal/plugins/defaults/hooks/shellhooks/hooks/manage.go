@@ -206,46 +206,21 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 			return "", err
 		}
 	}
-	return edited(event, command, to, fields, entry), nil
+	return edited(event, command, to, fields), nil
 }
 
-// What a change of a hook's fields did, one sentence for each field changed
-func edited(event, command, to string, fields map[string]any, entry map[string]any) string {
-	var said []string
+// edited lists the hook fields that a change set.
+func edited(event, command, to string, fields map[string]any) string {
+	var changed []string
 	for _, field := range hookFields {
-		if _, changed := fields[field]; !changed {
-			continue
-		}
-		switch field {
-		case shellconfig.Command:
-			if to != command {
-				said = append(said, "The hook now runs "+to+".")
-			}
-		case shellconfig.Matcher:
-			matcher, _ := entry[shellconfig.Matcher].(string)
-			if matcher == "" {
-				said = append(said, to+" now runs for every tool.")
-			} else {
-				said = append(said, to+" now runs for "+ToolWords(matcher)+".")
-			}
-		case shellconfig.Timeout:
-			seconds := shellconfig.HookTimeout
-			if n, whole := config.Whole(entry[shellconfig.Timeout]); whole {
-				seconds = n
-			}
-			said = append(said, to+" may now take "+strs.Span(time.Duration(seconds)*time.Second)+".")
-		case shellconfig.Block:
-			if on, _ := entry[shellconfig.Block].(bool); on {
-				said = append(said, to+" now blocks the tool call when it fails.")
-			} else {
-				said = append(said, to+" no longer blocks the tool call when it fails.")
-			}
+		if _, set := fields[field]; set && (field != shellconfig.Command || to != command) {
+			changed = append(changed, shellconfig.HookTitle(field))
 		}
 	}
-	if len(said) == 0 {
+	if len(changed) == 0 {
 		return "Nothing about " + to + " on " + title(event) + " changed."
 	}
-	return strings.Join(said, " ")
+	return "Changed " + strs.And(changed) + " of " + to + " on " + title(event) + "."
 }
 
 // Tools a pattern names, as a person reads them: the names it holds joined, or the pattern itself when it is more than names
@@ -548,43 +523,15 @@ func (r *Registrant) EditWebhook(cfg *config.Config, key, field string, value an
 	return webhookEdited(entry, field), nil
 }
 
-// What a change of one field of a webhook did
+// webhookEdited returns the answer that names the webhook field a change set.
 func webhookEdited(entry map[string]any, field string) string {
 	address, _ := entry[shellconfig.URL].(string)
-	switch field {
-	case shellconfig.URL:
-		return "The webhook now posts to " + address + "."
-	case shellconfig.Posted:
-		return "The webhook to " + address + " now posts " + strs.Count(len(items(entry[shellconfig.Posted])), "event") + "."
-	case shellconfig.Name:
-		if name, _ := entry[shellconfig.Name].(string); name != "" {
-			return "The webhook to " + address + " is now called " + name + "."
-		}
-		return "The webhook to " + address + " is now listed by its address."
-	case shellconfig.Matcher:
-		if matcher, _ := entry[shellconfig.Matcher].(string); matcher != "" {
-			return "The webhook to " + address + " now posts for " + ToolWords(matcher) + "."
-		}
-		return "The webhook to " + address + " now posts for every tool."
-	case shellconfig.Timeout:
-		seconds := shellconfig.PostTimeout
-		if n, whole := config.Whole(entry[shellconfig.Timeout]); whole {
-			seconds = n
-		}
-		return "A post to " + address + " may now take " + strs.Span(time.Duration(seconds)*time.Second) + "."
-	case shellconfig.SecretEnv:
-		if variable, _ := entry[shellconfig.SecretEnv].(string); variable != "" {
-			return "Posts to " + address + " are now signed with the secret in " + variable + "."
-		}
+	said := "Changed " + shellconfig.WebhookTitle(field) + " of the webhook to " + address + "."
+	// A named variable's secret signs the posts in place of the one kept here
+	if variable, _ := entry[shellconfig.SecretEnv].(string); field == shellconfig.Secret && variable != "" {
+		said += " Clear " + shellconfig.WebhookTitle(shellconfig.SecretEnv) + " to sign its posts with this secret."
 	}
-	// While a variable is named its secret alone signs the posts, whatever secret is kept here
-	if variable, _ := entry[shellconfig.SecretEnv].(string); variable != "" {
-		return "Posts to " + address + " are signed with the secret in " + variable + ", which is used in place of a secret kept here."
-	}
-	if secret, _ := entry[shellconfig.Secret].(string); secret != "" {
-		return "Posts to " + address + " are now signed with your secret."
-	}
-	return "Posts to " + address + " are no longer signed."
+	return said
 }
 
 // Takes a webhook out of the settings; what was done, in a sentence
@@ -646,7 +593,7 @@ func checkWebhook(cfg *config.Config, raw any) error {
 	address, _ := used[shellconfig.URL].(string)
 	lower := strings.ToLower(strings.TrimSpace(address))
 	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") || len(lower) <= len("https://") {
-		return &Refusal{Message: "A webhook needs a web address that starts with https:// or http://, such as https://example.com/hooks."}
+		return &Refusal{Message: "A webhook needs a web address that starts with https:// or http://."}
 	}
 	written := items(entry[shellconfig.Posted])
 	var events []string

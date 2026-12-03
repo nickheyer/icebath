@@ -96,7 +96,7 @@ func modelOf(value string) string {
 
 // Lists the models of the service the ask names to pick one, read as the list opens
 func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateServiceClient, k kind, names *titles, ask tui.Ask) tea.Cmd {
-	hub.Busy("Reading the models…")
+	hub.Busy("Reading the models...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := service.Models(kit.Env.Ctx, &generatev1.ModelsRequest{Profile: ask.Profile, Kind: k.proto, Service: ask.Of})
 		return func() tea.Cmd {
@@ -128,8 +128,8 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 			case len(choices) == 0:
 				why = "The service lists no models now"
 			}
-			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a model name", Detail: why})
-			return kit.PickFrom(hub, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Another model", Detail: why})
+			return kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {
 					return keep(choice.ID)
 				}

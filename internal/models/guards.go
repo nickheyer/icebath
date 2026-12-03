@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -63,13 +64,11 @@ type Guard interface {
 	Guard(ctx context.Context, env *Env, pick Pick) []Warning
 }
 
-// Registrants that guard picks, those of the registries nested in it in their place
+// Registrants that guard picks
 func (r *Registry) guards() []Guard {
 	var out []Guard
-	for _, registrant := range r.registrants {
-		if nested, ok := registrant.(*Registry); ok {
-			out = append(out, nested.guards()...)
-		} else if guard, ok := registrant.(Guard); ok {
+	for _, registrant := range r.root().registrants {
+		if guard, ok := registrant.(Guard); ok {
 			out = append(out, guard)
 		}
 	}
@@ -180,6 +179,29 @@ func (m *Models) Guards(ctx context.Context, cfg *config.Config, pick Pick) Guar
 	return g
 }
 
+// Why a route that settings or a task chose, where nobody is asked, may not be used: a warning the settings never allow, or one a run
+// nobody watches may not go ahead on; nil when it may. Every door that picks a model from settings asks it: subagents, a mixture's acting
+// model and advisers, helper models and the voice mode model
+func (m *Models) Unattended(ctx context.Context, cfg *config.Config, route provider.Route, from string) error {
+	if m == nil || route.Model == "" {
+		return nil
+	}
+	g := m.Guards(ctx, cfg, Pick{Route: route, From: from})
+	if len(g.Warnings) == 0 {
+		return nil
+	}
+	if never := g.Never(); len(never) > 0 {
+		m.Answered(g, AnsweredRefused)
+		return errors.New(g.Refusal(never, true))
+	}
+	if stopping := g.Stopping(); len(stopping) > 0 {
+		m.Answered(g, AnsweredRefused)
+		return errors.New(g.Refusal(stopping, true))
+	}
+	m.Answered(g, AnsweredOnce)
+	return nil
+}
+
 // What every guard says of the pick, what a person had stop for the model among it: what the profile uses that a guard warns of, as the
 // audit and the doctor read it
 func (m *Models) Warned(ctx context.Context, cfg *config.Config, pick Pick) []Warning {
@@ -212,7 +234,7 @@ func token(cfg *config.Config, pick Pick, kinds []string) string {
 // Whether a person had the guards stop asking about the route's model: Models not asked about names it with its provider, or alone
 func Accepted(cfg *config.Config, route provider.Route) bool {
 	for _, item := range cfg.GetStringSlice(modelsconfig.GuardAccepted) {
-		named, model := providerconfig.Split(item)
+		named, model := providerconfig.Split(item, func(id string) bool { return id == route.Provider })
 		if strings.EqualFold(model, route.Model) && (named == "" || named == route.Provider) {
 			return true
 		}
@@ -521,7 +543,7 @@ func Switching(held, threshold int, from, to string) (Warning, bool) {
 	if held <= 0 || threshold <= 0 || held < threshold || to == "" || from != "" && to == from {
 		return Warning{}, false
 	}
-	text := fmt.Sprintf("This chat holds about %s tokens. %s reads all of them again at the next reply without a cache, as providers "+
+	text := fmt.Sprintf("This session holds about %s tokens. %s reads all of them again at the next reply without a cache, as providers "+
 		"keep their caches for each model: a cost at the full input price, once. Large switch warning in /settings, %s now, says when "+
 		"this is asked, and 0 never asks.", strs.Thousands(held), to, strs.Thousands(threshold))
 	return Warning{Kind: Switch, Title: "Large switch", Text: text}, true

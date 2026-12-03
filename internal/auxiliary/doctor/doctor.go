@@ -57,20 +57,14 @@ func (c checks) speeds(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	return out, nil
 }
 
-// The model and where the task's calls go when they lack the tier there, as its settings hold them and its calls name them: a server of
-// the person's own, a provider of the profile with its model, the profile's own model for a job run as a session that names none; false
-// where the model has the tier, or the route is picked at each call, the session's model first
+// The model and where the task's calls go when they lack the tier there, as its settings hold them and its calls name them: a provider of
+// the profile with its model, the profile's own model for a job run as a session that names none; false where the model has the tier, or
+// the route is picked at each call, the session's model first
 func (c checks) untiered(cfg *config.Config, task auxiliary.Task, word, tier string) (string, string, bool) {
 	model := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Model)))
-	if base := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.BaseURL))); base != "" {
-		if model == "" || len(provider.TierFields(model, auxiliaryconfig.Custom, base, tier)) > 0 {
-			return "", "", false
-		}
-		return model, provider.Hostname(base), true
-	}
 	name := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Provider)))
-	switch strings.ToLower(name) {
-	case auxiliaryconfig.Main, auxiliaryconfig.Custom:
+	switch name {
+	case auxiliaryconfig.Main:
 		return "", "", false
 	case "", auxiliaryconfig.Auto:
 		if !task.Session {

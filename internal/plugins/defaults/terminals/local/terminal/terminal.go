@@ -218,7 +218,7 @@ func (r *runner) Cleanup(bool) error {
 // the profile's own
 func (r *runner) TempDir() string {
 	cfg := r.spec.Config
-	configured := strings.TrimSpace(cfg.GetString(terminalconfig.TempDir))
+	configured := cfg.GetPath(terminalconfig.TempDir)
 	cache := filepath.Join(r.spec.Dir, "cache", "terminal")
 	if windows {
 		for _, candidate := range []string{configured, cfg.Getenv("TMPDIR")} {
@@ -278,7 +278,7 @@ func (r *runner) Observe(_ string, cwd string) (string, bool) {
 func (r *runner) told(cwd string) string {
 	cfg := r.spec.Config
 	configured := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd))
-	if terminal.Placeholder(configured) || cwd == "" {
+	if configured == "" || cwd == "" {
 		return cwd
 	}
 	if expanded := fsx.ExpandHome(configured); cwd == configured || cwd == expanded || cwd == msysToWindows(expanded) {
@@ -303,13 +303,19 @@ func (r *runner) recoverCwd() {
 // Files sourced before a login snapshot: those the settings name, else the usual profile and bashrc files, the ones that exist
 func (r *runner) initFiles() []string {
 	cfg := r.spec.Config
-	candidates := slices.DeleteFunc(cfg.GetStringSlice(localconfig.InitFiles), func(s string) bool { return strings.TrimSpace(s) == "" })
+	_, setting, _ := cfg.Setting(localconfig.InitFiles)
+	var candidates []string
+	for _, written := range cfg.GetStringSlice(localconfig.InitFiles) {
+		if path := cfg.PathOf(setting, written); path != "" {
+			candidates = append(candidates, path)
+		}
+	}
 	if len(candidates) == 0 && cfg.GetBool(localconfig.SourceBashrc) && !windows {
-		candidates = []string{"~/.profile", "~/.bash_profile", "~/.bashrc"}
+		candidates = []string{fsx.ExpandHome("~/.profile"), fsx.ExpandHome("~/.bash_profile"), fsx.ExpandHome("~/.bashrc")}
 	}
 	var files []string
-	for _, candidate := range candidates {
-		if path := fsx.ExpandHome(candidate); path != "" && fsx.IsFile(path) {
+	for _, path := range candidates {
+		if fsx.IsFile(path) {
 			files = append(files, path)
 		}
 	}

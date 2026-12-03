@@ -11,7 +11,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/models"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
@@ -36,7 +35,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			"profile with their kind, account and API key, and where each key comes from.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.List(cmd.Context(), &providerv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.List(cmd.Context(), &providerv1.ListRequest{})
 			if err != nil {
 				return err
 			}
@@ -48,7 +47,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			var rows [][]string
 			var waiting []string
 			for _, entry := range response.GetProviders() {
-				state, account := entry.GetState(), "None"
+				state, account := entry.GetState(), ""
 				if using := entry.GetUsing(); using != "" {
 					account = provider.AccountTitle(entry, using)
 				}
@@ -56,7 +55,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 					waiting = append(waiting, entry.GetDisplayName()+": "+entry.GetWhy())
 				}
 				rows = append(rows, []string{entry.GetName(), entry.GetSpec(), entry.GetDisplayName(), state, account,
-					credential(entry.GetCredentialOrigin(), entry.GetCredentialSource(), entry.GetLocal()), cmp.Or(entry.GetBaseUrl(), "Not set")})
+					credential(entry.GetCredentialOrigin(), entry.GetCredentialSource(), entry.GetLocal()), entry.GetBaseUrl()})
 			}
 			console.Table([]string{"Name", "Kind", "Title", "State", "Account", "API key", "Address"}, rows)
 			for _, line := range waiting {
@@ -74,7 +73,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Example: "  icebath providers add anthropic\n  icebath providers add openai --name work-openai --title \"Work OpenAI\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.Add(cmd.Context(), &providerv1.AddRequest{Profile: picked.Picked(cmd.Context()), Spec: args[0], Name: name, Title: title})
+			response, err := service.Add(cmd.Context(), &providerv1.AddRequest{Spec: args[0], Name: name, Title: title})
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err)+" Run `icebath providers kinds` to see the kinds you can add.")
 				return exit(1)
@@ -93,14 +92,14 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 				"that kind.",
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				response, err := service.Specs(cmd.Context(), &providerv1.SpecsRequest{Profile: picked.Picked(cmd.Context())})
+				response, err := service.Specs(cmd.Context(), &providerv1.SpecsRequest{})
 				if err != nil {
 					return err
 				}
 				var rows [][]string
 				for _, spec := range response.GetSpecs() {
 					rows = append(rows, []string{spec.GetName(), spec.GetDisplayName(), spec.GetDescription(), formats[spec.GetApiMode()],
-						credential(spec.GetDetectedOrigin(), spec.GetDetectedSource(), spec.GetLocal()), cmp.Or(strings.Join(spec.GetProviders(), ", "), "None")})
+						credential(spec.GetDetectedOrigin(), spec.GetDetectedSource(), spec.GetLocal()), strings.Join(spec.GetProviders(), ", ")})
 				}
 				cli.NewConsole(cmd).Table([]string{"Kind", "Title", "What it is", "Request format", "API key", "Your providers"}, rows)
 				return nil
@@ -113,7 +112,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			Long:  "Removes the provider from this profile, with every account kept for it, and clears every setting and session that named it.",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				removed, err := service.Remove(cmd.Context(), &providerv1.RemoveRequest{Profile: picked.Picked(cmd.Context()), Provider: args[0]})
+				removed, err := service.Remove(cmd.Context(), &providerv1.RemoveRequest{Provider: args[0]})
 				if err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err))
 					return exit(1)
@@ -130,7 +129,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			Example: "  icebath providers rename custom \"My server\"",
 			Args:    cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				renamed, err := service.Rename(cmd.Context(), &providerv1.RenameRequest{Profile: picked.Picked(cmd.Context()), Provider: args[0], Title: args[1]})
+				renamed, err := service.Rename(cmd.Context(), &providerv1.RenameRequest{Provider: args[0], Title: args[1]})
 				if err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err))
 					return exit(1)
@@ -151,7 +150,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Example: "  icebath models anthropic --details",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.Models(cmd.Context(), &providerv1.ModelsRequest{Profile: picked.Picked(cmd.Context()), Provider: args[0], Refresh: refresh})
+			response, err := service.Models(cmd.Context(), &providerv1.ModelsRequest{Provider: args[0], Refresh: refresh})
 			if err != nil {
 				return err
 			}
@@ -165,8 +164,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			}
 			var rows [][]string
 			for _, model := range response.GetDetails() {
-				rows = append(rows, []string{model.GetId(), cmp.Or(models.Tokens(model.GetContext()), "Not known"), cmp.Or(models.Tokens(model.GetMaxOutput()), "Not known"),
-					price(model.GetInputPrice()), price(model.GetOutputPrice()), price(model.GetCacheReadPrice()), cmp.Or(model.GetAbilities(), "Not known"),
+				rows = append(rows, []string{model.GetId(), models.Tokens(model.GetContext()), models.Tokens(model.GetMaxOutput()),
+					price(model.GetInputPrice()), price(model.GetOutputPrice()), price(model.GetCacheReadPrice()), model.GetAbilities(),
 					model.GetNote()})
 			}
 			cli.NewConsole(cmd).Table([]string{"Model", "Context window", "Max output", "Input per million", "Output per million", "Cached per million",
@@ -185,7 +184,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Long:    "Shows how much of your account's usage limits you have used and when they reset, as /usage does, without starting a session.",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.Usage(cmd.Context(), &providerv1.UsageRequest{Profile: picked.Picked(cmd.Context()), Provider: usageProvider})
+			response, err := service.Usage(cmd.Context(), &providerv1.UsageRequest{Provider: usageProvider})
 			if err == nil && response.GetUsage() == nil {
 				err = fmt.Errorf("icebath can't say how much of the limits of %s you have used. It may have no account, no way to report usage, or "+
 					"it did not answer.", cmp.Or(usageProvider, "your providers"))
@@ -212,11 +211,11 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	return append([]*cobra.Command{providers, models, usage}, authCommands(conn, c.signins)...)
 }
 
-// Price for a million tokens as dollars, said in words when free or not known
+// price returns the dollars for a million tokens, empty while the price is not known.
 func price(text string) string {
 	switch text = models.PerMillion(text); {
-	case strings.TrimSpace(text) == "" || text == "unknown":
-		return "Not known"
+	case strings.TrimSpace(text) == "":
+		return ""
 	case text == "free":
 		return "Free"
 	}
@@ -272,5 +271,5 @@ func credential(origin providerv1.Origin, source string, local bool) string {
 	if local {
 		return "Not needed"
 	}
-	return "Not set"
+	return ""
 }

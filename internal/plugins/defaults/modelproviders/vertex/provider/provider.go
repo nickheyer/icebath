@@ -26,10 +26,8 @@ func (specs) Specs() []provider.Spec {
 		BaseURL:                   vertexconfig.BaseURL,
 		Mode:                      provider.ModeChatCompletions,
 		Auth:                      provider.AuthGCPOAuth,
-		AuthType:                  provider.AuthTypeVertex,
 		Aliases:                   []string{"google-vertex", "vertex-ai", "gcp-vertex", "vertexai"},
 		DefaultModel:              vertexconfig.DefaultModel,
-		HealthCheck:               true,
 		VisionToolMessages:        true,
 		StaticModels:              []string{"google/gemini-3.8-flash", "google/gemini-4-argon", "google/gemini-3.7-flash", "google/gemini-3.1-pro-preview", "google/gemini-3-pro-preview", "google/gemini-3.6-flash", "google/gemini-3.5-flash", "google/gemini-3.5-flash-lite", "google/gemini-3-flash-preview", "google/gemini-3.1-flash-lite-preview", "google/gemini-3.1-flash-lite"},
 		Prices:                    provider.GeminiPrices,
@@ -37,13 +35,12 @@ func (specs) Specs() []provider.Spec {
 		DefaultAuxModel:           "google/gemini-3.6-flash",
 		Settings: []config.Setting{
 			{Key: vertexconfig.Project, Title: "Project", About: "The ID of the Google Cloud project that requests are made for.",
-				Help: "Such as my-project-123, as the Google Cloud console shows it.", Default: "", Zero: "From your sign-in",
-				Env: []string{vertexconfig.ProjectEnv}},
+				Help: "Empty takes the project of your sign-in.", Default: "", Empty: true, Env: []string{vertexconfig.ProjectEnv}},
 			{Key: vertexconfig.Region, Title: "Region", About: "Which Google Cloud region requests are sent to.",
 				Help: "Global lets Google pick the region that serves the model.", Default: vertexconfig.DefaultRegion, Env: []string{vertexconfig.RegionEnv},
 				Options: regions},
 		},
-		Account: []config.Setting{vertexconfig.KeyFile},
+		Account: []config.Setting{vertexconfig.KeyFile, vertexconfig.AccountProject},
 	}}
 }
 

@@ -56,11 +56,8 @@ func (p *profiles) add() tea.Cmd {
 
 // Asks the name of the new profile: needed for a new one, else the name the file or the distribution gives when left empty
 func (p *profiles) askName(flow *tui.Flow, a *adding) tea.Cmd {
-	field := cards.Field{ID: "name", Label: "Profile name", Required: a.way == wayMake,
-		Help: "Lower case letters, digits and dashes, such as work or research.", Check: p.checkName(a.way != wayMake)}
-	if a.way != wayMake {
-		field.Help += "\nLeave it empty for the name the " + map[string]string{wayImport: "file", wayInstall: "distribution"}[a.way] + " gives."
-	}
+	field := cards.Field{ID: "name", Label: "Profile name", Required: a.way == wayMake, Help: "Lower case letters, digits and dashes.",
+		Check: p.checkName(a.way != wayMake)}
 	return flow.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		a.name = strings.TrimSpace(values["name"])
 		switch a.way {
@@ -95,7 +92,7 @@ func (p *profiles) checkName(optional bool) func(string) string {
 func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 	starts := []tui.Choice{
 		{ID: startNothing, Title: "Nothing", Detail: "Default settings and no keys"},
-		{ID: startSettings, Title: "A copy of the settings", Detail: "The settings, skills and extensions of a profile you have"},
+		{ID: startSettings, Title: "Settings copy", Detail: "A profile's settings, skills and extensions"},
 		{ID: startAll, Title: "A full copy", Detail: "Everything of a profile you have except its history"},
 	}
 	return flow.Pick("What "+a.name+" starts from.", starts, startNothing, func(choice tui.Choice) tea.Cmd {
@@ -111,7 +108,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 		for _, row := range p.rows {
 			choice := tui.Choice{ID: row.GetName(), Title: label(row)}
 			if row.GetActive() {
-				choice.Detail = "The profile this window runs on"
+				choice.Detail = "The profile this terminal uses"
 				sources = slices.Insert(sources, 0, choice)
 				continue
 			}
@@ -166,7 +163,7 @@ func (p *profiles) create(flow *tui.Flow, a *adding, bare, essential bool) tea.C
 	if a.start != startNothing {
 		request.Clone, request.From, request.All, request.Channels = true, a.from, a.start == startAll, a.channels
 	}
-	p.hub.Busy("Adding " + a.name + "…")
+	p.hub.Busy("Adding " + a.name + "...")
 	return tui.Call(p.hub, func() (made, error) {
 		created, err := p.service.Create(p.kit.Env.Ctx, request)
 		if err != nil {
@@ -202,10 +199,10 @@ func (p *profiles) added(flow *tui.Flow, name, told string, failed ...string) te
 // Asks for the file to import, then imports it
 func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "file", Label: "File", Required: true, Path: cards.PathFile,
-		Help: "The .tar.gz file someone exported, such as ~/work.tar.gz. Tab completes it."}
+		Help: "The .tar.gz file someone exported."}
 	return flow.Ask("", []cards.Field{field}, "Import", func(values map[string]string) tea.Cmd {
 		path := fsx.ExpandHome(strings.TrimSpace(values["file"]))
-		p.hub.Busy("Importing " + filepath.Base(path) + "…")
+		p.hub.Busy("Importing " + filepath.Base(path) + "...")
 		return tui.Call(p.hub, func() (made, error) {
 			data, err := os.ReadFile(path)
 			if errors.Is(err, fs.ErrNotExist) {
@@ -229,10 +226,10 @@ func (p *profiles) askFile(flow *tui.Flow, a *adding) tea.Cmd {
 // Asks where the distribution comes from, then shows what installing it would do, as the last step
 func (p *profiles) askSource(flow *tui.Flow, a *adding) tea.Cmd {
 	field := cards.Field{ID: "source", Label: "Distribution", Required: true, Path: cards.PathFolder,
-		Help: "A git address, such as github.com/user/repo, or a folder that holds distribution.yaml."}
+		Help: "A git address, or a folder that holds distribution.yaml."}
 	return flow.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		typed := strings.TrimSpace(values["source"])
-		p.hub.Busy("Reading the distribution…")
+		p.hub.Busy("Reading the distribution...")
 		type planned struct {
 			plan   *profilev1.Plan
 			source string
@@ -287,7 +284,7 @@ func (p *profiles) planPage(flow *tui.Flow, plan *profilev1.Plan, source, name s
 		verb = "replace"
 	}
 	install := func() tea.Cmd {
-		p.hub.Busy("Installing " + m.GetName() + "…")
+		p.hub.Busy("Installing " + m.GetName() + "...")
 		type installing struct {
 			plan   *profilev1.Plan
 			failed string

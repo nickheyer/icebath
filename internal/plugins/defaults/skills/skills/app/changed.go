@@ -145,7 +145,7 @@ func (s *screen) keepActs() []*act {
 
 // Deletes the built-in skills copied into the profile that the person never edited, after a question naming them
 func (s *screen) removePristine(l *cards.List) tea.Cmd {
-	s.hub.Busy("Finding the unedited copies…")
+	s.hub.Busy("Finding the unedited copies...")
 	preview := &skillsv1.OptOutRequest{Scope: s.scope(), Out: true, Dry: true}
 	return tui.Call(s.hub, func() (*skillsv1.OptOutResponse, error) {
 		return s.service.OptOut(s.kit.Env.Ctx, preview)
@@ -157,7 +157,7 @@ func (s *screen) removePristine(l *cards.List) tea.Cmd {
 		}
 		l.Confirm(cards.Question{Text: "Delete " + strs.Count(len(names), "built-in skill") + " you never edited? " + strs.AndMore(names, 8) + ".",
 			Verb: "Delete", Deletes: true}, func() tea.Cmd {
-			s.hub.Busy("Removing the unedited copies…")
+			s.hub.Busy("Removing the unedited copies...")
 			request := &skillsv1.OptOutRequest{Scope: s.scope(), Out: true, Remove: true}
 			return tui.Call(s.hub, func() (*skillsv1.OptOutResponse, error) {
 				return s.service.OptOut(s.kit.Env.Ctx, request)
@@ -177,7 +177,7 @@ func (s *screen) repairOfficial(l *cards.List) tea.Cmd {
 	choices := []tui.Choice{
 		{ID: "record", Title: "Record them", Detail: "The official skills in this profile count as installed from the skill hub, so its updates reach them",
 			Verb: "Record"},
-		{ID: "restore", Title: "Put official copies in place", Detail: "Installs every official skill as it ships, after a question", Verb: "Put in place"},
+		{ID: "restore", Title: "Restore official copies", Detail: "Installs every official skill as it ships, after a question", Verb: "Put in place"},
 	}
 	intro := []string{"What to do with the official skills of this profile."}
 	return s.kit.PickFrom(s.hub, "Repair official skills", intro, "repair", choices, "", func(choice tui.Choice) tea.Cmd {
@@ -196,11 +196,11 @@ func (s *screen) repair(name string, restore bool) tea.Cmd {
 	every := name == "all"
 	switch {
 	case !restore:
-		s.hub.Busy("Looking for official skills…")
+		s.hub.Busy("Looking for official skills...")
 	case every:
-		s.hub.Busy("Putting the official skills in place…")
+		s.hub.Busy("Putting the official skills in place...")
 	default:
-		s.hub.Busy("Restoring " + name + "…")
+		s.hub.Busy("Restoring " + name + "...")
 	}
 	request := &skillsv1.RepairRequest{Scope: s.scope(), Name: name, Restore: restore}
 	return tui.Call(s.hub, func() (*skillsv1.RepairResponse, error) {
@@ -232,9 +232,9 @@ func (s *screen) repair(name string, restore bool) tea.Cmd {
 // Stops copying the built-in skills into the profile, or copies them again
 func (s *screen) optOut(out bool) tea.Cmd {
 	if out {
-		s.hub.Busy("Saving…")
+		s.hub.Busy("Saving...")
 	} else {
-		s.hub.Busy("Copying the built-in skills…")
+		s.hub.Busy("Copying the built-in skills...")
 	}
 	request := &skillsv1.OptOutRequest{Scope: s.scope(), Out: out, Sync: !out}
 	return tui.Call(s.hub, func() (*skillsv1.OptOutResponse, error) {
@@ -254,7 +254,7 @@ func (s *screen) copied(message string, synced *skillsv1.Synced) tea.Cmd {
 
 // How the profile's copy of a built-in skill differs from the one icebath comes with, on a page
 func (s *screen) diff(name string) tea.Cmd {
-	s.hub.Busy("Comparing " + name + "…")
+	s.hub.Busy("Comparing " + name + "...")
 	request := &skillsv1.DiffRequest{Scope: s.scope(), Name: name}
 	return tui.Call(s.hub, func() (*skillsv1.DiffResponse, error) {
 		return s.service.Diff(s.kit.Env.Ctx, request)
@@ -338,9 +338,9 @@ func absolute(typed string) bool {
 // Saves the skills from the hub and the sources to a file of this computer
 func (s *screen) export() tea.Cmd {
 	field := cards.Field{Label: "File", Path: cards.PathFile, Check: whole,
-		Help: "Where to save your skills from the hub and your sources, such as ~/skills-list.json. Tab completes the path."}
+		Help: "Where to save your skills from the hub and your sources."}
 	return s.kit.Ask(s.hub, "Save the list", field, "Save", func(typed string) tea.Cmd {
-		s.hub.Busy("Saving the list…")
+		s.hub.Busy("Saving the list...")
 		request := &skillsv1.ExportRequest{Scope: s.scope()}
 		// The list as the service wrote it and the whole path of the file it was saved to, made off the UI loop with the file
 		type saved struct {
@@ -364,7 +364,7 @@ func (s *screen) export() tea.Cmd {
 // Adds the sources of a saved list and installs its skills, its lines on a page, which then offers to install anyway those the scan stopped
 func (s *screen) importList() tea.Cmd {
 	field := cards.Field{Label: "File", Path: cards.PathFile, Check: whole,
-		Help: "A list saved by Save the list, such as ~/skills-list.json."}
+		Help: "A list saved by Save the list."}
 	return s.kit.Ask(s.hub, "Install from a list", field, "Install", func(typed string) tea.Cmd {
 		scope := s.scope()
 		return s.listJob("Installing from a list", func(out tui.Output) (fromList, error) {
@@ -504,7 +504,7 @@ func (s *screen) publish(skill *skillsv1.Skill) tea.Cmd {
 func (s *screen) publishFolder() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Publish a folder")
 	field := cards.Field{ID: "folder", Label: "Folder", Path: cards.PathFolder, Required: true,
-		Help: "The folder of the skill, such as ~/code/pdf-tools, or research/pdf-tools for one in your skills folder. Tab completes it."}
+		Help: "The folder of the skill, a whole path or one inside your skills folder."}
 	return f.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		dir := strings.TrimSpace(values["folder"])
 		return s.publishTo(f, filepath.Base(filepath.Clean(dir)), dir)
@@ -538,10 +538,10 @@ func (s *screen) publishTo(f *tui.Flow, name, dir string) tea.Cmd {
 		}
 		repo := cards.Field{ID: "repo", Label: "Repository", Check: func(typed string) string {
 			if owner, name, ok := strings.Cut(strings.TrimSpace(typed), "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-				return "Write the repository as owner/name, such as openai/skills."
+				return "owner/name"
 			}
 			return ""
-		}, Help: "The GitHub repository of skills the pull request goes to, written owner/name, such as openai/skills."}
+		}, Help: "The GitHub repository of skills the pull request goes to."}
 		return f.Ask("", []cards.Field{repo}, "Publish", func(values map[string]string) tea.Cmd {
 			return run("github", strings.TrimSpace(values["repo"]))
 		})

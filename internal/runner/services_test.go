@@ -485,7 +485,7 @@ func TestServices(t *testing.T) {
 			}
 			rn := started(t, folder(t), &driver{said: said}, outlet, early, stuck)
 			synctest.Wait()
-			if _, err := rn.Dispatch(t.Context(), runner.Request{Source: "test", Text: "Go on until stopped."}, nil); err != nil {
+			if _, err := rn.Dispatch(t.Context(), runner.Request{Profile: "default", Source: "test", Text: "Go on until stopped."}, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()

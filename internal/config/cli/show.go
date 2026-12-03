@@ -14,9 +14,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Where a value comes from, as config show says it after a value not taken from the file or the default
-var sourceWords = map[configv1.Source]string{configv1.Source_SOURCE_ENVIRONMENT: "from an environment variable",
-	configv1.Source_SOURCE_MANAGED: "set by your administrator"}
+// tag returns the first tag that applies, in the order the settings window uses.
+func tag(setting *configv1.Setting) string {
+	switch {
+	case setting.GetInvalid():
+		return "invalid"
+	case setting.GetLocked() != "" || setting.GetSource() == configv1.Source_SOURCE_MANAGED:
+		return "locked"
+	case setting.GetVariable() != "":
+		return "env " + setting.GetVariable()
+	case setting.GetApply() == configv1.Apply_APPLY_RESTART:
+		return "restart"
+	case setting.GetApply() == configv1.Apply_APPLY_NEW_SESSIONS:
+		return "new sessions"
+	case setting.GetSource() == configv1.Source_SOURCE_FILE:
+		return "changed"
+	}
+	return setting.GetFrom()
+}
 
 // Rows of a name and what is said of it, the names in one column as wide as the longest and a third cell dimmed after the second
 type table struct {
@@ -90,17 +105,16 @@ func showConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	rows.add("Program folder", extra.GetInstall(), "")
 	rows.print()
 	heading("API keys")
-	notSet := c.Paint("Not set", cli.Dim)
 	for _, key := range extra.GetKeys() {
-		rows.add(key.GetLabel(), cmp.Or(key.GetValue(), notSet), "")
+		rows.add(key.GetLabel(), key.GetValue(), "")
 	}
 	rows.print()
 	showSections(c, listed)
 	heading("Chat apps")
 	for _, app := range extra.GetPlatforms() {
-		state := c.Paint("Not set up", cli.Dim)
+		state := "Off"
 		if app.GetSet() {
-			state = "Set up"
+			state = "On"
 		}
 		rows.add(app.GetLabel(), state, "")
 	}
@@ -108,7 +122,7 @@ func showConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	if skills := extra.GetSkills(); len(skills) > 0 {
 		heading("Skill options")
 		for _, skill := range skills {
-			rows.add(skill.GetLabel(), cmp.Or(skill.GetValue(), notSet), "the "+skill.GetOwner()+" skill asks for this")
+			rows.add(skill.GetLabel(), skill.GetValue(), skill.GetOwner())
 		}
 		rows.print()
 	}
@@ -150,12 +164,7 @@ func showSections(c *cli.Console, listed *configv1.ListResponse) {
 		if rows[top] == nil {
 			rows[top] = &table{c: c}
 		}
-		// A value whose references name variables that are not set says which, as nothing stands in for them
-		note := sourceWords[setting.GetSource()]
-		if variable := setting.GetVariable(); variable != "" && setting.GetSource() != configv1.Source_SOURCE_ENVIRONMENT {
-			note = variable + " not set"
-		}
-		rows[top].add(strings.Join(append(under, setting.GetTitle()), " › "), setting.GetShown(), note)
+		rows[top].add(strings.Join(append(under, setting.GetTitle()), " › "), setting.GetShown(), tag(setting))
 	}
 	for _, section := range listed.GetSections() {
 		if section.GetParent() != "" || rows[section.GetKey()] == nil {

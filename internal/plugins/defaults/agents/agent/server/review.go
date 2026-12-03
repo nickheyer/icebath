@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/delegation"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -29,7 +30,7 @@ func (reviews) Tasks() []auxiliary.Task {
 }
 
 const (
-	// Messages of the conversation the reviewer is shown, and the characters of each
+	// Messages of the session the reviewer is shown, and the characters of each
 	reviewMessages = 10
 	reviewChars    = 12000
 	// Skills the parent worked under the reviewer is told to load
@@ -41,7 +42,7 @@ const (
 		"a clear final verdict with recommended next steps."
 )
 
-// Starts an independent subagent reviewing the work the conversation just discussed, its review re-entering the conversation once done;
+// Starts an independent subagent reviewing the work the session just discussed, its review re-entering the session once done;
 // what the user is told
 func (a *Agent) Review(ctx context.Context, id, instructions string) (string, error) {
 	r, err := a.run(id)
@@ -75,18 +76,17 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 	env.Aux = a.helpers(r, settings, route)
 	task := auxiliary.Task{Name: reviewTask}
 	field := func(name string) string { return strings.TrimSpace(settings.GetString(task.Key(name))) }
-	pinned := &delegation.Route{Provider: field(auxiliaryconfig.Provider), Model: field(auxiliaryconfig.Model), BaseURL: field(auxiliaryconfig.BaseURL),
-		Address: writtenText(settings, task.Key(auxiliaryconfig.BaseURL)), APIKey: field(auxiliaryconfig.APIKey), APIMode: field(auxiliaryconfig.APIMode)}
+	pinned := &delegation.Route{Provider: field(auxiliaryconfig.Provider), Model: field(auxiliaryconfig.Model)}
 	if p := strings.ToLower(pinned.Provider); p == auxiliaryconfig.Auto || p == auxiliaryconfig.Main {
 		pinned.Provider = ""
 	}
-	if pinned.Provider == "" && pinned.Model == "" && pinned.BaseURL == "" {
+	if pinned.Provider == "" && pinned.Model == "" {
 		pinned = nil
 	}
 	call := &tools.Call{Name: "delegate_task", SessionID: r.sessionID(), Env: env, Args: map[string]any{"goal": goal, "context": brief}}
 	// The review thinks as hard as the review task says, and runs at its speed, normal unless a person chose another
 	raw := a.delegateWith(ctx, r, call, delegating{route: pinned, background: true, effort: field(auxiliaryconfig.ReasoningEffort),
-		speed: cmp.Or(field(auxiliaryconfig.Speed), auxiliaryconfig.NormalSpeed.Value)})
+		speed: cmp.Or(field(auxiliaryconfig.Speed), provider.SpeedNormal)})
 	var result map[string]any
 	if json.Unmarshal([]byte(raw), &result) != nil {
 		return "", fmt.Errorf("The review could not start. The subagent answered: %s", strs.Head(strings.TrimSpace(raw), 300))
@@ -192,7 +192,7 @@ func reviewBrief(snapshot [][2]string, instructions string, skills []string) (st
 	if focus != "" {
 		goal = "Review: " + focus
 	}
-	goal = strs.Fit(goal, 80, "…")
+	goal = strs.Fit(goal, 80, "...")
 	lines := []string{reviewGoal, "", "You were spawned by the /review command. The following is an excerpt of the most recent conversation between the user " +
 		"and their primary agent. It is your starting evidence, and the work to review is referenced in it.", "", "--- Recent conversation (oldest first) ---"}
 	for _, m := range snapshot {

@@ -556,6 +556,11 @@ func text(v any) string {
 	return s
 }
 
+// Chat app the conversation's chat is on, as the chat app wrote it with the chat, else the surface that has the session now
+func chatApp(session *sessionsv1.Session) string {
+	return cmp.Or(text(origin(session, "platform")), sessions.Surface(session))
+}
+
 // Integer argument within bounds, the default when it is missing or no number
 func bounded(args map[string]any, key string, def, least, most int64) int64 {
 	n := def
@@ -700,14 +705,14 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		for _, key := range keys {
 			session := conversations[key]
 			peer := session.GetPeer()
-			if !platformMatches(platform, session.GetSource()) {
+			if !platformMatches(platform, chatApp(session)) {
 				continue
 			}
 			display, chat := peer.GetDisplayName(), text(origin(session, "chat_name"))
 			if search != "" && !slices.ContainsFunc([]string{display, chat, key}, func(s string) bool { return strings.Contains(strings.ToLower(s), search) }) {
 				continue
 			}
-			out = append(out, map[string]any{"session_key": key, "session_id": session.GetId(), "platform": session.GetSource(),
+			out = append(out, map[string]any{"session_key": key, "session_id": session.GetId(), "platform": chatApp(session),
 				"chat_type": peer.GetChatType(), "display_name": display, "chat_name": chat, "user_name": text(origin(session, "user_name")),
 				"updated_at": iso(session, false)})
 		}
@@ -738,13 +743,13 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 		}
 		for _, key := range keys {
 			session := conversations[key]
-			peer := session.GetPeer()
-			target := session.GetSource() + ":" + peer.GetChatId()
-			if session.GetSource() == "" || peer.GetChatId() == "" || !platformMatches(platform, session.GetSource()) || seen[target] {
+			peer, app := session.GetPeer(), chatApp(session)
+			target := app + ":" + peer.GetChatId()
+			if app == "" || peer.GetChatId() == "" || !platformMatches(platform, app) || seen[target] {
 				continue
 			}
 			seen[target] = true
-			out = append(out, map[string]any{"target": target, "platform": session.GetSource(),
+			out = append(out, map[string]any{"target": target, "platform": app,
 				"name": cmp.Or(peer.GetDisplayName(), text(origin(session, "chat_name"))), "chat_type": peer.GetChatType()})
 		}
 		return dump(map[string]any{"count": len(out), "channels": out}), nil
@@ -756,7 +761,7 @@ func (b *bridge) run(ctx context.Context, name string, args map[string]any) (str
 	}
 	if name == "conversation_get" {
 		peer, usage := session.GetPeer(), session.GetUsage()
-		return dump(map[string]any{"session_key": key, "session_id": session.GetId(), "platform": session.GetSource(), "chat_type": peer.GetChatType(),
+		return dump(map[string]any{"session_key": key, "session_id": session.GetId(), "platform": chatApp(session), "chat_type": peer.GetChatType(),
 			"display_name": peer.GetDisplayName(), "user_name": text(origin(session, "user_name")), "chat_name": text(origin(session, "chat_name")),
 			"chat_id": peer.GetChatId(), "thread_id": strs.Nullable(peer.GetThreadId()), "updated_at": iso(session, false), "created_at": iso(session, true),
 			"input_tokens": usage.GetInput(), "output_tokens": usage.GetOutput(), "total_tokens": usage.GetInput() + usage.GetOutput()}), nil

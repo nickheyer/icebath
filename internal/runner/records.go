@@ -145,12 +145,12 @@ func (r *Runner) trim(cfg *config.Config) {
 
 // Files of the runs of the profile that ended, newest first
 func (r *Runner) endedFiles(profile string) []recordFile {
-	at, folder := time.Now(), r.folder(profile)
+	folder := r.folder(profile)
 	matches, _ := filepath.Glob(filepath.Join(folder, "*"+recordExt))
 	files := make([]recordFile, 0, len(matches))
 	for _, path := range matches {
 		if seen, ok := factsOf(path); ok {
-			files = append(files, recordFile{folder: folder, path: path, facts: seen, at: at})
+			files = append(files, recordFile{folder: folder, path: path, facts: seen})
 		}
 	}
 	slices.SortFunc(files, func(a, b recordFile) int {
@@ -162,9 +162,12 @@ func (r *Runner) endedFiles(profile string) []recordFile {
 	return files
 }
 
-// Runs of the profile that ended, in this icebath or another, newest first, as many as the profile keeps
+// Runs of the profile that ended, in this process or another, newest first, as many as the profile keeps
 func (r *Runner) Recent(profile string) []Record {
-	cfg := r.Settings(cmp.Or(profile, r.config.Profile()))
+	if profile == "" {
+		return nil
+	}
+	cfg := r.Settings(profile)
 	kept := cfg.GetInt(runnerconfig.Kept)
 	files := r.endedFiles(cfg.Profile())
 	var out []Record
@@ -186,28 +189,19 @@ func (r *Runner) Recent(profile string) []Record {
 	return out
 }
 
-// How long after a change of a file its times may still not tell it from a change right after it, as a file system may keep them to the
-// second or two
-const settle = 2 * time.Second
-
-// What tells whether a file of runs was written since it was read: the file itself, its size, the time its bytes changed and, where the
-// system keeps one, the time the file changed, which a write that puts the time of its bytes back still moves
+// What tells whether a file of runs was written since it was read: its version as a listing found it (fsx.Settled), which its time, size,
+// file and time of change make, whether it was settled then, as one changed a moment ago may change again without its version moving, and
+// the time its bytes changed, which orders the files
 type facts struct {
-	id                identity
-	size              int64
-	modified, changed time.Time
+	version  string
+	settled  bool
+	modified time.Time
 }
 
-// Whether the facts are those of the same file unchanged
-func (f facts) same(other facts) bool {
-	return f.id.same(other.id) && f.size == other.size && f.modified.Equal(other.modified) && f.changed.Equal(other.changed)
-}
-
-// A file of runs as a listing of its folder found it: the folder, its path, its facts, and when they were taken
+// A file of runs as a listing of its folder found it: the folder, its path and its facts
 type recordFile struct {
 	folder, path string
 	facts        facts
-	at           time.Time
 }
 
 // A run as a file held it when read, and the file as it was then; false for a file that does not read as a run
@@ -217,18 +211,10 @@ type reading struct {
 	ok     bool
 }
 
-// Whether the reading still stands for the file as now listed: the same file unchanged, read long enough after its last change that no
-// later one could keep its times
+// Whether the reading still stands for the file as now listed: the file was settled as it was listed before it was read, and keeps the
+// version it had then
 func (k reading) holds(now recordFile) bool {
-	return k.file.facts.same(now.facts) && k.file.at.Sub(latest(k.file.facts.modified, k.file.facts.changed)) >= settle
-}
-
-// The later of two times
-func latest(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
+	return k.file.facts.settled && k.file.facts.version == now.facts.version
 }
 
 // Most folders of runs whose files are kept as read at once, past which the one listed longest ago is let go
@@ -335,7 +321,6 @@ func readRecord(path string) (Record, bool) {
 // told as left, even when a later icebath came to have the pid it had: the keeper takes it up as its feature asks, and until then it is
 // one of the profile's runs still, so nothing takes it for gone
 func (r *Runner) elsewhere(profile string) []Record {
-	at := time.Now()
 	folder := filepath.Join(r.folder(profile), "live")
 	matches, _ := filepath.Glob(filepath.Join(folder, "*"+recordExt))
 	var out []Record
@@ -352,7 +337,7 @@ func (r *Runner) elsewhere(profile string) []Record {
 		if !ok {
 			continue
 		}
-		file := recordFile{folder: folder, path: path, facts: seen, at: at}
+		file := recordFile{folder: folder, path: path, facts: seen}
 		listed = append(listed, file)
 		record, ok := r.readings.record(file)
 		if !ok {

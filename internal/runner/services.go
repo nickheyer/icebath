@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"slices"
@@ -16,7 +17,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/nickheyer/icebath/v2/internal/running"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -28,8 +32,13 @@ const (
 	healthyRun  = 10 * time.Second
 )
 
-// How often the watch looks at the marks of services taken down, the asks of other icebaths and whether each service is ready
+// How often the watch looks at the folder of the marks of services taken down and of the asks of other icebaths, and at whether each
+// service up is ready
 const serviceWatch = 2 * time.Second
+
+// claimLook is how often the watch looks for a claim another icebath released, while more than one icebath runs.
+// A server gives a claim up to a window that asks, and a crashed holder frees one, and neither changes a folder.
+const claimLook = time.Minute
 
 // How often a wait for services looks again at whether each is ready, and at the services of another icebath
 const awaitPoll = 250 * time.Millisecond
@@ -273,23 +282,158 @@ func (r *Runner) supervise() {
 	go r.watchServices(ctx, s.watched)
 }
 
-// Looks every while at what changes the services from outside: marks a person wrote or removed in another icebath, asks of other icebaths,
-// whether each is ready; and keeps the state of the services for the other icebaths
+// Keeps the services in step with other icebaths. It reads the marks and asks in the services folder once that folder changed, and again
+// while its stamp is too recent to tell a further change (fsx.Settled). It asks each service that reports readiness whether it is ready,
+// and keeps the state of the services for the other icebaths once it changed. It looks when the file watches report a change or a
+// service changes, and every serviceWatch while no trusted watch hears every change
 func (r *Runner) watchServices(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	tick := time.NewTicker(serviceWatch)
-	defer tick.Stop()
+	r.mu.Lock()
+	notices, dbNotices := r.notices, r.dbNotices
+	r.mu.Unlock()
+	seen, trusted := "", true
+	profiles, steady := "", true
+	processes, live := "", true
+	files, unsure := map[string]string{}, map[string]bool{}
+	claimed, crowded := time.Now(), len(running.Keys(r.config.Dir())) > 1
 	for {
-		r.marks()
-		r.answer()
-		r.sample()
+		// Each look watches the three folders and the current files the sleepers read
+		watched, databases := r.watched(), r.watchedDatabases()
+		if notices != nil {
+			notices.Set(append([]string{r.servicesFolder(), filepath.Dir(r.config.ProfileDir(profile.Default)), running.Folder(r.config.Dir())},
+				watched...)...)
+		}
+		if dbNotices != nil {
+			dbNotices.Set(databases...)
+		}
+		if stamp, settled := fsx.Settled(r.servicesFolder()); stamp != seen || !trusted {
+			seen, trusted = stamp, settled
+			r.marks()
+			r.answer()
+		}
+		// A profile made, renamed or removed changes this folder, and Starting then tells Shifted
+		if stamp, settled := fsx.Settled(filepath.Dir(r.config.ProfileDir(profile.Default))); stamp != profiles || !steady {
+			profiles, steady = stamp, settled
+			r.Starting()
+		}
+		// Another icebath that starts or ends changes this folder: Starting takes a claim it released, and sleepers look again
+		if stamp, settled := running.Settled(r.config.Dir()); stamp != processes || !live {
+			processes, live = stamp, settled
+			crowded = len(running.Keys(r.config.Dir())) > 1
+			r.Starting()
+			r.mu.Lock()
+			r.shift()
+			r.mu.Unlock()
+		}
+		// A watched file another icebath wrote wakes the sleepers that read it. A stamp taken too soon after a write can miss the next one,
+		// so such a file wakes them at every look until its stamp settles
+		now, doubtful, doubts := map[string]string{}, map[string]bool{}, false
+		for _, path := range slices.Concat(watched, databases) {
+			stamp, settled := fsx.Settled(path)
+			now[path], doubtful[path] = stamp, !settled
+			doubts = doubts || !settled
+			if was, known := files[path]; known && (was != stamp || unsure[path]) {
+				r.mu.Lock()
+				r.shift()
+				r.mu.Unlock()
+			}
+		}
+		files, unsure = now, doubtful
+		// A crashed icebath's record stays while the system frees its claim, so only a look moves that claim
+		if time.Since(claimed) >= claimLook {
+			claimed = time.Now()
+			if crowded = len(running.Keys(r.config.Dir())) > 1; crowded {
+				r.Starting()
+			}
+		}
+		readying := r.readying()
+		if readying {
+			r.sample()
+		}
+		// The wake is taken before publish, so a change after publish closes it and is kept at once
+		wake := r.serviceWake()
 		r.publish()
-		select {
-		case <-ctx.Done():
+		// A missed wake leaves a service stopped in another window running, a released claim untaken and a sleeper past its job, so the
+		// period stays until the watch is trusted. It also stays while a stamp changed too lately to tell the next change, while a service
+		// reports whether it is ready, and while this icebath's place is not kept yet. A name watch misses a database written in place on
+		// the systems with kqueue
+		var wait time.Duration
+		heard := notices != nil && notices.Trusted() &&
+			(len(databases) == 0 || dbNotices != nil && dbNotices.Trusted() && fsx.NameWatchHearsWrites)
+		if !heard || !trusted || !steady || !live || doubts || readying || r.unkept() {
+			wait = serviceWatch
+		}
+		// While another icebath runs, the look for a released claim comes every claimLook
+		if crowded {
+			if left := max(time.Until(claimed.Add(claimLook)), 0); wait == 0 || left < wait {
+				wait = left
+			}
+		}
+		var timer *time.Timer
+		var due <-chan time.Time
+		if wait > 0 || crowded {
+			timer = time.NewTimer(wait)
+			due = timer.C
+		}
+		var changed, dbChanged <-chan struct{}
+		if notices != nil {
+			changed = notices.Changed()
+		}
+		if dbNotices != nil {
+			dbChanged = dbNotices.Changed()
+		}
+		// When a service in this icebath changes, publish keeps the change for the others at once. A whole look follows only when the
+		// period must start, as for a service that reports readiness and came up
+		for woke := false; !woke; {
+			select {
+			case <-ctx.Done():
+				woke = true
+			case <-changed:
+				woke = true
+			case <-dbChanged:
+				woke = true
+			case <-due:
+				woke = true
+			case <-wake:
+				wake = r.serviceWake()
+				r.publish()
+				woke = due == nil && (r.readying() || r.unkept())
+			}
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
 			return
-		case <-tick.C:
 		}
 	}
+}
+
+// Whether a service that says whether it is ready is up, so the watch asks it
+func (r *Runner) readying() bool {
+	s := &r.services
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.tended, func(t *tended) bool {
+		_, ok := t.starter.(Readier)
+		return ok && t.up && !t.stopping
+	})
+}
+
+// serviceWake returns the channel that closes when a service next changes.
+func (r *Runner) serviceWake() <-chan struct{} {
+	s := &r.services
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wake
+}
+
+// unkept reports whether this icebath's place is still to be kept, which publish tries again.
+func (r *Runner) unkept() bool {
+	s := &r.services
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held == nil && !s.halting
 }
 
 // Wakes every wait on the services and has their state kept again. Called under the lock of the services

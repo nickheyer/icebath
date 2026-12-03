@@ -1,5 +1,5 @@
-// Page of Profiles in the settings menu: the profiles with the one this window runs on marked, a profile's own page, adding one in steps,
-// describing every profile and exporting one; /profiles with a name switches this window to it, and /export is the job of exporting
+// Page of Profiles in the settings menu: the profiles with the one this terminal uses marked, a profile's own page, adding one in steps,
+// describing every profile and exporting one; /profiles with a name switches this terminal to it, and /export exports one
 package app
 
 import (
@@ -85,7 +85,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		},
 		{
 			ID:    Screen + ".command",
-			Short: "Switch between separate sets of settings",
+			Short: "Switch the profile this terminal uses; /profile switches the profile of one session",
 			Slash: []string{"profiles"},
 			Usage: "[name]",
 			// The profiles /profiles switches to, as its line is completed, each by its name with what a person calls it
@@ -142,31 +142,34 @@ func label(row *profilev1.Profile) string {
 	return profile.Label(row.GetName(), row.GetDisplayName())
 }
 
-// State of a profile in a word or two: the one this window runs on, the windows on it, or the one a new window opens with
+// State of a profile in a word or two: a name that can't be used, the one this terminal uses, the terminals on it, or the one new
+// terminals open with
 func state(row *profilev1.Profile) string {
 	switch {
+	case row.GetUnusable() != "":
+		return "Can't be used"
 	case row.GetActive():
-		return "This window"
+		return "This terminal"
 	case row.GetWindows() > 0:
-		return strs.Count(int(row.GetWindows()), "window")
+		return strs.Count(int(row.GetWindows()), "terminal")
 	case row.GetSticky():
-		return "Startup"
+		return "Opens with it"
 	}
 	return ""
 }
 
-// Windows working on the profile besides this one, as said before a rename or delete: empty for none
+// Other terminals that use the profile, as said before a rename or delete: empty for none
 func elsewhere(row *profilev1.Profile) string {
 	switch n := int(row.GetWindows()); {
 	case n == 1:
-		return "Another window works on " + row.GetName() + "."
+		return "Another terminal uses " + row.GetName() + "."
 	case n > 1:
-		return strconv.Itoa(n) + " other windows work on " + row.GetName() + "."
+		return strconv.Itoa(n) + " other terminals use " + row.GetName() + "."
 	}
 	return ""
 }
 
-// The first view: what a profile is, the profiles with the one this window runs on marked, the row that adds another and the one that
+// The first view: what a profile is, the profiles with the one this terminal uses marked, the row that adds another and the one that
 // describes them all; opened at export, the export of the profile in use opens over it as the job the person came for
 func (p *profiles) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
@@ -208,6 +211,9 @@ func (p *profiles) open(target string) tea.Cmd {
 			case row == nil:
 				return []wm.Hint{{Action: "hub.use", Label: "add"}}
 			}
+			if row.GetUnusable() != "" {
+				return []wm.Hint{{Action: "hub.rename", Label: "rename"}, {Action: "hub.remove", Label: "delete"}}
+			}
 			hints := []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.rename", Label: "rename"}}
 			if !row.GetDefault() && !row.GetActive() {
 				hints = append(hints, wm.Hint{Action: "hub.remove", Label: "delete"})
@@ -217,6 +223,10 @@ func (p *profiles) open(target string) tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				if row := p.at(i); row != nil {
+					// A profile whose name can't be used is only renamed or deleted
+					if row.GetUnusable() != "" {
+						return p.hub.Fail(row.GetUnusable())
+					}
 					return p.page(row.GetName())
 				}
 				if p.extra(i) == rowDescribeAll {
@@ -239,7 +249,7 @@ func (p *profiles) open(target string) tea.Cmd {
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
 				// The profiles listed stay while they are read again, a spinner under them until they are; a read that fails says why there
-				p.hub.Busy("Reading the profiles…")
+				p.hub.Busy("Reading the profiles...")
 				return p.load(func() tea.Cmd {
 					if p.hub.Waiting() {
 						p.hub.Quiet()
@@ -263,6 +273,9 @@ func (p *profiles) open(target string) tea.Cmd {
 			return p.exportTo(exportTo)
 		case target == atAdd:
 			return p.add()
+		case named && p.find(name).GetUnusable() != "":
+			p.point(name)
+			return p.hub.Fail(p.find(name).GetUnusable())
 		case named && p.find(name) != nil:
 			p.point(name)
 			return p.page(name)
@@ -366,6 +379,9 @@ func (p *profiles) point(name string) {
 func (p *profiles) details(row *profilev1.Profile) []string {
 	t := p.kit.Env.Theme
 	var lines []string
+	if unusable := row.GetUnusable(); unusable != "" {
+		lines = append(lines, render.Warm(unusable, t))
+	}
 	if description := strings.TrimSpace(row.GetDescription()); description != "" {
 		lines = append(lines, description)
 	}
@@ -390,10 +406,10 @@ func (p *profiles) details(row *profilev1.Profile) []string {
 	return lines
 }
 
-// Runs this window on the profile, the one way a window is switched to another, then tells every screen the settings it follows as the
-// profile has them. Other windows stay on their profile, and a new window opens with the profile Startup names
+// Switches this terminal to the profile, then tells every screen the profile's values of the settings it follows. Other terminals keep
+// their profile, and new terminals open with the profile Opens with names
 func (p *profiles) use(name string) tea.Cmd {
-	switching := "Switching to " + name + "…"
+	switching := "Switching to " + name + "..."
 	var waiting tea.Cmd
 	if p.hub != nil && p.hub.Shown() {
 		p.hub.Busy(switching)
@@ -404,18 +420,22 @@ func (p *profiles) use(name string) tea.Cmd {
 	followed := tui.Followed(p.kit.Screens())
 	return tea.Batch(waiting, tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
-		used, err := p.service.Use(ctx, &profilev1.UseRequest{Name: name})
+		// A switch that would move this terminal off its own server while work is under way there switches nothing and says why
+		if why := p.kit.Refuses(name, "", "switch"); why != "" {
+			return func() tea.Cmd { return p.fail(why) }
+		}
+		used, err := p.service.Switch(ctx, &profilev1.SwitchRequest{Name: name})
 		var values map[string]string
 		if err == nil {
-			// Read on the profile switched to, as this window's requests name it only once the screens hear it switched
+			// Read on the new profile by name, since this terminal's requests name it only once the screens hear of the switch
 			values = followedOf(ctx, p.settings, followed, used.GetProfile().GetName())
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return p.fail("This window did not switch to " + name + ". " + strs.Full(tui.Reason(err)))
+				return p.fail("This terminal did not switch to " + name + ". " + strs.Full(tui.Reason(err)))
 			}
 			now := used.GetProfile().GetName()
-			told := "This window runs on " + now + " now."
+			told := "This terminal uses " + now + " now. Open sessions keep their profile."
 			cmds := []tea.Cmd{p.kit.Changed(profileconfig.Active, strconv.Quote(now))}
 			for key, value := range values {
 				cmds = append(cmds, p.kit.Changed(key, value))
@@ -440,22 +460,22 @@ func followedOf(ctx context.Context, settings configv1connect.ConfigServiceClien
 	return values
 }
 
-// Makes the profile the one a new window opens with, the default one when turned off, then reads the profiles again
+// Makes the profile the one new terminals open with, the default one when turned off, then reads the profiles again
 func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	name := row.GetName()
 	switch {
 	case row.GetSticky() && row.GetDefault():
-		return p.hub.Say("A new window opens with the default profile while no other profile has Startup on.", cards.NoteInfo)
+		return p.hub.Say("New terminals open with the default profile while no other profile is set to.", cards.NoteInfo)
 	case row.GetSticky():
 		name = profile.Default
 	}
-	p.hub.Busy("Saving…")
-	return tui.Call(p.hub, func() (*profilev1.UseResponse, error) {
-		return p.service.Use(p.kit.Env.Ctx, &profilev1.UseRequest{Name: name, Start: true})
-	}, func(used *profilev1.UseResponse) tea.Cmd {
-		told := "A new window opens with " + used.GetProfile().GetName() + " from now on. Windows open now stay on their profile."
-		if used.GetProfile().GetDefault() {
-			told = "A new window opens with the default profile from now on."
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*profilev1.SetOpeningResponse, error) {
+		return p.service.SetOpening(p.kit.Env.Ctx, &profilev1.SetOpeningRequest{Name: name})
+	}, func(set *profilev1.SetOpeningResponse) tea.Cmd {
+		told := "New terminals open with " + set.GetProfile().GetName() + " from now on. Open terminals keep their profile."
+		if set.GetProfile().GetDefault() {
+			told = "New terminals open with the default profile from now on."
 		}
 		return tea.Batch(p.load(nil), p.hub.Done(told))
 	})
@@ -475,7 +495,7 @@ func (p *profiles) describeAll() tea.Cmd {
 	return p.kit.Job(p.hub, "Describing profiles", func(out tui.Output) tui.Outcome {
 		var outcome tui.Outcome
 		for _, name := range names {
-			out.Status("The helper model is describing " + name + "…")
+			out.Status("The helper model is describing " + name + "...")
 			response, err := p.service.Describe(p.kit.Env.Ctx, &profilev1.DescribeRequest{Name: name, Auto: true})
 			if err != nil {
 				if p.kit.Env.Ctx.Err() != nil {

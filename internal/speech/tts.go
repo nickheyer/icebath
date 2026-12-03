@@ -35,9 +35,9 @@ var bubblePlatforms = strs.Set("telegram", "matrix", "feishu", "whatsapp", "sign
 
 // Built in upload limits by chat app, default covering the apps not named
 var platformLimits = map[string]Delivery{
-	"discord":  {Platform: "discord", MaxFileBytes: 10 << 20, SafetyRatio: 0.85},
-	"telegram": {Platform: "telegram", MaxFileBytes: 50 << 20, SafetyRatio: 0.85},
-	"default":  {Platform: "default", MaxFileBytes: 10 << 20, SafetyRatio: 0.85},
+	"discord":  {Platform: "discord", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
+	"telegram": {Platform: "telegram", MaxFileBytes: 50 << 20, SafetyRatio: speechconfig.DefaultFill},
+	"default":  {Platform: "default", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
 }
 
 // What a person calls each chat app speech knows
@@ -102,9 +102,9 @@ func (o Outcome) Result() string {
 	return tools.JSON(map[string]any{"error": tools.BoundError(o.Error), "success": false})
 }
 
-// Name of the voice the profile speaks with, Edge when tts.provider is empty
+// voiceName returns the name of the voice the profile speaks with.
 func (j *Job) voiceName() string {
-	return cmp.Or(Normal(j.Config.GetString(speechconfig.TTSProvider)), speechconfig.DefaultVoice)
+	return Normal(j.Config.GetString(speechconfig.TTSProvider))
 }
 
 // Voice the profile speaks with: tts.provider, or Edge for a name no voice registered, which then gives no voice bubble

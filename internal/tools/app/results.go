@@ -32,7 +32,7 @@ func (c Call) Args(into any) bool {
 	return json.Unmarshal([]byte(cmp.Or(strings.TrimSpace(c.Arguments), "{}")), into) == nil
 }
 
-// Rows of text as a chat shows them: escape sequences gone, each line as a program that drew over it with carriage returns left it, tabs
+// Rows of text as a window shows them: escape sequences gone, each line as a program that drew over it with carriage returns left it, tabs
 // as spaces, blank lines at its ends dropped; none for blank text
 func Text(text string) []string {
 	lines := strings.Split(ansi.Strip(strings.ReplaceAll(text, "\r\n", "\n")), "\n")
@@ -191,7 +191,7 @@ func unread(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: lines, Open: len(lines) <= contentOpen}
 }
 
-// A result saved to a file for being too long for the chat, as where it went; nil for a result kept whole, or one whose tool showed the
+// A result saved to a file for being too long for the session, as where it went; nil for a result kept whole, or one whose tool showed the
 // person something of its own in its place
 func Saved(call Call, look theme.Theme) *Shown {
 	if call.Display != "" {
@@ -200,13 +200,13 @@ func Saved(call Call, look theme.Theme) *Shown {
 	return spilled(call, look)
 }
 
-// A result saved to a file for being too long for the chat, as where it went, whatever the tool showed in its place
+// A result saved to a file for being too long for the session, as where it went, whatever the tool showed in its place
 func spilled(call Call, look theme.Theme) *Shown {
 	path, size, ok := tools.Saved(tools.Unwrapped(call.Result))
 	if !ok {
 		return nil
 	}
-	head := "Too long for the chat, so it went to a file"
+	head := "Too long for the session, so it went to a file"
 	if size != "" {
 		head += " · " + size
 	}

@@ -42,9 +42,13 @@ func Register(registry *credentials.Registry) *Source {
 	return s
 }
 
-// AWS profile the provider signs with, AWS_PROFILE and then default when it names none
+// AWS profile the account signs with, the one its field names; AWS_PROFILE and then default for an account that names none and for the
+// credential outside the accounts
 func profile(account credentials.Account) string {
-	return strings.TrimSpace(account.Provider.Settings.GetString(bedrockconfig.Profile))
+	if account.Name == "" {
+		return ""
+	}
+	return strings.TrimSpace(account.Fields.GetString(bedrockconfig.Profile))
 }
 
 // The provider's own switches of FIPS and dual-stack hosts, nil for one left to AWS's variables and the AWS profile; true and false are
@@ -290,10 +294,10 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 	if strings.TrimSpace(settings.GetString(bedrockconfig.Region)) == region {
 		region = cmp.Or(strings.TrimSpace(settings.WrittenString(bedrockconfig.Region)), region)
 	}
-	details := []credentials.Detail{{Name: "Sign-in", Value: aws.Title(name)}, {Name: "Region", Value: region}}
+	details := []credentials.Detail{{Name: "Signs in with", Value: aws.Title(name)}, {Name: "Region", Value: region}}
 	if p := profile(account); p != "" {
-		p = cmp.Or(strings.TrimSpace(settings.WrittenString(bedrockconfig.Profile)), p)
-		details = append(details, credentials.Detail{Name: "Profile", Value: p})
+		p = cmp.Or(strings.TrimSpace(account.Fields.WrittenString(bedrockconfig.Profile)), p)
+		details = append(details, credentials.Detail{Name: "AWS profile", Value: p})
 	}
 	details = append(details, hosts...)
 	if maybe {

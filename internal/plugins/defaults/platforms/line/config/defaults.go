@@ -20,8 +20,8 @@ func Register(cfg *config.Config) {
 		{Key: Secret, Title: "Channel secret", About: "The channel secret, which proves that a post comes from LINE.",
 			Help: "It is on the Basic settings tab of your channel.", Default: "", Secret: true, Env: []string{"LINE_CHANNEL_SECRET"}},
 		{Key: PublicURL, Title: "Public address", About: "The public address that LINE reaches this computer at.",
-			Help: "Such as https://bot.example.com. Type it with the webhook path after it into Webhook URL in the console. Files of a " +
-				"reply are served under it for LINE to fetch.", Default: "", Zero: "None", Starts: []string{"https://"},
+			Help: "Type it with the webhook path after it into Webhook URL in the console. Files of a reply are served under it for " +
+				"LINE to fetch.", Default: "", Empty: true, Starts: []string{"https://"},
 			Env: []string{"LINE_PUBLIC_URL"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "LINE", gatewayconfig.Has{})...)
@@ -29,7 +29,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes LINE's posts.",
 			Help: "LINE reaches only public addresses over https, so a tunnel or a proxy forwards to this one. With none, the API takes " +
 				"the posts at /api/platforms/line/events.",
-			Default: "127.0.0.1:8648", Zero: "None", Env: []string{"LINE_WEBHOOK_LISTEN"}, Advanced: true},
+			Default: "127.0.0.1:8648", Empty: true, Env: []string{"LINE_WEBHOOK_LISTEN"}, Advanced: true},
 		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that LINE posts to.",
 			Default: "/line/webhook", Starts: []string{"/"}, Env: []string{"LINE_WEBHOOK_PATH"}, Advanced: true},
 		config.Setting{Key: BaseURL, Title: "Address", About: "The address of LINE's API.", Default: DefaultBaseURL,
@@ -38,8 +38,8 @@ func Register(cfg *config.Config) {
 			Default: DefaultDataURL, Starts: []string{"http://", "https://"}, Env: []string{"LINE_DATA_URL"}, Advanced: true},
 		config.Setting{Key: SlowReply, Title: "Slow reply wait", About: "How long a reply may take before a button to fetch it is sent.",
 			Help: "LINE answers for free within a minute of a message. A slower reply then waits behind the button, which answers for free " +
-				"again once pressed, rather than being pushed at a cost.", Default: 45 * time.Second, Zero: "Never",
-			Min: config.Bound(0), Max: config.Bound(50 * time.Second), Env: []string{"LINE_SLOW_RESPONSE_THRESHOLD"}, Advanced: true},
+				"again once pressed, rather than being pushed at a cost.", Default: 45 * time.Second, Empty: true,
+			Min: config.Bound(time.Second), Max: config.Bound(50 * time.Second), Env: []string{"LINE_SLOW_RESPONSE_THRESHOLD"}, Advanced: true},
 		config.Setting{Key: PendingText, Title: "Slow reply text", About: "The message sent with the button when a reply is slow.",
 			Default: "🤔 Still thinking. Tap below to fetch the answer when it's ready.", Env: []string{"LINE_PENDING_TEXT"}, Advanced: true},
 		config.Setting{Key: ButtonLabel, Title: "Fetch button", About: "The label of the button that fetches a slow reply.",

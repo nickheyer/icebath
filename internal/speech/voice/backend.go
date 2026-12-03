@@ -22,6 +22,18 @@ import (
 type backend struct {
 	client  speechv1connect.SpeechServiceClient
 	profile func() string
+	// session returns the session that asks before a voice action installs a program
+	session func() string
+	// refused gets a refused program install
+	refused func(program string)
+}
+
+// sessionID returns the voice action's session, or nothing.
+func (b *backend) sessionID() string {
+	if b.session == nil {
+		return ""
+	}
+	return b.session()
 }
 
 func (b *backend) voice(ctx context.Context) (*speechv1.VoiceReply, error) {
@@ -35,9 +47,12 @@ func (b *backend) transcribe(ctx context.Context, path string) (speech.Transcrip
 		return speech.Transcript{}, err
 	}
 	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	reply, err := b.client.Transcribe(ctx, &speechv1.TranscribeRequest{Profile: b.profile(), Audio: data, Format: format})
+	reply, err := b.client.Transcribe(ctx, &speechv1.TranscribeRequest{Profile: b.profile(), Audio: data, Format: format, Session: b.sessionID()})
 	if err != nil {
 		return speech.Transcript{}, err
+	}
+	if program := reply.GetInstall().GetProgram(); program != "" && b.refused != nil {
+		b.refused(program)
 	}
 	return heard(reply), nil
 }
@@ -62,7 +77,7 @@ var errFull = errors.New("audio chunk queue stayed full for " + chunkWait.String
 // Speech of text in the voice of the profile as the server makes it, each clip handed over as it starts with its bytes following on its
 // channel
 func (b *backend) speak(ctx context.Context, profile, text string, live bool, each func(c *clip)) error {
-	stream, err := b.client.Speak(ctx, &speechv1.SpeakRequest{Profile: profile, Text: text, Live: live})
+	stream, err := b.client.Speak(ctx, &speechv1.SpeakRequest{Profile: profile, Text: text, Live: live, Session: b.sessionID()})
 	if err != nil {
 		return err
 	}
@@ -82,6 +97,10 @@ func (b *backend) speak(ctx context.Context, profile, text string, live bool, ea
 			return err
 		}
 		switch part := part.GetPart().(type) {
+		case *speechv1.Audio_Install:
+			if b.refused != nil {
+				b.refused(part.Install.GetProgram())
+			}
 		case *speechv1.Audio_Clip:
 			if current != nil {
 				close(current.data)

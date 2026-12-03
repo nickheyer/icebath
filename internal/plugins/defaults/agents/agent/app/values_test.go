@@ -54,10 +54,10 @@ func TestPersonalitiesAreToldAsWritten(t *testing.T) {
 	if said := personaState("${PERSONA}", "calm"); !strings.Contains(said, "${PERSONA}") {
 		t.Errorf("the page says %q", said)
 	}
-	if said := personaState("calm", "calm"); said != "New chats use this personality." {
+	if said := personaState("calm", "calm"); said != "New sessions use this personality." {
 		t.Errorf("the page says %q", said)
 	}
-	if said := personaState("", "calm"); said != "New chats don't use this personality." {
+	if said := personaState("", "calm"); said != "New sessions don't use this personality." {
 		t.Errorf("the page says %q", said)
 	}
 	if text, inUse := personaRemoval("${PERSONA}", "calm"); inUse || !strings.Contains(text, "${PERSONA}") {

@@ -113,6 +113,9 @@ func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*con
 		response.Sections = append(response.Sections, &configv1.Section{Key: section.Key, Parent: section.Parent, Title: section.Title,
 			Description: section.About, Global: cfg.Global(section.Key), Group: string(section.Group), Area: section.Menu(), Into: section.Into})
 		for _, setting := range section.Settings {
+			if !cfg.Shown(setting) {
+				continue
+			}
 			shaped, value, err := s.describe(cfg, section, setting, setting.Key, options)
 			if err != nil {
 				return nil, err
@@ -292,6 +295,12 @@ func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*confi
 	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
+	// What an input stores: an empty one the empty value of a setting that has one, refused for any other; null puts the default back
+	if known {
+		if value, err = setting.Input(value); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+	}
 	// Each secret sent as the mask is put back as it is kept before anything checks the value; the mask alone changes nothing
 	sent := value
 	value, write := cfg.Restored(whole, inside, value)
@@ -363,7 +372,23 @@ func valued(values *config.Config, section config.Section, setting config.Settin
 			message.Help = strings.TrimSpace(message.Help + " " + values.Note(setting, missing))
 		}
 	}
-	message.Shown = shaped.said.Say(value)
+	shown, tag := values.Showing(setting, value)
+	message.Shown, message.From, message.Invalid = shaped.said.Say(shown), tag, values.Invalid(setting)
+	// DefaultShown is the absolute path for an InProfile or InSettings default.
+	if setting.Path != nil && (setting.Path.InProfile || setting.Path.InSettings) && !setting.Empty && setting.Follows == "" && !setting.Secret {
+		resolved, _ := values.Showing(setting, setting.DefaultValue())
+		message.DefaultShown = shaped.said.Say(resolved)
+	}
+	// An entry field with Follows has its resolved value in shown.
+	if entry := setting.Entry; entry != nil && message.Entry != nil {
+		for i, field := range entry.Fields {
+			if field.Follows == "" || field.Secret || i >= len(message.Entry.Fields) {
+				continue
+			}
+			resolved, tag := values.Showing(field, field.DefaultValue())
+			message.Entry.Fields[i].Shown, message.Entry.Fields[i].From = field.Say(resolved), tag
+		}
+	}
 	if setting.Secret {
 		// A secret that is a list or a table is the mask too, said as a secret of text is said; one held by reference is that reference
 		if filled(value) {
@@ -430,7 +455,8 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 		Apply:        applies[setting.Apply],
 		Slash:        setting.Slash,
 		Env:          setting.Env,
-		Zero:         setting.Zero,
+		Empty:        setting.Empty,
+		Nullable:     setting.Nullable,
 		Counts:       setting.Counts,
 		Skill:        setting.Skill,
 		Need:         setting.Need,
@@ -439,9 +465,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 		Custom:       setting.Custom,
 		Picks:        setting.Picks,
 		Ordered:      setting.Ordered,
-		ZeroValue:    k.zeroValue,
 		Unit:         k.unit,
-		Unset:        k.unset,
 		Least:        k.least,
 		Most:         k.most,
 		DefaultValue: k.defaultValue,
@@ -455,7 +479,8 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	if options && said.Names != nil {
 		message.Names = listed(said.Names())
 	}
-	if !setting.Secret {
+	// An Empty setting whose default is a value shows that default, as only its empty text is a chosen nothing
+	if !setting.Secret && !(setting.Empty && setting.IsZero(setting.DefaultValue())) && setting.Follows == "" {
 		message.DefaultShown = k.defaultShown
 		if !k.shown {
 			message.DefaultShown = said.Say(said.DefaultValue())
@@ -527,13 +552,12 @@ func copyOf(template *configv1.Setting) *configv1.Setting {
 		Env:          template.Env,
 		Options:      template.Options,
 		Unit:         template.Unit,
-		Unset:        template.Unset,
 		Help:         template.Help,
 		Advanced:     template.Advanced,
 		Apply:        template.Apply,
 		Slash:        template.Slash,
-		Zero:         template.Zero,
-		ZeroValue:    template.ZeroValue,
+		Empty:        template.Empty,
+		Nullable:     template.Nullable,
 		Counts:       template.Counts,
 		Least:        template.Least,
 		Most:         template.Most,
@@ -569,11 +593,11 @@ type shapes struct {
 // What a setting is whatever value a profile holds, as far as its own fields make it, with what of those fields it was made from
 type kept struct {
 	traits traits
-	// Copies of the default and of the value its zero speaks of, which what is kept was made from
-	held, zeroHeld any
-	kind           configv1.Kind
-	// The default, the zero value and the bounds as YAML, the bounds in words, the unit of a length of time and what one left unset means
-	defaultValue, zeroValue, least, most, bounds, unit, unset string
+	// Copy of the default, which what is kept was made from
+	held any
+	kind configv1.Kind
+	// The default and the bounds as YAML, what an input may be in words, and the unit of a length of time
+	defaultValue, least, most, bounds, unit string
 	// The default in words, held when the setting is no secret and reads no list to say it
 	defaultShown string
 	shown        bool
@@ -581,13 +605,14 @@ type kept struct {
 	found uint64
 }
 
-// Fields of a setting, besides its default and the value its zero speaks of, that what is kept of it is made from: what its zero value is
-// called, what a length of time left unset means, the unit and what a number counts, the bounds, whether it is a secret, which lists it
-// has, and what its entries are called and how many fields they declare
+// traits lists the fields besides Default that shape a kept entry.
 type traits struct {
-	zero, null, counts, noun  string
+	counts, noun, starts      string
 	unit                      time.Duration
 	least, most, min, max     limit
+	path                      config.Path
+	pathed                    bool
+	empty, nullable           bool
 	secret, entry             bool
 	options, optionsOf, names bool
 	fields                    int
@@ -614,9 +639,13 @@ func lengthBound(bound *time.Duration) limit {
 }
 
 func traitsOf(setting config.Setting) traits {
-	t := traits{zero: setting.Zero, null: setting.Null, counts: setting.Counts, unit: setting.Unit, least: numberBound(setting.Least),
-		most: numberBound(setting.Most), min: lengthBound(setting.Min), max: lengthBound(setting.Max), secret: setting.Secret,
-		options: setting.Options != nil, optionsOf: setting.OptionsOf != nil, names: setting.Names != nil}
+	t := traits{counts: setting.Counts, starts: strings.Join(setting.Starts, "\x00"), unit: setting.Unit, least: numberBound(setting.Least),
+		most: numberBound(setting.Most), min: lengthBound(setting.Min), max: lengthBound(setting.Max), empty: setting.Empty,
+		nullable: setting.Nullable,
+		secret:   setting.Secret, options: setting.Options != nil, optionsOf: setting.OptionsOf != nil, names: setting.Names != nil}
+	if setting.Path != nil {
+		t.path, t.pathed = *setting.Path, true
+	}
 	if entry := setting.Entry; entry != nil {
 		t.entry, t.noun, t.fields = true, entry.Noun, len(entry.Fields)
 	}
@@ -674,22 +703,20 @@ func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 	if place == "" {
 		return newKept(setting, t)
 	}
-	if k := m.find(place); k != nil && k.traits == t && alike(k.held, setting.Default) && alike(k.zeroHeld, setting.ZeroValue) {
+	if k := m.find(place); k != nil && k.traits == t && alike(k.held, setting.Default) {
 		return k, nil
 	}
 	held, keep := copied(setting.Default)
-	zeroHeld, zeroCopied := copied(setting.ZeroValue)
-	keep = keep && zeroCopied
-	// What is kept is made from the copies it is compared by, so no later change of the values the setting holds reaches it
+	// What is kept is made from the copy it is compared by, so no later change of the values the setting holds reaches it
 	if keep {
-		setting.Default, setting.ZeroValue = held, zeroHeld
+		setting.Default = held
 	}
 	k, err := newKept(setting, t)
 	if err != nil {
 		return nil, err
 	}
 	if keep {
-		k.held, k.zeroHeld = held, zeroHeld
+		k.held = held
 		m.keep(place, k)
 	}
 	return k, nil
@@ -697,16 +724,11 @@ func (m *shapes) made(setting config.Setting, place string) (*kept, error) {
 
 // What the setting is whatever value a profile holds, as far as its own fields make it
 func newKept(setting config.Setting, t traits) (*kept, error) {
-	k := &kept{traits: t, kind: kinds[setting.Kind()], bounds: setting.Bounds()}
+	k := &kept{traits: t, kind: kinds[setting.Kind()], bounds: setting.Takes()}
 	var err error
-	if setting.Zero != "" {
-		if k.zeroValue, err = encode(setting.Zeroed()); err != nil {
-			return nil, err
-		}
-	}
 	switch setting.Kind() {
 	case config.Duration:
-		k.unit, k.unset = setting.UnitName(), setting.Null
+		k.unit = setting.UnitName()
 		if setting.Min != nil {
 			k.least, _ = encode(setting.Kept(*setting.Min))
 		}

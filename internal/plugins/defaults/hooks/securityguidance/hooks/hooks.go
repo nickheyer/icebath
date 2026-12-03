@@ -242,7 +242,7 @@ func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) *
 	if mode == guidance.First {
 		message += "\n\nThis guidance is given once for each file and pattern in a session: once you weighed it, the same write goes through."
 	} else {
-		message += "\n\nTo let such writes through, choose Warn for On a dangerous write in the Security guidance settings, and unset " +
+		message += "\n\nTo let such writes through, choose Warn for Dangerous writes in the Security guidance settings, and unset " +
 			"SECURITY_GUIDANCE_BLOCK."
 	}
 	return &hooks.Result{Action: hooks.Block, Message: message}

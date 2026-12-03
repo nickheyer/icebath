@@ -82,7 +82,6 @@ func Register(
 		contexts:     engines.Host(),
 		slots:        make(chan struct{}, compressionSlots),
 		terminal:     shells.Host(),
-		learned:      auxiliary.NewState(),
 		life:         newAgentLife(),
 		runs:         map[string]*run{},
 		worktrees:    trees.Host(),
@@ -98,8 +97,18 @@ func Register(
 	agent.async = newDelegations(agent)
 	agent.guard(cfg)
 	agent.approvals.OnYolo(agent.skipped)
+	creds.Counting(agent.seated)
 	stores.OnStart(agent.serve)
-	stores.OnRelease(func(_ context.Context, session string) { agent.async.stop(session) })
+	// A window writes through the sessions service only what it may write here, as the gate lets it: a session run here by another live
+	// window is refused
+	stores.Guarding(agent.writable)
+	// A session deleted lets go of its run here, and of the background subagents it started
+	stores.OnRelease(func(_ context.Context, session string) {
+		agent.async.stop(session)
+		if r := agent.here(session); r != nil {
+			agent.close(r, "")
+		}
+	})
 	registry.Register(&service{agent: agent})
 	providers.Follow(agent)
 	skillset.Register(runner{agent})
@@ -147,19 +156,52 @@ func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Se
 	return session, nil
 }
 
-// Run of the session of the id, which the server holds from now on, when the session runs on the profile a request names, else on its
-// window's, else on the one in use; a session of another profile is not found. The record read to scope the session is the one the run
-// is held from
-func (a *Agent) open(ctx context.Context, profile, id string) (*run, error) {
+// Run to read the session of the id by, when it runs on the profile a request names, else on its window's, else on the one in use; a
+// session of another profile is not found. The run this process has of it, else one made from its record that nothing keeps, owns or
+// writes through, so a look at a session never takes it
+func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
 		return nil, err
 	}
+	if r := a.here(id); r != nil {
+		return r, nil
+	}
+	return a.detached(session), nil
+}
+
+// A run made from the session's record to read it by, which is never kept among those this process runs: what the session runs with
+// as its record says, nothing of a turn
+func (a *Agent) detached(session *sessionsv1.Session) *run {
+	id := session.GetId()
+	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]struct{}{}, client: storedClient(session),
+		overrides: sessions.OverridesOf(session), skills: storedSkills(session), surface: surfaceOf(session), seat: a.seatOf(nil, session, nil)}
+	r.session.Store(&id)
+	return r
+}
+
+// Ongoing sessions of the profile on each account of the provider, across every process working on the profile: the sessions a live
+// process runs, not ended, whose record keeps them on the account of the provider, which "Take turns" gives a new session the account with
+// the fewest of. A clone that has not run yet holds no account, and a subagent counts from the moment it is made on its parent's
+func (a *Agent) seated(ctx context.Context, profile, provider string) (map[string]int, error) {
 	store, err := a.store()
 	if err != nil {
 		return nil, err
 	}
-	return a.runOf(store, session)
+	owned, err := store.Owned(ctx, profile)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, session := range owned {
+		if session.GetEnded() != nil {
+			continue
+		}
+		if account := seatsOf(session)[provider]; account != "" {
+			counts[account]++
+		}
+	}
+	return counts, nil
 }
 
 // Name of the profile a request names, else of its window's, else of the one in use
@@ -176,26 +218,22 @@ func (s *service) Close() error {
 }
 
 func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agentv1.SendResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
-		return nil, err
-	}
 	if err := checkedImages(request.GetMedia()); err != nil {
 		return nil, err
 	}
-	// The session the window leaves for this one ends here only when it is of the same profile; one of another profile ends as the app
-	// exits, with the other sessions of its profile
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	// The session the window leaves for this one ends only when it is of the same profile; one of another profile is left as it is
 	left := request.GetLeft()
-	if left == request.GetSessionId() || left != "" && s.agent.scoped(ctx, request.GetProfile(), left) != nil {
+	if left == request.GetSessionId() || left != "" && (s.agent.scoped(ctx, request.GetProfile(), left) != nil || !s.mayEnd(ctx, left)) {
 		left = ""
 	}
 	if err := s.agent.freeze(ctx, request.GetSessionId(), request.GetClientEnv(), request.GetClientHost()); err != nil {
 		return nil, err
 	}
 	if err := s.agent.launched(ctx, request.GetSessionId(), request.GetLaunch()); err != nil {
-		return nil, err
-	}
-	r, err := s.agent.run(request.GetSessionId())
-	if err != nil {
 		return nil, err
 	}
 	if request.GetYolo() {
@@ -219,14 +257,26 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
-	// Only sessions of the profile end; one of another profile is left as it is
+	// Only sessions of the profile end, and only those the window may write; one of another profile or another window is left as it is
 	var ids []string
 	for _, id := range request.GetSessionIds() {
-		if s.agent.scoped(ctx, request.GetProfile(), id) == nil {
+		if s.agent.scoped(ctx, request.GetProfile(), id) == nil && s.mayEnd(ctx, id) {
 			ids = append(ids, id)
 		}
 	}
 	return &agentv1.FinalizeResponse{Messages: s.agent.Finalize(ctx, ids, request.GetReason())}, nil
+}
+
+// Whether the window of the request may end the session, as the gate would let it write it, without taking it: a session run here only
+// when the window may write its run; one run nowhere here is left to the store's owner check
+func (s *service) mayEnd(ctx context.Context, id string) bool {
+	r := s.agent.here(id)
+	if r == nil {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return s.agent.mayWrite(r, server.WindowID(ctx), server.Own(ctx))
 }
 
 func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) (*agentv1.ObserveResponse, error) {
@@ -237,8 +287,18 @@ func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) 
 	return &agentv1.ObserveResponse{}, nil
 }
 
+// Stops the reply running in the session: nothing to stop where no process runs it, refused where another process runs it
 func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agentv1.StopResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	if s.agent.here(request.GetSessionId()) == nil {
+		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
+			return nil, err
+		}
+		return &agentv1.StopResponse{}, nil
+	}
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	if err := s.agent.Stop(request.GetSessionId()); err != nil {
@@ -247,12 +307,23 @@ func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agen
 	return &agentv1.StopResponse{}, nil
 }
 
+// Watches the session, which never takes it: a session this process runs is joined, any other followed in the store
 func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stream agentv1connect.AgentServiceWatchServerStream) error {
-	r, err := s.agent.open(ctx, request.GetProfile(), request.GetSessionId())
+	session, err := s.agent.inScope(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
-		return err
+		// A window follows its session to the profile it is on now, such as one renamed under it: anyone may read a session, and the state
+		// tells the window the profile. A session that is gone stays not found
+		store, storeErr := s.agent.store()
+		if storeErr != nil {
+			return err
+		}
+		moved, getErr := store.Get(ctx, request.GetSessionId())
+		if getErr != nil {
+			return getErr
+		}
+		session = moved
 	}
-	return s.agent.watch(ctx, r, request.GetSessionId(), request.GetClient(), stream.Send)
+	return s.agent.watchSession(ctx, session, server.WindowID(ctx), stream.Send)
 }
 
 func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agentv1.LiveResponse, error) {
@@ -260,12 +331,29 @@ func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
-	return &agentv1.LiveResponse{Sessions: s.agent.Live(profile)}, nil
+	return &agentv1.LiveResponse{Sessions: s.agent.liveIn(ctx, profile, server.WindowID(ctx), server.Own(ctx))}, nil
+}
+
+func (s *service) Ongoing(ctx context.Context, _ *agentv1.OngoingRequest, stream agentv1connect.AgentServiceOngoingServerStream) error {
+	return s.agent.followOngoing(ctx, server.WindowID(ctx), server.Own(ctx), func(sessions []*agentv1.LiveSession) error {
+		return stream.Send(&agentv1.OngoingResponse{Sessions: sessions})
+	})
 }
 
 func (s *service) Shut(ctx context.Context, request *agentv1.ShutRequest) (*agentv1.ShutResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
+	}
+	if s.agent.here(request.GetSessionId()) != nil {
+		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+			return nil, err
+		}
+	}
+	if request.GetIdle() {
+		if err := s.agent.ShutIdle(request.GetSessionId()); err != nil {
+			return nil, err
+		}
+		return &agentv1.ShutResponse{}, nil
 	}
 	if err := s.agent.Shut(request.GetSessionId()); err != nil {
 		return nil, err
@@ -274,7 +362,7 @@ func (s *service) Shut(ctx context.Context, request *agentv1.ShutRequest) (*agen
 }
 
 func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agentv1.EditResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	removed, err := s.agent.Edit(ctx, request.GetSessionId(), request.GetMessageId(), request.GetText(), request.GetInterrupted())
@@ -288,7 +376,7 @@ func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agen
 }
 
 func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) (*agentv1.ApproveResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	choice := approvals.Once
@@ -306,7 +394,7 @@ func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) 
 }
 
 func (s *service) Confirm(ctx context.Context, request *agentv1.ConfirmRequest) (*agentv1.ConfirmResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	ok, note, err := s.agent.Confirm(ctx, request.GetSessionId(), request.GetCommand(), request.GetDetail())
@@ -317,7 +405,7 @@ func (s *service) Confirm(ctx context.Context, request *agentv1.ConfirmRequest) 
 }
 
 func (s *service) Deny(ctx context.Context, request *agentv1.DenyRequest) (*agentv1.DenyResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	count, err := s.agent.Deny(request.GetSessionId(), approvals.Answer{ID: request.GetId(), All: request.GetAll(), Reason: request.GetReason()})

@@ -51,12 +51,12 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := teamspipelinev1connect.NewTeamsPipelineServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupAutomation,
 		Order:   75,
 		Title:   "Teams meetings",
 		Short:   "Summaries of your Microsoft Teams meetings",
 		Slash:   []string{"teams-pipeline"},
-		Usage:   "[@profile] [status|jobs|job <id>|run <id>|ask <meeting>|subscriptions|maintain|on|off …]",
+		Usage:   "[@profile] [status|jobs|job <id>|run <id>|ask <meeting>|subscriptions|maintain|on|off ...]",
 		Actions: pageKeys,
 		Where:   map[string]string{pageContext: "Teams meetings"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -135,7 +135,7 @@ func (p *page) view(w int) []string {
 	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how the meetings stand…", p.asked, t)}
+		return []string{cards.Spinning("Reading how the meetings stand...", p.asked, t)}
 	case p.err != nil && p.standing == nil:
 		return wrap(render.Bad("How the meetings stand could not be read. "+tui.Reason(p.err), t))
 	}
@@ -276,7 +276,7 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 			"and its summary to the places of the settings?", Verb: "Turn on"}
 	}
 	card.Confirm(question, func() tea.Cmd {
-		p.hub.Busy("Changing it…")
+		p.hub.Busy("Changing it...")
 		return tui.Call(p.hub, func() (*teamspipelinev1.StatusResponse, error) {
 			return p.service.Switch(p.kit.Env.Ctx, &teamspipelinev1.SwitchRequest{Profile: p.profile, On: on})
 		}, func(changed *teamspipelinev1.StatusResponse) tea.Cmd {
@@ -289,7 +289,7 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 
 // Renews the subscriptions that end soon and makes those missing
 func (p *page) maintain() tea.Cmd {
-	p.hub.Busy("Looking after the subscriptions…")
+	p.hub.Busy("Looking after the subscriptions...")
 	return tui.Call(p.hub, func() (*teamspipelinev1.SaidResponse, error) {
 		return p.service.Maintain(p.kit.Env.Ctx, &teamspipelinev1.ProfileRequest{Profile: p.profile})
 	}, func(said *teamspipelinev1.SaidResponse) tea.Cmd {
@@ -303,7 +303,7 @@ func (p *page) retry() tea.Cmd {
 		if job.GetStatus() != "failed" && job.GetStatus() != "retry_scheduled" {
 			continue
 		}
-		p.hub.Busy("Trying " + job.GetTitle() + " again…")
+		p.hub.Busy("Trying " + job.GetTitle() + " again...")
 		return tui.Call(p.hub, func() (*teamspipelinev1.JobResponse, error) {
 			return p.service.Run(p.kit.Env.Ctx, &teamspipelinev1.JobRequest{Profile: p.profile, Id: job.GetId()})
 		}, func(ran *teamspipelinev1.JobResponse) tea.Cmd {

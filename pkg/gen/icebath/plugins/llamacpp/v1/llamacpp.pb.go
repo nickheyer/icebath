@@ -914,7 +914,7 @@ type OverviewResponse struct {
 	Free int64 `protobuf:"varint,18,opt,name=free,proto3" json:"free,omitempty"`
 	// The server starts by itself when a session asks for a local model
 	Enabled bool `protobuf:"varint,19,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Model of new chats where it is a local one
+	// Model of new sessions where it is a local one
 	Primary string `protobuf:"bytes,20,opt,name=primary,proto3" json:"primary,omitempty"`
 	Jobs    []*Job `protobuf:"bytes,21,rep,name=jobs,proto3" json:"jobs,omitempty"`
 	// Why the supervision of the server is not well, empty when it is

@@ -57,16 +57,16 @@ func (r *Registry) Factories() map[provider.APIMode]provider.Factory {
 	return factories
 }
 
-// Registrant whose routes keep the conversation of each session themselves, such as an agent program that holds a thread of its own:
+// Registrant whose routes keep the messages of each session themselves, such as an agent program that holds a thread of its own:
 // icebath's context engine leaves their sessions alone, and compacting one asks the registrant
 type Holder interface {
-	// Whether the route's provider keeps the conversation of its sessions itself
+	// Whether the route's provider keeps the messages of its sessions itself
 	Holds(route provider.Route) bool
-	// Compacts the conversation the route's provider keeps for the session, saying what came of it in a sentence
+	// Compacts the messages the route's provider keeps for the session, saying what came of it in a sentence
 	Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, error)
 }
 
-// Registrant that keeps the conversations of the route's sessions, those of the registries nested in this one included; nil when none does,
+// Registrant that keeps the messages of the route's sessions, those of the registries nested in this one included; nil when none does,
 // and for no registry
 func (r *Registry) holder(route provider.Route) Holder {
 	if r == nil {
@@ -86,12 +86,12 @@ func (r *Registry) holder(route provider.Route) Holder {
 	return nil
 }
 
-// Whether a registrant keeps the conversation of the route's sessions itself
+// Whether a registrant keeps the messages of the route's sessions itself
 func (r *Registry) Holds(route provider.Route) bool {
 	return r.holder(route) != nil
 }
 
-// Compacts the conversation the route's provider keeps for the session, saying what came of it; false when no registrant keeps it
+// Compacts the messages the route's provider keeps for the session, saying what came of it; false when no registrant keeps it
 func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (string, bool, error) {
 	found := r.holder(route)
 	if found == nil {
@@ -107,7 +107,7 @@ func (r *Registry) Client(route provider.Route) (provider.Client, error) {
 		return nil, err
 	}
 	if r.host != nil && r.host.providers != nil {
-		if spec, ok := r.host.providers.Spec(route.Spec); ok && spec.Prepare != nil {
+		if spec, ok := r.host.providers.RouteSpec(route); ok && spec.Prepare != nil {
 			client = &prepared{registry: r, client: client, prepare: spec.Prepare}
 		}
 	}

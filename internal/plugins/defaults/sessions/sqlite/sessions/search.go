@@ -184,10 +184,11 @@ func (s *store) Search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*ses
 
 // Matches of the query by the route it takes, and the route
 func (s *store) search(ctx context.Context, r *sessionsv1.SearchRequest) ([]*sessionsv1.Hit, string, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, "", err
 	}
+	defer done()
 	query := sanitize(r.GetQuery())
 	if query == "" {
 		return nil, "empty", nil

@@ -32,13 +32,13 @@ type made struct {
 // its address, and only when the server refuses without one its token; for one of the catalog only the values it can't run without.
 // Nothing is kept until the last step succeeds, and a server that signs in is kept once you signed in
 func (s *servers) add() tea.Cmd {
-	s.hub.Busy("Reading the catalog…")
+	s.hub.Busy("Reading the catalog...")
 	return tui.Call(s.hub, func() (*mcpv1.CatalogResponse, error) {
 		return s.service.Catalog(s.kit.Env.Ctx, &mcpv1.CatalogRequest{Profile: s.profile})
 	}, func(response *mcpv1.CatalogResponse) tea.Cmd {
 		s.hub.Quiet()
 		entries := map[string]*mcpv1.Entry{}
-		choices := []tui.Choice{{ID: "", Title: "A server of your own", Detail: "A command on this computer, or an address"}}
+		choices := []tui.Choice{{ID: "", Title: "Your own server", Detail: "A command on this computer, or an address"}}
 		for _, entry := range response.GetEntries() {
 			if entry.GetInstalled() || entry.GetProblem() != "" {
 				continue
@@ -58,7 +58,7 @@ func (s *servers) add() tea.Cmd {
 
 // Steps of a server of your own: its name, how it connects, then what that way needs
 func (s *servers) own(f *tui.Flow) tea.Cmd {
-	name := cards.Field{ID: "name", Label: "Name", Help: "A name for the server, such as github. Use lower case letters, digits, - and _.",
+	name := cards.Field{ID: "name", Label: "Name", Help: "Lower case letters, digits, - and _.",
 		Check: s.free}
 	return f.Ask("", []cards.Field{name}, "", func(named map[string]string) tea.Cmd {
 		server := strings.TrimSpace(named["name"])
@@ -104,7 +104,7 @@ func (s *servers) free(typed string) string {
 func (s *servers) reach(f *tui.Flow, name, url string) tea.Cmd {
 	settings := map[string]any{"enabled": true, "url": url}
 	data, _ := json.Marshal(settings)
-	s.hub.Busy("Trying " + url + "…")
+	s.hub.Busy("Trying " + url + "...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
 		return s.service.Probe(s.kit.Env.Ctx, &mcpv1.ProbeRequest{Profile: s.profile, Name: name, Settings: string(data), ConnectTimeout: probeWait})
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
@@ -125,7 +125,7 @@ func (s *servers) reach(f *tui.Flow, name, url string) tea.Cmd {
 
 // Keeps a server's token among the values and the server with the header that sends it
 func (s *servers) bearer(f *tui.Flow, name string, settings map[string]any, token string) tea.Cmd {
-	s.hub.Busy("Saving the token…")
+	s.hub.Busy("Saving the token...")
 	return tui.Call(s.hub, func() (*mcpv1.SaveBearerResponse, error) {
 		return s.service.SaveBearer(s.kit.Env.Ctx, &mcpv1.SaveBearerRequest{Profile: s.profile, Name: name, Token: token})
 	}, func(r *mcpv1.SaveBearerResponse) tea.Cmd {
@@ -143,7 +143,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 	request := &mcpv1.LoginRequest{Profile: s.profile, Name: name, Settings: string(data)}
 	// What a sign-in that did not let icebath in left behind, such as the client it signed up as, goes with the server that is not added
 	forget := func(said string) tea.Cmd {
-		s.hub.Busy("Undoing the sign-in…")
+		s.hub.Busy("Undoing the sign-in...")
 		return tui.Async(func() func() tea.Cmd {
 			s.undo(name, made{signed: true})
 			return func() tea.Cmd { return s.hub.Fail(said) }
@@ -201,7 +201,7 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 // sign-in for one that signs in. The notice of the catalog not shown yet goes on the sign-in page, else with the note that it was added
 func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]string, notice string) tea.Cmd {
 	name := entry.GetName()
-	s.hub.Busy("Adding " + name + "…")
+	s.hub.Busy("Adding " + name + "...")
 	return tui.Call(s.hub, func() (map[string]any, error) {
 		ctx := s.kit.Env.Ctx
 		dir := ""
@@ -247,7 +247,7 @@ func (s *servers) keepValues(f *tui.Flow, name string, settings map[string]any, 
 		return s.added(f, name, settings, "", notice, kept)
 	}
 	ctx := s.kit.Env.Ctx
-	s.hub.Busy("Adding " + name + "…")
+	s.hub.Busy("Adding " + name + "...")
 	return tui.Async(func() func() tea.Cmd {
 		var failed error
 		for _, key := range slices.Sorted(maps.Keys(values)) {
@@ -287,7 +287,7 @@ func (s *servers) added(f *tui.Flow, name string, settings map[string]any, after
 	if err != nil {
 		return s.hub.Fail(err.Error())
 	}
-	s.hub.Busy("Adding " + name + "…")
+	s.hub.Busy("Adding " + name + "...")
 	ctx := s.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
 		saved, err := s.service.Save(ctx, &mcpv1.SaveRequest{Profile: s.profile, Name: name, Settings: string(data)})

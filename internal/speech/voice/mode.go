@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 )
 
-// Silent recordings in a row that end voice chat
+// Silent recordings in a row that end voice mode
 const silentLimit = 3
 
 // Runes of spoken text kept to tell the speaker's own sound from a person talking over it
@@ -37,9 +37,11 @@ type Events struct {
 	Silent func()
 	// Talking over a reply that was still being written, which the app stops
 	Interrupted func()
-	// The wake phrase was heard: of the profile, which names the chat it is for when the phrases of the profiles are told apart, and whether
+	// The wake phrase was heard: of the profile, which names the session it is for when the phrases of the profiles are told apart, and whether
 	// Start a new session is on
 	Woke func(phrase, profile string, routed, fresh bool)
+	// Refused gets a refused program install, which turns voice off
+	Refused func(program string)
 }
 
 // Voice input of the app
@@ -74,9 +76,19 @@ type Mode struct {
 // recordings a capture that died left behind are removed
 func New(sp *speech.Speech, client speechv1connect.SpeechServiceClient, profile func() string, events Events) *Mode {
 	m := &Mode{speech: sp, backend: &backend{client: client, profile: profile}, events: events}
+	m.backend.refused = func(program string) {
+		if m.events.Refused != nil {
+			m.events.Refused(program)
+		}
+	}
 	m.player = &player{speech: sp, volume: m.beepVolume}
 	go sweep(keepRecordings)
 	return m
+}
+
+// SessionOf sets the function that names a voice action's session, which asks before a program installs.
+func (m *Mode) SessionOf(session func() string) {
+	m.backend.session = session
 }
 
 func (m *Mode) beepVolume() float64 {
@@ -333,7 +345,7 @@ func (m *Mode) tally(spoke, held bool, where string) (bool, int) {
 	return false, m.silent
 }
 
-// Tells the app voice chat ended: by a stop phrase, else by silence
+// Tells the app voice mode ended: by a stop phrase, else by silence
 func (m *Mode) halt(stop bool, said string) {
 	switch {
 	case stop && m.events.Stopped != nil:
@@ -350,7 +362,7 @@ type ending struct {
 }
 
 var (
-	heardStop    = ending{where: "stop_continuous", failed: "failed to stop/transcribe recorder: %s", halts: "ending voice chat"}
+	heardStop    = ending{where: "stop_continuous", failed: "failed to stop/transcribe recorder: %s", halts: "ending voice mode"}
 	heardSilence = ending{where: "_continuous_on_silence", failed: "continuous transcription failed: %s", halts: "ending loop", trace: true}
 )
 
@@ -529,7 +541,7 @@ type Turn struct {
 	cut bool
 }
 
-// Opens the speech of a reply now being written in a chat on the profile, as the profile's own settings say, read as the reply starts:
+// Opens the speech of a reply now being written in a session on the profile, as the profile's own settings say, read as the reply starts:
 // its words read aloud as they arrive while Speak replies is on and a voice can read them, whether the message was typed or spoken and
 // whether voice input is on or off; the thinking sound meanwhile, which belongs to reading a reply aloud; and talking over it heard while
 // voice input is on with Interrupt by talking. Speech that sounds is cut first
@@ -684,7 +696,7 @@ func (m *Mode) Cut() {
 }
 
 // Silences the speech of the reply, what sounds and what is still to come of it, with the next message not told of it: for Speak replies
-// turned off, the stop key, or the chat of the reply closing
+// turned off, the stop key, or the session of the reply closing
 func (m *Mode) Hush() {
 	m.mu.Lock()
 	turn := m.turn

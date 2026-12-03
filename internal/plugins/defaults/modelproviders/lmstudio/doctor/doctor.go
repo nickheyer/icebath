@@ -32,7 +32,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		Limit: 30 * time.Second, Run: c.server}}
 }
 
-// Each LM Studio provider of the profile: its server answers with its models, the model of new chats is one it has and the context
+// Each LM Studio provider of the profile: its server answers with its models, the model of new sessions is one it has and the context
 // asked fits it; what it holds loaded now, said beside
 func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	keyed, primary, hasPrimary := c.providers.Primary()
@@ -43,7 +43,7 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 			continue
 		}
 		asked++
-		route, err := c.credentials.Route(instance, "")
+		route, err := c.credentials.Route(ctx, instance, "", nil)
 		if err != nil {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " can't be reached with what the profile keeps of it",
 				Detail: doctor.Said(err), Key: instance.ID + ":route", Fix: "Look at the LM Studio provider in /providers."})
@@ -79,8 +79,8 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		switch {
 		case err != nil:
 		case !listed:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "LM Studio has no model " + model + ", the model of new chats",
-				Key: instance.ID + ":model", Fix: "Download " + model + " in LM Studio, or pick one it has as the model of new chats in /model."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "LM Studio has no model " + model + ", the model of new sessions",
+				Key: instance.ID + ":model", Fix: "Download " + model + " in LM Studio, or pick one it has as the model of new sessions in /model."})
 		case most > 0 && cfg.GetInt(lmstudioconfig.Context) > most:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: fmt.Sprintf("%s takes at most %s tokens, fewer than Context size asks", model,
 				strs.Thousands(most)), Key: instance.ID + ":context",

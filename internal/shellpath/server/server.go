@@ -28,13 +28,13 @@ func (s *service) Report(ctx context.Context, _ *shellpathv1.ReportRequest) (*sh
 	response := &shellpathv1.ReportResponse{Running: report.Running, Settling: report.Settling, Here: !server.Remote(ctx)}
 	for _, it := range report.Items {
 		response.Items = append(response.Items, &shellpathv1.Item{Group: it.Group, Title: it.Title, Value: it.Value, State: string(it.State),
-			Detail: it.Detail, Fix: it.Fix, Repairs: it.Repairs, Key: it.Key})
+			Detail: it.Detail, Fix: it.Fix, Repairs: it.Repairs, Key: it.Key, Files: it.Files})
 	}
 	return response, nil
 }
 
-func (s *service) SetUp(ctx context.Context, _ *shellpathv1.SetUpRequest) (*shellpathv1.SetUpResponse, error) {
-	lines, running, err := s.shells.SetUp(ctx)
+func (s *service) SetUp(ctx context.Context, request *shellpathv1.SetUpRequest) (*shellpathv1.SetUpResponse, error) {
+	lines, running, err := s.shells.SetUp(ctx, request.GetFiles())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

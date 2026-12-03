@@ -109,6 +109,16 @@ func (r *registrant) Compacted(cfg *config.Config, session string) {
 	}
 }
 
+// Files changed under the session from outside it, such as a checkpoint put back: what it read of them is no longer what they hold
+func (r *registrant) Outdated(cfg *config.Config, session, folder string, paths []string) {
+	r.memory.mu.Lock()
+	t := r.memory.sessions[sessionKey(cfg, session)]
+	r.memory.mu.Unlock()
+	if t != nil {
+		r.memory.outdated(t, folder, paths)
+	}
+}
+
 // Whether a file tool can run: the profile's terminal backend can
 func (r *registrant) available(env *tools.Env) bool { return r.terminal.CheckFor(env) == nil }
 

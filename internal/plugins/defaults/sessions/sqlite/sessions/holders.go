@@ -206,5 +206,5 @@ func refusal(task, path string, holders []holder, force bool) string {
 	}
 	return strings.Join(append(lines,
 		"Changing the database while another process writes to it can stop every agent from replying. Nothing was lost.",
-		"Quit the other icebath windows and servers first, then try again."), "\n")
+		"Quit the other icebath terminals and servers first, then try again."), "\n")
 }

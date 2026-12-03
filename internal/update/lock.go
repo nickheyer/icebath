@@ -23,7 +23,7 @@ type holder struct {
 
 // The holder in words: what it does, where and since when
 func (h holder) said() string {
-	where := "another icebath window"
+	where := "another icebath terminal"
 	if h.Purpose == "server" {
 		where = "icebath server"
 	}

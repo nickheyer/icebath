@@ -278,7 +278,7 @@ func (b *bridge) node(ctx context.Context) (string, map[string]string, error) {
 	if named := strings.TrimSpace(cfg.GetString(photonconfig.Node)); named != "" {
 		return packages.Lookup(fsx.ExpandHome(named), env), env, nil
 	}
-	runner, err := b.packages.Ensure(ctx, cfg, packages.Node, packages.Ensuring{Base: env})
+	runner, err := b.packages.Ensure(b.consenting(ctx), cfg, packages.Node, packages.Ensuring{Base: env})
 	if err != nil {
 		return "", nil, errors.New("Node could not be set up, which iMessage through Photon needs. " + strs.Full(err.Error()))
 	}
@@ -288,6 +288,14 @@ func (b *bridge) node(ctx context.Context) (string, map[string]string, error) {
 			"your own under Node program.")
 	}
 	return found.Binary, runner.Env, nil
+}
+
+// consenting returns ctx with a consent that gives a missing program to the chat apps page and refuses.
+func (b *bridge) consenting(ctx context.Context) context.Context {
+	return packages.WithConsent(ctx, func(_ context.Context, program, _ string) error {
+		b.link.Needs(program)
+		return errors.New("Install " + program + " in /chatapps " + photonconfig.Name + ".")
+	})
 }
 
 // Whether the program came with other packages than those installed beside it: its lock was written since npm last installed them
@@ -309,7 +317,7 @@ func (b *bridge) install(ctx context.Context, base map[string]string) error {
 	if present && !stale(dir) {
 		return nil
 	}
-	runner, err := b.packages.Ensure(ctx, b.link.Config, packages.NPM, packages.Ensuring{Base: base})
+	runner, err := b.packages.Ensure(b.consenting(ctx), b.link.Config, packages.NPM, packages.Ensuring{Base: base})
 	if err != nil {
 		return errors.New("npm could not be set up, which installs what iMessage through Photon needs. " + strs.Full(err.Error()))
 	}
@@ -648,7 +656,7 @@ func (b *bridge) current() *running {
 // connection
 func (b *bridge) run(ctx context.Context) {
 	cfg := b.link.Config
-	probeEvery, mostHung := cfg.GetDuration(photonconfig.ProbeInterval), max(cfg.GetInt(photonconfig.ProbeFailures), 1)
+	probeEvery, mostHung := cfg.GetDuration(photonconfig.ProbeInterval), cfg.GetInt(photonconfig.ProbeFailures)
 	var enrolled sync.Once
 	for tries := 0; ; {
 		program, err := launch(b, ctx)

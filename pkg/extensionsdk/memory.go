@@ -61,7 +61,7 @@ type MemoryDelegation struct {
 //
 // icebath opens the service as it is picked and before the first call of a process of the extension, and asks it as the sessions of the
 // profile go: each turn as it begins, what it recalls for each message, each finished exchange and the recall readied for the next turn,
-// what a compaction is about to fold away, the work of each subagent once it ended, the whole conversation as a session closes and as its
+// what a compaction is about to fold away, the work of each subagent once it ended, the whole session as it closes and as its
 // context is compacted, and each change of the agent's notes. A subagent runs without the memory of the session that delegated: nothing
 // of its turns reaches the service but its work once it ended. An extension that stops is started again by the next call, which Open
 // readies first. A whole extension:
@@ -125,7 +125,7 @@ type MemoryProvider struct {
 	Delegated func(ctx context.Context, session string, delegation MemoryDelegation) error
 	// Keeps one finished exchange of a session
 	Sync func(ctx context.Context, session string, exchange MemoryExchange) error
-	// Keeps what it wants of the whole conversation of a session that closed, and of one whose context was compacted
+	// Keeps what it wants of every message of a session that closed, and of one whose context was compacted
 	Ended     func(ctx context.Context, session string, conversation []MemoryExchange) error
 	Compacted func(ctx context.Context, session string, conversation []MemoryExchange) error
 	// Handed what a compaction of a session is about to fold away, the exchanges of the person and the agent alone, so it keeps what
@@ -141,7 +141,7 @@ type MemoryProvider struct {
 	Close func(ctx context.Context) error
 }
 
-// Exchanges of a conversation as the protocol carries them
+// Exchanges of a session as the protocol carries them
 func memoryExchanges(conversation []*protocolv1.MemoryExchange) []MemoryExchange {
 	out := make([]MemoryExchange, len(conversation))
 	for i, exchange := range conversation {

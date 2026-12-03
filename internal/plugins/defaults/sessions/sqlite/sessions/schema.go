@@ -30,7 +30,17 @@ CREATE TABLE IF NOT EXISTS sessions (
 	id TEXT PRIMARY KEY,
 	profile TEXT NOT NULL,
 	source TEXT NOT NULL,
-	created_source TEXT,
+	surface TEXT NOT NULL DEFAULT '',
+	owner TEXT NOT NULL DEFAULT '',
+	owner_since REAL,
+	relation TEXT NOT NULL DEFAULT '',
+	conversation_id TEXT NOT NULL DEFAULT '',
+	subagent_id TEXT,
+	transcript_path TEXT,
+	account TEXT NOT NULL DEFAULT '',
+	effort TEXT NOT NULL DEFAULT '',
+	speed TEXT NOT NULL DEFAULT '',
+	route_from TEXT NOT NULL DEFAULT '',
 	user_id TEXT,
 	session_key TEXT,
 	chat_id TEXT,
@@ -141,36 +151,19 @@ CREATE TABLE IF NOT EXISTS session_admissions (
 	admission_id TEXT NOT NULL UNIQUE,
 	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
 	text TEXT NOT NULL,
-	status TEXT NOT NULL CHECK (status IN ('queued', 'started', 'unknown', 'terminal')),
-	outcome TEXT,
-	backend_id TEXT,
+	status TEXT NOT NULL CHECK (status IN ('queued', 'started', 'unknown')),
+	owner TEXT NOT NULL DEFAULT '',
 	created_at REAL NOT NULL,
 	started_at REAL,
-	settled_at REAL,
 	attempts INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS session_turn_leases (
-	session_id TEXT PRIMARY KEY,
-	holder TEXT NOT NULL,
-	acquired_at REAL NOT NULL,
-	expires_at REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS compression_locks (
-	session_id TEXT PRIMARY KEY,
-	holder TEXT NOT NULL,
-	acquired_at REAL NOT NULL,
-	expires_at REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS backend_heartbeats (
-	backend_id TEXT PRIMARY KEY,
-	pid INTEGER NOT NULL,
-	started_at REAL NOT NULL,
-	last_heartbeat REAL NOT NULL,
-	profile TEXT NOT NULL DEFAULT '',
-	host TEXT NOT NULL DEFAULT ''
+-- Sessions each write changed, and the process that wrote, which the watchers of other processes read
+CREATE TABLE IF NOT EXISTS changes (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	writer TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	at REAL NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS gateway_routing (
@@ -199,8 +192,12 @@ CREATE INDEX IF NOT EXISTS idx_sessions_peer ON sessions(source, user_id, chat_i
 CREATE INDEX IF NOT EXISTS idx_sessions_handoff ON sessions(handoff_state, started_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_prompt ON sessions(system_prompt_hash);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_title_unique ON sessions(profile, title) WHERE title IS NOT NULL;
--- Sessions an agent delegated to, by the session that delegated, so the subagents of a few sessions are found without reading every one
-CREATE INDEX IF NOT EXISTS ` + delegateIndex + ` ON sessions(json_extract(CASE WHEN json_valid(model_config) THEN model_config ELSE '{}' END, '$.` + delegateKey + `'));
+-- Sessions that came from a session, by that session and how, so the subagents of a few sessions are found without reading every one
+CREATE INDEX IF NOT EXISTS ` + relationIndex + ` ON sessions(parent_session_id, relation);
+-- Sessions of one conversation in the order compression continued it
+CREATE INDEX IF NOT EXISTS idx_sessions_conversation ON sessions(conversation_id, started_at);
+-- Sessions a process runs now
+CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner) WHERE owner <> '';
 -- Sessions of a profile that keep a goal, so the goals are found without reading every session; its key holds no column a message moves
 CREATE INDEX IF NOT EXISTS ` + goalIndex + ` ON sessions(profile)
 	WHERE json_extract(CASE WHEN json_valid(model_config) THEN model_config ELSE '{}' END, '$.` + goalKey + `') IS NOT NULL;
@@ -212,8 +209,23 @@ CREATE INDEX IF NOT EXISTS idx_messages_session_shown ON messages(session_id, id
 -- Messages by time, which a scan for a search walks newest or oldest first so it stops once it found enough
 CREATE INDEX IF NOT EXISTS ` + timeIndex + ` ON messages(timestamp, id);
 CREATE INDEX IF NOT EXISTS idx_admissions_pending ON session_admissions(session_id, status, seq);
-CREATE INDEX IF NOT EXISTS idx_turn_leases_expires ON session_turn_leases(expires_at);
-CREATE INDEX IF NOT EXISTS idx_compression_locks_expires ON compression_locks(expires_at);
+CREATE INDEX IF NOT EXISTS idx_changes_at ON changes(at);
+
+-- Every row written of a session is noted with the process that wrote it, so the watchers of other processes hear which sessions changed
+CREATE TRIGGER IF NOT EXISTS sessions_changed_insert AFTER INSERT ON sessions
+BEGIN
+	INSERT INTO changes (writer, session_id, at) VALUES (` + writerFunction + `(), new.id, (julianday('now') - 2440587.5) * 86400.0);
+END;
+
+CREATE TRIGGER IF NOT EXISTS sessions_changed_update AFTER UPDATE ON sessions
+BEGIN
+	INSERT INTO changes (writer, session_id, at) VALUES (` + writerFunction + `(), new.id, (julianday('now') - 2440587.5) * 86400.0);
+END;
+
+CREATE TRIGGER IF NOT EXISTS sessions_changed_delete AFTER DELETE ON sessions
+BEGIN
+	INSERT INTO changes (writer, session_id, at) VALUES (` + writerFunction + `(), old.id, (julianday('now') - 2440587.5) * 86400.0);
+END;
 
 -- An edit in place of any column of a message moves neither the count of messages nor the highest id, so it moves this revision of the
 -- session the message was in and of the one it is in; what is kept of a transcript keys on the three
@@ -240,17 +252,13 @@ BEGIN
 END;
 `
 
-// Keys of the model settings of sessions the store finds sessions by along indexes of their own: the session whose agent delegated to the
-// session, and the goal the session keeps
-const (
-	delegateKey = "_delegate_from"
-	goalKey     = "_goal"
-)
+// Key of the model settings of sessions holding the goal a session keeps, which an index of its own finds
+const goalKey = "_goal"
 
-// Indexes of the sessions by those keys
+// Indexes of the sessions by their goal and by the session they came from
 const (
-	delegateIndex = "idx_sessions_delegate"
 	goalIndex     = "idx_sessions_goal"
+	relationIndex = "idx_sessions_relation"
 )
 
 // Index of the messages by time
@@ -317,8 +325,7 @@ END;
 
 // Sessions whose messages the trigram index holds, over the sessions alias given
 func trigramSessions(alias string) string {
-	return alias + ".source NOT IN ('" + strings.Join(trigramExcluded, "', '") + "') AND json_extract(CASE WHEN json_valid(" + alias + ".model_config) THEN " + alias +
-		".model_config ELSE '{}' END, '$._delegate_from') IS NULL"
+	return alias + ".source NOT IN ('" + strings.Join(trigramExcluded, "', '") + "')"
 }
 
 // Index of three character runs, which finds Chinese, Japanese and Korean words the word index can't split
@@ -422,7 +429,7 @@ var indexTriggers = slices.Concat(wordIndex.triggerNames(), trigramIndex.trigger
 // Shape of a session database, read from the statements that make it, the trigram and bigram indexes' included. The function of the bigram
 // index is made known to the driver first, as its statements name it
 func declare(ctx context.Context) (*sqlitex.Schema, error) {
-	if err := registerBigrams(); err != nil {
+	if err := registerFunctions(); err != nil {
 		return nil, err
 	}
 	return sqlitex.Declare(ctx, schema, ftsSchema, trigramSchema, bigramSchema)

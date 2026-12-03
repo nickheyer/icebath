@@ -24,7 +24,7 @@ type kinds struct{}
 
 func (kinds) Specs() []provider.Spec {
 	return []provider.Spec{{Name: "robot", DisplayName: "Robot", BaseURL: "acp://robot", Mode: provider.ModeACP, Auth: provider.AuthOAuth,
-		AuthType: provider.AuthTypeExternalProcess, ProcessCommand: "sh", ProcessArgs: []string{"--stdio"},
+		ProcessCommand: "sh", ProcessArgs: []string{"--stdio"},
 		ProcessCommandEnvVars: []string{"ROBOT_COMMAND"}, ProcessArgsEnvVar: "ROBOT_ARGS", StaticModels: []string{"robot"},
 		AccountCard: map[string]string{"cli_command": "robot login", "install": "npm install -g robot"}}}
 }

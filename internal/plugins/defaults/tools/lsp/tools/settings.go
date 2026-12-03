@@ -15,10 +15,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shortest idle time a server is stopped after, as the idle setting's help says; its setting can't hold it as its least, which would also
-// raise the zero that means never
-const minIdle = 30 * time.Second
-
 // One entry of the servers setting, by id: as it is read for use, and as it is written, every ${NAME} kept, for what is shown of it
 type serverEntry struct {
 	id      string
@@ -48,13 +44,10 @@ type settings struct {
 func (m *Manager) read(cfg *config.Config) settings {
 	s := settings{enabled: cfg.GetBool(lspconfig.Enabled), waitMode: cfg.GetString(lspconfig.WaitMode), wait: cfg.GetDuration(lspconfig.WaitTimeout),
 		warmup: cfg.GetDuration(lspconfig.WarmupTimeout), retry: cfg.GetDuration(lspconfig.BrokenRetry), idle: cfg.GetDuration(lspconfig.IdleTimeout),
-		auto: cfg.GetBool(lspconfig.InstallWhenNeeded), bundle: cfg.GetString(lspconfig.PowerShellBundle), commands: map[string][]string{},
+		auto: cfg.GetBool(lspconfig.InstallWhenNeeded), bundle: cfg.GetPath(lspconfig.PowerShellBundle), commands: map[string][]string{},
 		envs: map[string]map[string]string{}, inits: map[string]map[string]any{}, disabled: map[string]bool{}}
 	if s.waitMode != lspconfig.WaitDocument && s.waitMode != lspconfig.WaitFull {
 		s.waitMode = lspconfig.WaitDocument
-	}
-	if s.idle > 0 && s.idle < minIdle {
-		s.idle = minIdle
 	}
 	excludes, ok := tools.Folders(cfg, lspconfig.ExcludeRoots)
 	for i, pattern := range excludes {

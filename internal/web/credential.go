@@ -10,53 +10,57 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Credential of a kind of model provider for a web backend or tool: from the provider of that kind the profile has, the account the
-// rotation gives with its sign-in renewed when due, else from the environment when the profile has none
-func Credential(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string) (credentials.Credential, bool) {
-	return credential(providers, creds, cfg, kind, creds.Route)
+// Credential of a kind of model provider for a web backend or tool, for a call about to go out under the context given: from the provider
+// of that kind the profile has, the account its choice gives with its sign-in renewed when due. A key of the kind found in the profile's
+// environment or another program adds the provider to the profile the first time it is needed
+func Credential(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string) (credentials.Credential, bool) {
+	route, ok := creds.Kind(ctx, providers, cfg, kind)
+	if !ok {
+		return credentials.Credential{}, false
+	}
+	return carried(providers, creds, cfg, kind, route)
 }
 
 // Credential of a kind as Credential gives it, for a page or a standing that shows whether a backend, tool or service can be used rather
-// than a call about to go out: the account of the provider glanced at, nothing renewed or probed while the page waits and what is due
-// done behind, so the next look shows it
-func GlanceCredential(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string) (credentials.Credential, bool) {
-	return credential(providers, creds, cfg, kind, creds.Glance)
-}
-
-// Credential of a kind, the account of the provider of that kind the profile has routed by the way given
-func credential(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string,
-	routing func(instance provider.Instance, model string) (provider.Route, error)) (credentials.Credential, bool) {
-	for _, instance := range providers.Instances(cfg) {
-		if instance.Known && instance.Spec.Name == kind {
-			route, err := routing(instance, "")
-			if err != nil {
-				return credentials.Credential{}, false
-			}
-			credential, ok := creds.Credential(credentials.Carried(instance, route))
-			credential.APIKey = route.APIKey
-			return credential, ok && strings.TrimSpace(credential.APIKey) != ""
-		}
+// than a call about to go out: read as it is kept, nothing renewed or added; a key found where Credential would add the provider from
+// counts
+func ViewCredential(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string) (credentials.Credential, bool) {
+	if route, ok := creds.KindView(providers, cfg, kind); ok {
+		return carried(providers, creds, cfg, kind, route)
+	}
+	if _, ok := providers.First(cfg, kind); ok {
+		return credentials.Credential{}, false
 	}
 	spec, ok := providers.Spec(kind)
-	if !ok {
+	if !ok || spec.Hidden {
 		return credentials.Credential{}, false
 	}
 	credential, ok := creds.Detect(cfg, spec)
 	return credential, ok && strings.TrimSpace(credential.APIKey) != ""
 }
 
+// Credential of the account the route of the profile's provider of the kind carries, with the key the route goes out with
+func carried(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string, route provider.Route) (credentials.Credential, bool) {
+	instance, ok := providers.First(cfg, kind)
+	if !ok {
+		return credentials.Credential{}, false
+	}
+	credential, ok := creds.Credential(credentials.Carried(instance, route))
+	credential.APIKey = route.APIKey
+	return credential, ok && strings.TrimSpace(credential.APIKey) != ""
+}
+
 // Renews the Grok sign-in of the profile now, after xAI refused a call made with it
 func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config) error {
-	for _, instance := range providers.Instances(cfg) {
-		if instance.Known && instance.Spec.Name == XAIOAuth {
-			route, err := creds.Route(instance, "")
-			if err != nil {
-				return err
-			}
-			return creds.Refresh(ctx, credentials.Carried(instance, route), true)
-		}
+	instance, ok := providers.First(cfg, XAIOAuth)
+	if !ok {
+		return credentials.ErrNotRenewable
 	}
-	return credentials.ErrNotRenewable
+	route, err := creds.Route(ctx, instance, "", nil)
+	if err != nil {
+		return err
+	}
+	return creds.Refresh(ctx, credentials.Carried(instance, route), true)
 }
 
 // Address of direct calls to xAI
@@ -78,17 +82,17 @@ type XAI struct {
 	Source string
 }
 
-// Bearer of direct calls to xAI: the API key first when preferred, else the Grok sign in first, the sign-in renewed when due. An address
-// set in ICEBATH_XAI_BASE_URL or XAI_BASE_URL is used only over HTTPS on x.ai, so the bearer never leaves xAI
-func XAIBearer(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
-	return XAIBearerFrom(cfg, preferKey, func(kind string) (credentials.Credential, bool) { return Credential(providers, creds, cfg, kind) })
+// Bearer of direct calls to xAI under the context given: the API key first when preferred, else the Grok sign in first, the sign-in
+// renewed when due. An address set in ICEBATH_XAI_BASE_URL or XAI_BASE_URL is used only over HTTPS on x.ai, so the bearer never leaves xAI
+func XAIBearer(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
+	return XAIBearerFrom(cfg, preferKey, func(kind string) (credentials.Credential, bool) { return Credential(ctx, providers, creds, cfg, kind) })
 }
 
 // Bearer of direct calls to xAI as XAIBearer gives it, for a page or a standing that shows whether xAI can be used rather than a call about
-// to go out: the credential of each kind glanced at as GlanceCredential reads it
-func GlanceXAIBearer(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
+// to go out: the credential of each kind read as ViewCredential reads it
+func ViewXAIBearer(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
 	return XAIBearerFrom(cfg, preferKey, func(kind string) (credentials.Credential, bool) {
-		return GlanceCredential(providers, creds, cfg, kind)
+		return ViewCredential(providers, creds, cfg, kind)
 	})
 }
 

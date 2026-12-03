@@ -236,10 +236,11 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 			return nil, served, &outwaited{err: last, label: label, waits: c.steps.Tries(), waited: c.steps.Waited(), why: cut}
 		}
 		a.rested(r)
-		if instance, route, err = a.current(r); err != nil {
+		if instance, route, err = a.step(ctx, r); err != nil {
 			a.outlasted(r, c, OutcomeGaveUp)
 			return nil, route, err
 		}
+		a.recordRoute(ctx, r, settings, instance, route)
 	}
 }
 
@@ -440,7 +441,7 @@ func (a *Agent) rested(r *run) {
 	a.restore(r)
 	r.mu.Lock()
 	if f := r.failover; f != nil {
-		f.next = 0
+		f.tried = nil
 	}
 	r.mu.Unlock()
 	a.transports.Rested(r.sessionID())

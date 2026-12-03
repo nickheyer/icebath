@@ -29,7 +29,7 @@ func readPages(kit *tui.Kit, service vaultv1connect.VaultServiceClient, name str
 	}
 	for _, source := range listed.GetSources() {
 		pages = append(pages, tui.Page{Title: source.GetDisplayName(), About: "A password manager",
-			Words: source.GetName() + " password manager logins", Argument: source.GetName(), Keys: []string{managerSection(source.GetName()) + "."}})
+			Words: source.GetName() + " password manager accounts logins", Argument: source.GetName(), Keys: []string{managerSection(source.GetName()) + "."}})
 	}
 	return pages
 }

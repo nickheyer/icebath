@@ -263,12 +263,18 @@ func (s *store) mend(ctx context.Context) {
 	}
 }
 
-func (s *store) mendOnce(ctx context.Context) (bool, error) {
-	db, err := s.read(ctx)
+// Whether the indexes still need work, as unmended says, read from the database
+func (s *store) needs(ctx context.Context) (bool, bool, error) {
+	db, done, err := s.read(ctx)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	stale, running, err := s.unmended(ctx, db)
+	defer done()
+	return s.unmended(ctx, db)
+}
+
+func (s *store) mendOnce(ctx context.Context) (bool, error) {
+	stale, running, err := s.needs(ctx)
 	if err != nil || !stale && !running {
 		return err == nil, err
 	}
@@ -282,7 +288,11 @@ func (s *store) mendOnce(ctx context.Context) (bool, error) {
 		if !locked {
 			return nil
 		}
-		if s.isStale(ctx, db) {
+		stale, _, err := s.needs(ctx)
+		if err != nil {
+			return err
+		}
+		if stale {
 			log.Warn().Msg("Rebuilding the detached session search index from the stored messages; searches scan them until it is done")
 			if err := s.reindex(ctx); err != nil {
 				return err
@@ -308,10 +318,11 @@ func (s *store) remend() {
 }
 
 func (s *store) Indexing(ctx context.Context) (*sessionsv1.Indexing, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	indexed, total, running, err := progressOf(ctx, db, wordBackfill)
 	if err != nil || !running {
 		return nil, err

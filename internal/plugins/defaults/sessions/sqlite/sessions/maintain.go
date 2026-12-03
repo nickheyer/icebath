@@ -86,23 +86,27 @@ func size(path string) int64 {
 }
 
 func (s *store) optimize(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	db, err := s.open(ctx)
-	if err != nil {
-		return err
-	}
 	if refused := refusal("Freeing space", s.path, foreignHolders(s.path), r.GetForce()); refused != "" {
 		return &sessions.HeldError{Text: refused}
 	}
 	before := size(s.path)
-	progress("Tidying the search index and compacting the session database…", sessions.ToneSaid)
+	progress("Tidying the search index and compacting the session database...", sessions.ToneSaid)
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return err
+	}
 	merged := s.optimizeIndexes(ctx, db)
+	done()
 	if err := s.vacuum(ctx); err != nil {
 		return fmt.Errorf("The session database could not be compacted: %s", strs.Sentence(err.Error()))
 	}
 	after := size(s.path)
-	var pages, pageSize int64
-	if db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages) == nil && db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize) == nil {
-		after = pages * pageSize
+	if db, done, err := s.read(ctx); err == nil {
+		var pages, pageSize int64
+		if db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages) == nil && db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&pageSize) == nil {
+			after = pages * pageSize
+		}
+		done()
 	}
 	progress("Tidied "+strs.Count(merged, "search index")+".", sessions.ToneGood)
 	change := "which freed " + bytesOf(before-after)
@@ -157,11 +161,12 @@ func freeSpace(path string) (int64, bool) {
 }
 
 func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	db, err := s.open(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return err
 	}
 	drift, err := s.indexDrift(ctx, db)
+	done()
 	if err != nil {
 		return err
 	}
@@ -197,18 +202,18 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 		if !locked {
 			return errors.New("Another icebath is rebuilding the search index right now. Run this again once it finishes.")
 		}
-		stale, running, err := s.unmended(ctx, db)
+		stale, running, err := s.needs(ctx)
 		if err != nil {
 			return err
 		}
 		// A rebuild left unfinished goes on from where it stopped; anything else starts over
 		if stale || !running {
-			progress("  Rebuilding the search index…", sessions.ToneSaid)
+			progress("  Rebuilding the search index...", sessions.ToneSaid)
 			if err := s.reindex(ctx); err != nil {
 				return err
 			}
 		} else {
-			progress("  Going on with the rebuild that was interrupted…", sessions.ToneSaid)
+			progress("  Going on with the rebuild that was cut short...", sessions.ToneSaid)
 		}
 		last := time.Time{}
 		return s.fill(ctx, false, func(label string, indexed, total int64) {
@@ -238,45 +243,53 @@ func (s *store) optimizeStorage(ctx context.Context, r *sessionsv1.MaintainReque
 }
 
 func (s *store) cleanMarkers(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	db, err := s.open(ctx)
-	if err != nil {
-		return err
-	}
 	// A dry run tells only what it would clear
 	if !r.GetDryRun() {
-		progress("Looking for replies saved as a bare tool marker…", sessions.ToneSaid)
+		progress("Looking for replies saved as a bare tool marker...", sessions.ToneSaid)
 	}
 	// Replies of the sessions of the profile the request names, of every profile for none
 	of, args := "", []any{}
 	if profile := r.GetProfile(); profile != "" {
 		of, args = " AND session_id IN (SELECT id FROM sessions WHERE profile = ?)", []any{profile}
 	}
-	// The replies that are a bare marker, and the sessions they are in
-	find := func(q querier) ([]int64, []string, error) {
+	// The replies that are a bare marker, the session of each, and the sessions they are in
+	find := func(q querier) ([]int64, []string, []string, error) {
 		rows, err := q.QueryContext(ctx, `SELECT id, session_id, COALESCE(content, '') FROM messages WHERE role = 'assistant' AND tool_calls IS NOT `+
 			`NULL AND tool_calls <> ''`+of, args...)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		defer rows.Close()
 		var ids []int64
-		var held []string
+		var in, held []string
 		for rows.Next() {
 			var id int64
 			var session, content string
 			if err := rows.Scan(&id, &session, &content); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			if staleMarker.MatchString(strings.TrimSpace(content)) {
 				ids = append(ids, id)
+				in = append(in, session)
 				if !slices.Contains(held, session) {
 					held = append(held, session)
 				}
 			}
 		}
-		return ids, held, rows.Err()
+		return ids, in, held, rows.Err()
 	}
-	ids, held, err := find(db)
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return err
+	}
+	ids, _, held, err := find(db)
+	if err == nil && len(ids) > 0 && !r.GetDryRun() && r.GetBackup() {
+		backup := fmt.Sprintf("%s.pre-clean-markers-backup-%s", s.path, time.Now().Format("20060102_150405"))
+		if _, err = db.ExecContext(ctx, `VACUUM INTO ?`, backup); err == nil {
+			progress("  Backed up the database to "+backup+".", sessions.ToneSaid)
+		}
+	}
+	done()
 	if err != nil {
 		return err
 	}
@@ -287,28 +300,45 @@ func (s *store) cleanMarkers(ctx context.Context, r *sessionsv1.MaintainRequest,
 		progress("Would clear the text of "+strs.Count(len(ids), "reply")+" in "+strs.Count(len(held), "session")+".", sessions.ToneSaid)
 		return nil
 	}
-	if r.GetBackup() {
-		backup := fmt.Sprintf("%s.pre-clean-markers-backup-%s", s.path, time.Now().Format("20060102_150405"))
-		if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-			return err
-		}
-		progress("  Backed up the database to "+backup+".", sessions.ToneSaid)
-	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		found, in, err := find(tx)
+		found, in, _, err := find(tx)
 		if err != nil {
 			return err
 		}
-		ids, held = found, in
-		for _, id := range found {
+		// The replies of a session another live process runs are left to that process, which alone writes its transcript; each session is
+		// checked here, in the transaction that clears its replies
+		ids, held = nil, nil
+		left := map[string]bool{}
+		for i, id := range found {
+			session := in[i]
+			spared, checked := left[session]
+			if !checked {
+				err := s.check(ctx, tx, session, false)
+				if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
+					spared = true
+				} else if err != nil {
+					return err
+				}
+				left[session] = spared
+			}
+			if spared {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = '' WHERE id = ?`, id); err != nil {
 				return err
+			}
+			ids = append(ids, id)
+			if !slices.Contains(held, session) {
+				held = append(held, session)
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	if len(held) == 0 {
+		return &sessions.Unneeded{Text: "Nothing was cleared. The sessions with these replies are running in another terminal."}
 	}
 	s.changed(held...)
 	progress("Cleared the text of "+strs.Count(len(ids), "reply")+" in "+strs.Count(len(held), "session")+".", sessions.ToneGood)
@@ -415,8 +445,8 @@ func (s *store) repair(ctx context.Context, r *sessionsv1.MaintainRequest, progr
 	if err != nil {
 		return err
 	}
-	// A repair reads and rebuilds the bigram index through connections of its own, which need the index's function
-	if err := registerBigrams(); err != nil {
+	// A repair reads and rebuilds the store through connections of its own, which need the store's functions
+	if err := registerFunctions(); err != nil {
 		return err
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -456,15 +486,22 @@ func (s *store) repair(ctx context.Context, r *sessionsv1.MaintainRequest, progr
 		return err
 	}
 	if r.GetBackup() {
-		progress("Repairing it, after making a backup…", sessions.ToneSaid)
+		progress("Repairing it, after making a backup...", sessions.ToneSaid)
 	} else {
-		progress("Repairing it…", sessions.ToneSaid)
+		progress("Repairing it...", sessions.ToneSaid)
 	}
+	var backup, strategy string
+	operate := func() error {
+		var err error
+		backup, strategy, err = s.surgery(ctx, path, r.GetBackup())
+		return err
+	}
+	// The file in use is repaired with it closed and no read or write of this process in flight
 	if s.inUse(path) {
-		// Copying the file opens it, and closing that would drop this process's locks on it
-		s.Close()
+		err = s.exclusively(operate)
+	} else {
+		err = operate()
 	}
-	backup, strategy, err := s.surgery(ctx, path, r.GetBackup())
 	if backup != "" {
 		progress("  Backed up the database to "+backup+".", sessions.ToneSaid)
 	}
@@ -502,7 +539,7 @@ func (s *store) recovered(ctx context.Context, path string) string {
 // Brings a database that opens cleanly into the layout of this version in place, under the lock of its first open, after a backup when
 // asked for
 func (s *store) relayout(ctx context.Context, path string, backup bool, progress sessions.Progress) error {
-	progress("Repairing it…", sessions.ToneSaid)
+	progress("Repairing it...", sessions.ToneSaid)
 	err := s.reopen(ctx, path, func() error {
 		if !backup {
 			return nil
@@ -549,8 +586,13 @@ func (s *store) setAside(ctx context.Context, path string, progress sessions.Pro
 // when it is the one in use; the store opens it again when it is next asked for
 func (s *store) reopen(ctx context.Context, path string, before func() error) error {
 	if s.inUse(path) {
-		s.Close()
+		return s.exclusively(func() error { return s.firstOpen(ctx, path, before) })
 	}
+	return s.firstOpen(ctx, path, before)
+}
+
+// Readies the file with the function and opens it with a store of its own, under the lock of its first open
+func (s *store) firstOpen(ctx context.Context, path string, before func() error) error {
 	return sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		if !locked {
 			return errors.New("another icebath is opening the session database right now. Run the repair again in a moment")
@@ -623,7 +665,6 @@ func (s *store) surgery(ctx context.Context, path string, keepBackup bool) (stri
 			return errors.New("another icebath is repairing the session database right now, so this repair stopped. Run it again once the other " +
 				"finishes")
 		}
-		s.Close()
 		if healthy, _ := probe(ctx, path); healthy {
 			strategy = "already_healthy"
 			return nil
@@ -767,10 +808,15 @@ func (s *store) journalMode(ctx context.Context, r *sessionsv1.MaintainRequest, 
 	if target != sqliteconfig.WAL && target != sqliteconfig.Delete {
 		return errors.New("The journal mode must be delete or wal.")
 	}
+	// The file in use is switched with it closed and no read or write of this process in flight
 	if s.inUse(path) {
-		// Reading the header opens the file, and closing that would drop this process's locks on it
-		s.Close()
+		return s.exclusively(func() error { return s.switchMode(ctx, r, path, target, progress) })
 	}
+	return s.switchMode(ctx, r, path, target, progress)
+}
+
+// Switches the journal mode of the file at the path to the target
+func (s *store) switchMode(ctx context.Context, r *sessionsv1.MaintainRequest, path, target string, progress sessions.Progress) error {
 	current := headerMode(path)
 	if current == target {
 		return &sessions.Unneeded{Text: fmt.Sprintf("The journal mode of %s is already %s.", path, target)}

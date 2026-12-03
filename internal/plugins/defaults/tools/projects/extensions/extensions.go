@@ -22,7 +22,7 @@ type answers struct {
 }
 
 // Where the sessions of a profile work, which extensions read and move: the folder of a session with its repository, worktree and
-// project, and the move of a session to another folder under the rules of a person's /cd from a chat
+// project, and the move of a session to another folder under the rules of a person's /cd from a chat app
 func Register(registry *extensions.Registry, host *projects.Projects, stores *sessions.Registry) {
 	a := answers{projects: host, sessions: stores}
 	registry.Register(extensions.Parts{Serve: []extensions.Answer{
@@ -30,7 +30,7 @@ func Register(registry *extensions.Registry, host *projects.Projects, stores *se
 			Trust: "Reads the folder each of your sessions works in, with its project and git branch, and hears when a session moves.",
 			Limit: 30 * time.Second, Often: 600, Serve: a.folder},
 		{Request: &protocolv1.SessionCd{}, Name: "session_cd", Grant: "cd", Noun: "moves of your sessions to other folders",
-			Trust: "Moves your sessions to work in other folders inside the one each works in or of a project, as /cd does from a chat.",
+			Trust: "Moves your sessions to work in other folders inside the one each works in or of a project, as /cd does from a chat app.",
 			Limit: 30 * time.Second, Often: 30, Together: 2, Serve: a.cd},
 	}})
 }
@@ -52,7 +52,7 @@ func (a answers) folder(ctx context.Context, asker extensions.Asker, request pro
 	return a.where(ctx, session.GetDirectory()), nil
 }
 
-// Moves a session of the extension's profile to another folder, as /cd does from a chat
+// Moves a session of the extension's profile to another folder, as /cd does from a chat app
 func (a answers) cd(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.SessionCd)
 	if err := asker.Owned(ctx, asked.GetSession()); err != nil {

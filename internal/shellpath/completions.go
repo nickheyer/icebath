@@ -22,11 +22,11 @@ import (
 func (s *ShellPath) complete(ctx context.Context, in install.Install) ([]string, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	return s.writeCompletions(ctx, in)
+	return s.writeCompletions(ctx, in, nil)
 }
 
-// Writes the completions as complete does, the changes to the shells held by the caller
-func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install) ([]string, error) {
+// Writes the completions like complete, with the caller holding the shells' changes. A non-nil may limits the files it writes
+func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, may func(string) bool) ([]string, error) {
 	if !s.config.GetBool(shellpathconfig.Completions) {
 		return nil, nil
 	}
@@ -41,7 +41,7 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install) ([
 		if ctx.Err() != nil {
 			return shells, ctx.Err()
 		}
-		if !completes(c, home, login) {
+		if !completes(c, home, login) || may != nil && !may(c.Path) {
 			continue
 		}
 		script, err := cli.Completion(c.Script)
@@ -55,6 +55,9 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install) ([
 		}
 		files = append(files, c.Path)
 		for _, rc := range c.RC {
+			if may != nil && !may(rc) && !slices.Contains(install.ShellLines(rc), c.Line) {
+				continue
+			}
 			if _, err := install.AddShellLine(rc, c.Line); err != nil {
 				errs = append(errs, fmt.Errorf("%s could not be given the line that loads the completions of %s: %v.", rc, c.Shell.Title(), err))
 				continue

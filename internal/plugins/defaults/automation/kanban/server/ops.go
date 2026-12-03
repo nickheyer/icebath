@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
@@ -27,7 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bytes of the end of a log a chat is shown when the words name no --tail
+// Bytes of the end of a log a session or a chat app is shown when the words name no --tail
 const chatTail = 3000
 
 // Longest the outcome of a write-up or a split waits to be told in the session that asked, as the session may still be answering
@@ -86,14 +87,15 @@ func (v *Verbs) place(ctx context.Context, from From) (board.Subscription, bool,
 		return board.Subscription{}, false, err
 	}
 	sub := board.Subscription{Profile: cmp.Or(session.GetProfile(), from.Profile)}
-	if peer := session.GetPeer(); peer.GetChatId() != "" {
+	// A session a chat app has now follows in its chat; one the person took back to this computer follows in the session
+	if peer, surface := session.GetPeer(), sessions.Surface(session); peer.GetChatId() != "" && !access.Local(surface) {
 		// The server or workspace the chat is part of, which an app posts into the chat through, is kept with where the session came
 		// from; an origin that does not read leaves it out
 		var origin struct {
 			Scope string `json:"scope_id"`
 		}
 		json.Unmarshal([]byte(peer.GetOrigin()), &origin)
-		sub.Place, sub.Chat, sub.Thread, sub.Kind, sub.Person, sub.Scope, sub.Mode = session.GetSource(), peer.GetChatId(),
+		sub.Place, sub.Chat, sub.Thread, sub.Kind, sub.Person, sub.Scope, sub.Mode = surface, peer.GetChatId(),
 			peer.GetThreadId(), peer.GetChatType(), peer.GetUserId(), origin.Scope, board.ModeBoth
 		return sub, true, nil
 	}
@@ -557,7 +559,7 @@ func (v *Verbs) runs(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Log of the task's worker, or its last bytes; in a chat its last bytes when the words name none, so a long log does not flood it
+// Log of the task's worker, or its last bytes; for words typed in a session its last bytes when the words name none, so a long log does not flood it
 func (v *Verbs) log(c *call) (string, error) {
 	id, err := c.One("Name the task whose log to read.")
 	if err != nil {
@@ -661,7 +663,7 @@ func (v *Verbs) events(c *call) (string, error) {
 }
 
 // Where a follow the words name goes, and how a person reads where that is: the chat --app and --chat name, or the session --session
-// names, else the place the words were typed in. Words typed in a chat follow in that chat alone
+// names, else the place the words were typed in. Words typed in a session or a chat app follow there alone
 func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 	app, chat, session, thread := strings.ToLower(c.Value("app")), c.Value("chat"), c.Value("session"), c.Value("thread")
 	as := cmp.Or(strings.TrimSpace(c.from.Profile), profile.Default)
@@ -676,7 +678,7 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 		}
 		return sub, "here", nil
 	case c.from.Chat:
-		return board.Subscription{}, "", errors.New("Words typed in a chat follow a task in that chat alone, so there /kanban takes no " +
+		return board.Subscription{}, "", errors.New("Words typed in a session or a chat app follow a task there alone, so there /kanban takes no " +
 			"--app, --chat, --thread, --kind or --session.")
 	case session != "" && (app != "" || chat != "" || thread != "" || c.Has("kind")):
 		return board.Subscription{}, "", c.Wrong("Name a chat with --app and --chat, or a session with --session, not both.")
@@ -893,7 +895,7 @@ func (v *Verbs) dispatch(c *call) (string, error) {
 		lines = append(lines, fmt.Sprintf("  - %s  ->  %s  @ %s%s", started.Task, started.Assignee, cmp.Or(started.Workspace, "-"), tag))
 	}
 	if len(result.Defaulted) > 0 {
-		lines = append(lines, fmt.Sprintf("Auto-assigned to %s (setting Default profile): %s",
+		lines = append(lines, fmt.Sprintf("Auto-assigned to %s (setting Fallback profile): %s",
 			strings.TrimSpace(cast.ToString(v.config.Written(kanbanconfig.DefaultAssignee))),
 			strings.Join(result.Defaulted, ", ")))
 	}

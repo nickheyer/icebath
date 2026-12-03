@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How often the profiles looked after are gone over for the checks of updates that are due
+// How soon a check held back by On battery is tried again
 const updateTick = time.Minute
 
 // Newer files a check found for an installed extension
@@ -167,26 +167,46 @@ func (r *Review) Quiet() bool {
 	return !r.Widened && !r.Dangerous && !r.Caution && len(r.Missing) == 0 && !r.Builds
 }
 
-// Starts what the host does in the background as the sessions start: the profile in use looked after, then the extensions of every profile
-// looked after checked for updates as often as that profile's settings say, the quiet updates put in when they say so. It ends with the
-// sessions or the host, a check under way with it
+// Start checks each attended profile's installed extensions for updates as often as its settings say, and puts quiet ones in. It sleeps
+// until the earliest check or project idle end is due, and an install, a removal, a settings change or a project's extensions starting
+// wake it. It stops with the sessions or the host.
 func (h *Extensions) Start(ctx context.Context) {
-	h.attend(h.config.Profile())
 	h.Go(func() {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(h.ctx, cancel)()
+		// Each attended profile's settings wake the loop when they change
+		follows := map[string]func(){}
+		defer func() {
+			for _, stop := range follows {
+				stop()
+			}
+		}()
 		checked := map[string]time.Time{}
 		for {
+			var next time.Time
+			soon := func(at time.Time) {
+				if next.IsZero() || at.Before(next) {
+					next = at
+				}
+			}
 			for _, profile := range h.attending() {
 				cfg := h.Config(profile)
+				if follows[profile] == nil {
+					follows[profile] = cfg.Follow(h.rouse)
+				}
 				every := cfg.GetDuration(extensionsconfig.UpdateCheck)
-				if ctx.Err() != nil || every <= 0 || time.Since(checked[profile]) < every || Safe(cfg) || !h.config.Exists(profile) {
+				if ctx.Err() != nil || every <= 0 || Safe(cfg) || !h.config.Exists(profile) || len(h.Installed(cfg)) == 0 {
+					continue
+				}
+				if due := checked[profile].Add(every); time.Now().Before(due) {
+					soon(due)
 					continue
 				}
 				// The check and the updates it puts in fetch new versions with nobody asking, so they wait for the computer to be plugged
 				// in as On battery says of downloads
 				if power.Held(cfg, power.Downloads, "The look for updates of the extensions of "+profile) {
+					soon(time.Now().Add(updateTick))
 					continue
 				}
 				checked[profile] = time.Now()
@@ -195,16 +215,40 @@ func (h *Extensions) Start(ctx context.Context) {
 				if cfg.GetBool(extensionsconfig.AutoApply) {
 					h.applyQuiet(ctx, cfg)
 				}
+				soon(checked[profile].Add(every))
 			}
 			// The code of a project's extensions ends once no session worked in the project for its idle time
 			h.sweepPlaces()
+			if at, ok := h.placesDue(); ok {
+				soon(at)
+			}
+			var timer *time.Timer
+			var tick <-chan time.Time
+			if !next.IsZero() {
+				timer = time.NewTimer(max(time.Until(next), 0))
+				tick = timer.C
+			}
 			select {
 			case <-ctx.Done():
+			case <-tick:
+			case <-h.roused:
+			}
+			if timer != nil {
+				timer.Stop()
+			}
+			if ctx.Err() != nil {
 				return
-			case <-time.After(updateTick):
 			}
 		}
 	})
+}
+
+// rouse wakes the update loop, once however often it is called before the loop looks.
+func (h *Extensions) rouse() {
+	select {
+	case h.roused <- struct{}{}:
+	default:
+	}
 }
 
 // Puts in every update found that asks nothing of the person

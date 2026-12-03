@@ -644,7 +644,7 @@ func (r *reading) text(expr ast.Expr) (string, bool) {
 // Registry copy by the type of the literal that holds it: the fields that hold copy
 var copyFields = map[string][]string{
 	module + "/internal/config.Section":   {"Title", "About"},
-	module + "/internal/config.Setting":   {"Title", "About", "Help", "Zero", "Counts", "Null"},
+	module + "/internal/config.Setting":   {"Title", "About", "Help", "Counts"},
 	module + "/internal/config.Option":    {"Title", "About"},
 	module + "/internal/config.Entry":     {"Noun", "Name"},
 	module + "/internal/config.GroupInfo": {"Title"},

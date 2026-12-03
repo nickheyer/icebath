@@ -93,12 +93,12 @@ func (s *snapshots) open() tea.Cmd {
 				if one == nil {
 					return nil
 				}
-				l.Confirm(cards.Question{Text: "Remove the snapshot " + one.GetId() + "?", Verb: "Remove", Deletes: true},
+				l.Confirm(cards.Question{Text: "Remove " + one.GetId() + "?", Verb: "Remove", Deletes: true},
 					func() tea.Cmd { return s.remove(one) })
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the snapshots…")
+				s.hub.Busy("Reading the snapshots...")
 				return s.load()
 			},
 		},
@@ -106,7 +106,7 @@ func (s *snapshots) open() tea.Cmd {
 	s.list.ToggleDetail()
 	hub, cmd := s.kit.Show(SnapshotsScreen, s.list)
 	s.hub = hub
-	s.hub.Busy("Reading the snapshots…")
+	s.hub.Busy("Reading the snapshots...")
 	return tea.Batch(cmd, s.load())
 }
 
@@ -187,9 +187,9 @@ func (s *snapshots) load() tea.Cmd {
 
 // Asks a label and takes a snapshot under it
 func (s *snapshots) take() tea.Cmd {
-	field := cards.Field{ID: "label", Label: "Label", Help: "A word or two that says what it is before, such as before trying a new model."}
+	field := cards.Field{ID: "label", Label: "Label"}
 	return s.kit.AskAny(s.hub, "Take a snapshot", field, "Take it", func(label string) tea.Cmd {
-		s.hub.Busy("Taking a snapshot…")
+		s.hub.Busy("Taking a snapshot...")
 		return tui.Call(s.hub, func() (*backupv1.SnapshotResponse, error) {
 			return s.service.Snapshot(s.kit.Env.Ctx, &backupv1.SnapshotRequest{Label: label})
 		}, func(taken *backupv1.SnapshotResponse) tea.Cmd {
@@ -209,7 +209,7 @@ func (s *snapshots) restore(one *backupv1.Snapshot) tea.Cmd {
 }
 
 func (s *snapshots) remove(one *backupv1.Snapshot) tea.Cmd {
-	s.hub.Busy("Removing the snapshot " + one.GetId() + "…")
+	s.hub.Busy("Removing the snapshot " + one.GetId() + "...")
 	return tui.Call(s.hub, func() (*backupv1.RemoveSnapshotResponse, error) {
 		return s.service.RemoveSnapshot(s.kit.Env.Ctx, &backupv1.RemoveSnapshotRequest{Id: one.GetId()})
 	}, func(*backupv1.RemoveSnapshotResponse) tea.Cmd {
@@ -219,7 +219,7 @@ func (s *snapshots) remove(one *backupv1.Snapshot) tea.Cmd {
 
 // Removes the oldest snapshots past those the settings keep
 func (s *snapshots) prune() tea.Cmd {
-	s.hub.Busy("Removing old snapshots…")
+	s.hub.Busy("Removing old snapshots...")
 	return tui.Call(s.hub, func() (*backupv1.PruneSnapshotsResponse, error) {
 		return s.service.PruneSnapshots(s.kit.Env.Ctx, &backupv1.PruneSnapshotsRequest{})
 	}, func(pruned *backupv1.PruneSnapshotsResponse) tea.Cmd {

@@ -38,9 +38,9 @@ func Register(registry *migrate.Registry) {
 		Options: []migrate.Option{
 			{ID: instructions, Title: "Instructions and rules", About: "AGENTS.md and your rules, as the agent's notes"},
 			{ID: servers, Title: "MCP servers", About: "The servers of mcp.json, their secrets with keys"},
-			{ID: projects, Title: "MCP servers of projects", About: "Servers of the projects Cursor opened, for every session here", Off: true},
+			{ID: projects, Title: "Project MCP servers", About: "Servers of the projects Cursor opened, for every session here", Off: true},
 			{ID: skills, Title: "Skills", About: "Skills of its folder, scanned before they come"},
-			{ID: commands, Title: "Commands its agent may run", About: "Its allowed and denied shell commands, as the allowlist here"},
+			{ID: commands, Title: "Allowed commands", About: "Its allowed and denied shell commands, as the allowlist here"},
 		},
 	}})
 }

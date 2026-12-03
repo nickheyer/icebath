@@ -184,8 +184,8 @@ func TestSessionsHandedOverGetAThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.handed(g.ctx, link)
-	if session, _ := store.Get(g.ctx, other.GetId()); session.GetSource() != "tui" {
-		t.Fatalf("the session went to %s", session.GetSource())
+	if session, _ := store.Get(g.ctx, other.GetId()); session.GetSurface() != "tui" {
+		t.Fatalf("the session went to %s", session.GetSurface())
 	}
 	// With one session for everyone in the chat, it goes on in the chat itself
 	if err := cfg.Set(gatewayconfig.GroupPerUser, false); err != nil {

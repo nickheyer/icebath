@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	textVideoModel     = "grok-imagine-video"
+	textVideoModel     = xaiconfig.DefaultVideoModel
 	imageVideoModel    = "grok-imagine-video-1.5"
 	defaultLength      = 8
 	defaultExtension   = 6
@@ -127,7 +127,7 @@ func (s *Services) Extend(ctx context.Context, job *generation.Job, prompt, vide
 
 // Runs a flow with xAI's bearer, an error it left becoming the failure of the call
 func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, model, aspect string, flow func(bearer web.XAI) (generation.Result, error)) generation.Result {
-	bearer, ok := s.bearer(cfg)
+	bearer, ok := s.bearer(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: xaiconfig.Name, Prompt: prompt}.Fail(noVideoKey, "auth_required")
 	}
@@ -266,7 +266,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 	}
 	status, raw, err := send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
 	if err == nil && status == 401 && bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, s.providers, s.creds, cfg) == nil {
-		if renewed, ok := s.bearer(cfg); ok {
+		if renewed, ok := s.bearer(ctx, cfg); ok {
 			bearer = renewed
 			status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
 		}

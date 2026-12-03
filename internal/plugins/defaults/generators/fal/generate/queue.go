@@ -49,13 +49,9 @@ func ready(cfg *config.Config) bool {
 	return key(cfg) != ""
 }
 
-// Address of FAL's queue
+// queue returns the address of FAL's queue on the host the settings name.
 func queue(cfg *config.Config) string {
-	host := strings.TrimSpace(cfg.GetString(falconfig.RunHost))
-	if host == "" {
-		host = falconfig.QueueRun
-	}
-	return "https://queue." + host + "/"
+	return "https://queue." + strings.TrimSpace(cfg.GetString(falconfig.RunHost)) + "/"
 }
 
 // Failed status FAL answered, carrying what it said

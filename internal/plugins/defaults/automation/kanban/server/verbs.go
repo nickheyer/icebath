@@ -35,8 +35,8 @@ type From struct {
 	Profile, Session string
 	// A person a chat app limits to some of its commands, who runs only the verbs that read
 	Limited bool
-	// Typed in a chat through /kanban rather than on the Kanban screen or over the HTTP API: they name files only inside the folder the
-	// chat's session works in, follow tasks only in that chat, and a long answer is cut to what a chat shows
+	// Typed in a session or a chat app through /kanban rather than on the Kanban screen or over the HTTP API: they name files only inside
+	// the folder the session works in, follow tasks only there, and a long answer is cut to what one message of a chat app takes
 	Chat bool
 }
 
@@ -47,7 +47,7 @@ const guide = "**/kanban** — manage the shared task board.\n" +
 	"  `list` (alias `ls`)   List tasks on the current board\n" +
 	"  `show <id>`           Task details, comments and events\n" +
 	"  `stats`               Per-status and per-assignee counts\n" +
-	"  `create <title>…`     Add a task (this chat follows it)\n" +
+	"  `create <title>…`     Add a task (this session follows it)\n" +
 	"  `comment <id> <msg>`  Add a comment\n" +
 	"  `attach <id> <path>`  Attach a file of this computer; `attachments <id>` lists them\n" +
 	"  `complete <id>…`      Mark tasks done\n" +
@@ -344,7 +344,7 @@ func (c *call) targets(words []string) []string {
 }
 
 // File of this computer the words name: ~ for the home folder, and a relative path read in the folder the session they were typed in works
-// in. Words typed in a chat name only a file inside that folder; the Kanban screen and the HTTP API name any file of this computer
+// in. Words typed in a session name only a file inside that folder; the Kanban screen and the HTTP API name any file of this computer
 func (v *Verbs) path(c *call, typed string) (string, error) {
 	text := strings.TrimSpace(typed)
 	path := fsx.ExpandHome(text)
@@ -367,10 +367,10 @@ func (v *Verbs) path(c *call, typed string) (string, error) {
 	case !c.from.Chat:
 		return path, nil
 	case folder == "":
-		return "", errors.New("This chat works in no folder, so /kanban names no file of this computer from it. Name the file on the " +
+		return "", errors.New("This session works in no folder, so /kanban names no file of this computer from it. Name the file on the " +
 			"Kanban screen of the terminal app.")
 	case !fsx.Inside(path, folder):
-		return "", fmt.Errorf("From a chat, /kanban names only files inside the folder the chat works in, %s, and %s is outside it. Name "+
+		return "", fmt.Errorf("From a session, /kanban names only files inside the folder the session works in, %s, and %s is outside it. Name "+
 			"the file on the Kanban screen of the terminal app.", folder, path)
 	}
 	return path, nil

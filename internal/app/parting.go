@@ -41,12 +41,6 @@ func (r *Registry) Parting(ctx context.Context, own bool) []string {
 	return out
 }
 
-// Tells the app whether the server the window runs on is this process's own, so what it says as it quits says what ends with it, and what
-// it says as it is suspended to the shell what waits with it
-func (a *App) Owns(own bool) {
-	a.own = own
-}
-
 // Prints the goodbye of the style the window wore last, then what the registrants have to say unless the setting is off, once the window
 // is gone, after the terminal is given back so it stays in the scrollback; a blank line above it, nothing when none has a word
 func (a *App) part(ctx context.Context, settings configv1connect.ConfigServiceClient, out io.Writer) {

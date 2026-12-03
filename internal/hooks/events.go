@@ -136,7 +136,7 @@ type Prompt struct {
 	Turn    string `json:"turn_id"`
 	// What the user sent
 	Message string `json:"user_message"`
-	// The conversation, the message last
+	// The session's messages, the message last
 	History []map[string]any `json:"conversation_history"`
 	First   bool             `json:"is_first_turn"`
 	Model   string           `json:"model"`
@@ -617,7 +617,7 @@ type SubagentProgressed struct {
 	Parent       *string `json:"parent_session_id"`
 	ChildSession *string `json:"child_session_id"`
 	ChildAgent   string  `json:"child_subagent_id"`
-	// Title of the tool, and what the call works on as the chat names it beside the title
+	// Title of the tool, and what the call works on as the window names it beside the title
 	Tool    string `json:"tool_name"`
 	Subject string `json:"subject"`
 	// Tool calls it started so far
@@ -650,7 +650,7 @@ type Approval struct {
 	Key         string   `json:"pattern_key"`
 	Keys        []string `json:"pattern_keys"`
 	SessionKey  string   `json:"session_key"`
-	// Where it is asked: the chat, smart for the helper model's review, transport:<name> for an approval transport
+	// Where it is asked: the session, smart for the helper model's review, transport:<name> for an approval transport
 	Surface string `json:"surface"`
 	// Request a transport is handed and its digest, for an approval through one
 	RequestID string `json:"request_id,omitempty"`
@@ -670,9 +670,9 @@ type Approved struct {
 	// once, session, always, deny, timeout, cancelled, smart_approve, smart_deny or transport_<failure>
 	Choice    string `json:"choice"`
 	Cancelled string `json:"cancelled,omitempty"`
-	// Who decided it when the user did not, aux_llm for the smart reviewer and transport:<name> for a transport in place of the chat
+	// Who decided it when the user did not, aux_llm for the smart reviewer and transport:<name> for a transport in place of the session
 	DecidedBy string `json:"decided_by,omitempty"`
-	// Who answered through a transport, the transport and the person it says answered; empty for the person in the chat or the app
+	// Who answered through a transport, the transport and the person it says answered; empty for the person in the session or the app
 	By string `json:"answered_by,omitempty"`
 }
 
@@ -776,20 +776,20 @@ func (c Compacted) call() string { return c.Session }
 // An account of a provider benched as it reached a limit or its sign-in was refused: the provider, the account, when the limit lifts as
 // the provider said (seconds since the epoch, nil when it said nothing), why, and the other accounts of the provider ready to take its place
 type Benched struct {
-	Provider string  `json:"provider"`
-	Login    Login   `json:"login"`
-	Resets   *int64  `json:"resets_at"`
-	Reason   string  `json:"reason"`
-	Ready    []Login `json:"ready"`
+	Provider string    `json:"provider"`
+	Account  Account   `json:"account"`
+	Resets   *int64    `json:"resets_at"`
+	Reason   string    `json:"reason"`
+	Ready    []Account `json:"ready"`
 }
 
-// An account of a provider, by the name it is kept under
-type Login struct {
+// An account of a provider, by the name it is kept under and its title
+type Account struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
-func (Benched) Point() string { return LoginExhausted }
+func (Benched) Point() string { return AccountExhausted }
 
 // An incident of a scheduled job that keeps failing as it opens, is told, closes as a run went well, or a person acknowledges it
 type JobIncident struct {
@@ -915,7 +915,7 @@ type BoardDispatched struct {
 
 func (BoardDispatched) Point() string { return KanbanDispatchTick }
 
-// Messages of a conversation as hooks read them: role, content, the tool calls an answer made and the call a result is of
+// Messages of a session as hooks read them: role, content, the tool calls an answer made and the call a result is of
 func Messages(list []*sessionsv1.Message) []map[string]any {
 	out := make([]map[string]any, 0, len(list))
 	for _, m := range list {

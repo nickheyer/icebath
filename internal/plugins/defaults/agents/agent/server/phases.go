@@ -219,17 +219,12 @@ type transcriptMark struct {
 	known                 bool
 }
 
-// Where the transcript of the session stands now, unknown for a store that tells no mark or names no database, or when it could not tell;
-// the database is named before the mark is read, so a file the store opens in place of another after the name is read leaves a mark that
-// the next look, which reads the new name, finds moved
+// Where the transcript of the session stands now, unknown when the store could not tell; the database is named before the mark is read,
+// so a file the store opens in place of another after the name is read leaves a mark that the next look, which reads the new name, finds
+// moved
 func markOf(ctx context.Context, store sessions.Store, id string) transcriptMark {
-	marker, marks := store.(sessions.TranscriptMarker)
-	namer, names := store.(sessions.DatabaseNamer)
-	if !marks || !names {
-		return transcriptMark{}
-	}
-	database := namer.Database()
-	count, last, revision, err := marker.TranscriptMark(ctx, id)
+	database := store.Database()
+	count, last, revision, err := store.TranscriptMark(ctx, id)
 	if err != nil {
 		return transcriptMark{}
 	}
@@ -613,6 +608,10 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	if err != nil {
 		return err
 	}
+	_, _, revision, err := store.TranscriptMark(ctx, env.Session)
+	if err != nil {
+		return err
+	}
 	history, err := store.Messages(ctx, env.Session, sessions.Model)
 	if err != nil || len(history) == 0 {
 		return err
@@ -621,7 +620,7 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	if count == 0 || same(history, pruned) {
 		return nil
 	}
-	if err := a.rewrite(ctx, r, store, env, history, pruned); err != nil {
+	if err := a.rewrite(ctx, r, store, env, history, pruned, revision); err != nil {
 		log.Debug().Msgf("proactive tool-result prune failed; skipping: %v", err)
 		return nil
 	}
@@ -634,15 +633,23 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	return nil
 }
 
-// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the person
-func (a *Agent) rewrite(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, rewritten []*sessionsv1.Message) error {
-	return store.Compact(ctx, env.Session, history[len(history)-1].GetId(), storable(history, rewritten, true), sessions.Guard{Turn: a.holder(r)})
+// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the person; refused with
+// sessions.ErrStale when the transcript was changed in place since the revision the messages were read at
+func (a *Agent) rewrite(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, rewritten []*sessionsv1.Message,
+	revision int64) error {
+	r.writing.Lock()
+	defer r.writing.Unlock()
+	return store.Compact(ctx, env.Session, history[len(history)-1].GetId(), revision, storable(history, rewritten, true))
 }
 
 // Work at the end of a turn: an engine that folds each finished exchange into a running summary told, its result stored, and a summary
 // prepared ahead of the next compaction once the session nears the trigger
 func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine) error {
 	store, err := a.store()
+	if err != nil {
+		return err
+	}
+	_, _, revision, err := store.TranscriptMark(ctx, env.Session)
 	if err != nil {
 		return err
 	}
@@ -658,7 +665,7 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 		log.Debug().Str("session", env.Session).Err(err).Msg("context engine turn-end work failed")
 	}
 	if result != nil && len(result.Messages) > 0 && !same(history, result.Messages) {
-		if err := a.rewrite(ctx, r, store, env, history, result.Messages); err != nil {
+		if err := a.rewrite(ctx, r, store, env, history, result.Messages, revision); err != nil {
 			log.Warn().Str("session", env.Session).Err(err).Msg("Could not store the context the engine rewrote at the end of the turn")
 			engine.Settled(contexts.Outcome{Failure: err.Error()})
 		} else {
@@ -716,7 +723,7 @@ func (a *Agent) ending(r *run, reply string) error {
 	return errors.New(reply)
 }
 
-// Messages the request carries as the engine picks them from the conversation for the person's newest message; those given when it
+// Messages the request carries as the engine picks them from the session's messages for the person's newest message; those given when it
 // picks none or what it picks is no list of messages
 func selected(r *run, engine contexts.Engine, request, conversation []*sessionsv1.Message, window int) []*sessionsv1.Message {
 	var incoming *sessionsv1.Message

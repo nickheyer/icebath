@@ -1,40 +1,40 @@
 // Package network keeps how every connection of icebath is made: the preference for IPv4 the settings ask, applied to the one dial of the
-// tree as the process starts, at each change a person makes and each time the settings are read again
+// tree as the process starts, at each change a person makes and each time anything the settings come from changes
 package network
 
 import (
-	"context"
-	"time"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	networkconfig "github.com/nickheyer/icebath/v2/internal/network/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// How often the settings are read again, so an edit of config.yaml or of the variable's file takes hold without a restart
-const reread = 5 * time.Second
-
 // How the connections of this process are made, as the settings of every profile say
 type Network struct {
 	config *config.Config
-	stop   context.CancelFunc
-	done   chan struct{}
+	// Ends the following of the settings
+	unfollow func()
+	// Held while the setting is read and applied, so of two applies at once the one that read last applies last
+	applying sync.Mutex
 }
 
-// Declares the settings and applies them at once, so it is made before anything of the process dials, then reads them again every few
-// seconds until Close
+// Declares the settings and applies them at once, so it is made before anything of the process dials, then again each time anything the
+// settings come from changes, such as an edit of config.yaml or of the variable's file, until Close. The following starts before the
+// first read, so a change between the two is applied by the follower
 func New(cfg *config.Config) *Network {
 	networkconfig.Register(cfg)
-	ctx, stop := context.WithCancel(context.Background())
-	n := &Network{config: cfg, stop: stop, done: make(chan struct{})}
+	n := &Network{config: cfg}
 	cfg.Guard(networkconfig.ForceIPv4, config.Guard{Write: n.write})
+	n.unfollow = cfg.Follow(func() { n.apply(cfg) })
 	n.apply(cfg)
-	go n.follow(ctx)
 	return n
 }
 
 // Has the one dial of the tree follow what the settings say now
 func (n *Network) apply(cfg *config.Config) {
+	n.applying.Lock()
+	defer n.applying.Unlock()
 	httpx.PreferIPv4(cfg.GetBool(networkconfig.ForceIPv4))
 }
 
@@ -45,21 +45,6 @@ func (n *Network) write(cfg *config.Config, key string, value any) (bool, error)
 	}
 	n.apply(cfg)
 	return true, nil
-}
-
-// Reads the settings again every while, until ctx ends
-func (n *Network) follow(ctx context.Context) {
-	defer close(n.done)
-	tick := time.NewTicker(reread)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			n.apply(n.config)
-		}
-	}
 }
 
 // Whether every connection of icebath tries IPv4 first now
@@ -76,9 +61,8 @@ func (n *Network) PreferIPv4() (string, error) {
 	return "Prefer IPv4 is on: every connection icebath opens tries IPv4 first from now on.", nil
 }
 
-// Stops reading the settings again
+// Stops following the settings
 func (n *Network) Close() error {
-	n.stop()
-	<-n.done
+	n.unfollow()
 	return nil
 }

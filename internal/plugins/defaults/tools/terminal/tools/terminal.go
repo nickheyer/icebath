@@ -243,7 +243,7 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 	lease, err := r.host.Acquire(ctx, cfg, call.SessionID, env.Cwd)
 	if err != nil {
 		if broken, ok := errors.AsType[*terminal.ConnectionError](err); ok {
-			return degraded(cfg, nil, broken), nil
+			return degraded(nil, broken), nil
 		}
 		return "", err
 	}
@@ -273,11 +273,8 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 const ptyOffNote = "PTY disabled for this command because it expects piped stdin/EOF (for example gh auth login --with-token). For local background " +
 	"processes, call process_manage(action='close') after writing so it receives EOF."
 
-// Result when the backend could not be reached: degraded and evicted, or the error envelope when the profile wants failures to stop
-func degraded(cfg *config.Config, lease *terminal.Lease, broken *terminal.ConnectionError) string {
-	if strings.ToLower(strings.TrimSpace(cfg.GetString(hostconfig.Degraded))) == hostconfig.DegradedFail {
-		return fatal(broken)
-	}
+// degraded evicts the lease and returns a result saying the backend is unreachable.
+func degraded(lease *terminal.Lease, broken *terminal.ConnectionError) string {
 	log.Warn().Str("reason", broken.Reason).Msg("terminal backend degraded")
 	if lease != nil {
 		lease.Evict()
@@ -302,7 +299,8 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 	cwd := ""
 	for attempt := 0; ; attempt++ {
 		cwd = lease.Folder(req.workdir)
-		exec := terminal.Exec{Cwd: cwd, Timeout: timeout, Stdin: stdin, Limit: limit, Spill: r.spill(cfg), Yield: env.Yield, Env: tools.SessionVars(call)}
+		exec := terminal.Exec{Cwd: cwd, Timeout: timeout, Stdin: stdin, Limit: limit, Spill: r.spill(cfg), Yield: env.Yield, Env: tools.SessionVars(call),
+			Session: call.SessionID}
 		if _, local := lease.Env.(terminal.Spawner); local {
 			exec.Handoff = r.handoff(call, command, cwd)
 		}
@@ -311,7 +309,7 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 			break
 		}
 		if broken, ok := errors.AsType[*terminal.ConnectionError](err); ok {
-			return degraded(cfg, lease, broken)
+			return degraded(lease, broken)
 		}
 		if strings.Contains(strings.ToLower(err.Error()), "timeout") {
 			return failure(fmt.Sprintf("Command timed out after %d seconds", int(timeout.Seconds())), 124, "")

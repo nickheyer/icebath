@@ -49,7 +49,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Actions: []keys.Action{
 			{ID: "security.fix", Context: context, Label: "put right", Doc: "Have icebath put the finding in hand right", Default: []string{"f"}},
 			{ID: "security.all", Context: context, Label: "put all right", Doc: "Have icebath put right every finding it can",
-				Default: []string{"alt+f"}},
+				Default: []string{"F"}},
 			{ID: "security.dismiss", Context: context, Label: "dismiss", Doc: "Dismiss the finding in hand, or count it again",
 				Default: []string{"x"}},
 		},
@@ -165,7 +165,7 @@ func (s *screen) open(audit bool) tea.Cmd {
 	if audit {
 		return tea.Batch(cmd, s.audit())
 	}
-	s.hub.Busy("Reading the last audit…")
+	s.hub.Busy("Reading the last audit...")
 	return tea.Batch(cmd, tui.Call(s.hub, func() (*securityv1.ReportResponse, error) {
 		return s.service.Report(s.kit.Env.Ctx, &securityv1.ReportRequest{Profile: s.profile})
 	}, func(read *securityv1.ReportResponse) tea.Cmd {
@@ -330,7 +330,7 @@ func (s *screen) show(report *securityv1.Report) {
 
 // Audits the profile again and shows what it found
 func (s *screen) audit() tea.Cmd {
-	s.hub.Busy("Auditing… asking OSV about every package takes a moment")
+	s.hub.Busy("Auditing... asking OSV about every package takes a moment")
 	return tui.Call(s.hub, func() (*securityv1.AuditResponse, error) {
 		return s.service.Audit(s.kit.Env.Ctx, &securityv1.AuditRequest{Profile: s.profile})
 	}, func(done *securityv1.AuditResponse) tea.Cmd {
@@ -364,7 +364,7 @@ func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 
 // Has icebath put right the findings of the ids, every one it can for none, then shows the audit after
 func (s *screen) repair(ids []string) tea.Cmd {
-	s.hub.Busy("Putting it right…")
+	s.hub.Busy("Putting it right...")
 	return tui.Call(s.hub, func() (*securityv1.RepairResponse, error) {
 		return s.service.Repair(s.kit.Env.Ctx, &securityv1.RepairRequest{Profile: s.profile, Ids: ids})
 	}, func(done *securityv1.RepairResponse) tea.Cmd {

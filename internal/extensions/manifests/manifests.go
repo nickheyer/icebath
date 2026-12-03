@@ -507,6 +507,14 @@ func (c *checker) settings(root *yaml.Node, extension string) {
 		if options := items(get(item, "options")); len(options) > 0 && kind != "text" {
 			c.add(get(item, "options"), Warned, "The setting %s gives options, which only a setting of text takes.", key)
 		}
+		switch split := strings.ToLower(strings.TrimSpace(text(get(item, "split")))); {
+		case split == "":
+		case kind != "list":
+			c.add(get(item, "split"), Warned, "The setting %s says how it splits, which only a list does.", key)
+		case !slices.Contains(config.SplitNames, split):
+			c.add(get(item, "split"), Warned, "The setting %s splits as %s, which icebath does not know, so it splits into words. It takes %s.",
+				key, split, strs.Or(config.SplitNames))
+		}
 		title := text(get(item, "title"))
 		if title == "" {
 			c.add(item, Noted, "The setting %s has no title, so people read its key.", key)

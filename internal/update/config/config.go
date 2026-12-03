@@ -5,7 +5,7 @@ const (
 	// Whether icebath looks for a newer version on its own, and how long it waits before it looks again
 	Check      = Key + ".check"
 	CheckEvery = Key + ".check_every"
-	// Longest the other windows and servers of the install get to finish their work before an update that changes what the stores keep
+	// Longest the other terminals and servers of the install get to finish their work before an update that changes what the stores keep
 	// closes them
 	Drain = Key + ".drain_timeout"
 	// Servers a service manager runs are restarted through it once the new program is in place

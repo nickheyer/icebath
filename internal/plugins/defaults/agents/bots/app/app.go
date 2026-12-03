@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1/botsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -45,13 +44,13 @@ const (
 )
 
 var botsKeys = []keys.Action{
-	{ID: "bots.send", Context: botsContext, Label: "message", Doc: "Send the bot in hand a message, which it answers in its Bot Chat",
+	{ID: "bots.send", Context: botsContext, Label: "message", Doc: "Send the bot in hand a message, which it answers in its Bot Session",
 		Default: []string{"m"}},
-	{ID: "bots.chat", Context: botsContext, Label: "open chat", Doc: "Open the Bot Chat of the bot in hand", Default: []string{"o"}},
-	{ID: "bots.fresh", Context: botsContext, Label: "new chat",
-		Doc: "Put the Bot Chat of the bot in hand aside, so its next message starts a new one", Default: []string{"n"}},
+	{ID: "bots.chat", Context: botsContext, Label: "open session", Doc: "Open the Bot Session of the bot in hand", Default: []string{"o"}},
+	{ID: "bots.fresh", Context: botsContext, Label: "new Bot Session",
+		Doc: "Put the Bot Session of the bot in hand aside, so its next message starts a new one", Default: []string{"n"}},
 	{ID: "bots.unpause", Context: botsContext, Label: "unpause",
-		Doc:     "Let the messages of other bots into the Bot Chat of the bot in hand again before the pause of its loop guard is over",
+		Doc:     "Let the messages of other bots into the Bot Session of the bot in hand again before the pause of its loop guard is over",
 		Default: []string{"u"}},
 	{ID: "bots.stop", Context: botsContext, Label: "stop", Doc: "Stop the message in hand, which waits or is being answered",
 		Default: []string{"s"}},
@@ -69,35 +68,32 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	d := &desk{service: botsv1connect.NewBotsServiceClient(conn)}
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupAutomation,
 		Order:   26,
 		Title:   "Bots",
 		Short:   "The profiles that are bots, which message each other, and the bots of your peers",
 		Slash:   []string{"bots"},
-		Usage:   "[open <bot>|<command> …]",
+		Usage:   "[open <bot>|<command> ...]",
 		Actions: botsKeys,
 		Where:   map[string]string{botsContext: "bots"},
 		Open:    func(kit *tui.Kit, argument string) tea.Cmd { return d.at(kit).lobby(argument) },
 	}}
 }
 
-// What the screens of the bots share: the service, the kit they were opened on, and the session the chat opens once the dialog of the
-// bots left, empty for none
+// What the screens of the bots share: the service, the kit they were opened on, and the session that opens in a window once the dialog
+// of the bots left, with the profile it runs on, empty for none
 type desk struct {
 	kit     *tui.Kit
 	service botsv1connect.BotsServiceClient
-	opening string
+	opening struct{ profile, id string }
 }
 
-// Opens the session named once the dialog of the bots left, as the chat in front then has the keys and takes it: called each time the
-// hub loses the focus, the session asked for opened once
+// Opens the session named in a window of its own once the dialog of the bots left, so the window takes the keys: called each time the hub
+// loses the focus, the session asked for opened once
 func (d *desk) opened() tea.Cmd {
-	argument := d.opening
-	d.opening = ""
-	if argument == "" {
-		return nil
-	}
-	return d.kit.Open("sessions", argument)
+	opening := d.opening
+	d.opening.profile, d.opening.id = "", ""
+	return d.kit.OpenSession(opening.profile, opening.id)
 }
 
 // The desk on the kit it was first opened on
@@ -108,7 +104,7 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Session of the chat in front as the screen opens, which words of /bots are run for; empty when no chat is open
+// Session of the window in front as the screen opens, which words of /bots are run for; empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -139,12 +135,12 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 	})
 }
 
-// Opens the Bot Chat of the bot in the chat, made when it has none: the dialog of the bots leaves and the chat goes to the session
+// Opens the Bot Session of the bot in the window, made when it has none: the dialog of the bots leaves and the window goes to the session
 func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return hub.Fail("The Bot Chat of a bot of a peer is on that icebath. Send it a message from here instead.")
+		return hub.Fail("The Bot Session of a bot of a peer is on that icebath. Send it a message from here instead.")
 	}
-	hub.Busy("Opening the Bot Chat of @" + bot.GetHandle() + "…")
+	hub.Busy("Opening the Bot Session of @" + bot.GetHandle() + "...")
 	ctx := d.kit.Env.Ctx
 	return tui.AsyncTo(hub, func() func() tea.Cmd {
 		chat, err := d.service.Chat(ctx, &botsv1.ChatRequest{Bot: bot.GetHandle()})
@@ -153,7 +149,7 @@ func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 				return hub.Fail(tui.Reason(err))
 			}
 			hub.Quiet()
-			d.opening = profile.Join(chat.GetProfile(), chat.GetSession())
+			d.opening.profile, d.opening.id = chat.GetProfile(), chat.GetSession()
 			return hub.Leave()
 		}
 	})
@@ -162,9 +158,9 @@ func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 // Asks for a message to the bot and sends it, saying how it stands once sent
 func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	return d.kit.Ask(hub, "Message to @"+bot.GetHandle(), cards.Field{Label: "Message",
-		Help: "What the bot is sent, as though you typed it in its Bot Chat. Its answer shows on its page."}, "Send",
+		Help: "What the bot is sent, as though you typed it in its Bot Session. Its answer shows on its page."}, "Send",
 		func(text string) tea.Cmd {
-			return act(d, hub, "Sending…", func(ctx context.Context) (*botsv1.SendResponse, error) {
+			return act(d, hub, "Sending...", func(ctx context.Context) (*botsv1.SendResponse, error) {
 				return d.service.Send(ctx, &botsv1.SendRequest{Bot: bot.GetHandle(), Text: text})
 			}, func(got *botsv1.SendResponse) string {
 				return "Sent to @" + bot.GetHandle() + "; it " + standing(got.GetMessage()) + "."
@@ -172,20 +168,20 @@ func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cm
 		})
 }
 
-// Puts the Bot Chat of the bot aside once the person says yes
+// Puts the Bot Session of the bot aside once the person says yes
 func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return hub.Fail("The Bot Chat of a bot of a peer is put aside on that icebath.")
+		return hub.Fail("The Bot Session of a bot of a peer is put aside on that icebath.")
 	}
-	list.Confirm(cards.Question{Text: "Put the Bot Chat of @" + bot.GetHandle() + " aside? Its next message starts a new one.",
+	list.Confirm(cards.Question{Text: "Put the Bot Session of @" + bot.GetHandle() + " aside? Its next message starts a new one.",
 		Verb: "Put aside"}, func() tea.Cmd {
-		return act(d, hub, "Putting it aside…", func(ctx context.Context) (*botsv1.FreshResponse, error) {
+		return act(d, hub, "Putting it aside...", func(ctx context.Context) (*botsv1.FreshResponse, error) {
 			return d.service.Fresh(ctx, &botsv1.FreshRequest{Bot: bot.GetHandle()})
 		}, func(got *botsv1.FreshResponse) string {
 			if !got.GetExisted() {
-				return "@" + bot.GetHandle() + " has no Bot Chat yet."
+				return "@" + bot.GetHandle() + " has no Bot Session yet."
 			}
-			return "The Bot Chat of @" + bot.GetHandle() + " was put aside."
+			return "The Bot Session of @" + bot.GetHandle() + " was put aside."
 		}, then)
 	})
 	return nil
@@ -196,7 +192,7 @@ func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea
 	if bot.GetPeer() != "" {
 		return hub.Fail("The loop guard of a bot of a peer is on that icebath.")
 	}
-	return act(d, hub, "Lifting the pause…", func(ctx context.Context) (*botsv1.UnpauseResponse, error) {
+	return act(d, hub, "Lifting the pause...", func(ctx context.Context) (*botsv1.UnpauseResponse, error) {
 		return d.service.Unpause(ctx, &botsv1.UnpauseRequest{Bot: bot.GetHandle()})
 	}, func(got *botsv1.UnpauseResponse) string {
 		if !got.GetPaused() {

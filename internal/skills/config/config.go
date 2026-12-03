@@ -19,7 +19,7 @@ const (
 	LedgerMaxBytes     = Key + ".ledger_max_bytes"
 	BundlesDir         = Key + ".bundles_dir"
 	Tier1Advisory      = Key + ".tier1_advisory"
-	// Tool calls between reviews of the conversation for a skill to write, 0 for none
+	// Tool calls between reviews of the session for a skill to write, 0 for none
 	CreationNudge = Key + ".creation_nudge_interval"
 	// Section of the values skills declare they read, one setting each by the key the skill names
 	Values = Key + ".config"

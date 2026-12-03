@@ -24,7 +24,7 @@ import (
 // How long a process that ended stays in the dock
 const retain = 60 * time.Second
 
-// Docks the session's background processes in its chats
+// Docks the session's background processes in its windows
 type docks struct{}
 
 func (docks) Views() []toolsapp.View { return nil }
@@ -126,7 +126,7 @@ func (r row) activity() string {
 	return strs.Lower(ended(r.process, r.since))
 }
 
-// Head of the processes and a row for each, or one line folded: how many run or ended and what the first is doing. A chat asks on every
+// Head of the processes and a row for each, or one line folded: how many run or ended and what the first is doing. A window asks on every
 // frame, so the rows are drawn again only once the size, the look or the fold changed, or a second went by that the times count
 func (p *processes) Rows(width, limit int, now time.Time, t theme.Theme, folded bool) []string {
 	passed := max(now.Sub(p.at), 0).Truncate(time.Second)

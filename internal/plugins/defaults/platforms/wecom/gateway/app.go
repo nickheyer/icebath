@@ -103,7 +103,7 @@ type app struct {
 // Signs every app in, which says whether WeCom takes their secrets, and takes WeCom's posts on the address the settings name
 func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	a := &app{link: link, api: strings.TrimRight(strs.Filled(cfg.GetString(wecomconfig.APIURL), wecomconfig.DefaultAPIURL), "/"),
+	a := &app{link: link, api: strings.TrimRight(cfg.GetString(wecomconfig.APIURL), "/"),
 		client: link.Client(0), wrote: map[string]*account{}, cards: map[string]*account{}}
 	for _, s := range declared(cfg) {
 		one, err := a.signed(ctx, s)
@@ -116,7 +116,7 @@ func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, er
 		return nil, errors.New("No WeCom app is set up whole. Fill in the organisation id, the secret, the number, the token and the key in " +
 			"/settings wecom app.")
 	}
-	path := strs.Filled(cfg.GetString(wecomconfig.Path), "/wecom/callback")
+	path := cfg.GetString(wecomconfig.Path)
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, a.Posted)
 	// Whoever looks after the address can see that it answers

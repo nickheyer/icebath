@@ -24,7 +24,7 @@ import (
 func system() []Check {
 	return []Check{
 		{Name: "system.root", Title: "Who icebath runs as", Global: true, Run: root},
-		{Name: "system.ssh", Title: "SSH logins", Global: true, Run: sshd},
+		{Name: "system.ssh", Title: "SSH sign-ins", Global: true, Run: sshd},
 		{Name: "system.volume", Title: "Data in a container", Global: true, Run: volume},
 		{Name: "system.program", Title: "Who can change icebath", Global: true, Run: program},
 	}
@@ -66,7 +66,7 @@ func (s sshSetup) value(keyword, fallback string) string {
 	return fallback
 }
 
-// Whether the SSH server of this computer takes passwords where others reach it: settings that let passwords in, or keyboard logins that
+// Whether the SSH server of this computer takes passwords where others reach it: settings that let passwords in, or keyboard sign-ins that
 // ask for one, while the server listens on an address of a network
 func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	path := sshdConfig()
@@ -87,13 +87,13 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 		return nil, nil
 	}
 	finding := Finding{Severity: Medium, Title: "The SSH server of this computer takes passwords",
-		About: "Anyone who reaches the computer can try password after password until one works, and an SSH login reaches everything " +
+		About: "Anyone who reaches the computer can try password after password until one works, and an SSH sign-in reaches everything " +
 			"icebath keeps, its keys too.",
-		Fix: "Log in with SSH keys and set PasswordAuthentication no and KbdInteractiveAuthentication no in " + path +
+		Fix: "Sign in with SSH keys and set PasswordAuthentication no and KbdInteractiveAuthentication no in " + path +
 			", then restart the SSH server."}
 	if setup.value("PermitRootLogin", "prohibit-password") == "yes" {
 		finding.Severity = High
-		finding.Title = "The SSH server of this computer takes root logins with a password"
+		finding.Title = "The SSH server of this computer lets root sign in with a password"
 		finding.Fix += " Set PermitRootLogin no as well."
 	}
 	return []Finding{finding}, nil
@@ -103,7 +103,7 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 const includes = 8
 
 // Reads the settings file of the SSH server into the setup, the files it includes read where they are included, as the server reads
-// them: the first value of a keyword wins, and what a Match block sets holds only for some logins, so it is left out
+// them: the first value of a keyword wins, and what a Match block sets holds only for some sign-ins, so it is left out
 func (s *sshSetup) read(path string, depth int) error {
 	data, err := os.ReadFile(path)
 	if err != nil {

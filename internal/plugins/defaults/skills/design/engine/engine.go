@@ -297,47 +297,50 @@ func size(path string) string {
 	return strconv.FormatInt(info.Size(), 10)
 }
 
-// Digest and size a verified stamp records, its last line read
+// Digest and version of the file a verified stamp records, its last line read
 func stamp(path string) (string, string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", ""
 	}
-	digest, length := "", ""
+	digest, version := "", ""
 	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
-		digest, length = fields[0], ""
+		digest, version = fields[0], ""
 		if len(fields) > 1 {
-			length = fields[1]
+			version = fields[1]
 		}
 	}
-	return digest, length
+	return digest, version
 }
 
-// Records that the download was checked: its digest and size, in a stamp beside it that is no older than it
-func (r *Resolver) seal(path, digest string) {
+// Records that the download was checked: its digest and the version of the file it was read from (fsx.Version), which its time, size,
+// file and time of change make, in a stamp beside it
+func (r *Resolver) seal(path, digest, version string) {
 	end := "\n"
 	if r.goos() == "windows" {
 		end = "\r\n"
 	}
-	_ = os.WriteFile(path+".verified", []byte(digest+" "+size(path)+end), 0o644)
+	_ = os.WriteFile(path+".verified", []byte(digest+" "+version+end), 0o644)
 }
 
-// Whether the cached download is the one the skill pins: its stamp says so for its size and is not older than it, else its digest does
+// Whether the cached download is the one the skill pins: its stamp says so for the version the file has now, else its digest does. The
+// version is taken before the bytes are read and a stamp written only for a file settled then (fsx.Settled), as one changed a moment ago
+// may change again without its version moving; a file put in its place, whatever its time, moves its time of change and is read again
 func (r *Resolver) verified(path string) bool {
 	own, x64 := r.digests()
-	sealed, length := stamp(path + ".verified")
-	binary, err1 := os.Stat(path)
-	mark, err2 := os.Stat(path + ".verified")
-	if sealed != "" && length == size(path) && vouches(sealed, own, x64) && err1 == nil && err2 == nil &&
-		!binary.ModTime().After(mark.ModTime()) {
+	version, settled := fsx.Settled(path)
+	sealed, at := stamp(path + ".verified")
+	if sealed != "" && settled && version != "" && at == version && vouches(sealed, own, x64) {
 		return true
 	}
 	if actual := hash(path); vouches(actual, own, x64) {
-		r.seal(path, actual)
+		if settled && version != "" && fsx.Version(path) == version {
+			r.seal(path, actual, version)
+		}
 		return true
 	}
 	return false
@@ -368,7 +371,11 @@ func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 		if version == "" || ok && probed == version {
 			return Engine{Program: bundled, Version: probed, Source: Bundled}, passed, nil
 		}
-		passed = append(passed, fmt.Sprintf("%s says it is engine %s, but the skill pins %s.", bundled, orUnknown(probed), version))
+		said := fmt.Sprintf("%s says it is engine %s, but the skill pins %s.", bundled, probed, version)
+		if probed == "" {
+			said = fmt.Sprintf("%s names no version, but the skill pins %s.", bundled, version)
+		}
+		passed = append(passed, said)
 	}
 	home := filepath.Join(r.home(), ".impeccable", "bin", "impeccable"+r.exe())
 	if executable(home) {
@@ -393,14 +400,15 @@ func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 		}
 		passed = append(passed, found+" on the search path does not answer as the engine of Impeccable.")
 	}
-	return Engine{}, passed, &Error{Lines: append(passed, fmt.Sprintf("The engine %s of Impeccable is not on this computer.", orUnknown(version)))}
+	return Engine{}, passed, &Error{Lines: append(passed, engineOf(version)+" is not on this computer.")}
 }
 
-func orUnknown(version string) string {
+// engineOf names the engine, with its version when one is known.
+func engineOf(version string) string {
 	if version == "" {
-		return "unknown"
+		return "The engine of Impeccable"
 	}
-	return version
+	return "The engine " + version + " of Impeccable"
 }
 
 // The engine to run: the one Find finds, else the pinned version downloaded from the releases of Impeccable, checked against the digest
@@ -415,7 +423,7 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 	folder := filepath.Dir(cached)
 	if version == "" || system == "unknown" || arch == "unknown" {
 		return Engine{}, &Error{Lines: []string{
-			fmt.Sprintf("Impeccable has no engine %s for %s-%s.", orUnknown(version), system, arch),
+			"Impeccable has no engine for this computer.",
 			"Name an engine you built under Engine program in the Design skills settings, or set IMPECCABLE_BIN. Docs: https://impeccable.style"}}
 	}
 	own, x64 := r.digests()
@@ -472,7 +480,7 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s was removed as soon as it was kept. Look in the quarantine of your antivirus; "+
 			"do not switch the protection off.", cached)}}
 	}
-	r.seal(cached, strings.ToLower(actual))
+	// No stamp is written for a file just kept: the next look reads its digest again and stamps it once it settled
 	return Engine{Program: cached, Version: version, Source: Downloaded}, nil
 }
 

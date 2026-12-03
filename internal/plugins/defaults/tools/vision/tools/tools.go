@@ -11,7 +11,6 @@ import (
 	"image"
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -19,7 +18,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	visionconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -29,13 +27,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Names of the tools, which their views in the chat name too
+// Names of the tools, which their views in the window name too
 const (
 	Image = "vision_analyze"
 	Video = "video_analyze"
 )
 
-// What the main model is told of an image put in its own context, which the chat shows as the picture handed over
+// What the main model is told of an image put in its own context, which the window shows as the picture handed over
 const Loaded = "Image loaded into your context, so you can see it natively now. Use your built-in vision to answer the user."
 
 const (
@@ -158,12 +156,9 @@ func (r *registrant) Tools() []tools.Def {
 	}
 }
 
-// Runs work that keeps a processor busy in one of the slots the setting allows, one per processor core when it names none
+// work runs processor-heavy work in one of the slots the setting allows.
 func work[T any](r *registrant, call *tools.Call, run func() T) T {
-	wanted := call.Env.Config.GetInt(auxiliary.Task{Name: visionconfig.Task}.Key(visionconfig.MaxConcurrency))
-	if wanted < 1 {
-		wanted = max(runtime.NumCPU(), 1)
-	}
+	wanted := max(call.Env.Config.GetInt(auxiliary.Task{Name: visionconfig.Task}.Key(visionconfig.MaxConcurrency)), 1)
 	r.mu.Lock()
 	if cap(r.workers) != wanted {
 		r.workers = make(chan struct{}, wanted)
@@ -194,7 +189,7 @@ func (r *registrant) vision(ctx context.Context, call *tools.Call) string {
 	})
 }
 
-// Image handed to the main model itself, shrunk to the budget of images kept in the conversation
+// Image handed to the main model itself, shrunk to the budget of images kept in the session
 func (r *registrant) native(ctx context.Context, call *tools.Call, raw, question, region any) string {
 	source, ok := raw.(string)
 	if !ok || strings.TrimSpace(source) == "" {
@@ -408,9 +403,10 @@ func (r *registrant) analyze(ctx context.Context, call *tools.Call, kind, source
 				break
 			}
 		}
+		// With no model named, the template's {model} reads as the vision model
 		named := model
 		if named == "" {
-			named = "None"
+			named = "The vision model"
 		}
 		entry["error"] = message
 		body = struct {
@@ -449,21 +445,12 @@ func (r *registrant) model(call *tools.Call, kind string) string {
 	return key(visionconfig.Task)
 }
 
-// Loads a subagent may make of one image when the profile sets no limit of its own, the main agent's staying unlimited
-const subagentLooks = 3
-
-// Most loads of one image the session may make: the profile's limit when it sets one, else a subagent's own; 0 for no limit
+// looks returns the session's image load limit. Zero lets the session load images freely.
 func looks(env *tools.Env) int {
-	cfg := env.Config
-	if _, setting, ok := cfg.Setting(visionconfig.MaxCallsPerImage); ok {
-		if source, _ := cfg.Source(setting); source != config.FromDefault {
-			return max(cfg.GetInt(visionconfig.MaxCallsPerImage), 0)
-		}
-	}
 	if env.Delegated != nil {
-		return subagentLooks
+		return max(env.Config.GetInt(visionconfig.SubagentLooks), 0)
 	}
-	return 0
+	return max(env.Config.GetInt(visionconfig.MaxCallsPerImage), 0)
 }
 
 // Counts a load of the image in the session, refusing it past the limit. A limit of 0 only counts
@@ -477,7 +464,7 @@ func (r *registrant) reserve(session, key string, limit int) string {
 		if limit > 0 && seen.count >= limit {
 			return failure(fmt.Sprintf("vision_analyze refused: this image has already been loaded into context %s in this session (region crops of the same "+
 				"file count too), and every native load re-sends the full image on each later API call. Answer from what you can already see, or ask the user. "+
-				"(vision.max_calls_per_image = %d, and 0 = unlimited)", strs.Count(seen.count, "time"), limit))
+				"(limit %d)", strs.Count(seen.count, "time"), limit))
 		}
 		r.looks[i].count++
 		return ""
@@ -524,7 +511,7 @@ func imageKey(call *tools.Call, source string) string {
 	return "file:" + fsx.Resolved(path)
 }
 
-// Thumbnail of an image as a data URL the chat draws with the call's result; empty when it can't be read
+// Thumbnail of an image as a data URL the window draws with the call's result; empty when it can't be read
 func thumbnail(data []byte) string {
 	small, mime := tools.Thumbnail(data)
 	if small == nil {

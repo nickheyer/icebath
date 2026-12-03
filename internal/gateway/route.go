@@ -63,6 +63,11 @@ type route struct {
 	// session starting over as it was opened, which waits for the next message there (Link.Opened)
 	Opened  time.Time `json:"opened_at,omitzero"`
 	Started string    `json:"started,omitempty"`
+	// When the reply the chat's session was writing was found cut off as icebath started again, which the session picks up while it is
+	// fresh; zero while nothing was cut off. A chat whose reply was cut off again while it was picked up is suspended, and starts over in a
+	// new session at its next message rather than going round the same failure
+	ResumePending time.Time `json:"resume_pending_at,omitzero"`
+	Suspended     bool      `json:"suspended,omitempty"`
 
 	// Guards what the chat holds
 	mu sync.Mutex

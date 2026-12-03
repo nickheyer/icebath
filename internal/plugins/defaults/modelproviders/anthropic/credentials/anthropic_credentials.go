@@ -351,13 +351,10 @@ func (k keychainPayload) good(stamp string) bool {
 	return time.Since(k.at) < keychainMiss
 }
 
-// When the login Keychain last changed and its size, empty when it can't be read
-func keychainStamp() string {
-	info, err := os.Stat(fsx.ExpandHome(filepath.Join("~", "Library", "Keychains", "login.keychain-db")))
-	if err != nil {
-		return ""
-	}
-	return strconv.FormatInt(info.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(info.Size(), 10)
+// Version of the login Keychain (fsx.Settled), empty when it can't be read, and whether it was settled: one changed a moment ago may
+// change again without its version moving, so a read under it is not kept
+func keychainStamp() (string, bool) {
+	return fsx.Settled(fsx.ExpandHome(filepath.Join("~", "Library", "Keychains", "login.keychain-db")))
 }
 
 // Raw Keychain payload so a refresh write can merge over the existing metadata, read again once the Keychain changed or the read is past
@@ -368,9 +365,9 @@ func readClaudeCodeKeychainPayload(env PoolEnv) map[string]any {
 	}
 	service := claudeCodeKeychainService(env)
 	for {
-		stamp := keychainStamp()
+		stamp, settled := keychainStamp()
 		keychainRead.Lock()
-		if kept, ok := keychainRead.by[service]; ok && kept.good(stamp) {
+		if kept, ok := keychainRead.by[service]; ok && settled && kept.good(stamp) {
 			keychainRead.Unlock()
 			return kept.payload
 		}
@@ -384,7 +381,11 @@ func readClaudeCodeKeychainPayload(env PoolEnv) map[string]any {
 		keychainRead.Unlock()
 		payload := readKeychainPayload(env, service)
 		keychainRead.Lock()
-		keychainRead.by[service] = keychainPayload{stamp: stamp, payload: payload, at: time.Now()}
+		if settled {
+			keychainRead.by[service] = keychainPayload{stamp: stamp, payload: payload, at: time.Now()}
+		} else {
+			delete(keychainRead.by, service)
+		}
 		delete(keychainRead.running, service)
 		keychainRead.Unlock()
 		close(done)
@@ -508,7 +509,7 @@ func forgetClaudeCode(env PoolEnv) {
 	forgetKeychainPayload(claudeCodeKeychainService(env))
 }
 
-// ReadClaudeCodeCredentials reads the borrowed login from Keychain and file, preferring the only valid one
+// ReadClaudeCodeCredentials reads the borrowed sign-in from Keychain and file, preferring the only valid one
 func ReadClaudeCodeCredentials(env PoolEnv) map[string]any {
 	if env.Ignores != nil && env.Ignores(claudeCode) {
 		return nil
@@ -739,7 +740,7 @@ func refreshClaudeCodeOAuthToken(env PoolEnv, creds map[string]any) string {
 			spentRotationMu.Lock()
 			deadRefreshTokenPrints[fingerprint] = true
 			spentRotationMu.Unlock()
-			env.log().Warn().Msgf("The Claude Code refresh token is no longer valid (%v), so icebath can't use that login. Sign in to "+
+			env.log().Warn().Msgf("The Claude Code refresh token is no longer valid (%v), so icebath can't use that sign-in. Sign in to "+
 				"Anthropic again.", err)
 		} else {
 			env.log().Debug().Msgf("Failed to refresh Claude Code token: %v", err)
@@ -880,7 +881,7 @@ func preferRefreshableClaudeCodeToken(env PoolEnv, envToken string, creds map[st
 	return ""
 }
 
-// ResolveAnthropicToken resolves an Anthropic token from env and the borrowed Claude Code login in order
+// ResolveAnthropicToken resolves an Anthropic token from env and the borrowed Claude Code sign-in in order
 func ResolveAnthropicToken(env PoolEnv) string {
 	var cached map[string]any
 	readOnce := false

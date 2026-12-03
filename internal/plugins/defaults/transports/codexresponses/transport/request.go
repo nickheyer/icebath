@@ -58,7 +58,7 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
 	}
-	spec, _ := c.r.providers.Spec(c.route.Spec)
+	spec, _ := c.r.providers.RouteSpec(c.route)
 	return spec
 }
 

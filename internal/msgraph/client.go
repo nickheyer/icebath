@@ -51,8 +51,8 @@ func (g *Graph) Credentials(cfg *config.Config) (Credentials, string) {
 	own := Credentials{Tenant: strings.TrimSpace(cfg.GetString(msgraphconfig.TenantID)),
 		Client: strings.TrimSpace(cfg.GetString(msgraphconfig.ClientID)), Secret: strings.TrimSpace(cfg.GetString(msgraphconfig.ClientSecret)),
 		Login: strings.TrimSpace(cfg.GetString(msgraphconfig.Authority)),
-		Scope: cmp.Or(strings.TrimSpace(cfg.GetString(msgraphconfig.Scope)), msgraphconfig.DefaultScope),
-		Graph: strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(msgraphconfig.GraphURL)), msgraphconfig.DefaultGraphURL), "/"),
+		Scope: strings.TrimSpace(cfg.GetString(msgraphconfig.Scope)),
+		Graph: strings.TrimRight(strings.TrimSpace(cfg.GetString(msgraphconfig.GraphURL)), "/"),
 		From:  "the settings of Microsoft Graph"}
 	if (own.Client == "" || own.Secret == "" || own.Tenant == "" || own.Login == "") && g.chats != nil {
 		if shared, title, ok := g.chats.SignIn(cfg, Provider); ok {

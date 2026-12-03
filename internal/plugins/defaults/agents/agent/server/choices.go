@@ -16,19 +16,26 @@ const (
 	ChoiceModel = "model"
 	// Providers of the profile, for /model --provider
 	ChoiceProvider = "provider"
-	// Accounts of the provider the session runs on, for /model --login
-	ChoiceLogin = "login"
+	// Accounts of the provider the session runs on, for /model --account
+	ChoiceAccount = "account"
 )
 
 // Values a hole of one of the agent's commands takes, as a person completes its line, by the kind asked: places subagents run, the models
-// and the accounts of the provider the session runs on, of the model of new chats where the line names no session, and the providers of the
+// and the accounts of the provider the session runs on, of the model of new sessions where the line names no session, and the providers of the
 // profile. Read from what is kept, the catalog of models as last fetched
 func (a *Agent) Choices(ctx context.Context, cfg *config.Config, sessionID, kind string) []slash.Value {
 	var out []slash.Value
-	// The provider and model the session runs on, else those of new chats
+	// The provider and model the session runs on, else those of new sessions
 	route := func() (provider.Instance, provider.Route, error) {
-		if r, missing := a.run(sessionID); missing == nil {
-			return a.currentBy(r, a.credentials.Glance)
+		if r := a.here(sessionID); r != nil {
+			return a.currentBy(r, a.viewing(r))
+		}
+		// A session this process does not run is read, never taken, to complete a line
+		if store, err := a.store(); err == nil && sessionID != "" {
+			if record, err := store.Get(ctx, sessionID); err == nil {
+				r := a.detached(record)
+				return a.currentBy(r, a.viewing(r))
+			}
 		}
 		return a.NewChats(cfg)
 	}
@@ -51,7 +58,7 @@ func (a *Agent) Choices(ctx context.Context, cfg *config.Config, sessionID, kind
 		for _, instance := range a.providers.Instances(cfg) {
 			out = append(out, slash.Value{Text: instance.ID, About: instance.Label()})
 		}
-	case ChoiceLogin:
+	case ChoiceAccount:
 		instance, _, err := route()
 		if err != nil {
 			return nil

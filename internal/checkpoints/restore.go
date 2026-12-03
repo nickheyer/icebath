@@ -405,6 +405,8 @@ func (s *Store) Restore(dir, sha, file string, safe bool) (*Restored, error) {
 		}
 	}
 	s.trim(wd, ref(hash(wd)))
+	// Every session working in the folder learns of the files put back as its next turn starts, whatever process runs it
+	s.noteRestore(Restore{Folder: wd, To: restored.To, File: file, Files: restored.Files, At: time.Now()})
 	return restored, nil
 }
 

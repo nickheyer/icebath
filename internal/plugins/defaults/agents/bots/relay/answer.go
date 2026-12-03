@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of a reply an answer carries back; the whole reply stays in the Bot Chat it was written in
+// Most characters of a reply an answer carries back; the whole reply stays in the Bot Session it was written in
 const answerChars = 100_000
 
 // The bot a delivery went to, by its name and handle as the bot that sent it reads them, and who it is as the author of the answer
@@ -42,7 +42,7 @@ func (f *follow) answerOf(end mail.End) *mail.Mail {
 		}
 		reply := end.Reply
 		if cut := strs.Fit(reply, answerChars, ""); cut != reply {
-			reply = cut + "\n\n[The reply was cut here. The whole of it is in the Bot Chat of @" + handle + ".]"
+			reply = cut + "\n\n[The reply was cut here. The whole of it is in the Bot Session of @" + handle + ".]"
 		}
 		return &mail.Mail{ID: mail.AnswerID(d.ID), Target: d.Author.Profile, Session: d.Author.Session, Author: author,
 			Category: mail.Answer, Message: reply, Text: roster.Replied(name, handle, reply)}

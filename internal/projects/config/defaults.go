@@ -10,9 +10,9 @@ func Register(cfg *config.Config, names func() []config.Option) {
 		Group: config.GroupSessions,
 		Order: 15,
 		Settings: []config.Setting{
-			{Key: Active, Title: "Where new sessions start", About: "The project whose main folder new sessions start in when they name no folder.",
+			{Key: Active, Title: "Start project", About: "The project whose main folder new sessions start in when they name no folder.",
 				Help:    "Chat apps, jobs, the API and icebath opened in your home folder start there. Work in it on /projects sets it too.",
-				Default: "", Zero: "Home folder", Names: names, Picks: PickProject, Apply: config.NewSessions},
+				Default: "", Empty: true, Names: names, Picks: PickProject, Apply: config.NewSessions},
 		},
 	}})
 }

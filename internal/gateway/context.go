@@ -281,7 +281,7 @@ func (g *Gateway) overhear(ctx context.Context, link *Link, message Message) {
 	}
 	files, problems := g.take(ctx, link, message.Files)
 	// The chat has what someone there sent, which an answer never sends back for naming it bare
-	g.remember(ctx, link, message.Chat, files, true)
+	g.remember(ctx, link, message.Chat, stamps(link.Config, files, true))
 	if voice {
 		g.park(link, message, files)
 	}

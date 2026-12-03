@@ -75,12 +75,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	rows := []status.Row{place}
-	start := status.Row{Label: "Commands start in", Value: "The folder of the session"}
-	if folder := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); folder != "" && !terminal.Placeholder(folder) {
+	start := status.Row{Label: "Commands start in", Value: "The session's folder"}
+	if folder := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); folder != "" {
 		start.Value = folder
 	}
 	rows = append(rows, start)
-	sudo := status.Row{Label: "Sudo password", Value: "None", Mark: status.Off}
+	sudo := status.Row{Label: "Sudo password", Mark: status.Off}
 	// The password the commands are given, from the environment or kept in the settings, as the terminal reads it
 	if password := cfg.GetString(terminalconfig.SudoPassword); password != "" {
 		where := "Kept in the settings"

@@ -268,7 +268,6 @@ func (c *catalog) sectionPage(key string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search " + info.GetTitle(),
 		Intro:   func() []string { return []string{strs.Full(info.GetDescription())} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {

@@ -32,9 +32,11 @@ import (
 const again = 2 * time.Second
 
 type Screen struct {
-	ID    string
-	Title string
-	Short string
+	ID string
+	// ID of the command that opens the screen from the palette, the keys and the bar, open.<ID> when empty
+	Command string
+	Title   string
+	Short   string
 	// Heading the command palette lists the screen under, one of the Group names, and its place among the screens of that heading,
 	// lower first. A screen that names no heading is listed under More
 	Group string
@@ -72,7 +74,7 @@ type Screen struct {
 	Values func(kit *Kit, hole string, words []string) []cards.Offer
 	// Card of the screen made again for one it made the run before under the key, as the window opens the windows the last run kept: a new
 	// card, which is handed the state the old one kept (wm.Stateful) before it starts, so the key it has now may differ; nil for a key that
-	// is not the screen's or a card it makes no more of, such as a chat that showed no session. The state is what the old card kept, nil
+	// is not the screen's or a card it makes no more of, such as a window that showed no session. The state is what the old card kept, nil
 	// for none
 	Reopen func(kit *Kit, key string, state json.RawMessage) wm.Card
 }
@@ -188,19 +190,21 @@ type Area struct {
 
 // Headings the command palette lists screens under, in the order they show: what a person reaches for first comes first
 const (
-	GroupSessions  = "Sessions"
-	GroupModels    = "Models"
-	GroupAbilities = "What the agent can do"
-	GroupSafety    = "Safety"
-	GroupMedia     = "Images and video"
-	GroupVoice     = "Voice"
-	GroupSecrets   = "Keys and passwords"
-	GroupApp       = "This app"
-	GroupMore      = "More"
+	GroupSessions   = "Sessions"
+	GroupModels     = "Models"
+	GroupAbilities  = "What the agent can do"
+	GroupAutomation = "Automation"
+	GroupSafety     = "Safety"
+	GroupMedia      = "Images and video"
+	GroupVoice      = "Voice"
+	GroupSecrets    = "Keys and passwords"
+	GroupApp        = "This app"
+	GroupMore       = "More"
 )
 
 // Headings of the screens in the order the palette shows them
-var groups = []string{GroupSessions, GroupModels, GroupAbilities, GroupSafety, GroupMedia, GroupVoice, GroupSecrets, GroupApp, GroupMore}
+var groups = []string{GroupSessions, GroupModels, GroupAbilities, GroupAutomation, GroupSafety, GroupMedia, GroupVoice, GroupSecrets, GroupApp,
+	GroupMore}
 
 // Place of a heading among the headings, a heading that is none of them counted as More
 func place(group string) int {
@@ -242,8 +246,8 @@ type Options struct {
 	Graphics func(report gfx.Report)
 	// The server the window runs on is this process's own, so the replies it runs wait while the window is suspended to the shell
 	Own bool
-	// Windows the last run kept, opened again as the window starts, nil for none; and what keeps the windows as the window quits for the
-	// next run, called once the program ended, nil for nothing
+	// Windows the last run kept, opened again as the terminal starts, nil for none; and what keeps the windows for the next run, called off
+	// the UI loop a moment after they change and once the program ended, nil for nothing
 	Layout *wm.Layout
 	Keep   func(layout wm.Layout)
 }
@@ -266,9 +270,18 @@ type shared struct {
 		argument string
 		card     wm.Card
 	}
-	screens   []Screen
+	screens []Screen
+	// What each screen adds to the bar, the status they made last, and whether one of them asked to be asked again
 	reports   []func(status *wm.Status)
+	status    wm.Status
+	restatus  bool
 	terminals int
+	// The server the window runs on is this process's own
+	own bool
+	// Why the window can't move to the server a profile uses, nil while nothing says (Refuses)
+	refuses func(profile, backend, then string) string
+	// What opens, clones and tells the owner of sessions, nil while no screen shows sessions in windows
+	desk SessionDesk
 	// Settings of the kit by the names its cards read them by
 	settings map[string]string
 	// Areas of the settings menu as it read them, nil before it did
@@ -493,6 +506,12 @@ func After(ctx context.Context, wait time.Duration, next func() tea.Cmd) tea.Cmd
 	})
 }
 
+// Apply for a change no card shows by itself, such as what a list kept off the screen reads: it runs on the UI loop and nothing is
+// drawn again for it, so what it changes that shows is drawn by what it does, such as Restatus or a Touch
+func (k *Kit) ApplyBehind(apply func() tea.Cmd) {
+	k.Env.Send(behindMsg(apply))
+}
+
 // Apply for a change one card alone shows, which draws again while every other card stays as it is drawn
 func (k *Kit) ApplyTo(card wm.Card, apply func() tea.Cmd) {
 	if card == nil {
@@ -653,7 +672,7 @@ func (k *Kit) Drop(prefix string) {
 func actionsOf(screen Screen) []string {
 	var ids []string
 	if screen.Title != "" {
-		ids = append(ids, "open."+screen.ID)
+		ids = append(ids, commandOf(screen))
 	}
 	for _, action := range screen.Actions {
 		ids = append(ids, action.ID)
@@ -673,7 +692,7 @@ func (k *Kit) ready(screen Screen) ([]string, error) {
 		}
 	}
 	if screen.Title != "" {
-		k.Env.Keys.Register(keys.Action{ID: "open." + screen.ID, Context: keys.Global, Label: screen.Title, Doc: screen.Short, Default: screen.Keys})
+		k.Env.Keys.Register(keys.Action{ID: commandOf(screen), Context: keys.Global, Label: screen.Title, Doc: screen.Short, Default: screen.Keys})
 	}
 	for _, action := range screen.Actions {
 		k.Env.Keys.Register(action)
@@ -712,7 +731,7 @@ func (k *Kit) suggest() {
 	var suggested []string
 	for _, screen := range k.screens {
 		if screen.Suggest && screen.Title != "" {
-			suggested = append(suggested, "open."+screen.ID)
+			suggested = append(suggested, commandOf(screen))
 		}
 	}
 	k.WM.SetEmptyHints(append(suggested, "palette", keys.LeaderID)...)
@@ -823,21 +842,130 @@ func (k *Kit) TerminalProgram(argv []string, done func(cards.TerminalEnd) tea.Cm
 	return t
 }
 
-// Moves the window into the folder: the folder of this process, then the folder its views and the sessions its chats make work in. An
-// error says why it could not, the window staying where it was. It runs on the UI loop, which keeps one move after another and the
-// folder of the process the one the window says it is in, so whoever asks looks at the folder off the UI loop first: entering a folder
-// just looked at reads nothing from the disk again
+// Moves the terminal into the folder its views and the sessions it starts work in, which every reader takes from Env.WorkDir; the
+// process's own folder never changes. An error says why it could not, the terminal staying where it was. Whoever asks looks at the folder
+// off the UI loop first, so the look here finds it in the disk cache
 func (k *Kit) Move(folder string) error {
-	if err := os.Chdir(folder); err != nil {
+	info, err := os.Stat(folder)
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return errors.New(folder + " is not a folder.")
 	}
 	k.Env.WorkDir = func() string { return folder }
 	k.Env.ProjectDir, k.Env.Root = folder, folder
 	return nil
 }
 
+// Adds what a screen shows on the bar. The report runs only after Restatus, never on every frame
 func (k *Kit) Report(report func(status *wm.Status)) {
 	k.reports = append(k.reports, report)
+	k.Restatus()
+}
+
+// Has the bar ask every report again before it is next drawn, for a screen whose part of the bar changed
+func (k *Kit) Restatus() {
+	k.restatus = true
+	k.WM.BarChanged()
+}
+
+// Process that runs a session, as the session store names it: its key, empty while none runs it, its pid, its purpose (window, server
+// or command), its computer, and whether it is the process that answers this terminal
+type Owner struct {
+	Process, Purpose, Host string
+	Pid                    int32
+	Here                   bool
+}
+
+// What the windows of sessions do for every screen that lists or opens sessions
+type SessionDesk interface {
+	// Opens the session of the profile, the one in use for none, in a window of its own, or focuses the window that shows it
+	Open(profile, id string) tea.Cmd
+	// Clones the session of the profile into a new session of this terminal, shown in a window of its own
+	Clone(profile, id string) tea.Cmd
+	// One line that says who runs the session when this terminal may not write it, empty when it may; nil owner when the screen read none
+	RunBy(id string, owner *Owner) string
+	// The same in a few words, as a list's column says it
+	Runner(id string, owner *Owner) string
+	// Whether another terminal holds the session the server runs, so what it asks is that terminal's to answer
+	HeldElsewhere(id string) bool
+	// Calls tell on the UI loop each time what the server runs changes, until the function handed back is called
+	Watch(tell func() tea.Cmd) func()
+	// Count that moves each time what the server runs or what the windows here show changes
+	Version() uint64
+}
+
+// Sets what opens, clones and tells the owner of sessions for every screen
+func (k *Kit) SetSessionDesk(desk SessionDesk) { k.desk = desk }
+
+// Opens the session of the profile, the one in use for none, in a window of its own, or focuses the window that shows it
+func (k *Kit) OpenSession(profile, id string) tea.Cmd {
+	if k.desk == nil || id == "" {
+		return nil
+	}
+	return k.desk.Open(profile, id)
+}
+
+// Clones the session of the profile into a new session of this terminal, shown in a window of its own
+func (k *Kit) CloneSession(profile, id string) tea.Cmd {
+	if k.desk == nil || id == "" {
+		return nil
+	}
+	return k.desk.Clone(profile, id)
+}
+
+// One line that says who runs the session when this terminal may not write it, empty when it may or when no screen shows sessions
+func (k *Kit) RunBy(id string, owner *Owner) string {
+	if k.desk == nil || id == "" {
+		return ""
+	}
+	return k.desk.RunBy(id, owner)
+}
+
+// Few words for who runs the session when this terminal may not write it, empty when it may or when no screen shows sessions
+func (k *Kit) Runner(id string, owner *Owner) string {
+	if k.desk == nil || id == "" {
+		return ""
+	}
+	return k.desk.Runner(id, owner)
+}
+
+// Whether the server the window runs on is this process's own
+func (k *Kit) OwnServer() bool { return k.shared != nil && k.own }
+
+// Sets what says why the window can't move to the server a profile uses
+func (k *Kit) SetRefusing(refuses func(profile, backend, then string) string) { k.refuses = refuses }
+
+// Why the window can't go to the profile with the server at backend, the profile's saved one when empty: one line naming the work under
+// way on this terminal's own server that the move would leave, ending "then " and what to do then; empty when it can. Asks the server,
+// so it is called off the UI loop
+func (k *Kit) Refuses(profile, backend, then string) string {
+	if k.shared == nil || k.refuses == nil {
+		return ""
+	}
+	return k.refuses(profile, backend, then)
+}
+
+// Whether another terminal holds the session the server runs, false when no screen shows sessions
+func (k *Kit) HeldElsewhere(id string) bool {
+	return k.desk != nil && id != "" && k.desk.HeldElsewhere(id)
+}
+
+// Calls tell on the UI loop each time what the server runs changes, until the function handed back is called
+func (k *Kit) WatchSessions(tell func() tea.Cmd) func() {
+	if k.desk == nil {
+		return func() {}
+	}
+	return k.desk.Watch(tell)
+}
+
+// Count that moves each time what the server runs or what the windows here show changes, which rows that say who runs a session follow
+func (k *Kit) SessionsVersion() uint64 {
+	if k.desk == nil {
+		return 0
+	}
+	return k.desk.Version()
 }
 
 func (k *Kit) Focused() wm.Card {
@@ -848,7 +976,7 @@ func (k *Kit) Focused() wm.Card {
 	return focused
 }
 
-// Card that shows one session of the agent, such as a chat
+// Card that shows one session of the agent, such as a session window
 type Sessioned interface {
 	// Id of the session shown, empty before it has one
 	Session() string
@@ -859,9 +987,22 @@ type Sessioned interface {
 // Sessions the windows of every space show, the focused one first
 func (k *Kit) Sessions() []string {
 	var out []string
+	for _, shown := range k.Shown() {
+		out = append(out, shown.ID)
+	}
+	return out
+}
+
+// A session a window shows and the profile it runs on
+type Shown struct{ ID, Profile string }
+
+// Sessions the windows of every space show with their profiles, each once, the focused one first
+func (k *Kit) Shown() []Shown {
+	var out []Shown
 	add := func(card wm.Card) {
-		if shown, ok := card.(Sessioned); ok && shown.Session() != "" && !slices.Contains(out, shown.Session()) {
-			out = append(out, shown.Session())
+		if shown, ok := card.(Sessioned); ok && shown.Session() != "" &&
+			!slices.ContainsFunc(out, func(s Shown) bool { return s.ID == shown.Session() }) {
+			out = append(out, Shown{ID: shown.Session(), Profile: shown.Profile()})
 		}
 	}
 	add(k.Focused())
@@ -957,7 +1098,7 @@ func (w *Window) Run() error {
 	}
 	// A panic of the window goes into the log with where it happened, before Bubble Tea gives the terminal back and prints it there alone
 	program.OnPanic(func(value any) {
-		log.Error().Str("panic", fmt.Sprint(value)).Str("stack", string(debug.Stack())).Msg("The window of icebath ended on a panic")
+		log.Error().Str("panic", fmt.Sprint(value)).Str("stack", string(debug.Stack())).Msg("The terminal of icebath ended on a panic")
 	})
 	// A stop signal from outside suspends the window to the shell with the line the key that suspends it writes
 	program.SuspendLine(m.suspended)
@@ -979,10 +1120,11 @@ type model struct {
 	spaces      int
 	interrupted time.Time
 	ended       bool
-	// The server the window runs on is this process's own, whose replies wait while the window is suspended to the shell
-	own bool
 	// Windows the last run kept, opened again as the window starts, nil once opened or for none
 	kept *wm.Layout
+	// What keeps the windows for the next run, nil for nothing, and whether a keeping of a change waits to run
+	keep    func(layout wm.Layout)
+	keeping bool
 	// What the screens that follow the settings made of their first values
 	followed tea.Cmd
 	// Frame rate readout and frame log, nil while neither is on
@@ -1020,9 +1162,9 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	if values == nil {
 		values = map[string]string{}
 	}
-	m := &model{own: options.Own, kept: options.Layout, kit: &Kit{
+	m := &model{kept: options.Layout, keep: options.Keep, kit: &Kit{
 		shared: &shared{screens: screens, settings: map[string]string{}, saved: maps.Clone(options.Keys), values: values,
-			read: options.Read, shown: options.Shown},
+			read: options.Read, shown: options.Shown, own: options.Own},
 		History: new(history),
 		Env: &cards.Env{
 			Theme:      look,
@@ -1067,15 +1209,19 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	m.followed = tea.Batch(follows...)
 	m.kit.WM.SetCommandSource(m.commands)
 	m.kit.suggest()
-	// The bar asks for its status on every frame and keeps nothing of the lanes past fitting them, so one map serves every frame
-	lanes := map[*wm.Workspace]wm.Lane{}
+	// The bar gets the status the reports made last; they are asked again only once one of them called Restatus
+	m.kit.status.Cards = map[wm.Card]wm.Signal{}
 	m.kit.WM.SetBar(func() wm.Status {
-		clear(lanes)
-		status := wm.Status{Lanes: lanes}
-		for _, report := range m.kit.reports {
-			report(&status)
+		if m.kit.restatus {
+			m.kit.restatus = false
+			clear(m.kit.status.Cards)
+			m.kit.status.Notice, m.kit.status.Dials = wm.Notice{}, m.kit.status.Dials[:0]
+			m.kit.status.Sessions, m.kit.status.Open, m.kit.status.More = nil, nil, ""
+			for _, report := range m.kit.reports {
+				report(&m.kit.status)
+			}
 		}
-		return status
+		return m.kit.status
 	})
 	return m, nil
 }
@@ -1086,7 +1232,35 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.kit.WM.Init(), m.followed, m.space(), m.startup(), m.kit.askLook(), m.kit.Env.Graphics.Probe())
 }
 
+// How long the windows stay unchanged before a change of them is kept, so a burst of changes is written once
+const layoutRest = 500 * time.Millisecond
+
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.update(msg)
+	return m, tea.Batch(cmd, m.keepLayout())
+}
+
+// Keeps the windows for the next run a moment after they changed, written off the UI loop
+func (m *model) keepLayout() tea.Cmd {
+	if m.keep == nil || m.keeping || m.ended || !m.kit.WM.Reshaped() {
+		return nil
+	}
+	m.keeping = true
+	return After(m.kit.Env.Ctx, layoutRest, func() tea.Cmd {
+		m.keeping = false
+		if m.ended {
+			return nil
+		}
+		m.kit.WM.Reshaped()
+		layout, keep := m.kit.WM.Layout(), m.keep
+		return Behind(func() func() tea.Cmd {
+			keep(layout)
+			return nil
+		})
+	})
+}
+
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if _, own := msg.(readoutMsg); own {
 		// Only draws again, so the readout shows the frames since it was drawn
 		m.kit.WM.Redraw()
@@ -1289,7 +1463,7 @@ func (m *model) suspend() tea.Cmd {
 // runs on is this process's own, that the replies under way wait meanwhile
 func (m *model) suspended() string {
 	line := "\n" + lang.T("icebath has been suspended. Run `fg` to bring icebath back.")
-	if m.own {
+	if m.kit.own {
 		line += " " + lang.T("Replies under way wait until then.")
 	}
 	return line
@@ -1313,6 +1487,10 @@ func suspendTitle() string {
 }
 
 func (m *model) interrupt() tea.Cmd {
+	// The key copies a selection first, so a stop or a quit needs nothing selected
+	if cmd, copied := m.kit.WM.CopySelection(); copied {
+		return cmd
+	}
 	if time.Since(m.interrupted) < again {
 		return m.quit()
 	}
@@ -1330,6 +1508,9 @@ func (m *model) commands() []wm.Command {
 	m.listed.ok, m.listed.changes, m.listed.commands = true, m.kit.changes, commands
 	return commands
 }
+
+// ID of the command that opens the screen: the one it names, else open. and its id
+func commandOf(screen Screen) string { return cmp.Or(screen.Command, "open."+screen.ID) }
 
 // Commands of the screens under their headings, the areas of the settings menu and those of the app itself
 func (m *model) list() []wm.Command {
@@ -1359,7 +1540,7 @@ func (m *model) list() []wm.Command {
 			if screen.Ready != nil {
 				ready = func() bool { return screen.Ready(m.kit) }
 			}
-			command := wm.Command{ID: "open." + screen.ID, Title: screen.Title, Detail: screen.Short, Group: group, When: ready,
+			command := wm.Command{ID: commandOf(screen), Title: screen.Title, Detail: screen.Short, Group: group, When: ready,
 				Run: func() tea.Cmd { return m.kit.open(screen, "") }}
 			// Kept untitled, so the screen's own keys still open it without a second row for its area
 			if listed(screen) {

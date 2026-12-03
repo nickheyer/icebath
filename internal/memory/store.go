@@ -247,27 +247,29 @@ var notesRead parsed[notesFile]
 // read again each time, so it is seen once it can be
 func (s *Store) file(target string) notesFile {
 	path := s.Path(target)
+	version, settled := fsx.Settled(path)
 	info, err := look(path)
 	if err != nil {
 		raw, _ := readFile(path)
 		entries := strs.Unique(Parse(raw))
 		return notesFile{entries: entries, used: size(entries)}
 	}
-	kept, ok, generation := notesRead.get(path, info)
+	kept, ok, generation := notesRead.get(path, version, settled)
 	if ok {
 		return kept
 	}
 	raw, readable := readFile(path)
 	entries := strs.Unique(Parse(raw))
 	file := notesFile{entries: entries, used: size(entries), modified: info.ModTime()}
-	if readable {
-		notesRead.put(path, info, file, generation)
+	if readable && settled {
+		notesRead.put(path, version, file, generation)
 	}
 	return file
 }
 
-// Files of one kind read and parsed, kept by path while each stays the size, time, permissions and file it was when it was read, so a read
-// of one that did not change since is answered without reading it. What is kept is never changed, so it is shared with every caller
+// Files of one kind read and parsed, kept by path while each keeps the version it had when it was read (fsx.Settled), so a read of one
+// that did not change since is answered without reading it. Only a read of a settled file is kept, as one changed a moment ago may change
+// again without its version moving. What is kept is never changed, so it is shared with every caller
 type parsed[T any] struct {
 	mu    sync.Mutex
 	files map[string]parsedFile[T]
@@ -278,31 +280,21 @@ type parsed[T any] struct {
 }
 
 type parsedFile[T any] struct {
-	info  os.FileInfo
-	value T
+	version string
+	value   T
 }
 
 // Most files each kind of parse keeps
 const parsedFiles = 64
 
-// The file at the path as it stands. Windows reads which file it is at once rather than when it is compared, so a comparison later is
-// with the file as it was here
+// The file at the path as it stands
 func look(path string) (os.FileInfo, error) {
-	info, err := os.Stat(path)
-	if err == nil {
-		os.SameFile(info, info)
-	}
-	return info, err
+	return os.Stat(path)
 }
 
-// Whether two looks at a file saw it as it was: its size, its time, its permissions and the file itself
-func unchanged(was, is os.FileInfo) bool {
-	return was.Size() == is.Size() && was.ModTime().Equal(is.ModTime()) && was.Mode() == is.Mode() && os.SameFile(was, is)
-}
-
-// What the file at the path held when it was as info says, false when it was not kept or changed since; the generation a parse of it begun
-// here is kept under
-func (p *parsed[T]) get(path string, info os.FileInfo) (T, bool, uint64) {
+// What the file at the path held when it had the version given, false when it was not kept, changed since or is not settled; the
+// generation a parse of it begun here is kept under
+func (p *parsed[T]) get(path, version string, settled bool) (T, bool, uint64) {
 	p.mu.Lock()
 	kept, ok := p.files[path]
 	generation := p.generation
@@ -310,16 +302,16 @@ func (p *parsed[T]) get(path string, info os.FileInfo) (T, bool, uint64) {
 		p.touch(path)
 	}
 	p.mu.Unlock()
-	if !ok || !unchanged(kept.info, info) {
+	if !ok || !settled || version == "" || kept.version != version {
 		var none T
 		return none, false, generation
 	}
 	return kept.value, true, generation
 }
 
-// Keeps what the file at the path held when it was as info says, unless a file was forgotten since the generation the parse began in;
-// past the most kept, the file asked for longest ago goes
-func (p *parsed[T]) put(path string, info os.FileInfo, value T, generation uint64) {
+// Keeps what the file at the path held when it had the version given, unless a file was forgotten since the generation the parse began
+// in; past the most kept, the file asked for longest ago goes
+func (p *parsed[T]) put(path, version string, value T, generation uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.generation != generation {
@@ -328,7 +320,7 @@ func (p *parsed[T]) put(path string, info os.FileInfo, value T, generation uint6
 	if p.files == nil {
 		p.files = map[string]parsedFile[T]{}
 	}
-	p.files[path] = parsedFile[T]{info: info, value: value}
+	p.files[path] = parsedFile[T]{version: version, value: value}
 	p.touch(path)
 	for len(p.order) > parsedFiles {
 		delete(p.files, p.order[0])

@@ -101,7 +101,11 @@ func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store
 	if who != "" {
 		made.Peer = &sessionsv1.Peer{UserId: who, SessionKey: who}
 	}
-	session, err := store.Create(ctx, made)
+	messages := make([]*sessionsv1.Message, 0, len(history))
+	for _, one := range history {
+		messages = append(messages, &sessionsv1.Message{Role: one.role, Text: one.text})
+	}
+	session, err := store.Create(ctx, made, messages...)
 	if err != nil {
 		return "", err
 	}
@@ -109,16 +113,6 @@ func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store
 		if next, err := store.NextTitle(ctx, cfg.Profile(), title); err == nil {
 			store.SetTitle(ctx, session.GetId(), next, sessions.TitleDerived)
 		}
-	}
-	if len(history) == 0 {
-		return session.GetId(), nil
-	}
-	messages := make([]*sessionsv1.Message, 0, len(history))
-	for _, one := range history {
-		messages = append(messages, &sessionsv1.Message{Role: one.role, Text: one.text})
-	}
-	if err := store.Append(ctx, session.GetId(), sessions.Guard{}, messages...); err != nil {
-		return "", err
 	}
 	return session.GetId(), nil
 }

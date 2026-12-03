@@ -8,6 +8,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	githubcopilotconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/config"
 	copilotcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
 	copilotprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
@@ -17,10 +18,9 @@ import (
 const (
 	// Catalog of the account's models
 	catalogURL = githubcopilotconfig.CopilotBaseURL + "/models"
-	// How long the catalog read for one token is reused, and how long a read that found no chat models stands before it is asked again
-	catalogTTL = 5 * time.Minute
-	unreadTTL  = time.Minute
-	timeout    = 5 * time.Second
+	// An empty read is retried after unreadTTL.
+	unreadTTL = time.Minute
+	timeout   = 5 * time.Second
 )
 
 // Endpoints of a model that answers chat
@@ -110,12 +110,11 @@ func (c *catalog) ContextLength(ctx context.Context, env *models.Env) (int, bool
 	return 0, false
 }
 
-// Chat models of the catalog read with the token through the proxy of the profile, kept five minutes, a read that found none a minute; asked
-// without the token when it is refused. One read for each token at a time, those who ask meanwhile taking its answer
+// read returns the token's chat models, kept for Keep lists for. Callers who ask during a read share its answer.
 func (c *catalog) read(ctx context.Context, cfg *config.Config, token string) []row {
 	return c.reads.Get(ctx, models.Identity(token), false, func(ctx context.Context) ([]row, time.Duration) {
 		if rows := fetch(ctx, cfg, token); len(rows) > 0 {
-			return rows, catalogTTL
+			return rows, cfg.GetDuration(modelsconfig.KeptFor)
 		}
 		return nil, unreadTTL
 	})
