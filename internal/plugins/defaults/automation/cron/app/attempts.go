@@ -17,7 +17,7 @@ import (
 // Each attempt of the job's runs and of the tries of their results, newest first, as the one ledger of the runner keeps them: when, how it
 // ended and why, the tokens and cost it took, where a result went; one opened to read it whole
 func (j *jobs) attempts(job *cronv1.Job) tea.Cmd {
-	j.hub.Busy("Reading the attempts of " + job.GetTitle() + "…")
+	j.hub.Busy("Reading the attempts of " + job.GetTitle() + "...")
 	return tui.Call(j.hub, func() (*runnerv1.AttemptsResponse, error) {
 		return j.runners.Attempts(j.kit.Env.Ctx, &runnerv1.AttemptsRequest{Profile: j.profile, Origin: job.GetId(), Limit: 200})
 	}, func(read *runnerv1.AttemptsResponse) tea.Cmd {

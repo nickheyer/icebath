@@ -57,7 +57,7 @@ type Outcome struct {
 	Undo string
 	// Stores that hold fewer records than before, each a sentence
 	Fewer []string
-	// Windows working on the profiles, which stopped it with nothing done until the one asking says to go ahead
+	// Terminals working on the profiles, which stopped it with nothing done until the one asking says to go ahead
 	Windows int
 }
 

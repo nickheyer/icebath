@@ -34,7 +34,7 @@ func (s *settings) entryAdvanced(table, name string) ([]string, func() tea.Cmd, 
 func (s *settings) entryBehind(table, name string) tea.Cmd {
 	said := s.thingName(table, name)
 	about := "Settings of " + said + " that few people change"
-	return s.hub.Push(s.list("Advanced", "setting:"+table+":"+name+":advanced", about, "Search in "+said, func(bool) []row {
+	return s.hub.Push(s.list("Advanced", "setting:"+table+":"+name+":advanced", about, func(bool) []row {
 		_, rare := s.fields(table, name)
 		return rare
 	}))
@@ -64,7 +64,7 @@ func groupTitle(group string) string {
 func (s *settings) groupPage(table, name string, path []string) *cards.List {
 	said := s.thingName(table, name) + " " + s.kit.Env.Theme.Glyphs.Forward + " " + groupTitle(path[len(path)-1])
 	key := "setting:" + table + ":" + name + ":" + strings.Join(path, ".")
-	return s.list(groupTitle(path[len(path)-1]), key, "Settings of "+said, "Search in "+said, func(bool) []row {
+	return s.list(groupTitle(path[len(path)-1]), key, "Settings of "+said, func(bool) []row {
 		own, rare := s.fields(table, name, path...)
 		return append(own, rare...)
 	})
@@ -86,7 +86,6 @@ func (s *settings) thing(setting *configv1.Setting, name string, moved func(to s
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search in " + said(),
 		Intro:   func() []string { return []string{setting.GetDescription()} },
 		Columns: Columns,
 		Rows: func() [][]string {
@@ -344,17 +343,13 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 				current[other] = ""
 			}
 		}
-		var first []tui.Choice
-		if zero := field.GetZero(); zero != "" {
-			first = []tui.Choice{{Title: zero}}
-		}
 		verb := ""
 		if at == len(chosen)-1 {
 			verb = "Add"
 		}
 		_, of := tui.PickOf(field.GetPicks())
-		return picker.Open(s.kit, s.hub, tui.Ask{Title: field.GetTitle(), Intro: []string{field.GetDescription()}, Key: key, Values: current,
-			First: first, Profile: s.named, Of: of, Verb: verb, Done: func(answers map[string]string) tea.Cmd {
+		return picker.Open(s.kit, s.hub, tui.Ask{Title: field.GetTitle(), Key: key, Values: current, Profile: s.named, Of: of, Verb: verb,
+			Done: func(answers map[string]string) tea.Cmd {
 				for other, answer := range answers {
 					if value := decode(answer); value != nil {
 						values[other] = value

@@ -19,7 +19,7 @@ import (
 // Messages of a bot its page reads
 const pageMessages = 100
 
-// The page of one bot over the roster: what it is, its Bot Chat with its newest message and how its messages stand above, its messages
+// The page of one bot over the roster: what it is, its Bot Session with its newest message and how its messages stand above, its messages
 // to it and from it below, each with its reply or why it got none, read again every second while the page is the view on top
 type page struct {
 	d    *desk
@@ -80,11 +80,11 @@ func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 			"bots.unpause": p.with(func(bot *botsv1.Bot) tea.Cmd { return d.unpause(p.hub, bot, p.load) }),
 			"bots.stop":    func(_ *cards.List, i int) tea.Cmd { return p.stop(p.message(i)) },
 			"bots.resend":  func(_ *cards.List, i int) tea.Cmd { return p.resend(p.message(i)) },
-			"hub.refresh":  func(*cards.List, int) tea.Cmd { p.hub.Busy("Reading the bot…"); return p.load() },
+			"hub.refresh":  func(*cards.List, int) tea.Cmd { p.hub.Busy("Reading the bot..."); return p.load() },
 		},
 	})
 	p.list.ToggleDetail()
-	hub.Busy("Reading the bot…")
+	hub.Busy("Reading the bot...")
 	return tea.Batch(hub.Push(p.list), p.load(), p.watch())
 }
 
@@ -106,7 +106,7 @@ func (p *page) with(do func(bot *botsv1.Bot) tea.Cmd) func(*cards.List, int) tea
 	}
 }
 
-// Lines above the messages: the bot, its role, how it stands, its Bot Chat and its newest message
+// Lines above the messages: the bot, its role, how it stands, its Bot Session and its newest message
 func (p *page) intro() []string {
 	bot := p.bot
 	if bot == nil {
@@ -123,15 +123,15 @@ func (p *page) intro() []string {
 		return lines
 	}
 	if chat := bot.GetChat(); chat != nil {
-		lines = append(lines, field("Bot Chat", strs.Count(int(chat.GetMessages()), "message")+", active "+ago(chat.GetActive())+" ago"))
+		lines = append(lines, field("Bot Session", strs.Count(int(chat.GetMessages()), "message")+", active "+ago(chat.GetActive())+" ago"))
 		if chat.GetPreview() != "" {
 			lines = append(lines, field("Newest", chat.GetPreview()))
 		}
 	} else {
-		lines = append(lines, field("Bot Chat", "none yet: its first message makes one"))
+		lines = append(lines, field("Bot Session", "none yet: its first message makes one"))
 	}
 	if newest := bot.GetNewest(); newest != nil {
-		lines = append(lines, field("Newest chat", strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession())+", active "+
+		lines = append(lines, field("Newest session", strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession())+", active "+
 			ago(newest.GetActive())+" ago"))
 	}
 	return lines
@@ -239,7 +239,7 @@ func (p *page) stop(message *botsv1.Message) tea.Cmd {
 	if !going(message) {
 		return p.hub.Fail("Only a message on its way can be stopped.")
 	}
-	return act(p.d, p.hub, "Stopping…", func(ctx context.Context) (*botsv1.StopResponse, error) {
+	return act(p.d, p.hub, "Stopping...", func(ctx context.Context) (*botsv1.StopResponse, error) {
 		return p.d.service.Stop(ctx, &botsv1.StopRequest{Id: message.GetId()})
 	}, func(got *botsv1.StopResponse) string {
 		if going(got.GetMessage()) {
@@ -254,7 +254,7 @@ func (p *page) resend(message *botsv1.Message) tea.Cmd {
 	if message == nil || going(message) || message.GetStatus() == settled {
 		return p.hub.Fail("Only a message that did not get through is sent again.")
 	}
-	return act(p.d, p.hub, "Sending again…", func(ctx context.Context) (*botsv1.ResendResponse, error) {
+	return act(p.d, p.hub, "Sending again...", func(ctx context.Context) (*botsv1.ResendResponse, error) {
 		return p.d.service.Resend(ctx, &botsv1.ResendRequest{Id: message.GetId()})
 	}, func(got *botsv1.ResendResponse) string {
 		return "Sent to @" + got.GetMessage().GetTo() + " again; it " + standing(got.GetMessage()) + "."

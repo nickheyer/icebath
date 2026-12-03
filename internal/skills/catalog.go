@@ -3,6 +3,7 @@ package skills
 import (
 	"cmp"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a scanned catalog is trusted while its folders look unchanged, since editing a SKILL.md in place changes no folder
+// Longest a scanned catalog is trusted while its signature holds, so a change no signature can see, such as settings a skill's conditions
+// read, shows within it
 const catalogTTL = 30 * time.Second
 
 // How long a scanned catalog is served without looking at its folders, for the many lookups one operation makes
@@ -91,10 +93,13 @@ func (r *Registry) forgetCatalogs() {
 	st.generation++
 }
 
-// Folder, its time and its child folders for a root and every folder below it a scan walks
-func signature(root string, out *[]string, depth int) {
-	info, err := os.Stat(root)
-	if err != nil {
+// Folder, its version, its child folders and the version of its SKILL.md (fsx.Settled) for a root and every folder below it a scan walks,
+// as a SKILL.md changed in place moves no version of its folder; whole asks for the version of every file of a skill, as the scan that
+// holds back a project's dangerous skill reads them all. While one changed a moment ago, as a change right after it may keep its version,
+// its line ends in the time of the look, so no two looks then are taken for the same folders and the catalog is scanned again
+func signature(root string, out *[]string, depth int, whole bool) {
+	version, settled := fsx.Settled(root)
+	if version == "" {
 		return
 	}
 	entries, err := os.ReadDir(root)
@@ -112,15 +117,44 @@ func signature(root string, out *[]string, depth int) {
 		}
 	}
 	slices.Sort(dirs)
-	*out = append(*out, fmt.Sprintf("%s\x00%d\x00%s", root, info.ModTime().UnixNano(), strings.Join(dirs, "\x01")))
+	line := root + "\x00" + version + "\x00" + strings.Join(dirs, "\x01")
+	switch {
+	case skill && whole:
+		files, filesSettled := fileVersions(root)
+		line, settled = line+"\x00"+files, settled && filesSettled
+	case skill:
+		skillVersion, skillSettled := fsx.Settled(filepath.Join(root, "SKILL.md"))
+		line, settled = line+"\x00"+skillVersion, settled && skillSettled
+	}
+	if !settled {
+		line += fmt.Sprintf("\x00%d", time.Now().UnixNano())
+	}
+	*out = append(*out, line)
 	if depth <= 0 {
 		return
 	}
 	for _, name := range dirs {
 		if !excluded[name] && !(skill && slices.Contains(supportDirs, name)) {
-			signature(filepath.Join(root, name), out, depth-1)
+			signature(filepath.Join(root, name), out, depth-1, whole)
 		}
 	}
+}
+
+// Every path under a skill folder with its version (fsx.Settled), and whether each was settled
+func fileVersions(dir string) (string, bool) {
+	var b strings.Builder
+	settled := true
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			b.WriteString(p + "\x00!\x01")
+			return nil
+		}
+		version, still := fsx.Settled(p)
+		b.WriteString(p + "\x00" + version + "\x01")
+		settled = settled && still
+		return nil
+	})
+	return b.String(), settled
 }
 
 // Change signature of the roots, the disabled names and the machine's platform

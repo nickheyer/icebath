@@ -136,8 +136,8 @@ func (a *Auxiliary) Delete(profile string) error {
 	return nil
 }
 
-// Moves the tallies of a profile to its new name once it was renamed
-func (a *Auxiliary) Rename(old, renamed string) error {
+// Moves the tallies of a profile to its new name once it was renamed; it says nothing of what it moved
+func (a *Auxiliary) Move(old, renamed string) ([]string, error) {
 	a.spent.mu.Lock()
 	defer a.spent.mu.Unlock()
 	for key, kept := range a.spent.kept {
@@ -152,5 +152,5 @@ func (a *Auxiliary) Rename(old, renamed string) error {
 		}
 		a.spent.kept[moved] = kept
 	}
-	return nil
+	return nil, nil
 }

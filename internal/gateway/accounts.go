@@ -7,32 +7,45 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the icebath that holds the lock on an account says of it beside the lock: the profile that connects the account, the process, and
-// since when
+// What the process that holds the lock on an account says of it beside the lock: the profile that connects the account and its settings
+// folder, the process, and since when
 type holder struct {
 	Profile string    `json:"profile"`
+	Folder  string    `json:"folder,omitempty"`
 	PID     int       `json:"pid"`
 	Since   time.Time `json:"since"`
 }
 
-// Files in the shared config folder of the lock on the account an app is signed in as, by the app and the account's id, and of what its
-// holder says
-func accountFiles(cfg *config.Config, platform, id string) (lock, said string) {
-	sum := sha256.Sum256([]byte(platform + "\x00" + id))
-	base := filepath.Join(cfg.Dir(), "gateway", "accounts", platform+"-"+hex.EncodeToString(sum[:8]))
-	return base + ".lock", base + ".json"
+// One lock on an account and the file of what its holder says
+type accountLock struct {
+	lock, said string
 }
 
-// Takes the lock on the account the connection is signed in as, so no two profiles and no two icebaths of this computer connect the same
-// account at once, which every app answers by taking messages from one of them or from neither: nil once the lock is held, or while the
-// connection tells no account. Why the profile may not connect it, said for the person, when another holds it or no lock can be taken
+// Locks on the account an app is signed in as, by the app and the account's id: one in the settings folder, which every user of the folder
+// sees, and one of this user, which every settings folder of the user sees, so no two profiles of any folder connect one account
+func accountLocks(cfg *config.Config, platform, id string) []accountLock {
+	sum := sha256.Sum256([]byte(platform + "\x00" + id))
+	name := platform + "-" + hex.EncodeToString(sum[:8])
+	var out []accountLock
+	for _, dir := range []string{filepath.Join(cfg.Dir(), "gateway", "accounts"), filepath.Join(install.Cache(), "gateway-accounts")} {
+		base := filepath.Join(dir, name)
+		out = append(out, accountLock{lock: base + ".lock", said: base + ".json"})
+	}
+	return out
+}
+
+// Takes the locks on the account the connection is signed in as, so no two profiles and no two processes connect the same account at once,
+// which every app answers by taking messages from one of them or from neither: nil once the locks are held, or while the connection tells
+// no account. Why the profile may not connect it, said for the person, when another holds it or no lock can be taken
 func (g *Gateway) claim(link *Link, conn Connection) error {
 	identified, ok := conn.(Identified)
 	if !ok {
@@ -42,37 +55,47 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 	if account.ID == "" {
 		return nil
 	}
-	lock, said := accountFiles(g.config, link.Platform.Name, account.ID)
-	release, free, err := fsx.TryLock(lock)
-	if err != nil {
-		return fmt.Errorf("%s was not connected, as the lock that keeps its account to one profile at a time could not be taken in %s. "+
-			"Make that folder yours to write in, and %s connects again on its own. The error was: %w", link.Platform.Title,
-			filepath.Dir(lock), link.Platform.Title, err)
+	var releases []func()
+	letGo := func() {
+		for _, release := range slices.Backward(releases) {
+			release()
+		}
 	}
-	if !free {
-		link.mu.Lock()
-		link.refused = account
-		link.mu.Unlock()
-		return elsewhere(link, account, said)
-	}
-	data, _ := json.Marshal(holder{Profile: link.Profile(), PID: os.Getpid(), Since: time.Now()})
-	if err := fsx.Write(said, data, 0o600); err != nil {
-		link.Log().Warn().Err(err).Msg("Who connects the account of a chat app could not be kept beside its lock")
+	data, _ := json.Marshal(holder{Profile: link.Profile(), Folder: g.config.Dir(), PID: os.Getpid(), Since: time.Now()})
+	for _, held := range accountLocks(g.config, link.Platform.Name, account.ID) {
+		release, free, err := fsx.TryLock(held.lock)
+		if err != nil {
+			letGo()
+			return fmt.Errorf("%s didn't connect: icebath can't write to %s. Make the folder writable and %s reconnects by itself: %w",
+				link.Platform.Title, filepath.Dir(held.lock), link.Platform.Title, err)
+		}
+		if !free {
+			letGo()
+			link.mu.Lock()
+			link.refused = account
+			link.mu.Unlock()
+			return g.elsewhere(link, account, held.said)
+		}
+		if err := fsx.Write(held.said, data, 0o600); err != nil {
+			link.Log().Warn().Err(err).Msg("Who connects the account of a chat app could not be kept beside its lock")
+		}
+		said := held.said
+		// What the holder said goes before the lock does, so it never stands for the next holder
+		releases = append(releases, func() {
+			os.Remove(said)
+			release()
+		})
 	}
 	link.mu.Lock()
 	link.refused = Person{}
-	link.account = func() {
-		// What the holder said goes before the lock does, so it never stands for the next holder
-		os.Remove(said)
-		release()
-	}
+	link.account = letGo
 	link.mu.Unlock()
 	return nil
 }
 
-// Why the connection is not made again yet: the account it was refused last, which another profile or another icebath of this computer
-// still connects, as two connections of one account disturb each other, such as by taking each other's messages. Nil once that one let go
-// of the account, and when no account was refused
+// Why the connection is not made again yet: the account it was refused last, which another profile or another process still connects, as
+// two connections of one account disturb each other, such as by taking each other's messages. Nil once that one let go of the account, and
+// when no account was refused
 func (g *Gateway) waiting(link *Link) error {
 	link.mu.Lock()
 	account := link.refused
@@ -80,34 +103,33 @@ func (g *Gateway) waiting(link *Link) error {
 	if account.ID == "" {
 		return nil
 	}
-	lock, said := accountFiles(g.config, link.Platform.Name, account.ID)
-	release, free, err := fsx.TryLock(lock)
-	if err != nil {
-		return nil
+	for _, held := range accountLocks(g.config, link.Platform.Name, account.ID) {
+		if taken, err := fsx.Locked(held.lock); err == nil && taken {
+			return g.elsewhere(link, account, held.said)
+		}
 	}
-	if free {
-		release()
-		return nil
-	}
-	return elsewhere(link, account, said)
+	return nil
 }
 
-// Why the account is not the profile's to connect: the profile that connects it already, in this icebath or another of this computer
-func elsewhere(link *Link, account Person, said string) error {
+// Why the account is not the profile's to connect: the profile that connects it already, in this process, another terminal or another
+// settings folder
+func (g *Gateway) elsewhere(link *Link, account Person, said string) error {
 	title, who := link.Platform.Title, strs.Filled(account.Name, account.ID)
 	var held holder
 	if data, err := os.ReadFile(said); err == nil {
 		json.Unmarshal(data, &held)
 	}
-	where := "another icebath of this computer"
+	where := "another terminal"
 	switch {
+	case held.Profile != "" && held.Folder != "" && held.Folder != g.config.Dir():
+		where = "profile " + held.Profile + " in the settings folder " + fsx.Tilde(held.Folder)
 	case held.Profile != "" && held.PID == os.Getpid():
-		where = "the profile " + held.Profile
+		where = "profile " + held.Profile
 	case held.Profile != "":
-		where = "the profile " + held.Profile + " in another icebath of this computer"
+		where = "profile " + held.Profile + " in another terminal"
 	}
-	return fmt.Errorf("%s is signed in as %s, which %s connects already. One account is connected by one profile at a time: turn %s off "+
-		"in one of them, or give each its own account. It is tried again on its own.", title, who, where, title)
+	return fmt.Errorf("%s account %s is already connected by %s. Only one profile can use an account at a time: turn %s off in one "+
+		"of them, or give each its own account. icebath tries again by itself.", title, who, where, title)
 }
 
 // Takes the account of each connection that told it only once it was made, and lets go of a connection whose account another profile or

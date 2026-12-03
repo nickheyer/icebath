@@ -311,7 +311,15 @@ func (u uses) settings(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 				if !found {
 					continue
 				}
-				if _, err := setting.Check(stored[key]); err != nil {
+				// The value is read as the settings read it, a list written as one text split by the setting's Split, before it is checked.
+				// A text that starts with [ and is no JSON list is checked as it is, which refuses it
+				value := stored[key]
+				if text, isText := value.(string); isText && setting.Kind() == config.List {
+					if items, listed := setting.Listed(text); listed {
+						value = items
+					}
+				}
+				if _, err := setting.Check(value); err != nil {
 					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The setting " + setting.Title + " of " + e.Title() + " holds a value " +
 						"it no longer takes, so its default stands in", Detail: doctor.Said(err), Key: "value:" + full,
 						Fix: "Set it again in the settings of the extension in /extensions, or let the doctor put back its default.",

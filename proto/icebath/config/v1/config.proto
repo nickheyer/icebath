@@ -23,6 +23,9 @@ service ConfigService {
   rpc Write(WriteRequest) returns (WriteResponse);
   // Makes a config file of the profile that is not there yet: every setting of its scope commented out at its default, with what it does
   rpc Seed(SeedRequest) returns (SeedResponse);
+  // Values of the keys as they are read for use, sent each time one of them changes, whoever changed it: another window, another
+  // terminal or a hand edit of a settings file. Nothing is sent when the stream opens
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
 }
 
 enum Kind {
@@ -70,8 +73,6 @@ message Setting {
   string locked = 14;
   // Unit the number of a length of time counts, such as s or min
   string unit = 15;
-  // What the setting left unset means, such as no limit, when it has no default
-  string unset = 16;
   // Up to two sentences more than the description
   string help = 17;
   // Changed by few people, and listed behind Advanced
@@ -80,10 +81,6 @@ message Setting {
   Apply apply = 19;
   // Command that changes it as well, without its slash
   string slash = 20;
-  // What is in effect while it holds zero_value, such as No limit, empty when that value means nothing of its own
-  string zero = 21;
-  // Value zero speaks of, as YAML
-  string zero_value = 22;
   // What a number counts, in the plural
   string counts = 23;
   // Least and most a number or a length of time may be, as YAML numbers, a length of time counting its unit; empty for no bound
@@ -116,6 +113,14 @@ message Setting {
   bool ordered = 38;
   // Question asked before a switch is turned on, for one the person should agree to first; empty for one that flips at once
   string consent = 39;
+  // First part of the key an unset value follows, or computer. Empty for a value of its own.
+  string from = 40;
+  // Its zero value is the empty value: the field shows nothing and an empty input stores it
+  bool empty = 41;
+  // A file or a variable holds a value the setting can't take, so its default applies
+  bool invalid = 42;
+  // An empty input stores null, which differs from 0
+  bool nullable = 43;
 }
 
 // What a setting's text names on this computer, and whether it must be there when the value is saved
@@ -376,4 +381,23 @@ message SeedRequest {
 message SeedResponse {
   // Whether the file was made, false when it was there already
   bool seeded = 1;
+}
+
+message WatchRequest {
+  // Profile whose settings are watched, the terminal's when empty
+  string profile = 1;
+  repeated string keys = 2;
+}
+
+message WatchResponse {
+  // Keys that changed, each with its value as Value answers it with raw set
+  repeated ValueChange changes = 1;
+}
+
+message ValueChange {
+  string key = 1;
+  // Whether the key holds a value now
+  bool found = 2;
+  // Value as JSON
+  string json = 3;
 }

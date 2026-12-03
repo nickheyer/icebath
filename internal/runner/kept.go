@@ -17,18 +17,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// End of the file of an ask of another icebath about one of its services
-const askExt = ".ask"
+// Ends of the files of an ask of another icebath about one of its services, and of the mark of a service a person took down
+const (
+	askExt  = ".ask"
+	markExt = ".down"
+)
 
 // Folder of the settings every profile shares that the services of every icebath of this computer are kept in: the marks of those a person
-// took down, and the state of the services of each icebath that runs
+// took down and the asks of one icebath of another, both made and removed in the folder itself so one look at it tells whether any came
+// or went, and in the folder live within it the state of the services of each icebath that runs
 func (r *Runner) servicesFolder() string {
 	return filepath.Join(r.config.Dir(), "services")
 }
 
 // File of the mark of a service a person took down
 func (r *Runner) markPath(name string) string {
-	return filepath.Join(r.servicesFolder(), "down", name+recordExt)
+	return filepath.Join(r.servicesFolder(), name+markExt)
+}
+
+// File of an ask of the icebath of the id, the end naming it among the others
+func (r *Runner) askPath(id, end string) string {
+	return filepath.Join(r.servicesFolder(), id+"."+end+askExt)
 }
 
 // File of the state of the services of an icebath while it runs, by its end: the state, the lock it holds while it runs
@@ -132,7 +141,7 @@ func (r *Runner) unpublish() {
 // Removes the files of an icebath's services: its page, its asks and its lock, while the caller holds the lock
 func (r *Runner) forsake(id string) {
 	os.Remove(r.pagePath(id, recordExt))
-	asks, _ := filepath.Glob(r.pagePath(id+".*", askExt))
+	asks, _ := filepath.Glob(r.askPath(id, "*"))
 	for _, ask := range asks {
 		os.Remove(ask)
 	}
@@ -243,7 +252,7 @@ func (r *Runner) askOf(pid int, name, verb string) (string, error) {
 			return "", fmt.Errorf("%s could not be brought up for every icebath of this computer: %v.", standings[i].Title, err)
 		}
 	}
-	if err := fsx.Write(r.pagePath(id+"."+strs.Random(8), askExt), data, 0o600); err != nil {
+	if err := fsx.Write(r.askPath(id, strs.Random(8)), data, 0o600); err != nil {
 		return "", fmt.Errorf("The icebath of process %d could not be asked: %v.", pid, err)
 	}
 	switch verb {
@@ -264,7 +273,7 @@ func (r *Runner) answer() {
 	if halting {
 		return
 	}
-	asks, _ := filepath.Glob(r.pagePath(id+".*", askExt))
+	asks, _ := filepath.Glob(r.askPath(id, "*"))
 	for _, path := range asks {
 		data, err := os.ReadFile(path)
 		os.Remove(path)

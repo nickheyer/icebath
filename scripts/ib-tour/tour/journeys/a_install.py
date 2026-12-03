@@ -1,5 +1,3 @@
-"""Installing icebath on a machine that never had it, the way its site says to, from the release the tour made of this checkout."""
-
 from . import journey
 from ..world import INSTALLED, MEDIA
 
@@ -15,7 +13,7 @@ def install(trip):
     trip.run(f"{SCRIPT} --help")
     trip.shot("help", "What the install script takes")
     trip.clear()
-    trip.run(FROM, timeout=300)
+    trip.run(f"{FROM} --modify-path", timeout=300)
     trip.shot("installed", "The install script at work")
     trip.clear()
     trip.run("cat ~/.local/share/icebath/.icebath-install; ls -l ~/.local/bin; tail -n 2 ~/.bashrc")
@@ -33,7 +31,7 @@ def again(trip):
 
 @journey("other places", "install")
 def other_places(trip):
-    trip.run(f"{FROM} --dir ~/apps/icebath --bin ~/bin --no-modify-path --without chromium --skip-computer-use", timeout=300)
+    trip.run(f"{FROM} --dir ~/apps/icebath --bin ~/bin --without chromium --skip-computer-use", timeout=300)
     trip.shot("placed", "icebath put in other folders, with no shell file changed and two programs left out")
     trip.clear()
     trip.run("cat ~/apps/icebath/.icebath-install; ls -l ~/bin; icebath")
@@ -56,7 +54,7 @@ def checkout(trip):
     trip.run(f"{SCRIPT} --checkout ~/src/icebath", timeout=300)
     trip.shot("published", "The program of a source checkout published as the icebath command")
     trip.clear()
-    trip.run("cat ~/src/icebath/.icebath-install; ls -l ~/.local/bin")
+    trip.run("cat ~/src/icebath/.icebath-install")
     trip.shot("placed", "What publishing a checkout left")
 
 
@@ -65,7 +63,7 @@ def from_the_site(trip):
     trip.run("curl -fsSL https://icebath.app | sh", timeout=900)
     trip.shot("installed", "The newest release installed from the site, as its front page says to")
     trip.clear()
-    trip.run(". ~/.bashrc; command -v icebath; cat ~/.local/share/icebath/.icebath-install")
+    trip.run("cat ~/.local/share/icebath/.icebath-install")
     trip.shot("placed", "What the install from the site left")
 
 

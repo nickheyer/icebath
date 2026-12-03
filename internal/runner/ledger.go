@@ -195,7 +195,7 @@ func (r *Runner) ledger(profile string) (*sql.DB, error) {
 	if db := l.open[profile]; db != nil {
 		return db, nil
 	}
-	if profile != r.config.Profile() && !r.config.Exists(profile) {
+	if !r.config.Exists(profile) {
 		return nil, fmt.Errorf("There is no profile named %s, so it has no ledger of runs.", profile)
 	}
 	db, err := openLedger(r.folder(profile))

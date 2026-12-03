@@ -19,7 +19,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
@@ -32,10 +31,10 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// Scope of a command: the profile -p picked, the one in use for none, and the folder it runs in
+// Scope of a command: the profile of the window the command comes from, which the server takes for none, and the folder it runs in
 func here(ctx context.Context) *skillsv1.Scope {
 	dir, _ := os.Getwd()
-	return &skillsv1.Scope{Profile: picked.Picked(ctx), Directory: dir}
+	return &skillsv1.Scope{Directory: dir}
 }
 
 // Asks the question after the lines, true for yes; the end of the input is no, which says that nothing changed
@@ -163,7 +162,7 @@ func list(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 					trust = "official"
 				}
 				fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", skill.GetName(), skill.GetCategoryTitle(), sourceWord(skill.GetSource()),
-					cmp.Or(strs.Capital(trust), "Unknown"), status)
+					strs.Capital(trust), status)
 			}
 			if err := table.Flush(); err != nil {
 				return err

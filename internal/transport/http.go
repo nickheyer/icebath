@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -53,7 +54,7 @@ func (p *Pool) Client(settings config.View, connect time.Duration, follow bool) 
 		transport.ExpectContinueTimeout = time.Second
 		pooled, _ = p.transports.LoadOrStore(key, transport)
 	}
-	client := &http.Client{Transport: pooled.(*http.Transport)}
+	client := &http.Client{Transport: carried{base: pooled.(*http.Transport), profile: settings.Profile()}}
 	if query := provider.QueryOf(settings); len(query) > 0 {
 		client.Transport = queried{base: client.Transport, query: query}
 	}
@@ -61,6 +62,18 @@ func (p *Pool) Client(settings config.View, connect time.Duration, follow bool) 
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	return client
+}
+
+// The transport of a provider's client that hands each secret a request carries to the logs before it goes, as a key another program's
+// sign-in holds or one a renewal minted comes from nowhere the settings keep
+type carried struct {
+	base    http.RoundTripper
+	profile string
+}
+
+func (c carried) RoundTrip(request *http.Request) (*http.Response, error) {
+	redact.Got(c.profile, redact.Carried(request.Header)...)
+	return c.base.RoundTrip(request)
 }
 
 // The transport of a provider whose settings add query parameters: every request of its client goes with them, the one place every

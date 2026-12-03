@@ -57,6 +57,8 @@ type Loop struct {
 	Digest string `json:"digest,omitempty"`
 	// Why it paused or ended
 	Reason string `json:"reason,omitempty"`
+	// Writable lists the folders its wakeups change without asking, besides the session's folder.
+	Writable []string `json:"writable,omitempty"`
 }
 
 // A prompt that comes back to a session whenever it sits idle for its interval, set with /heartbeat
@@ -69,6 +71,8 @@ type Heartbeat struct {
 	Count    int           `json:"count,omitempty"`
 	// A wakeup is running
 	Awaiting bool `json:"awaiting,omitempty"`
+	// Writable lists the folders its wakeups change without asking, besides the session's folder.
+	Writable []string `json:"writable,omitempty"`
 }
 
 // What a session has set
@@ -82,6 +86,8 @@ type Store struct {
 	dir string
 	// What was read of the files of loops, shared by every store of this icebath
 	files *shelf
+	// woken is the Loops channel that each write signals.
+	woken chan struct{}
 }
 
 // How long a change waits for another icebath to let go of the lock of the loops
@@ -89,7 +95,7 @@ const lockWait = 10 * time.Second
 
 // Store of the loops of the profile of the settings
 func (l *Loops) storeOf(cfg *config.Config) *Store {
-	return &Store{dir: filepath.Join(cfg.ProfileDir(cfg.Profile()), "loops"), files: &l.files}
+	return &Store{dir: filepath.Join(cfg.ProfileDir(cfg.Profile()), "loops"), files: &l.files, woken: l.woken}
 }
 
 func (s *Store) path() string { return filepath.Join(s.dir, "loops.json") }
@@ -97,12 +103,9 @@ func (s *Store) path() string { return filepath.Join(s.dir, "loops.json") }
 // What the sessions set as the file holds it, each set, loop and heartbeat the caller's own; the file read again only once it changed
 func (s *Store) Load() (map[string]*Set, error) {
 	path := s.path()
-	read := time.Now()
-	info, err := os.Stat(path)
-	if err == nil {
-		if sets, ok := s.files.held(path, info); ok {
-			return sets, nil
-		}
+	version, settled := fsx.Settled(path)
+	if sets, ok := s.files.held(path, version, settled); ok {
+		return sets, nil
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -116,8 +119,10 @@ func (s *Store) Load() (map[string]*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info != nil {
-		s.files.keep(path, loaded{file: info, read: read, sets: copied(sets)})
+	if settled && version != "" {
+		s.files.keep(path, loaded{version: version, sets: copied(sets)})
+	} else {
+		s.files.forget(path)
 	}
 	return sets, nil
 }
@@ -160,6 +165,10 @@ func (s *Store) Change(ctx context.Context, change func(sets map[string]*Set) er
 			delete(sets, session)
 		}
 	}
+	// A file is made only once a profile has a loop
+	if !existed && len(sets) == 0 {
+		return nil
+	}
 	data, err := json.MarshalIndent(sets, "", "  ")
 	if err != nil {
 		return err
@@ -168,21 +177,23 @@ func (s *Store) Change(ctx context.Context, change func(sets map[string]*Set) er
 		return nil
 	}
 	defer s.files.forget(path)
-	return fsx.Replace(path, data, 0o600)
+	if err := fsx.Replace(path, data, 0o600); err != nil {
+		return err
+	}
+	select {
+	case s.woken <- struct{}{}:
+	default:
+	}
+	return nil
 }
-
-// How long after a change of a file its size and time of change may still not tell it from a change right after it, as a file system may
-// keep the time of change to the second or two
-const settle = 2 * time.Second
 
 // Most files of loops kept as read at once, past which they are all let go
 const keptFiles = 64
 
-// A loops.json as read: the file then, when it was read, and what it held
+// A loops.json as read: its version just before it was read (fsx.Settled), kept only from a settled file, and what it held
 type loaded struct {
-	file os.FileInfo
-	read time.Time
-	sets map[string]*Set
+	version string
+	sets    map[string]*Set
 }
 
 // The files of loops as read, by path, each kept while it stays as it was
@@ -191,14 +202,13 @@ type shelf struct {
 	kept map[string]loaded
 }
 
-// What the file at the path held as last read, a copy of its own, while the facts are those of the file read and unchanged since: the same
-// file of the same size and time of change, read long enough after that change that no later one could keep its time
-func (f *shelf) held(path string, info os.FileInfo) (map[string]*Set, bool) {
+// What the file at the path held as last read, a copy of its own, while it keeps the version it was read at and is settled, as one changed
+// a moment ago may change again without its version moving
+func (f *shelf) held(path, version string, settled bool) (map[string]*Set, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	kept, ok := f.kept[path]
-	if !ok || !os.SameFile(kept.file, info) || info.Size() != kept.file.Size() || !info.ModTime().Equal(kept.file.ModTime()) ||
-		kept.read.Sub(kept.file.ModTime()) < settle {
+	if !ok || !settled || version == "" || kept.version != version {
 		return nil, false
 	}
 	return copied(kept.sets), true

@@ -196,7 +196,7 @@ func (x *Item) GetData() bool {
 type PlanRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Process of the window that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
+	// Process of the terminal that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
 	// computer
 	Pid           int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
 	Start         int64 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
@@ -262,7 +262,7 @@ type PlanResponse struct {
 	// Name of the computer the uninstall is of, empty for one that has none, and the word a person types to confirm the uninstall
 	Computer string `protobuf:"bytes,2,opt,name=computer,proto3" json:"computer,omitempty"`
 	Confirm  string `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
-	// The window that asked runs in the server's own process
+	// The terminal that asked runs in the server's own process
 	Here bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
 	// Every profile, the default one first
 	Profiles      []string `protobuf:"bytes,5,rep,name=profiles,proto3" json:"profiles,omitempty"`
@@ -348,7 +348,7 @@ type RunRequest struct {
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	// The word typed to confirm the uninstall
 	Confirm string `protobuf:"bytes,2,opt,name=confirm,proto3" json:"confirm,omitempty"`
-	// Process of the window that asks, with its start time, which the uninstall spares until the window closed when it runs on the same
+	// Process of the terminal that asks, with its start time, which the uninstall spares until the terminal closed when it runs on the same
 	// computer
 	Pid           int64 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
 	Start         int64 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
@@ -502,7 +502,7 @@ type Account struct {
 	Later string `protobuf:"bytes,3,opt,name=later,proto3" json:"later,omitempty"`
 	// The server ends now that it told the account
 	Ends bool `protobuf:"varint,4,opt,name=ends,proto3" json:"ends,omitempty"`
-	// The window that asked runs in the server's own process, which ends as the window closes
+	// The terminal that asked runs in the server's own process, which ends as the terminal closes
 	Here bool `protobuf:"varint,5,opt,name=here,proto3" json:"here,omitempty"`
 	// Words for the person once it ended, such as how to install icebath again
 	Notes         []string `protobuf:"bytes,6,rep,name=notes,proto3" json:"notes,omitempty"`

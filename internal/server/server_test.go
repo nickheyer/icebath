@@ -116,9 +116,11 @@ func TestRoutesAreServedUnderTheKeyOfTheirProfile(t *testing.T) {
 			t.Errorf("%s gave %d %q", what, status, body)
 		}
 	}
-	// A profile named in the path is reached with its own key: none while it has none, never with the key of another profile
-	if status, body := ask(t, web.URL, "/p/other/v1/thing", key); status != http.StatusUnauthorized || code(t, body) != "api_key_unset" {
-		t.Errorf("a profile with no key gave %d %q", status, body)
+	// A profile named in the path is reached with its own key, made the first time the API is asked for it, never with the key of another
+	// profile
+	if status, body := ask(t, web.URL, "/p/other/v1/thing", key); status != http.StatusUnauthorized || code(t, body) != "invalid_api_key" ||
+		len(cfg.In("other").Getenv(serverconfig.APIKeyVariable)) != 64 {
+		t.Errorf("a profile asked for the first time gave %d %q", status, body)
 	}
 	if err := cfg.In("other").SaveEnv(serverconfig.APIKeyVariable, "short"); err != nil {
 		t.Fatal(err)

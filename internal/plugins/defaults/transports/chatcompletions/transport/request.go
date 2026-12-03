@@ -46,7 +46,7 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
 	}
-	spec, _ := c.r.providers.Spec(c.route.Spec)
+	spec, _ := c.r.providers.RouteSpec(c.route)
 	return spec
 }
 
@@ -81,7 +81,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request) (*prepa
 		if !ok {
 			return 0
 		}
-		if limit := settings.GetInt(providerconfig.ContextLength); limit > 0 && window > limit {
+		asked := c.route
+		asked.Model = request.Model
+		if limit, set := c.r.models.WindowSet(cfg, asked); set && limit > 0 && window > limit {
 			window = limit
 		}
 		return window

@@ -22,7 +22,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 }
 
 // Runs the words after /doctor on the profile of the session they were typed in. Words not understood answer with what they take, which
-// the chat shows as it is rather than under the mark of a refusal
+// the session shows as it is rather than under the mark of a refusal
 func (c commands) doctor(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, call.Config, call.Argument))
 }

@@ -1,6 +1,19 @@
 package config
 
-import toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+import (
+	"time"
+
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+)
+
+// ConnectWait is the default limit on a server's first connection.
+const ConnectWait = 60 * time.Second
+
+// KeepaliveLeast is the keepalive floor for a server entry.
+const KeepaliveLeast = 5 * time.Second
+
+// CostUnit is the default cost unit for a server's tools.
+const CostUnit = "credits"
 
 const (
 	Key = toolsconfig.Key + ".mcp"

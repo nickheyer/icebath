@@ -32,8 +32,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := promptv1connect.NewPromptServiceClient(conn)
 	return []tui.Screen{{
 		ID:    Screen,
-		Group: tui.GroupSessions,
-		Order: 40,
+		Group: tui.GroupModels,
+		Order: 60,
 		Title: "Prompt size",
 		Short: "See what fills the context before you type",
 		Slash: []string{"size"},

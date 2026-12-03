@@ -180,7 +180,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 				if on {
 					word = "on"
 				}
-				return act("Turning "+e.GetName()+" "+word+"…", e.GetName()+" is "+word+" in its project.", func() error {
+				return act("Turning "+e.GetName()+" "+word+"...", e.GetName()+" is "+word+" in its project.", func() error {
 					_, err := s.service.TurnProject(s.kit.Env.Ctx, &extensionsv1.TurnProjectRequest{Profile: s.profile, Dir: e.GetDir(), On: on})
 					return err
 				})
@@ -190,7 +190,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 					return nil
 				}
 				e := rows[i].extension
-				return act("Forgetting "+e.GetName()+"…", "Forgot what you said of "+e.GetName()+". A session working in its project asks again.",
+				return act("Forgetting "+e.GetName()+"...", "Forgot what you said of "+e.GetName()+". A session working in its project asks again.",
 					func() error {
 						_, err := s.service.ForgetProject(s.kit.Env.Ctx, &extensionsv1.ProjectExtensionRequest{Profile: s.profile, Folder: folder,
 							Dir: e.GetDir()})
@@ -226,13 +226,13 @@ func placeWord(e *extensionsv1.ProjectExtension, t theme.Theme) string {
 func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Allow "+strs.Filled(e.GetTitle(), e.GetName()))
 	choices := []tui.Choice{
-		{ID: "allow", Title: "Allow it in this project", Detail: "For its files as they are; it asks again once they change", Verb: "Allow"},
+		{ID: "allow", Title: "Allow it", Detail: "For its files as they are; it asks again once they change", Verb: "Allow"},
 		{ID: "off", Title: "Keep it off", Detail: "It stays off until you turn it on here", Verb: "Keep off"},
 	}
 	question := strings.Join(append([]string{"The project at " + e.GetRoot() + " keeps this extension."}, e.GetReview()...), "\n")
 	return f.PickVerb(question, choices, "off", "Allow", func(choice tui.Choice) tea.Cmd {
 		on := choice.ID == "allow"
-		s.hub.Busy("Saving your word…")
+		s.hub.Busy("Saving your word...")
 		return tui.Call(s.hub, func() (*extensionsv1.ProjectExtensionResponse, error) {
 			return s.service.AllowProject(s.kit.Env.Ctx, &extensionsv1.ProjectExtensionRequest{Profile: s.profile, Folder: folder, Dir: e.GetDir(),
 				On: on})
@@ -255,12 +255,11 @@ func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtensi
 		if setting.GetKept() {
 			value = setting.GetTyped()
 		}
-		fields = append(fields, cards.Field{ID: setting.GetKey(), Label: setting.GetTitle(), Value: value, Placeholder: setting.GetTyped(),
-			Help: setting.GetAbout()})
+		fields = append(fields, cards.Field{ID: setting.GetKey(), Label: setting.GetTitle(), Value: value, Help: setting.GetAbout()})
 	}
-	return f.Ask("Kept with what you said of the extension, not in your settings. Leave one empty for its default.", fields, "Save",
+	return f.Ask("Kept with what you said of the extension, not in your settings.", fields, "Save",
 		func(values map[string]string) tea.Cmd {
-			s.hub.Busy("Saving the settings…")
+			s.hub.Busy("Saving the settings...")
 			return tui.Call(s.hub, func() (struct{}, error) {
 				for _, setting := range e.GetSettings() {
 					typed := strings.TrimSpace(values[setting.GetKey()])

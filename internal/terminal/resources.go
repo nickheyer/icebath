@@ -8,6 +8,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
 // What a container or cloud sandbox is given, as the profile's settings say
@@ -22,6 +23,11 @@ type Resources struct {
 
 // Resources of the profile's container and cloud sandboxes, or an error naming the setting that holds no number
 func SandboxResources(cfg *config.Config) (Resources, error) {
+	// A size written that the settings can't take is refused, where the settings would read the default
+	if err := tools.Unusable(cfg, terminalconfig.ContainerCPU, terminalconfig.ContainerMemory,
+		terminalconfig.ContainerDisk); err != nil {
+		return Resources{}, err
+	}
 	cpu, err := cast.ToFloat64E(cfg.Get(terminalconfig.ContainerCPU))
 	if err != nil {
 		return Resources{}, unnumbered(cfg, terminalconfig.ContainerCPU, "CPUs", "a number")

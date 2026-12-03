@@ -69,7 +69,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Spotify",
 		Short:   "Sign in to Spotify and control what plays",
 		Slash:   []string{"spotify"},
-		Usage:   "[@profile] [signin|play|pause|next|previous|volume|devices|search …]",
+		Usage:   "[@profile] [signin|play|pause|next|previous|volume|devices|search ...]",
 		Actions: spotifyKeys,
 		Where:   map[string]string{spotifyContext: "Spotify", signinContext: "Spotify sign in"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -173,7 +173,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading Spotify…")
+	p.hub.Busy("Reading Spotify...")
 	cmds := []tea.Cmd{cmd, p.options.Load(nil), p.load(), p.watch()}
 	if words != "" {
 		cmds = append(cmds, p.command(words))
@@ -237,14 +237,14 @@ func (p *page) cells(r row) []string {
 		case p.status.GetRefused() != "":
 			return []string{"Account", "", render.Bad("Signed out by Spotify", t)}
 		case p.status.GetSigning() != "":
-			return []string{"Account", "", render.Warm("Signing in…", t)}
+			return []string{"Account", "", render.Warm("Signing in...", t)}
 		}
 		return []string{"Account", "", render.Dim("Not signed in", t)}
 	case rowPlaying:
 		item := p.player.GetItem()
 		switch {
 		case !p.player.GetActive() || item == nil:
-			return []string{"Now playing", "", render.Dim("Nothing", t)}
+			return []string{"Now playing", "", ""}
 		case p.player.GetPlaying():
 			return []string{"Now playing", render.Good(t.Glyphs.Live, t), itemLine(item) + render.Dim("  "+progress(p.player), t)}
 		}
@@ -305,7 +305,10 @@ func (p *page) detail(r row, cut bool) []string {
 			return append(lines, render.Dim("Spotify signs you in through an app of your own: make one at "+spotifyconfig.Dashboard+
 				" with the Redirect address below and Web API checked, and give its Client ID below.", t))
 		}
-		lines := []string{"Permissions: " + strs.Filled(strings.Join(p.status.GetScopes(), ", "), "none")}
+		var lines []string
+		if scopes := p.status.GetScopes(); len(scopes) > 0 {
+			lines = append(lines, "Permissions: "+strings.Join(scopes, ", "))
+		}
 		if missing := p.status.GetMissing(); len(missing) > 0 {
 			lines = append(lines, render.Warm("Lacks what the tools use: "+strings.Join(missing, ", ")+". Enter signs in again to ask for it.", t))
 		}
@@ -419,7 +422,7 @@ func (p *page) actions() map[string]func(*cards.List, int) tea.Cmd {
 			return nil
 		},
 		"hub.refresh": func(*cards.List, int) tea.Cmd {
-			p.hub.Busy("Reading Spotify…")
+			p.hub.Busy("Reading Spotify...")
 			return tea.Batch(p.options.Load(nil), p.load())
 		},
 		"spotify.toggle":   func(*cards.List, int) tea.Cmd { return p.control("toggle", "", "") },
@@ -497,7 +500,7 @@ func (p *page) control(verb, value, device string) tea.Cmd {
 	if !p.signed() {
 		return p.hub.Fail("Sign in to Spotify first: enter on the account row.")
 	}
-	p.hub.Busy("Asking Spotify…")
+	p.hub.Busy("Asking Spotify...")
 	return tui.Call(p.hub, func() (*spotifyv1.ControlResponse, error) {
 		return p.service.Control(p.kit.Env.Ctx, &spotifyv1.ControlRequest{Profile: p.profile, Verb: verb, Value: value, Device: device})
 	}, func(response *spotifyv1.ControlResponse) tea.Cmd {
@@ -524,7 +527,7 @@ func (p *page) signin() tea.Cmd {
 			if id == "" {
 				return p.hub.Fail("No Client ID was given, so nothing changed.")
 			}
-			p.hub.Busy("Keeping the Client ID…")
+			p.hub.Busy("Keeping the Client ID...")
 			return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 				return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: spotifyconfig.ClientID, Value: strconv.Quote(id)})
 			}, func(*configv1.SetResponse) tea.Cmd {
@@ -548,7 +551,7 @@ func (p *page) signinPage() tea.Cmd {
 
 // Signs the profile out, saying where the access the app was given is taken back
 func (p *page) signout() tea.Cmd {
-	p.hub.Busy("Signing out…")
+	p.hub.Busy("Signing out...")
 	return tui.Call(p.hub, func() (*spotifyv1.SignOutResponse, error) {
 		return p.service.SignOut(p.kit.Env.Ctx, &spotifyv1.SignOutRequest{Profile: p.profile})
 	}, func(out *spotifyv1.SignOutResponse) tea.Cmd {

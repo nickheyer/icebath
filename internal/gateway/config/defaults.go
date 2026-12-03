@@ -20,7 +20,7 @@ func Register(cfg *config.Config) {
 				Help: "An app that fails is tried again, each wait longer than the one before.", Default: 30 * time.Second,
 				Min: config.Bound(time.Second), Advanced: true},
 			{Key: DisconnectTimeout, Title: "Disconnect", About: "How long a chat app gets to sign off as icebath stops.",
-				Default: 10 * time.Second, Zero: "No wait", Advanced: true},
+				Default: 10 * time.Second, Advanced: true},
 			{Key: MaxInbound, Title: "Largest file", About: "The largest file taken from a message that a person sends.",
 				Help:    "A bigger file is left out, and the agent is told that it was. The files of one message may be as much together.",
 				Default: 128 << 20, Counts: config.Bytes, Least: config.Num(1024), Advanced: true},
@@ -34,17 +34,17 @@ func Register(cfg *config.Config) {
 				Help:    "Queued, read at the next step or stopping the reply. Each chat app says whether it adds what the agent is doing.",
 				Default: true, Advanced: true},
 			{Key: NotifyInterval, Title: "Still working notice", About: "How often a chat is told that a long reply still runs.",
-				Help: "Each chat app says whether its chats get the notice and what it says.", Default: 3 * time.Minute, Zero: "Never",
+				Help: "Each chat app says whether its chats get the notice and what it says.", Default: 3 * time.Minute, Empty: true,
 				Min: config.Bound(0), Advanced: true},
 			{Key: BusyTipped, Title: "Busy tip told", About: "The tip that comes with a busy answer was told in a chat already.",
 				Default: false, Internal: true},
-			{Key: NoticeLife, Title: "Notice lifetime", About: "How long a short notice, such as what a command did, stays in a chat.",
-				Help: "Then it is taken back, on a chat app that takes messages back.", Default: time.Duration(0), Zero: "Kept",
+			{Key: NoticeLife, Title: "Notice lifetime", About: "How long a short notice stays in a chat.",
+				Help: "Then it is taken back, on a chat app that takes messages back.", Default: time.Duration(0), Empty: true,
 				Min: config.Bound(0), Advanced: true},
 			{Key: StillOnly, Title: "Only your words", About: "Say only your own phrases in that notice, none of the built-in ones.",
 				Default: false, Advanced: true},
 			{Key: ReactionsHeard, Title: "Reactions to replies", About: "Tell the agent of a reaction a person puts on a reply, with the next reply.",
-				Help: "Such as a thumbs up or down, on a chat app that reports reactions. It starts no reply itself.", Default: false},
+				Help: "Only on a chat app that reports reactions. A reaction never starts a reply.", Default: false},
 		},
 	}, {
 		Key:    SessionsKey,
@@ -60,14 +60,15 @@ func Register(cfg *config.Config) {
 				Help: "Turned off, a thread is one session that everyone in the thread shares.", Default: false, Advanced: true},
 			{Key: ResetWords, Title: "Fresh start words", About: "Messages that start a chat over in a new session.",
 				Help:    "A message that is exactly one of these, in any case, starts over. What was said before stays in your sessions.",
-				Default: []string{"/new", "/reset"}, Entry: &config.Entry{Noun: "word"}, Advanced: true},
+				Default: []string{"/new", "/reset"}, Split: config.SplitLines, Entry: &config.Entry{Noun: "word"}, Advanced: true},
 			{Key: IdleReset, Title: "Fresh start after", About: "Start a chat over once nothing was written in the chat for this long.",
 				Help: "The session before stays in your sessions, and /resume in the chat goes back to one.", Default: time.Duration(0),
-				Zero: "Never", Min: config.Bound(0), Advanced: true},
+				Empty: true, Min: config.Bound(0), Advanced: true},
+			{Key: DailyResetOn, Title: "Daily fresh start", About: "Start every chat over once a day, at the fresh start hour.",
+				Default: false, Advanced: true},
 			{Key: DailyReset, Title: "Fresh start hour", About: "The hour of the day, from 0 to 23, past which every chat starts over.",
 				Help:    "A chat starts over with the first message written after that hour, when what was last said there is from before it.",
-				Default: Never, Zero: "Never", ZeroValue: Never, Counts: config.Plain, Least: config.Num(0), Most: config.Num(23),
-				Advanced: true},
+				Default: 4, Counts: config.Plain, Least: config.Num(0), Most: config.Num(23), Advanced: true},
 			{Key: ChatContext, Title: "Chat context", About: "Show the agent what else was said in a chat of several people.",
 				Help:    "Messages that do not name the bot are kept for this, and shown with the next one that does. None of them is answered.",
 				Default: true},
@@ -76,29 +77,29 @@ func Register(cfg *config.Config) {
 				Least: config.Num(1), Most: config.Num(200), Advanced: true},
 			{Key: FollowupGrace, Title: "Follow-up grace", About: "A message sent this soon after a reply starts waits for the reply.",
 				Help:    "It matters where a message sent while the agent works stops the reply, so the second of two messages sent in a row does not.",
-				Default: 3 * time.Second, Zero: "None", Min: config.Bound(0), Advanced: true},
+				Default: 3 * time.Second, Min: config.Bound(0), Advanced: true},
 			{Key: BatchDelay, Title: "Message batching", About: "Read messages one person sends in a row within this long as one.",
 				Help:    "A thought sent in pieces is then answered once, rather than piece by piece.",
-				Default: 600 * time.Millisecond, Unit: time.Millisecond, Zero: "Off", Min: config.Bound(0), Advanced: true},
+				Default: 600 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: BatchSplitDelay, Title: "Wait after long parts", About: "How long to wait for more after a message as long as the app takes.",
 				Help:    "A chat app may cut a long message in parts, which arrive a moment apart.",
-				Default: 2 * time.Second, Unit: time.Millisecond, Zero: "No wait", Min: config.Bound(0), Advanced: true},
+				Default: 2 * time.Second, Unit: time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: BusyGap, Title: "Batching while busy", About: "While a reply runs, read messages sent in a row within this long as one.",
 				Help:    "A burst of messages sent while the agent works then reaches it as one message.",
-				Default: 350 * time.Millisecond, Unit: time.Millisecond, Zero: "No wait", Min: config.Bound(0), Advanced: true},
+				Default: 350 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0), Advanced: true},
 			{Key: BusyCap, Title: "Longest busy batch", About: "The longest a burst of messages sent while a reply runs is held.",
 				Help: "Counted from the first message, however fast the next come.", Default: time.Second, Unit: time.Millisecond,
-				Zero: "No bound", Min: config.Bound(0), Advanced: true},
+				Empty: true, Min: config.Bound(0), Advanced: true},
 			{Key: ProfileRoutes, Title: "Profile routes", About: "Chats that another profile answers through the accounts of this one.",
 				Help:    "Each rule names a chat, a thread or a person, and the profile that answers. The rule that names the most wins.",
 				Default: []any{}, Advanced: true, Entry: &config.Entry{Noun: "route", Fields: []config.Setting{
 					{Key: RouteProfile, Title: "Profile", About: "The profile that answers the chats of this rule.", Default: "", Need: true},
 					{Key: RouteApp, Title: "App", About: "The chat app that the rule is for, by the name of the app.", Default: "",
-						Zero: "Every app"},
-					{Key: RouteChat, Title: "Chat", About: "The id of the chat that the rule is for.", Default: "", Zero: "Every chat"},
+						Empty: true},
+					{Key: RouteChat, Title: "Chat", About: "The id of the chat that the rule is for.", Default: "", Empty: true},
 					{Key: RouteThread, Title: "Thread", About: "The id of the thread or topic that the rule is for.", Default: "",
-						Zero: "Every thread"},
-					{Key: RouteUser, Title: "Person", About: "The id of the person that the rule is for.", Default: "", Zero: "Everyone"},
+						Empty: true},
+					{Key: RouteUser, Title: "Person", About: "The id of the person that the rule is for.", Default: "", Empty: true},
 				}}},
 		},
 	}, {
@@ -122,7 +123,7 @@ func Register(cfg *config.Config) {
 				Help: "Never less than the stall limit.", Default: 10 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
 			{Key: CleanupCooldown, Title: "Wait after a failure", About: "How long a chat waits after a failed summary before the next one is tried.",
 				Help:    "Each failure in a row makes the wait three times as long, up to nine times and never more than an hour.",
-				Default: 5 * time.Minute, Zero: "No wait", Min: config.Bound(0), Advanced: true},
+				Default: 5 * time.Minute, Min: config.Bound(0), Advanced: true},
 		},
 	}, {
 		Key:    StreamingKey,
@@ -148,10 +149,10 @@ func Register(cfg *config.Config) {
 			{Key: BufferThreshold, Title: "Update size", About: "How many characters a reply grows by before the chat sees the next update.",
 				Default: 40, Counts: "characters", Least: config.Num(1), Advanced: true},
 			{Key: Cursor, Title: "Cursor", About: "The mark at the end of a reply that is still being written.", Default: " ▉",
-				Zero: "None", Advanced: true},
+				Empty: true, Advanced: true},
 			{Key: FreshFinal, Title: "Fresh final reply", About: "Post a reply that took longer than this as a new message once it ended.",
 				Help: "A new message makes a sound on your phone, which a change of a message does not.", Default: time.Duration(0),
-				Zero: "Never", Min: config.Bound(0), Advanced: true},
+				Empty: true, Min: config.Bound(0), Advanced: true},
 		},
 	}, {
 		Key:    FilesKey,
@@ -170,10 +171,10 @@ func Register(cfg *config.Config) {
 			{Key: RecentFiles, Title: "Trust new files", About: "With strict sending, also send a file changed within the window.",
 				Default: true, Advanced: true},
 			{Key: RecentWindow, Title: "New file window", About: "How lately a file must have changed for strict sending to trust it.",
-				Default: 10 * time.Minute, Zero: "Never", Min: config.Bound(0), Advanced: true},
+				Default: 10 * time.Minute, Min: config.Bound(0), Advanced: true},
 			{Key: SendableFolders, Title: "Sendable folders", About: "More folders whose files a chat may be sent, strict or not.",
 				Help:    "One inside a folder of the system is sent from too, but never a folder of keys inside one of them.",
-				Default: []string{}, Entry: &config.Entry{Noun: "folder"}, Advanced: true},
+				Default: []string{}, Split: config.SplitLines, Entry: &config.Entry{Noun: "folder"}, Advanced: true},
 		},
 	}, everyApp()})
 }
@@ -191,7 +192,6 @@ func everyApp() config.Section {
 		case Every(LeafStill):
 			settings[i].About = "Your own phrases for the notice that a long reply still runs."
 			settings[i].Help = "One at random, none of the last five again, where a chat app says a phrase alone. Each app may take others."
-			settings[i].Zero = "The built-in ones"
 		}
 	}
 	return config.Section{
@@ -237,7 +237,7 @@ type Has struct {
 // Defaults of the settings of how the chats of an app show the work on a reply that a tier sets, each by the leaf of its key: a tier
 // below another takes what that one sets but for what it sets itself
 var tiers = func() map[string]map[string]any {
-	high := map[string]any{LeafProgress: ProgressAll, LeafPreview: PreviewBuiltIn, LeafStreaming: true, LeafInterim: true,
+	high := map[string]any{LeafProgress: ProgressAll, LeafStreaming: true, LeafInterim: true,
 		LeafLongRunning: LongOn, LeafBusyDetail: true, LeafReasoning: false}
 	over := func(base, own map[string]any) map[string]any {
 		out := maps.Clone(base)
@@ -247,8 +247,19 @@ var tiers = func() map[string]map[string]any {
 	low := over(high, map[string]any{LeafProgress: ProgressOff, LeafStreaming: false, LeafInterim: false, LeafLongRunning: LongOff,
 		LeafBusyDetail: false})
 	return map[string]map[string]any{TierHigh: high, TierMedium: over(high, map[string]any{LeafProgress: ProgressNew}), TierLow: low,
-		TierMinimal: over(low, map[string]any{LeafPreview: 0})}
+		TierMinimal: low}
 }()
+
+// preview returns PreviewBuiltIn for every app, an app's own length, or 0 to follow every app.
+func preview(name string, has Has) any {
+	if name == EveryName {
+		return PreviewBuiltIn
+	}
+	if own, ok := has.Display[LeafPreview]; ok {
+		return own
+	}
+	return 0
+}
 
 // Default of the setting of the leaf for an app that has what has says: the app's own, else its tier's, else the one every app has
 func displayed(has Has, leaf string, every any) any {
@@ -274,7 +285,7 @@ func Common(name, title string, has Has) []config.Setting {
 			Env: []string{env + "_ENABLED"}},
 		{Key: Home(name), Title: "Home chat", About: "The chat that results go to when a delivery names " + title + " alone.",
 			Help: "Scheduled jobs and webhooks that deliver to " + title + " without naming a chat post here. /sethome typed in a chat " +
-				"makes that chat the home chat.", Default: "", Zero: "None", Env: []string{env + "_HOME_CHANNEL"}, Picks: PickChatOf(name)},
+				"makes that chat the home chat.", Default: "", Empty: true, Env: []string{env + "_HOME_CHANNEL"}, Picks: PickChatOf(name)},
 	}
 	if has.Reactions {
 		settings = append(settings, config.Setting{Key: Reactions(name), Title: "Reactions",
@@ -305,7 +316,7 @@ func Common(name, title string, has Has) []config.Setting {
 				Default: true, Env: []string{env + "_AUTO_THREAD"}},
 			config.Setting{Key: NoThread(name), Title: "Threadless chats", About: "Chats that are answered in place, never in a thread.",
 				Help: "Each is the id or the name of a chat.", Default: []string{}, Entry: &config.Entry{Noun: "chat"},
-				Env: []string{env + "_NO_THREAD_CHANNELS"}})
+				Split: config.SplitCommas, Env: []string{env + "_NO_THREAD_CHANNELS"}})
 	}
 	if has.Private {
 		settings = append(settings, config.Setting{Key: NoticeDelivery(name), Title: "Notices",
@@ -337,7 +348,7 @@ func display(name string, has Has) []config.Setting {
 			Help: "The lines build up in one message that changes as the agent works, on an app that can change a message. " +
 				"Log writes tool_calls.log in the logs folder of the profile.", Default: displayed(has, LeafProgress, ProgressAll),
 			Env: variable(LeafProgress), Slash: "verbose", Apply: config.NextMessage, Options: config.Options(
-				config.Option{Value: ProgressOff, Title: "Off", About: "Nothing of the tools shows"},
+				config.Option{Value: ProgressOff, Title: "Off"},
 				config.Option{Value: ProgressNew, Title: "New tools", About: "A line each time the agent goes on to another tool"},
 				config.Option{Value: ProgressAll, Title: "Every call", About: "A line for each tool call"},
 				config.Option{Value: ProgressVerbose, Title: "With arguments", About: "Each call with what the agent called the tool with"},
@@ -355,14 +366,13 @@ func display(name string, has Has) []config.Setting {
 			Default: displayed(has, LeafCleanup, false), Env: variable(LeafCleanup), Advanced: true},
 		{Key: ProgressPreview(name), Title: "Progress preview",
 			About:   "The most characters of what a tool call works on that a line of progress shows.",
-			Help:    "Zero shows the built-in 40 in a line, and all a call was called with in a verbose line.",
-			Default: displayed(has, LeafPreview, 0), Counts: "characters", Zero: "Built-in length", Least: config.Num(0),
+			Default: preview(name, has), Counts: "characters", Empty: true, Least: config.Num(1),
 			Env: variable(LeafPreview), Advanced: true, Apply: config.NextMessage},
 		{Key: Display(name, LeafStreaming), Title: "Live replies",
 			About:   "Show a reply in this app as the agent writes it, where replies show live at all.",
 			Default: displayed(has, LeafStreaming, true), Env: variable(LeafStreaming), Apply: config.NextMessage},
 		{Key: Display(name, LeafInterim), Title: "Messages on the way",
-			About:   "Show what the agent writes on the way to the answer, such as before it runs a tool.",
+			About:   "Show what the agent writes on the way to the answer.",
 			Help:    "Turned off, only the answer shows, but for what a reply that shows live showed already.",
 			Default: displayed(has, LeafInterim, true), Env: variable(LeafInterim), Advanced: true, Apply: config.NextMessage},
 		{Key: Display(name, LeafLongRunning), Title: "Still working notices",
@@ -372,7 +382,7 @@ func display(name string, has Has) []config.Setting {
 			Options: config.Options(
 				config.Option{Value: LongOn, Title: "With detail", About: "How long it ran and what the agent does now"},
 				config.Option{Value: LongGeneric, Title: "A phrase", About: "Only that the work goes on"},
-				config.Option{Value: LongOff, Title: "Off", About: "No notice"},
+				config.Option{Value: LongOff, Title: "Off"},
 			)},
 		{Key: Display(name, LeafBusyDetail), Title: "Busy answer detail",
 			About:   "Say what the agent is doing when a message sent while it works is answered.",
@@ -387,8 +397,8 @@ func display(name string, has Has) []config.Setting {
 		{Key: Display(name, LeafReasoningStyle), Title: "Thinking style", About: "How the thinking of the model shows above the answer.",
 			Default: displayed(has, LeafReasoningStyle, ReasoningCode), Env: variable(LeafReasoningStyle), Advanced: true,
 			Options: config.Options(
-				config.Option{Value: ReasoningCode, Title: "Code block", About: "In a block of code"},
-				config.Option{Value: ReasoningQuote, Title: "Quote", About: "As a quote"},
+				config.Option{Value: ReasoningCode, Title: "Code block"},
+				config.Option{Value: ReasoningQuote, Title: "Quote"},
 				config.Option{Value: ReasoningSubtext, Title: "Small type", About: "In small type, as Discord shows a line that begins -#"},
 			)},
 		{Key: Display(name, LeafThinking), Title: "Thinking lines", About: "Show what the model thinks among the lines of tool progress.",
@@ -401,11 +411,10 @@ func display(name string, has Has) []config.Setting {
 			About:   "What the line of the app that says what the bot does says, where the app has one.",
 			Default: displayed(has, LeafLiveStatus, StatusFull), Env: variable(LeafLiveStatus), Advanced: true, Options: config.Options(
 				config.Option{Value: StatusFull, Title: "Tool and subject", About: "The tool at work and what it works on"},
-				config.Option{Value: StatusVerb, Title: "Tool alone", About: "The tool at work"},
-				config.Option{Value: StatusOff, Title: "Off", About: "Nothing"},
+				config.Option{Value: StatusVerb, Title: "Tool alone"},
+				config.Option{Value: StatusOff, Title: "Off"},
 			)},
-		{Key: Display(name, LeafQuietWarnings), Title: "Hide warnings", About: "Keep the warnings of the agent out of the chat.",
-			Help:    "Such as a fallback model in use, or why a reply failed.",
+		{Key: Display(name, LeafQuietWarnings), Title: "Hide warnings", About: "Keep the agent's warnings out of the chat.",
 			Default: displayed(has, LeafQuietWarnings, false), Env: variable(LeafQuietWarnings), Advanced: true},
 		{Key: Display(name, LeafFooter), Title: "Reply footer",
 			About:   "Add a line under each answer with the model and how much of the context is used.",
@@ -413,26 +422,32 @@ func display(name string, has Has) []config.Setting {
 		{Key: Display(name, LeafFooterFields), Title: "Footer details", About: "The details the line under each answer gives, in order.",
 			Default: displayed(has, LeafFooterFields, []string{FooterModel, FooterContext, FooterFolder}), Ordered: true,
 			Advanced: true, Options: config.Options(
-				config.Option{Value: FooterModel, Title: "Model", About: "The model that answered"},
+				config.Option{Value: FooterModel, Title: "Model"},
 				config.Option{Value: FooterServed, Title: "Served by", About: "The model that served it, where not the one asked for"},
 				config.Option{Value: FooterContext, Title: "Context used", About: "How much of the model's context the session uses"},
-				config.Option{Value: FooterLatency, Title: "Time taken", About: "How long the reply took"},
+				config.Option{Value: FooterLatency, Title: "Time taken"},
 				config.Option{Value: FooterFolder, Title: "Folder", About: "The folder the session works in"},
 			)},
 		{Key: Display(name, LeafSummary), Title: "Reply summary", About: "Add a line after each reply of what the agent did and how long it took.",
 			Help:    "Edits, commands, reads and searches, with the time, the tokens and the cost of the reply.",
 			Default: displayed(has, LeafSummary, false), Env: variable(LeafSummary), Advanced: true, Apply: config.NextMessage},
 		{Key: Display(name, LeafTyping), Title: "Writing sign", About: "Show the chat that the agent writes while it works on a reply.",
-			Help:    "Such as the dots of a person typing, where the app has them.",
+			Help:    "Only where the app shows that someone is typing.",
 			Default: displayed(has, LeafTyping, true), Env: variable(LeafTyping), Advanced: true},
 		{Key: Display(name, LeafStill), Title: "Still working words", About: "Your own phrases for the notice that a long reply still runs here.",
-			Help: "They take the place of those set for every chat app.", Default: []string{}, Zero: "As every app",
-			Entry: &config.Entry{Noun: "phrase"}, Advanced: true},
+			Help: "They take the place of those set for every chat app.", Default: []string{}, Empty: name == EveryName,
+			Split: config.SplitLines, Entry: &config.Entry{Noun: "phrase"}, Advanced: true},
+	}
+	// An app's setting follows the every-app setting while unset.
+	if name != EveryName {
+		for i := range settings {
+			settings[i].Follows = Every(strings.TrimPrefix(settings[i].Key, Platform(name)+"."))
+		}
 	}
 	if has.Words {
 		settings = append(settings, config.Setting{Key: Display(name, LeafTypingText), Title: "Thinking words",
 			About:   "What the app shows while the agent thinks, where it shows words of its own.",
-			Default: displayed(has, LeafTypingText, ""), Zero: "The app's own", Env: variable(LeafTypingText), Advanced: true})
+			Default: displayed(has, LeafTypingText, ""), Empty: true, Env: variable(LeafTypingText), Advanced: true})
 	}
 	return settings
 }

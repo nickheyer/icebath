@@ -220,7 +220,7 @@ func (a *Agent) retryBlank(ctx context.Context, store sessions.Store, r *run, se
 		failed := &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: provider.ErrEmptyResponse, Own: true,
 			Message: "The model answered nothing however often it was asked."}
 		a.tell(r, "⚠ The model keeps answering nothing, so a fallback model takes over.")
-		if a.failover(r, settings, route, failed, "the model answered nothing") {
+		if a.failover(ctx, r, settings, route, failed, "the model answered nothing") {
 			b.streak.Reset()
 			b.prefills, b.nudged = 0, false
 			r.restart()
@@ -300,7 +300,7 @@ func (a *Agent) bookkept(history []*sessionsv1.Message) string {
 	return ""
 }
 
-// Whether a tool's result is among the last few messages of the conversation
+// Whether a tool's result is among the last few messages of the session
 func afterTools(history []*sessionsv1.Message) bool {
 	for _, m := range history[max(len(history)-emptyLookback, 0):] {
 		if m.GetRole() == sessionsv1.Role_ROLE_TOOL {

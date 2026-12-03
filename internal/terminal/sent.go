@@ -13,7 +13,7 @@ import (
 )
 
 // Folders of a sandbox, and of this computer, no file is sent to a person from: where a system keeps what is its own, and the folders and
-// files of a home that hold keys and logins, by their place in the home
+// files of a home that hold keys and passwords, by their place in the home
 var (
 	KeptFolders = []string{"/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/var/log", "/var/lib", "/var/run"}
 	KeyFolders  = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure", ".gcloud", "Library/Keychains", ".netrc",

@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -21,7 +20,7 @@ var headings = map[string]string{"kind": "Kinds of risky action", "pattern": "Pa
 func list(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "list", Short: "Show what runs without asking", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		out := cmd.OutOrStdout()
-		response, err := service.List(cmd.Context(), &approvalsv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+		response, err := service.List(cmd.Context(), &approvalsv1.ListRequest{})
 		if err != nil {
 			return err
 		}
@@ -57,7 +56,7 @@ func allow(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 		Example: "  icebath approvals allow \"git status\"\n  icebath approvals allow \"npm run *\"",
 		Args:    cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			entry := strings.Join(args, " ")
-			response, err := service.Allow(cmd.Context(), &approvalsv1.AllowRequest{Profile: picked.Picked(cmd.Context()), Patterns: []string{entry}})
+			response, err := service.Allow(cmd.Context(), &approvalsv1.AllowRequest{Patterns: []string{entry}})
 			if err != nil {
 				return err
 			}
@@ -80,7 +79,7 @@ func remove(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 		Example: "  icebath approvals remove \"npm run *\"", Args: cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			entry := strings.Join(args, " ")
 			// Taken out as written, or as an entry that refers to a variable reads, which the approvals alone can tell
-			request := &approvalsv1.DisallowRequest{Profile: picked.Picked(cmd.Context()), Patterns: []string{entry}}
+			request := &approvalsv1.DisallowRequest{Patterns: []string{entry}}
 			_, err := service.Disallow(cmd.Context(), request)
 			if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeFailedPrecondition {
 				fmt.Fprintf(cmd.OutOrStdout(), "✗ %s icebath approvals list shows what does.\n", failure.Message())
@@ -99,7 +98,7 @@ func mode(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 		Long: "Sets when the agent asks before a risky command, for every session of the profile: manual asks before every one, smart lets a " +
 			"helper model pass clearly safe ones, and off never asks.",
 		Args: cobra.ExactArgs(1), ValidArgs: []string{"manual", "smart", "off"}, RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.Mode(cmd.Context(), &approvalsv1.ModeRequest{Profile: picked.Picked(cmd.Context()), Mode: args[0]})
+			response, err := service.Mode(cmd.Context(), &approvalsv1.ModeRequest{Mode: args[0]})
 			if err != nil {
 				return err
 			}

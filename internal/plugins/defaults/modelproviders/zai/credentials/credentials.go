@@ -62,7 +62,7 @@ func (s *source) key(account credentials.Account) (credential credentials.Creden
 		return credential, "", true
 	}
 	sum := sha256.Sum256([]byte(credential.APIKey))
-	return credential, cmp.Or(account.Fields.Profile(), s.config.Profile()) + "/" + hex.EncodeToString(sum[:])[:16], true
+	return credential, account.Fields.Profile() + "/" + hex.EncodeToString(sum[:])[:16], true
 }
 
 // File of the profile the endpoints found for its keys are kept in

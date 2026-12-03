@@ -2,12 +2,9 @@ package profile
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,77 +13,64 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder of the settings folder where each window of this computer working on a profile keeps its record and the lock that proves it is
-// still open, whichever icebath it reaches
-const windowsFolder = "windows"
-
-const (
-	windowRecordExt = ".json"
-	windowLockExt   = ".lock"
-	// Lock every icebath takes while it renames or deletes a profile, and while it catches up with one another icebath renamed or deleted
-	movingLock = "moving.lock"
-)
-
-// Pause between looks at the folders of the profiles this process works on, for one another icebath renamed or deleted
+// followPoll is how often the acts journal is read while an act is pending or owed, and whenever the journal's watch is not trusted.
 const followPoll = time.Second
 
-// Longest a rename or delete waits for one under way in another icebath
-const movingWait = 15 * time.Second
-
-// Id a window names itself with, which names its record: hex digits
+// Id a window names itself with: hex digits
 var windowShape = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
 
-// What became of the profile a window works on: it was renamed to a name, or it was deleted, which moves the window to the default profile
+// What became of the profile a window is on: it was renamed to a name, or it was deleted, which moves the window to the default profile
 type Change struct {
 	Renamed string
 	Deleted bool
 }
 
-// One window working on a profile through this server for as long as it attends: the record and lock that tell every icebath of this
-// computer so, and what became of its profile since it last looked
+// A window on a profile through this server, kept in this process's record and told when its profile is renamed or deleted
 type Attendance struct {
 	p      *Profiles
 	window string
-	key    string
 	mu     sync.Mutex
 	on     string
 	told   []Change
 	closed bool
-	// Signals a change told, never blocking the teller
-	ready   chan struct{}
-	release func()
+	// Signals a change without blocking the sender
+	ready chan struct{}
 }
 
-// What a window's record says: the window, the profile it works on and the icebath that keeps it
-type windowRecord struct {
-	Window  string    `json:"window"`
-	Profile string    `json:"profile"`
-	PID     int       `json:"pid"`
-	Since   time.Time `json:"since"`
-}
-
-// Windows working on profiles through this server, and the folders of the profiles this process works on as it last saw them, which a
-// rename moves and a delete takes away
+// Windows on profiles through this server, and the profiles this process works on
 type windows struct {
 	mu   sync.Mutex
-	here map[*Attendance]struct{}
-	// Folder of each profile this process works on, by name; kept under the moving lock of the Profiles
-	seen map[string]os.FileInfo
-	// Ends the watch of the folders, nil before it starts
-	stop context.CancelFunc
-	done chan struct{}
+	here []*Attendance
+	// Profiles in use whose User hooks already ran
+	using map[string]bool
+	// Profiles of the sessions this process runs, from the last check
+	sessions []string
+	// Called with the windows here each time they change; nil for none
+	recorded func(windows []running.Window)
+	// Ends the watch, nil before it starts; and whether the profiles were closed, after which no watch starts and no window attends
+	stop   context.CancelFunc
+	done   chan struct{}
+	closed bool
+	// Tells the watch that this process took a session to run or let one go, without blocking the sender
+	worked chan struct{}
+	// Held by one refresh at a time from finding the profiles of the sessions to keeping what it found, so of two at once the one that
+	// found last keeps last
+	refreshing sync.Mutex
+	// Other installs already reported on a profile, by install and profile
+	told map[string]bool
+	// Stamp of the records of the processes and the profiles in use here as the last look for other installs found them, and whether the
+	// folder was settled then (fsx.Settled): a look at one that changed too lately to tell is taken again
+	looked  string
+	trusted bool
+	inUse   []string
 }
 
-func (p *Profiles) windowsDir() string {
-	return filepath.Join(p.config.Dir(), windowsFolder)
-}
-
-// Has the window work on the profile until the attendance closes, which every icebath of this computer counts as long as this process
-// runs: its record and lock go with the window, and with the process however it ends
+// Puts the window on the profile until the attendance closes
 func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	canon, err := Canon(name)
 	if err != nil {
@@ -98,53 +82,28 @@ func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	if !windowShape.MatchString(window) {
 		window = strs.Random(16)
 	}
-	p.moving.Lock()
-	defer p.moving.Unlock()
-	a := &Attendance{p: p, window: window, key: window + "-" + strs.Random(6), on: canon, ready: make(chan struct{}, 1)}
-	release, free, err := fsx.TryLock(a.path(windowLockExt))
-	if err != nil {
-		return nil, err
-	}
-	if !free {
-		return nil, errors.New("Another icebath holds the record of this window, so it can't work on a profile here. Open the window again.")
-	}
-	a.release = release
-	if err := a.write(); err != nil {
-		os.Remove(a.path(windowLockExt))
-		release()
-		return nil, err
-	}
+	a := &Attendance{p: p, window: window, on: canon, ready: make(chan struct{}, 1)}
 	p.windows.mu.Lock()
-	p.windows.here[a] = struct{}{}
+	if p.windows.closed {
+		p.windows.mu.Unlock()
+		return nil, errors.New("This icebath is stopping, so no terminal can be put on a profile through it now.")
+	}
+	p.windows.here = append(p.windows.here, a)
 	p.windows.mu.Unlock()
-	p.see(canon)
+	p.writeWindows()
+	p.refresh()
 	p.watch()
 	return a, nil
 }
 
-func (a *Attendance) path(ext string) string {
-	return filepath.Join(a.p.windowsDir(), a.key+ext)
-}
-
-// Writes the window's record as it stands, which other icebaths read for the profile it works on; the caller holds the attendance or has
-// not handed it out yet
-func (a *Attendance) write() error {
-	record := windowRecord{Window: a.window, Profile: a.on, PID: os.Getpid(), Since: time.Now()}
-	data, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return fsx.Write(a.path(windowRecordExt), data, 0o600)
-}
-
-// Profile the window works on now
+// Profile the window is on now
 func (a *Attendance) Profile() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.on
 }
 
-// Signals each change of the window's profile, which Changes then hands over
+// Signals each change of the window's profile; Changes returns them
 func (a *Attendance) Ready() <-chan struct{} {
 	return a.ready
 }
@@ -158,8 +117,7 @@ func (a *Attendance) Changes() []Change {
 	return told
 }
 
-// Moves the window to the profile, telling it what became of the one it was on unless the change is none, and rewrites its record for the
-// other icebaths
+// Moves the window to the profile and reports the change, if any
 func (a *Attendance) tell(change Change, to string) {
 	a.mu.Lock()
 	if a.closed {
@@ -169,9 +127,6 @@ func (a *Attendance) tell(change Change, to string) {
 	a.on = to
 	if change != (Change{}) {
 		a.told = append(a.told, change)
-	}
-	if err := a.write(); err != nil {
-		log.Debug().Str("window", a.window).Err(err).Msg("window record write failed")
 	}
 	a.mu.Unlock()
 	if change == (Change{}) {
@@ -183,7 +138,7 @@ func (a *Attendance) tell(change Change, to string) {
 	}
 }
 
-// Ends the attendance: the window no longer counts anywhere. Closing again does nothing
+// Ends the attendance; closing again does nothing
 func (a *Attendance) Close() {
 	a.mu.Lock()
 	if a.closed {
@@ -191,119 +146,70 @@ func (a *Attendance) Close() {
 		return
 	}
 	a.closed = true
-	os.Remove(a.path(windowRecordExt))
-	os.Remove(a.path(windowLockExt))
 	a.mu.Unlock()
 	a.p.windows.mu.Lock()
-	delete(a.p.windows.here, a)
+	a.p.windows.here = slices.DeleteFunc(a.p.windows.here, func(b *Attendance) bool { return b == a })
 	a.p.windows.mu.Unlock()
-	a.release()
+	a.p.writeWindows()
+	a.p.refresh()
 }
 
-// Windows of this computer working on each profile, by name, through any icebath and its server, the window named left out. A record whose
-// icebath let go of its lock is of a window gone with it, and is cleared
-func (p *Profiles) Windows(except string) map[string]int {
+// Writes the windows here and their profiles into this process's record, which every process of the settings folder reads
+func (p *Profiles) writeWindows() {
+	self := p.Self()
+	if self == nil {
+		return
+	}
 	p.windows.mu.Lock()
-	own := map[string]bool{}
-	for a := range p.windows.here {
-		own[a.key] = true
+	var list []running.Window
+	for _, a := range p.windows.here {
+		list = append(list, running.Window{ID: a.window, Profile: a.Profile()})
 	}
 	p.windows.mu.Unlock()
-	matches, _ := filepath.Glob(filepath.Join(p.windowsDir(), "*"+windowRecordExt))
-	// A window that switched a moment ago may have two records for a while: it counts on the profile its newest one names
-	newest := map[string]windowRecord{}
-	for _, path := range matches {
-		key := strings.TrimSuffix(filepath.Base(path), windowRecordExt)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var record windowRecord
-		if json.Unmarshal(data, &record) != nil || record.Window == "" {
-			continue
-		}
-		if !own[key] {
-			lock := filepath.Join(p.windowsDir(), key+windowLockExt)
-			release, free, err := fsx.TryLock(lock)
-			if err != nil {
-				continue
-			}
-			if free {
-				// Its icebath let go of the lock: the window closed, or its icebath ended without closing it
-				os.Remove(path)
-				os.Remove(lock)
-				release()
-				continue
-			}
-		}
-		if kept, ok := newest[record.Window]; !ok || record.Since.After(kept.Since) {
-			newest[record.Window] = record
-		}
+	err := self.Update(func(record *running.Process) {
+		record.Windows = list
+	})
+	if err != nil {
+		log.Warn().Err(err).Msg("The windows of this process could not be written into its record")
 	}
+	p.windows.mu.Lock()
+	recorded := p.windows.recorded
+	p.windows.mu.Unlock()
+	if recorded != nil {
+		recorded(list)
+	}
+}
+
+// Calls fn with the windows here each time they change
+func (p *Profiles) OnRecord(fn func(windows []running.Window)) {
+	p.windows.mu.Lock()
+	defer p.windows.mu.Unlock()
+	p.windows.recorded = fn
+}
+
+// Count of windows on each profile across all processes, leaving out the window named
+func (p *Profiles) Windows(except string) map[string]int {
 	counts := map[string]int{}
-	for window, record := range newest {
-		if window != except {
-			counts[record.Profile]++
+	for _, process := range running.List(p.config.Dir()) {
+		on := map[string]string{}
+		for _, w := range process.Windows {
+			on[w.ID] = w.Profile
+		}
+		for window, profile := range on {
+			if window != except {
+				counts[profile]++
+			}
 		}
 	}
 	return counts
 }
 
-// Lock of every icebath of this computer over renaming and deleting profiles, held until the release: a rename or delete waits for one
-// under way in another icebath up to the timeout, and an icebath catching up with one waits for it to finish
-func (p *Profiles) lockMoving(ctx context.Context, timeout time.Duration) (func(), error) {
-	release, err := fsx.Lock(ctx, filepath.Join(p.windowsDir(), movingLock), timeout)
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return nil, &ValueError{"Another icebath is renaming or deleting a profile. Try again once it finishes."}
-	}
-	return release, err
-}
-
-// Notes the folder of a profile this process works on, which the watch follows; the default profile is never renamed or deleted. The
-// caller holds the moving lock of the Profiles
-func (p *Profiles) see(name string) {
-	if name == Default || name == "" {
-		return
-	}
-	if _, known := p.windows.seen[name]; known {
-		return
-	}
-	if info, err := os.Stat(p.Dir(name)); err == nil {
-		p.windows.seen[name] = info
-	}
-}
-
-// The windows here on a renamed profile work on its new name from now on, and its folder is followed under that name. Each is told so but
-// the window that asked for the rename, which follows it on its own. The caller holds the moving lock of the Profiles
-func (p *Profiles) moved(old, renamed, asker string) {
-	if info, known := p.windows.seen[old]; known {
-		delete(p.windows.seen, old)
-		p.windows.seen[renamed] = info
-	}
-	for _, a := range p.attending(old) {
-		change := Change{Renamed: renamed}
-		if a.window == asker {
-			change = Change{}
-		}
-		a.tell(change, renamed)
-	}
-}
-
-// The windows here on a deleted profile work on the default profile from now on, each told so. The caller holds the moving lock of the
-// Profiles
-func (p *Profiles) gone(name string) {
-	delete(p.windows.seen, name)
-	for _, a := range p.attending(name) {
-		a.tell(Change{Deleted: true}, Default)
-	}
-}
-
-// Windows here working on the profile
+// Windows here on the profile
 func (p *Profiles) attending(name string) []*Attendance {
 	p.windows.mu.Lock()
 	defer p.windows.mu.Unlock()
 	var out []*Attendance
-	for a := range p.windows.here {
+	for _, a := range p.windows.here {
 		if a.Profile() == name {
 			out = append(out, a)
 		}
@@ -311,36 +217,226 @@ func (p *Profiles) attending(name string) []*Attendance {
 	return out
 }
 
-// Starts watching, once, the folders of the profiles this process works on: the profile in use and those its windows attend
+// Moves the windows here to the renamed profile and tells each one, except the window that asked for the rename
+func (p *Profiles) moved(old, renamed, asker string) {
+	for _, a := range p.attending(old) {
+		change := Change{Renamed: renamed}
+		if a.window == asker {
+			change = Change{}
+		}
+		a.tell(change, renamed)
+	}
+	p.writeWindows()
+	p.refresh()
+}
+
+// Moves the windows here from a deleted profile to the default profile and tells each one
+func (p *Profiles) gone(name string) {
+	for _, a := range p.attending(name) {
+		a.tell(Change{Deleted: true}, Default)
+	}
+	p.writeWindows()
+	p.refresh()
+}
+
+// Profiles this process works on: the one it started on, its windows' profiles and its sessions' profiles
+func (p *Profiles) InUse() []string {
+	set := map[string]bool{}
+	if start := p.config.Profile(); start != "" {
+		set[start] = true
+	}
+	p.windows.mu.Lock()
+	for _, a := range p.windows.here {
+		set[a.Profile()] = true
+	}
+	for _, name := range p.windows.sessions {
+		set[name] = true
+	}
+	p.windows.mu.Unlock()
+	return slices.Sorted(maps.Keys(set))
+}
+
+// Whether this process works on the profile
+func (p *Profiles) Using(name string) bool {
+	return slices.Contains(p.InUse(), name)
+}
+
+// Sets how to find the profiles of the sessions this process runs, which are found again each time Worked says they changed
+func (p *Profiles) Working(working func() []string) {
+	p.windows.mu.Lock()
+	defer p.windows.mu.Unlock()
+	p.working = working
+}
+
+// Tells that this process took a session to run or let one go, so the watch finds the profiles of its sessions again; returns at once
+func (p *Profiles) Worked() {
+	select {
+	case p.windows.worked <- struct{}{}:
+	default:
+	}
+}
+
+// Runs the User hooks of each profile that came into use since the last check; a profile that left use runs them again when it comes back.
+// One refresh at a time finds and keeps the profiles, so one that found them before a change never keeps them after one that found them
+// since; the hooks run outside, as they may refresh in turn
+func (p *Profiles) refresh() {
+	p.windows.refreshing.Lock()
+	p.windows.mu.Lock()
+	working := p.working
+	p.windows.mu.Unlock()
+	if working != nil {
+		sessions := working()
+		p.windows.mu.Lock()
+		p.windows.sessions = sessions
+		p.windows.mu.Unlock()
+		// A process that owns a session looks at its lock file for as long, so a lock file deleted by hand never reads as its end
+		p.Self().Keep("sessions", len(sessions) > 0)
+	}
+	now := p.InUse()
+	p.windows.mu.Lock()
+	var fresh []string
+	for _, name := range now {
+		if !p.windows.using[name] {
+			fresh = append(fresh, name)
+		}
+	}
+	p.windows.using = map[string]bool{}
+	for _, name := range now {
+		p.windows.using[name] = true
+	}
+	p.windows.mu.Unlock()
+	p.windows.refreshing.Unlock()
+	for _, name := range fresh {
+		if !p.Exists(name) {
+			continue
+		}
+		if err := p.Registry.Use(name); err != nil {
+			log.Warn().Str("profile", name).Err(err).Msg("What the features keep of a profile in use could not all be taken up")
+		}
+	}
+}
+
+// Starts the watch, if it is not running yet and the profiles were not closed: a look at the journal of acts and one at the folder of the
+// records of the processes as the system tells that either changed (fsx.Watch), each read further only once it changed, and once a second
+// while an act another process left under way is tested for whether that process still runs; the profiles of the sessions here are found
+// again each time Worked says they changed. A session of
+// this process that another one took over, as it found this one ended, is let go here as this process next touches it and is refused,
+// which says so through Worked
 func (p *Profiles) watch() {
 	p.windows.mu.Lock()
 	defer p.windows.mu.Unlock()
-	if p.windows.stop != nil {
+	if p.windows.stop != nil || p.windows.closed {
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	p.windows.stop, p.windows.done = stop, make(chan struct{})
+	worked, done := p.windows.worked, p.windows.done
 	go func() {
-		defer close(p.windows.done)
-		tick := time.NewTicker(followPoll)
-		defer tick.Stop()
+		defer close(done)
+		watch := fsx.NewWatch(p.journalPath(), running.Folder(p.config.Dir()))
+		defer watch.Close()
+		p.follow()
+		p.strangers()
 		for {
+			// A timer runs while another process's act is pending, while this process owes an act to the journal, and whenever the watch
+			// is not trusted (a share, or a watch that has not passed its proof), so an act is still followed within followPoll
+			var timer *time.Timer
+			var tick <-chan time.Time
+			if p.followDue() || !watch.Trusted() {
+				timer = time.NewTimer(followPoll)
+				tick = timer.C
+			}
 			select {
 			case <-ctx.Done():
+			case <-worked:
+				p.refresh()
+				p.strangers()
+			case <-watch.Changed():
+				p.follow()
+				p.strangers()
+			case <-tick:
+				p.follow()
+				p.strangers()
+			}
+			if timer != nil {
+				timer.Stop()
+			}
+			if ctx.Err() != nil {
 				return
-			case <-tick.C:
-				p.look(ctx)
 			}
 		}
 	}()
 }
 
-// Stops watching the folders of the profiles and ends the attendance of every window still here, so none of them counts any longer
+// followDue reports whether the journal is looked at again on a timer: an act of another process is under way, whose end no file may
+// tell, or an act of this one is owed to the journal.
+func (p *Profiles) followDue() bool {
+	p.journal.mu.Lock()
+	defer p.journal.mu.Unlock()
+	return p.journal.blocker != "" || len(p.journal.owed) > 0
+}
+
+// Warns once per profile in use when another install of icebath also runs on it. The records are read again only once their folder
+// changed or the profiles in use here did: an install that comes, or a process that puts a window on another profile, writes its record
+func (p *Profiles) strangers() {
+	self := p.Self()
+	if self == nil {
+		return
+	}
+	mine := self.Process().Install
+	using := p.InUse()
+	stamp, settled := running.Settled(p.config.Dir())
+	p.windows.mu.Lock()
+	same := stamp == p.windows.looked && p.windows.trusted && slices.Equal(using, p.windows.inUse)
+	p.windows.looked, p.windows.trusted, p.windows.inUse = stamp, settled, using
+	p.windows.mu.Unlock()
+	if same {
+		return
+	}
+	// The folder of the records changed: a lock file or record of this process deleted by hand is put back
+	self.Mend()
+	for _, other := range running.List(p.config.Dir()) {
+		if other.Install == mine || other.Install == "" {
+			continue
+		}
+		for _, name := range other.Profiles() {
+			if !slices.Contains(using, name) {
+				continue
+			}
+			key := other.Install + "\x00" + name
+			p.windows.mu.Lock()
+			told := p.windows.told[key]
+			if !told {
+				if p.windows.told == nil {
+					p.windows.told = map[string]bool{}
+				}
+				p.windows.told[key] = true
+			}
+			teller := p.teller
+			p.windows.mu.Unlock()
+			if told || teller == nil {
+				continue
+			}
+			teller(name, "Another install of icebath ("+programOf(other)+") is also running on "+name+". Close one of them before "+
+				"you change settings, or they may undo each other's changes.")
+		}
+	}
+}
+
+// Program path of a process, or its install id when the path is unknown
+func programOf(p running.Process) string {
+	if p.Program != "" {
+		return p.Program
+	}
+	return p.Install
+}
+
+// Stops the check and ends the attendance of every window still here; no watch starts and no window attends after
 func (p *Profiles) Close() error {
 	p.windows.mu.Lock()
 	stop, done := p.windows.stop, p.windows.done
-	p.windows.stop = nil
-	attending := slices.Collect(maps.Keys(p.windows.here))
+	p.windows.stop, p.windows.closed = nil, true
+	attending := slices.Clone(p.windows.here)
 	p.windows.mu.Unlock()
 	if stop != nil {
 		stop()
@@ -349,95 +445,11 @@ func (p *Profiles) Close() error {
 	for _, a := range attending {
 		a.Close()
 	}
-	// A process running as root gives what it wrote meanwhile to the owner its home names, as it did when it started
+	// A process running as root gives what it wrote meanwhile to the owner its settings folder names, as it did when it started
 	if h := Settled(p.config); h.Owned() && os.Geteuid() == 0 {
 		if _, problems := Settle(p.config); len(problems) > 0 {
 			return errors.New(strings.Join(problems, " "))
 		}
 	}
 	return nil
-}
-
-// Looks once at the folder of each profile this process works on. One gone from its place was renamed by another icebath when its folder
-// is under another name now, and deleted when it is nowhere: this process catches up once that icebath finished, its windows told
-func (p *Profiles) look(ctx context.Context) {
-	p.moving.Lock()
-	defer p.moving.Unlock()
-	worked := map[string]bool{p.Active(): true}
-	p.windows.mu.Lock()
-	for a := range p.windows.here {
-		worked[a.Profile()] = true
-	}
-	p.windows.mu.Unlock()
-	for name := range maps.Keys(worked) {
-		p.see(name)
-	}
-	for _, name := range slices.Sorted(maps.Keys(p.windows.seen)) {
-		if !worked[name] {
-			delete(p.windows.seen, name)
-			continue
-		}
-		before := p.windows.seen[name]
-		if info, err := os.Stat(p.Dir(name)); err == nil && os.SameFile(before, info) {
-			continue
-		} else if err == nil {
-			// A folder of the name that is not the one this process worked on took its place, such as one restored over it: the profile is
-			// the same, read afresh
-			p.windows.seen[name] = info
-			p.config.Forget(name)
-			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		release, err := p.lockMoving(ctx, -1)
-		if err != nil {
-			return
-		}
-		p.catchUp(name, before)
-		release()
-	}
-}
-
-// Catches up with what another icebath did to a profile this process works on, once it finished: a rename moves what this process keeps
-// of it to the new name, which its windows and the profile in use follow; a delete stops what this process runs of it and moves them to
-// the default profile. Moving what already moved and removing what is already gone is no failure, so the features' hooks run here too
-func (p *Profiles) catchUp(name string, folder os.FileInfo) {
-	if fsx.Exists(p.Dir(name)) {
-		return
-	}
-	renamed := ""
-	if names, err := p.List(); err == nil {
-		for _, other := range names {
-			if info, err := os.Stat(p.Dir(other)); other != Default && err == nil && os.SameFile(folder, info) {
-				renamed = other
-				break
-			}
-		}
-	}
-	if err := p.Registry.Stop(name); err != nil {
-		log.Warn().Str("profile", name).Err(err).Msg("what ran for a profile another icebath moved could not all be stopped")
-	}
-	p.config.Forget(name)
-	if renamed == "" {
-		if err := p.Registry.Delete(name); err != nil {
-			log.Warn().Str("profile", name).Err(err).
-				Msg("what this icebath kept of a profile another icebath deleted could not all be removed")
-		}
-		if p.Active() == name {
-			if err := p.use(Default); err != nil {
-				log.Warn().Err(err).Msg("the default profile could not be put in use")
-			}
-		}
-		p.gone(name)
-		return
-	}
-	if p.Active() == name {
-		if err := p.use(renamed); err != nil {
-			log.Warn().Str("profile", renamed).Err(err).Msg("a renamed profile could not be put in use under its new name")
-		}
-	}
-	if _, err := p.Registry.Move(name, renamed); err != nil {
-		log.Warn().Str("profile", renamed).Err(err).Msg("what this icebath kept of a renamed profile could not all move")
-	}
-	p.moved(name, renamed, "")
 }

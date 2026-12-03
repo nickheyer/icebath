@@ -25,11 +25,11 @@ func Register(cfg *config.Config) {
 				Help: "Left out by itself when your plan does not keep sessions alive.", Default: true, Env: []string{"BROWSERBASE_KEEP_ALIVE"}},
 			{Key: AdvancedStealth, Title: "Stealth", About: "Ask for the browser that sites find hardest to detect.",
 				Help: "Needs a Browserbase plan with advanced stealth.", Default: false, Env: []string{"BROWSERBASE_ADVANCED_STEALTH"}},
-			{Key: SessionTimeout, Title: "Timeout", About: "How long one browser session may run before it ends.", Default: time.Duration(0),
-				Zero: "The project's limit", Null: "the project's limit", Env: []string{"BROWSERBASE_SESSION_TIMEOUT", browserconfig.SessionTimeoutEnv},
-				Advanced: true},
-			{Key: BaseURL, Title: "Base URL", About: "The address of the Browserbase API.", Default: "", Zero: "The standard address",
-				Env: []string{"BROWSERBASE_BASE_URL"}, Advanced: true},
+			{Key: SessionTimeout, Title: "Timeout", About: "How long one browser session may run before it ends.",
+				Help: "Empty uses the project's limit.", Default: time.Duration(0), Empty: true,
+				Env: []string{"BROWSERBASE_SESSION_TIMEOUT", browserconfig.SessionTimeoutEnv}, Advanced: true},
+			{Key: BaseURL, Title: "Base URL", About: "The address of the Browserbase API.", Default: DefaultBaseURL,
+				Starts: []string{"https://", "http://"}, Env: []string{"BROWSERBASE_BASE_URL"}, Advanced: true},
 		},
 	}})
 }

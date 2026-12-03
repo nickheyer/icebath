@@ -21,8 +21,8 @@ type commands struct {
 	sessions  *sessions.Registry
 }
 
-// /cron in the chats and every session: the jobs of the profile, their incidents, acknowledging one, and pausing or resuming a job, so a
-// failure told in a chat is answered from that chat
+// /cron in every session and chat app: the jobs of the profile, their incidents, acknowledging one, and pausing or resuming a job, so a
+// failure told in a session or a chat app is answered from there
 func Register(registry *slash.Registry, cfg *config.Config, scheduler *server.Scheduler, stores *sessions.Registry) {
 	registry.Register(commands{config: cfg, scheduler: scheduler, sessions: stores})
 }

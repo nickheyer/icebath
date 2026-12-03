@@ -36,6 +36,17 @@ func (s Said) Add(used, written []string) {
 	}
 }
 
+// Texts of the items of a list as they read for use, in order, learning each as the item it came from is written: what a reader of a list
+// setting hands on, with every text it reads as said as the settings write it
+func (s Said) Items(items []config.Item) []string {
+	var used []string
+	for _, item := range items {
+		s.Add(item.Used, []string{item.Written})
+		used = append(used, item.Used...)
+	}
+	return used
+}
+
 // Text of the setting under the key as it is read for use, trimmed, adding it as the settings write it
 func (s Said) Text(cfg *config.Config, key string) string {
 	used := strings.TrimSpace(cfg.GetString(key))

@@ -202,7 +202,9 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	link.Config = cfg.With(&config.Layer{Values: map[string]any{webconfig.PrivateURLs: true}})
 	idle, wait := fetchIdle, fetchWait
-	fetchIdle, fetchWait = 150*time.Millisecond, time.Millisecond
+	// A read may stay a second without a byte: forty times the spacing of the slow file's pieces, so no goroutine left waiting for a core
+	// crosses it while those pieces arrive
+	fetchIdle, fetchWait = time.Second, time.Millisecond
 	t.Cleanup(func() { fetchIdle, fetchWait = idle, wait })
 	var mu sync.Mutex
 	asked := map[string]int{}
@@ -233,12 +235,12 @@ func TestFilesThatAreSlowToArrive(t *testing.T) {
 			case <-r.Context().Done():
 			}
 		case r.URL.Path == "/slow.png":
-			// A file that keeps arriving is waited for, however long it takes as a whole: longer than a read may stay without a byte, in
-			// pieces a fifteenth of that apart, so a computer busy with other work delays none of them that long
-			for i := 0; i < 40; i++ {
-				w.Write(picture(600)[i*15 : (i+1)*15])
+			// A file that keeps arriving is waited for, however long it takes as a whole: one and a half times the idle limit, in pieces a
+			// fortieth of it apart
+			for i := 0; i < 60; i++ {
+				w.Write(picture(600)[i*10 : (i+1)*10])
 				w.(http.Flusher).Flush()
-				time.Sleep(10 * time.Millisecond)
+				time.Sleep(25 * time.Millisecond)
 			}
 		default:
 			w.Write(picture(600))

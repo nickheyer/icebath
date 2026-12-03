@@ -56,11 +56,10 @@ func (b *Backup) Next() (time.Time, bool) {
 	return last.At.Add(every), true
 }
 
-// Takes the backup the schedule owes, in the icebath that runs the schedules of its own profile: every one of them looks, and the first
-// to hold the lock of backups and restores takes it, the others finding it taken once they get the lock
+// Takes the scheduled backup of the settings folder when it is due, in a process that runs schedules; the backup lock lets only one take it
 func (b *Backup) scheduled(ctx context.Context) {
 	what := b.config.GetString(backupconfig.Schedule)
-	if what == backupconfig.Off || !b.runner.Scheduling(b.config.Profile()) {
+	if what == backupconfig.Off || len(b.runner.Scheduled()) == 0 {
 		return
 	}
 	if next, _ := b.Next(); time.Now().Before(next) {

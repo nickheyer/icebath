@@ -242,7 +242,7 @@ func limit(value any) string {
 func show(value any) string {
 	switch v := value.(type) {
 	case nil:
-		return "None"
+		return "nothing"
 	case string:
 		return "'" + strings.ReplaceAll(v, "'", `\'`) + "'"
 	case bool:

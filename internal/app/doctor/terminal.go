@@ -16,8 +16,8 @@ func (terminals) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "app.terminal", Title: "Terminal", Area: doctor.AreaSystem, Order: 75, Run: terminal}}
 }
 
-// Whether the terminal icebath runs in gives the terminal app every key it acts on: which keys it does not, and that /terminal-setup sets
-// it up, a repair making the same changes; nothing where icebath runs in no terminal it knows, as a background service does
+// terminal checks that each terminal icebath runs in sends every key the app acts on.
+// It has no repair, as only /terminal-setup shows each file before it changes one.
 func terminal(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	sys := termsetup.Here(ctx)
 	var findings []doctor.Finding
@@ -39,13 +39,7 @@ func terminal(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: text, Fix: plan.Refused, Key: "kept:" + t.ID})
 		default:
 			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: t.Name + " does not give the app " + strs.And(plan.Missing),
-				Fix: "Type /terminal-setup in icebath to set it up, or let the doctor do it. /terminal-setup undo takes it out again.",
-				Key: "missing:" + t.ID, Repair: func(ctx context.Context) (string, error) {
-					if err := termsetup.Apply(ctx, plan); err != nil {
-						return "", err
-					}
-					return t.Name + " is set up.", nil
-				}})
+				Fix: "Type /terminal-setup to see each change to " + strs.And(plan.Files()) + " and make it.", Key: "missing:" + t.ID})
 		}
 	}
 	return findings, nil

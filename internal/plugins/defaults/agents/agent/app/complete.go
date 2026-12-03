@@ -18,7 +18,7 @@ import (
 // Pause after the last key before the server is asked what the argument of a slash line takes, so a word typed fast asks once
 const completeWait = 60 * time.Millisecond
 
-// Offers what the slash line being typed completes to. Its name is found here at once among every command the chat lists, anywhere in a
+// Offers what the slash line being typed completes to. Its name is found here at once among every command the window lists, anywhere in a
 // name, an alias or what the command does, ranked as the slash list ranks them. After the name the server is asked, off the UI loop once the
 // keys rest, for the skills a skill's line stacks and the words and live values the argument takes at the place typed; an answer a later key
 // outran is dropped, and a server that can't be asked says so in a row with why
@@ -189,7 +189,7 @@ func screenValues(kit *tui.Kit, fill func(kit *tui.Kit, hole string, words []str
 	return out
 }
 
-// Whether the app answers the command of the name itself, as one of the chat's own or a screen's, rather than the server
+// Whether the app answers the command of the name itself, as one of the window's own or a screen's, rather than the server
 func (c *chat) answers(name string) bool {
 	if slices.ContainsFunc(locals(), func(local command) bool { return local.name == name || slices.Contains(local.aliases, name) }) {
 		return true

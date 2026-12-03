@@ -161,21 +161,26 @@ func TestReferencesTypedAreKept(t *testing.T) {
 func TestPinnedReferences(t *testing.T) {
 	cfg, dir := grouped(t)
 	t.Setenv("KIT_COUNT", "9")
+	t.Setenv("KIT_WAIT", "soon")
 	t.Setenv("KIT_HOST", "example.test")
 	managed := filepath.Join(dir, "managed")
 	if err := os.MkdirAll(managed, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	text := "kit:\n  count: ${KIT_COUNT}\n  address: https://${KIT_HOST}/mcp\n"
+	text := "kit:\n  count: ${KIT_COUNT}\n  wait: ${KIT_WAIT}\n  address: https://${KIT_HOST}/mcp\n"
 	if err := os.WriteFile(filepath.Join(managed, "config.yaml"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
-	// A pin reads the variables of the environment icebath started in, and one the setting can't take gives way to the default
-	if got := cfg.Get("kit.count"); got != 1 {
+	// A pin reads the variables of the environment icebath started in and is judged by the one rule a file's value is: a number its text
+	// spells is taken, as it is from a file, and one the setting can't take gives way to the default
+	if got := cfg.Get("kit.count"); got != 9 {
 		t.Fatalf("a pinned reference reads as %v", got)
+	}
+	if got := cfg.GetDuration("kit.wait"); got != 30*time.Second {
+		t.Fatalf("a pinned reference the setting can't take reads as %v", got)
 	}
 	if got := cfg.Get("kit.address"); got != "https://example.test/mcp" {
 		t.Fatalf("a pinned address reads as %v", got)
@@ -184,7 +189,11 @@ func TestPinnedReferences(t *testing.T) {
 	if got := cfg.Written("kit.address"); got != "https://${KIT_HOST}/mcp" {
 		t.Fatalf("a pinned address is written as %v", got)
 	}
-	if got := cfg.Written("kit.count"); got != 1 {
+	if got := cfg.Written("kit.count"); got != "${KIT_COUNT}" {
+		t.Fatalf("a pinned count is written as %v", got)
+	}
+	_, wait, _ := cfg.Setting("kit.wait")
+	if got := cfg.Written("kit.wait"); !reflect.DeepEqual(got, wait.DefaultValue()) {
 		t.Fatalf("a pin that gives way to the default is written as %v", got)
 	}
 }

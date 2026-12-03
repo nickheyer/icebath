@@ -27,9 +27,24 @@ func Register(cfg *config.Config) {
 				Help:    "Each folder holds a HOOK.yaml that names its events and command. One that is new or changed runs once you allow it.",
 				Default: true},
 			{Key: FoldersOff, Title: "Folders turned off", About: "Hook folders that are kept and do not run.", Default: []string{},
-				Advanced: true},
+				Split: config.SplitLines, Advanced: true},
 		},
 	}})
+}
+
+// HookTitle returns the title of the hook field the key names.
+func HookTitle(key string) string { return titleIn(hookFields(), key) }
+
+// WebhookTitle returns the title of the webhook field the key names.
+func WebhookTitle(key string) string { return titleIn(webhookFields(), key) }
+
+func titleIn(fields []config.Setting, key string) string {
+	for _, field := range fields {
+		if field.Key == key {
+			return field.Title
+		}
+	}
+	return key
 }
 
 // Fields of one hook, as an event's list of hooks holds them
@@ -37,8 +52,8 @@ func hookFields() []config.Setting {
 	return []config.Setting{
 		{Key: Command, Title: "Command", About: "The command that runs.", Help: "It reads what happened as JSON on its input.", Default: "", Need: true},
 		{Key: Matcher, Title: "Tools", About: "The tools the command runs for, as a pattern of their names.",
-			Help: "Such as terminal|write_file. Only the events before and after a tool runs use it.", Default: "", Zero: "Every tool", Picks: PickTools},
-		{Key: Timeout, Title: "Timeout", About: "How long the command may run.", Default: HookTimeout, Zero: "1 minute", Counts: "seconds",
+			Help: "Only the events before and after a tool runs use it.", Default: "", Empty: true, Picks: PickTools},
+		{Key: Timeout, Title: "Timeout", About: "How long the command may run.", Default: HookTimeout, Counts: "seconds",
 			Least: config.Num(1), Most: config.Num(MaxHookTimeout)},
 		{Key: Block, Title: "Block", About: "Block the tool call when the command fails or runs out of time.",
 			Help: "Only the event before a tool runs can block.", Default: false},
@@ -49,17 +64,17 @@ func hookFields() []config.Setting {
 func webhookFields() []config.Setting {
 	return []config.Setting{
 		{Key: URL, Title: "Address", About: "The web address that events are posted to.",
-			Help: "Such as https://example.com/hooks. An address that holds a key, as one of Slack does, is kept out of sight as " +
-				"${NAME} of a variable that holds it.", Default: "", Need: true, Starts: []string{"https://", "http://"}},
+			Help:    "Put a key the address holds in a variable and write ${NAME} in its place.",
+			Default: "", Need: true, Starts: []string{"https://", "http://"}},
 		{Key: Posted, Title: "Events", About: "The events that are posted to the address.", Default: []string{}, Options: pointOptions, Need: true},
-		{Key: Name, Title: "Name", About: "The name the webhook is listed by.", Default: "", Zero: "Its address"},
+		{Key: Name, Title: "Name", About: "The name the webhook is listed by.", Default: "", Empty: true},
 		{Key: Matcher, Title: "Tools", About: "The tools it posts for, as a pattern of their names.",
-			Help: "Such as terminal|write_file. Only the events before and after a tool runs use it.", Default: "", Zero: "Every tool", Picks: PickTools},
-		{Key: Timeout, Title: "Timeout", About: "How long one post may take.", Default: PostTimeout, Zero: "10 seconds", Counts: "seconds",
+			Help: "Only the events before and after a tool runs use it.", Default: "", Empty: true, Picks: PickTools},
+		{Key: Timeout, Title: "Timeout", About: "How long one post may take.", Default: PostTimeout, Counts: "seconds",
 			Least: config.Num(1), Most: config.Num(MaxPostTimeout)},
 		{Key: Secret, Title: "Secret", About: "The secret that posts are signed with.",
 			Help: "The address can check each post with it. The secret in the environment variable set under Variable wins over this one.", Default: "", Secret: true},
 		{Key: SecretEnv, Title: "Variable", About: "The environment variable that holds the secret that posts are signed with.",
-			Help: "Such as WEBHOOK_SECRET.", Default: "", Zero: "None"},
+			Default: "", Empty: true},
 	}
 }

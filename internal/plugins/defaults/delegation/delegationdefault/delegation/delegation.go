@@ -3,8 +3,6 @@ package delegation
 import (
 	"strings"
 
-	"github.com/spf13/cast"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/delegation"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
@@ -26,27 +24,18 @@ func (backend) Backends() []delegation.Backend {
 	}}
 }
 
-// The delegation settings as the route of every task, the agent's fallback models while they name none of their own
+// route returns the route every task takes from the subagent settings.
 func route(cfg *config.Config, _ delegation.Task) (delegation.Route, error) {
 	text := func(key string) string { return strings.TrimSpace(cfg.GetString(key)) }
 	r := delegation.Route{
 		Model:           text(delegationconfig.Model),
 		Provider:        text(delegationconfig.Provider),
-		BaseURL:         text(delegationconfig.BaseURL),
-		Address:         strings.TrimSpace(cast.ToString(cfg.Written(delegationconfig.BaseURL))),
-		APIKey:          text(delegationconfig.APIKey),
-		APIMode:         strings.ToLower(text(delegationconfig.APIMode)),
 		ReasoningEffort: text(delegationconfig.ReasoningEffort),
 		Speed:           text(delegationconfig.ServiceTier),
-		Command:         text(delegationconfig.Command),
-		Args:            cfg.GetStringSlice(delegationconfig.Args),
+		Fallbacks:       delegationconfig.SubagentFallbacks(cfg),
 	}
 	if overrides, ok := cfg.Get(delegationconfig.RequestOverrides).(map[string]any); ok && len(overrides) > 0 {
 		r.RequestOverrides = overrides
-	}
-	// No fallback models of their own leaves the agent's
-	if fallbacks := cfg.GetStringSlice(delegationconfig.Fallbacks); len(fallbacks) > 0 {
-		r.Fallbacks = fallbacks
 	}
 	return r, nil
 }

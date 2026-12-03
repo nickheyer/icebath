@@ -32,8 +32,11 @@ var actions = []keys.Action{
 	{ID: "mcp.test", Context: serversContext, Label: "test", Doc: "Connect to the MCP server and count its tools", Default: []string{"T"}},
 	{ID: "mcp.signin", Context: serversContext, Label: "sign in", Doc: "Sign in to the MCP server in the browser on this computer", Default: []string{"s"}},
 	{ID: "mcp.reload", Context: serversContext, Label: "reconnect", Doc: "Connect every MCP server again, so open sessions get your changes", Default: []string{"r"}},
-	{ID: "mcp.tools.all", Context: toolsContext, Label: "all", Doc: "Turn on every tool the list shows, those a search found while one is typed", Default: []string{"alt+a"}},
-	{ID: "mcp.tools.none", Context: toolsContext, Label: "none", Doc: "Turn off every tool the list shows, those a search found while one is typed", Default: []string{"alt+x"}},
+	// Typing filters the list of tools, so these keys follow the leader
+	{ID: "mcp.tools.all", Context: toolsContext, Label: "all", Doc: "Turn on every tool the list shows, those a search found while one is typed"},
+	{ID: "mcp.tools.none", Context: toolsContext, Label: "none", Doc: "Turn off every tool the list shows, those a search found while one is typed"},
+	keys.Leading("tools", "mcp.tools.all", "all on", "Turn on every tool the list shows", "ctrl+y"),
+	keys.Leading("tools", "mcp.tools.none", "all off", "Turn off every tool the list shows", "ctrl+u"),
 	{ID: "mcp.signin.open", Context: signinContext, Label: "open", Doc: "Open the sign-in link in the browser on this computer", Default: []string{"o"}},
 	{ID: "mcp.signin.copy", Context: signinContext, Label: "copy", Doc: "Copy the sign-in link", Default: []string{"c"}},
 	{ID: "mcp.signin.paste", Context: signinContext, Label: "paste", Doc: "Paste the address the browser ended on, if it could not reach icebath", Default: []string{"p"}},

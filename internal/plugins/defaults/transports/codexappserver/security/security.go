@@ -50,7 +50,7 @@ func (c checks) sandbox(_ context.Context, cfg *config.Config) ([]security.Findi
 			Title: "Codex runs any command with no sandbox and without asking",
 			About: "Sandbox of the Codex app is Full access and Asks is Never, so a command Codex decides on, or one a page or file it reads " +
 				"talks it into, changes or sends anything your user can reach, and nobody sees it first.",
-			Fix:     "Set Sandbox in /codexapp to Workspace, or Asks to When it needs to.",
+			Fix:     "Set Sandbox in /codexapp to Workspace, or Asks to On request.",
 			Repairs: "Sets Sandbox of the Codex app to Workspace.",
 			Repair:  set(cfg, codexappconfig.Sandbox, codexappconfig.Workspace, "Codex writes only in the folder of the session now, unless you allow more.")})
 	case sandbox == codexappconfig.FullAccess:
@@ -65,7 +65,7 @@ func (c checks) sandbox(_ context.Context, cfg *config.Config) ([]security.Findi
 		out = append(out, security.Finding{Key: "network", Severity: security.Medium, Title: "Codex's commands reach the network unasked",
 			About: "Network of the Codex app is on and Asks is Never, so a command Codex runs can send what is in the folder of the session " +
 				"anywhere, and nobody sees it first.",
-			Fix:     "Turn Network off in /codexapp, or set Asks to When it needs to.",
+			Fix:     "Turn Network off in /codexapp, or set Asks to On request.",
 			Repairs: "Turns Network of the Codex app off.",
 			Repair:  set(cfg, codexappconfig.Network, false, "Codex's commands reach no network now unless you allow it.")})
 	}

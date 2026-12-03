@@ -23,7 +23,7 @@ type keyringError struct {
 
 func (e *keyringError) Error() string { return e.text }
 
-// No OS keychain this process can reach: a session with no graphical login, or a store that is only another file
+// No OS keychain this process can reach: a session with no graphical sign-in, or a store that is only another file
 type KeychainUnavailable struct{ Msg string }
 
 func (e *KeychainUnavailable) Error() string { return e.Msg }

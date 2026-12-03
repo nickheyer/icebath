@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
@@ -27,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -86,6 +88,12 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 	dir := t.TempDir()
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
+	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { self.Close() })
+	host.Running(self)
 	sqliteconfig.Register(cfg)
 	sqlitesessions.Register(&host.Registry, cfg)
 	providers := provider.New(cfg)
@@ -117,7 +125,8 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 		t.Fatal(err)
 	}
 	// A known window, else each reply asks acme.test over the network for it
-	if err := settings.Set(agentconfig.ContextLength, 128000); err != nil {
+	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
+		modelsconfig.OverrideContext: 128000}}}); err != nil {
 		t.Fatal(err)
 	}
 	store, err := host.Current()

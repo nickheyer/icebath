@@ -1068,7 +1068,7 @@ type SkipRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	On      bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	// Profile the session is of, the window's when empty, else the one in use
+	// Profile the session is of, the terminal's when empty, else the one in use
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

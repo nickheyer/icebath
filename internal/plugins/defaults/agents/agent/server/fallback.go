@@ -1,6 +1,8 @@
 package server
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -15,6 +17,7 @@ import (
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -28,10 +31,129 @@ const (
 // Words of a refusal for want of credit
 var billingWords = regexp.MustCompile(`(?i)credits|insufficient funds|insufficient_quota|billing|quota exceeded|payment required|can only afford`)
 
-// Fallback state of a session: the chain entry it runs on in place of its main model, and when the main one may be tried again
+// How the account of a route is read: for a request about to go out, or for a view that changes nothing
+type routing func(instance provider.Instance, model string) (provider.Route, error)
+
+// The one resolver of where the agent's work runs: the main model, a mixture, a model shortcut, a helper model and a subagent alike
+func (a *Agent) resolver() providertarget.Resolver {
+	return providertarget.Resolver{Providers: a.providers, Credentials: a.credentials, Models: a.models.Host()}
+}
+
+// Routing of a request of the session under the context given: its account renewed when due, the session kept on the account it is on
+func (a *Agent) requesting(ctx context.Context, r *run) routing {
+	return routing(a.resolver().Seated(ctx, r.seat))
+}
+
+// Routing of a view of the session: everything read as it is kept, on the account the session is on
+func (a *Agent) viewing(r *run) routing {
+	return routing(a.resolver().Viewed(r.seat))
+}
+
+// Route of the session's next request as its settings give it, for a request about to go out
+func (a *Agent) route(r *run) (provider.Instance, provider.Route, error) {
+	return a.routeIn(r, a.settings(r))
+}
+
+// Route of the session on the settings given, for a request about to go out
+func (a *Agent) routeIn(r *run, settings *config.Config) (provider.Instance, provider.Route, error) {
+	return a.routeBy(r, settings, a.requesting(a.ctx, r))
+}
+
+// Route of the session on the settings given, its account read as the routing reads it: a run a backend of subagents runs its own way,
+// else the provider and model the settings name, through the one resolver. A session whose settings name no provider yet takes the
+// one its client's ICEBATH_INFERENCE_PROVIDER names, else the provider new sessions of the profile take
+func (a *Agent) routeBy(r *run, settings *config.Config, read routing) (provider.Instance, provider.Route, error) {
+	r.mu.Lock()
+	name, model, c := r.provider, r.model, r.child
+	r.mu.Unlock()
+	if c != nil && c.place.runs != nil {
+		route := *c.place.fixed
+		route.Model = cmp.Or(model, route.Model)
+		return c.place.runs.Instance(), route, nil
+	}
+	t := a.resolver().Expand(settings, providertarget.Target{Provider: cmp.Or(name, strings.TrimSpace(settings.GetString(agentconfig.Provider))),
+		Model: cmp.Or(model, strings.TrimSpace(settings.GetString(agentconfig.Model)))})
+	if t.Provider == "" {
+		requested, _ := r.shell().Lookup(settings, "ICEBATH_INFERENCE_PROVIDER")
+		if instance, ok := a.providers.Named(settings, strings.TrimSpace(requested)); ok {
+			t.Provider = instance.ID
+		} else {
+			first, _, said, err := a.firstProvider(settings)
+			if err != nil {
+				return provider.Instance{}, provider.Route{}, err
+			}
+			if said != "" {
+				a.tell(r, "✓ "+said)
+			}
+			t.Provider = first
+		}
+	}
+	return a.resolver().At(settings, t, providertarget.Read(read))
+}
+
+// Instance of the provider of the id, the provider new sessions take for none, and the route of the model on it, read as the routing reads
+// it
+func (a *Agent) routeForBy(settings *config.Config, name, model string, read routing) (provider.Instance, provider.Route, error) {
+	if name == "" {
+		first, _, _, err := a.firstProvider(settings)
+		if err != nil {
+			return provider.Instance{}, provider.Route{}, err
+		}
+		name = first
+	}
+	return a.resolver().At(settings, providertarget.Target{Provider: name, Model: model}, providertarget.Read(read))
+}
+
+// Routing of a view of no session: everything read as it is kept, on the account the provider's choice gives
+func (a *Agent) looking() routing {
+	return routing(a.resolver().View(""))
+}
+
+// Provider of the profile with the id
+func (a *Agent) provider(settings *config.Config, name string) (provider.Instance, bool) {
+	return a.providers.Instance(settings, name)
+}
+
+// The provider and model a new session of the profile of the settings uses, resolved once, when the session is made, and kept by the
+// session from then on: the provider its settings name, else the one the profile's ICEBATH_INFERENCE_PROVIDER names, else "First
+// connected" found from what the profile keeps alone; the model its settings name, else the provider's default. When "First connected"
+// added a provider found on this computer to the profile, the sentence that says so
+func (a *Agent) firstProvider(settings *config.Config) (string, string, string, error) {
+	model := strings.TrimSpace(settings.GetString(agentconfig.Model))
+	choose := func(instance provider.Instance, said string) (string, string, string, error) {
+		chosen := model
+		if chosen == "" {
+			chosen = a.models.Host().DefaultModel(settings, instance)
+		}
+		return instance.ID, chosen, said, nil
+	}
+	if instance, ok := a.providers.Instance(settings, strings.TrimSpace(settings.GetString(agentconfig.Provider))); ok {
+		return choose(instance, "")
+	}
+	if requested := strings.ToLower(strings.TrimSpace(settings.Getenv("ICEBATH_INFERENCE_PROVIDER"))); requested != "" && requested != "auto" {
+		if instance, ok := a.providers.Named(settings, requested); ok {
+			return choose(instance, "")
+		}
+	}
+	instance, said, err := a.credentials.First(settings, a.providers, a.transports.Factories())
+	if err != nil {
+		return "", "", "", err
+	}
+	return choose(instance, said)
+}
+
+// Target the session's own settings name: its provider and model, effort, speed and fallback models
+func (a *Agent) targetOf(settings *config.Config) providertarget.Target {
+	return providertarget.Target{Provider: strings.TrimSpace(settings.GetString(agentconfig.Provider)), Model: strings.TrimSpace(settings.GetString(agentconfig.Model)),
+		Effort: strings.TrimSpace(settings.GetString(agentconfig.ReasoningEffort)), Speed: strings.TrimSpace(settings.GetString(agentconfig.ServiceTier)),
+		Fallbacks: settings.GetStringSlice(agentconfig.Fallbacks)}
+}
+
+// Fallback state of a session: the entries of its chain it tried, the one it runs on in place of its main model, and when the main one may
+// be tried again
 type failover struct {
-	// Entry of the chain tried next
-	next int
+	// Entries of the chain tried since the main model failed, by their keys
+	tried map[string]bool
 	// Route the session runs on while a fallback is active, empty while the main model is
 	active   provider.Route
 	instance provider.Instance
@@ -43,44 +165,57 @@ type failover struct {
 	backoff int
 }
 
-// Routes of the profile's fallback chain, each provider:model with the provider named as in the profile; an entry that names no provider
-// of the profile, no model or one with no credential is left out, and the whole chain in safe mode
-func (a *Agent) chain(settings *config.Config) []provider.Route {
+// Fallback state a turn that runs on another route starts from: the entries tried and the waits as they stand, no fallback active
+func (f *failover) fresh() *failover {
+	if f == nil {
+		return nil
+	}
+	tried := map[string]bool{}
+	for key := range f.tried {
+		tried[key] = true
+	}
+	return &failover{tried: tried, backoff: f.backoff}
+}
+
+// Entries of the profile's fallback chain, each a provider of the profile and a model, read from the settings without asking any provider;
+// none in safe mode
+func (a *Agent) chain(settings *config.Config) []providertarget.Target {
 	if settings.GetBool(launchconfig.SafeMode) {
 		return nil
 	}
-	var routes []provider.Route
-	seen := map[string]bool{}
-	for _, entry := range settings.GetStringSlice(agentconfig.Fallbacks) {
-		name, model, ok := strings.Cut(strings.TrimSpace(entry), ":")
-		name, model = strings.TrimSpace(name), strings.TrimSpace(model)
-		if !ok || name == "" || model == "" {
-			continue
-		}
-		instance, found := a.provider(settings, name)
-		if !found {
-			continue
-		}
-		route, err := a.credentials.Route(instance, model)
-		if err != nil || seen[routeKey(route)] {
-			continue
-		}
-		seen[routeKey(route)] = true
-		routes = append(routes, route)
-	}
-	return routes
+	return a.resolver().Fallbacks(settings, settings.GetStringSlice(agentconfig.Fallbacks))
 }
 
 func routeKey(route provider.Route) string {
 	return strings.ToLower(route.Provider) + "\x00" + route.Model + "\x00" + strings.TrimRight(route.BaseURL, "/")
 }
 
-// Route the session's next model call takes: the active fallback, else the acting model of the mixture the reply goes through, else the
-// voice chat model of a turn the person spoke, else the main model. A fallback comes first, so a reply whose acting model failed is asked
-// again of the fallback and never of the model that failed. A turn the voice chat model runs sets the session's fallback state aside, so a
-// fallback active here then is one the voice chat model fell to
+// Route the session's next model call takes, for a request about to go out: the active fallback, else the acting model of the mixture the
+// reply goes through, else the voice mode model of a turn the person spoke, else the main model. A fallback comes first, so a reply whose
+// acting model failed is asked again of the fallback and never of the model that failed. A turn the voice mode model runs sets the
+// session's fallback state aside, so a fallback active here then is one the voice mode model fell to
 func (a *Agent) current(r *run) (provider.Instance, provider.Route, error) {
-	return a.currentBy(r, a.credentials.Route)
+	return a.currentBy(r, a.requesting(a.ctx, r))
+}
+
+// Route the session's next model call takes, resolved once for a step of a turn under the turn's context: every part of the step takes
+// this route rather than resolving it again
+func (a *Agent) step(ctx context.Context, r *run) (provider.Instance, provider.Route, error) {
+	return a.currentBy(r, a.requesting(ctx, r))
+}
+
+// modelless says why a message can't reach a model in the session.
+// The next call's route has no model, and no mixture acts.
+// It is empty while a model is set, or while another error blocks the message.
+func (a *Agent) modelless(r *run, settings *config.Config) string {
+	if r.subagent() != nil || strings.TrimSpace(settings.GetString(agentconfig.MixtureActive)) != "" {
+		return ""
+	}
+	instance, route, err := a.currentBy(r, a.viewing(r))
+	if err != nil || route.Model != "" {
+		return ""
+	}
+	return fmt.Sprintf("No model is set for %s, so your message was not sent.", instance.Label())
 }
 
 // Route the session's next model call takes, as current gives it, the account of its own route read as the routing reads it
@@ -91,8 +226,31 @@ func (a *Agent) currentBy(r *run, read routing) (provider.Instance, provider.Rou
 	return a.routeBy(r, a.settings(r), read)
 }
 
+// Why the session's next model call runs where it does, as the session's record keeps it for viewers: a model of its fallback chain, the
+// acting model of a mixture or the voice mode model; empty while it runs on the route its own settings give
+const (
+	StandsFallback = "fallback"
+	StandsMixture  = "mixture"
+	StandsVoice    = "voice"
+)
+
+// Why the session's next model call runs on another route than its own settings give, one of the Stands words; empty for its own
+func (r *run) stands() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.failover != nil && r.failover.active.Model != "":
+		return StandsFallback
+	case r.mix != nil:
+		return StandsMixture
+	case r.voice != nil && r.voice.route.Model != "":
+		return StandsVoice
+	}
+	return ""
+}
+
 // Route the session runs on now in place of the one its settings give: a model of its fallback chain, the acting model of a mixture, the
-// voice chat model; false while it runs on the one its settings give
+// voice mode model; false while it runs on the one its settings give
 func (r *run) standing() (provider.Instance, provider.Route, bool) {
 	r.mu.Lock()
 	f, v, mix := r.failover, r.voice, r.mix
@@ -148,17 +306,19 @@ func fallbackReason(err error, exhausted bool) string {
 // Why a session falls back when its provider limits its requests
 const limitedReason = "the provider is limiting requests"
 
-// Moves the session onto the next usable entry of its fallback chain after the failure, telling its windows; false when the chain is spent.
+// Moves the session onto the next entry of its fallback chain it has not tried since its main model failed, telling its windows; false
+// when the chain is spent. Each entry is routed only as the session moves to it, so no provider of the chain is asked before it is needed.
 // A rate limited main model waits out its reset, or a doubling wait, before it is tried again
-func (a *Agent) failover(r *run, settings *config.Config, failed provider.Route, err error, reason string) bool {
+func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, failed provider.Route, err error, reason string) bool {
 	chain := a.chain(settings)
-	// What the guards of the models host say of each entry, read before the session is held, as they may ask a provider its prices
-	guarded := a.chainGuards(r, settings, chain, failed)
 	r.mu.Lock()
 	f := r.failover
 	if f == nil {
 		f = &failover{}
 		r.failover = f
+	}
+	if f.tried == nil {
+		f.tried = map[string]bool{}
 	}
 	limited := reason == limitedReason
 	if f.active.Model == "" {
@@ -181,28 +341,36 @@ func (a *Agent) failover(r *run, settings *config.Config, failed provider.Route,
 		f.until = time.Now().Add(wait)
 		cooled = fmt.Sprintf(" Your main model is tried again in about %s, if it works by then.", strs.About(time.Duration(math.Ceil(wait.Seconds()))*time.Second))
 	}
-	for f.next < len(chain) {
-		next := chain[f.next]
-		f.next++
-		if routeKey(next) == routeKey(failed) {
+	f.tried[providertarget.Target{Provider: failed.Provider, Model: failed.Model}.Key()] = true
+	r.mu.Unlock()
+	for _, next := range chain {
+		r.mu.Lock()
+		seen := f.tried[next.Key()]
+		f.tried[next.Key()] = true
+		r.mu.Unlock()
+		if seen {
 			continue
 		}
-		instance, found := a.provider(settings, next.Provider)
-		if !found {
+		// Routed under the turn's context, so a renewal it needs ends with the turn
+		instance, route, err := a.resolver().Resolve(settings, next, providertarget.Read(a.requesting(ctx, r)))
+		if err != nil {
+			a.tell(r, "⚠ Skipped the fallback model "+next.Model+" on "+a.providerTitle(settings, next.Provider)+": "+strs.Full(err.Error()))
 			continue
 		}
-		said := guarded[routeKey(next)]
+		said := a.fallbackGuard(r, settings, route, failed)
 		if said.skip {
-			a.notify(r, said.note)
+			a.tell(r, said.note)
 			continue
 		}
-		f.active, f.instance = next, instance
-		a.notify(r, fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used on %s: %s.%s%s", next.Model, next.Provider,
-			failed.Model, failed.Provider, reason, said.note, cooled))
+		r.mu.Lock()
+		f.active, f.instance = route, instance
+		a.notify(r, fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used on %s: %s.%s%s", route.Model, instance.Label(),
+			failed.Model, a.providerTitle(settings, failed.Provider), reason, said.note, cooled))
 		r.mu.Unlock()
 		a.changed(r)
 		return true
 	}
+	r.mu.Lock()
 	if len(chain) > 0 && !limited {
 		f.until = laterOf(f.until, time.Now().Add(exhaustedCooldown))
 	}
@@ -234,13 +402,13 @@ func (a *Agent) restore(r *run) {
 	if f.active.Model == "" {
 		return
 	}
-	_, primary, err := a.route(r)
+	instance, primary, err := a.currentBy(r, a.viewing(r))
 	if err != nil {
 		return
 	}
 	r.mu.Lock()
-	a.notify(r, fmt.Sprintf("✓ Back on your main model %s on %s, instead of the fallback %s on %s.", primary.Model, primary.Provider,
-		f.active.Model, f.active.Provider))
+	a.notify(r, fmt.Sprintf("✓ Back on your main model %s on %s, instead of the fallback %s on %s.", primary.Model, instance.Label(),
+		f.active.Model, f.instance.Label()))
 	r.mu.Unlock()
 	a.changed(r)
 }

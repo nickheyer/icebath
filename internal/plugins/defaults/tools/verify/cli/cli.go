@@ -16,9 +16,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
 	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -59,8 +59,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				return err
 			}
 			request.Folder, request.Port = folder, int32(port)
-			request.Profile = picked.Picked(cmd.Context())
-			// A run in a session's command is evidence for that session, on the profile it runs on unless another is named
+			// A run in a session's command is evidence for that session, on the profile it runs on unless the window of this command is on
+			// another
+			request.Profile = client.WindowOf(cmd.Context()).Profile()
 			if id, of := os.Getenv("ICEBATH_SESSION_ID"), os.Getenv("ICEBATH_SESSION_PROFILE"); id != "" && (request.Profile == "" || request.Profile == of) {
 				request.SessionId, request.Profile = id, cmp.Or(request.Profile, of)
 			}

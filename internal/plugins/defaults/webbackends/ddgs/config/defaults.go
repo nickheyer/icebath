@@ -28,8 +28,7 @@ func Register(cfg *config.Config) {
 					config.Option{Value: "y", Title: "Past year"},
 				)},
 			{Key: Proxy, Title: "Proxy", About: "The proxy that every search goes through.",
-				Help: "Such as socks5h://127.0.0.1:9150. Write tb for the proxy of the Tor Browser.", Default: "", Zero: "No proxy",
-				Env: []string{"DDGS_PROXY"}, Advanced: true},
+				Help: "Write tb for the Tor Browser's proxy.", Default: "", Empty: true, Env: []string{"DDGS_PROXY"}, Advanced: true},
 		},
 	}})
 }

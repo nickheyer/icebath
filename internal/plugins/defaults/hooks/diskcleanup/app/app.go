@@ -49,12 +49,12 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	settings := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupApp,
 		Order:   72,
 		Title:   "Disk cleanup",
 		Short:   "Tidy away the throwaway files the agent made",
 		Slash:   []string{"disk-cleanup"},
-		Usage:   "[@profile] [status|dry-run|run|deep|delete|track|forget …]",
+		Usage:   "[@profile] [status|dry-run|run|deep|delete|track|forget ...]",
 		Actions: cleanupKeys,
 		Where:   map[string]string{cleanupContext: "Disk cleanup"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -159,7 +159,7 @@ func (p *page) open(words string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading what disk cleanup tracks…")
+				p.hub.Busy("Reading what disk cleanup tracks...")
 				return tea.Batch(p.options.Load(nil), p.load())
 			},
 			"diskcleanup.run": func(l *cards.List, _ int) tea.Cmd { return p.run(l) },
@@ -170,7 +170,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading what disk cleanup tracks…")
+	p.hub.Busy("Reading what disk cleanup tracks...")
 	cmds := []tea.Cmd{cmd, p.options.Load(nil), p.load()}
 	if words != "" {
 		cmds = append(cmds, p.command(words))
@@ -222,7 +222,7 @@ func (p *page) intro() []string {
 	lines := []string{fmt.Sprintf("Tracks %s of the files the agent made, %s in all. The next run deletes %s and frees %s.",
 		strs.Count(len(s.GetItems()), "path"), cleanup.Size(total), strs.Count(due, "path"), cleanup.Size(auto))}
 	if !s.GetEnabled() {
-		lines = append(lines, render.Warm("Disk cleanup is off for this profile, so it tracks nothing new. Turn on Track and clean up below.", t))
+		lines = append(lines, render.Warm("Disk cleanup is off for this profile, so it tracks nothing new. Turn on Tracking below.", t))
 	}
 	facts := []string{"Freed so far " + cleanup.Size(s.GetFreed())}
 	if last := s.GetLast(); last != nil {
@@ -320,7 +320,7 @@ func (p *page) run(l *cards.List) tea.Cmd {
 	}
 	l.Confirm(cards.Question{Text: "Delete " + strs.Agreeing(due, "path", "that is", "that are") + " due, freeing " + cleanup.Size(freed) + "?",
 		Verb: "Delete", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Cleaning up…")
+		p.hub.Busy("Cleaning up...")
 		return tui.Call(p.hub, func() (*diskcleanupv1.RunResponse, error) {
 			return p.service.Run(p.kit.Env.Ctx, &diskcleanupv1.RunRequest{Profile: p.profile})
 		}, func(response *diskcleanupv1.RunResponse) tea.Cmd {
@@ -347,7 +347,7 @@ func (p *page) delete(l *cards.List, item *diskcleanupv1.Item) tea.Cmd {
 	}
 	l.Confirm(cards.Question{Text: "Delete " + fsx.Tilde(item.GetPath()) + ", " + cleanup.Size(item.GetSize()) + "?", Verb: "Delete", Deletes: true},
 		func() tea.Cmd {
-			p.hub.Busy("Deleting…")
+			p.hub.Busy("Deleting...")
 			return tui.Call(p.hub, func() (*diskcleanupv1.RunResponse, error) {
 				return p.service.Delete(p.kit.Env.Ctx, &diskcleanupv1.DeleteRequest{Profile: p.profile, Path: item.GetPath()})
 			}, func(response *diskcleanupv1.RunResponse) tea.Cmd {
@@ -366,7 +366,7 @@ func (p *page) delete(l *cards.List, item *diskcleanupv1.Item) tea.Cmd {
 
 // Stops tracking one path, leaving it where it is
 func (p *page) forget(item *diskcleanupv1.Item) tea.Cmd {
-	p.hub.Busy("Forgetting…")
+	p.hub.Busy("Forgetting...")
 	return tui.Call(p.hub, func() (*diskcleanupv1.ForgetResponse, error) {
 		return p.service.Forget(p.kit.Env.Ctx, &diskcleanupv1.ForgetRequest{Profile: p.profile, Path: item.GetPath()})
 	}, func(*diskcleanupv1.ForgetResponse) tea.Cmd {

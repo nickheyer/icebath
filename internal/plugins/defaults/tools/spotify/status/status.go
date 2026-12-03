@@ -44,7 +44,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	if ask.Depth != status.Brief {
 		if found {
-			row.Rows = append(row.Rows, status.Row{Label: "Permissions", Value: strs.Filled(strings.Join(signin.Scopes(), ", "), "None")})
+			row.Rows = append(row.Rows, status.Row{Label: "Permissions", Value: strings.Join(signin.Scopes(), ", ")})
 			if expiry := account.Expiry(signin); expiry != "" {
 				renews := "renews by itself"
 				if signin.Refresh == "" {
@@ -58,7 +58,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				row.Rows = append(row.Rows, status.Row{Label: "Access token", Value: expires + ", " + renews})
 			}
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Client ID", Value: strs.Filled(cfg.GetString(spotifyconfig.ClientID), "None")},
+		row.Rows = append(row.Rows, status.Row{Label: "Client ID", Value: strings.TrimSpace(cfg.GetString(spotifyconfig.ClientID))},
 			status.Row{Label: "Redirect address", Value: cfg.GetString(spotifyconfig.Redirect)})
 	}
 	return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}

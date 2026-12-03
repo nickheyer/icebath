@@ -1,19 +1,24 @@
 package secrets
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	"unicode"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -22,13 +27,76 @@ type Teller interface {
 	TellIn(profile, text string)
 }
 
-// What the stores supplied one profile, fetched the first time any variable of it is read
+// What the stores supplied one profile, fetched the first time any variable of it is read and again once any process fetched them since
 type scope struct {
 	mu     sync.Mutex
 	ready  bool
 	report Report
 	// Variables of the profile's .op.env
 	fills map[string]string
+	// Version of the profile's mark of fetches as this fetch saw it, whether it was settled then (fsx.Settled), and what the mark held: a
+	// mark rewritten within the same tick of its times can keep its version, so while it was not settled what it holds tells
+	stamp   string
+	settled bool
+	marked  string
+	// Values the stores supplied as the last fetch or sync left them, read without waiting on a fetch under way
+	held atomic.Pointer[map[string]string]
+}
+
+// Keeps the values the stores supplied for reading without the lock, and tells the settings, before anything reads them, when they are
+// other values than before. Called under the lock of the scope
+func (s *scope) keep(c *config.Config) {
+	values := maps.Clone(s.report.Values)
+	was := s.held.Swap(&values)
+	if was == nil && len(values) > 0 || was != nil && !maps.Equal(*was, values) {
+		c.Freshened(c.Profile())
+	}
+}
+
+// Values the stores supplied the profile in this process as they stand, fetching nothing and waiting on no fetch: what masks them in a log
+func (h *Secrets) Supplied(c *config.Config) map[string]string {
+	h.mu.Lock()
+	s := h.scopes[c.Profile()]
+	h.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	if held := s.held.Load(); held != nil {
+		return maps.Clone(*held)
+	}
+	return nil
+}
+
+// File in the profile's folder that every process rewrites as it fetches the profile's stores again or a sync sets their values, so the
+// others fetch them again too
+func stampPath(c *config.Config) string {
+	return filepath.Join(c.ProfileDir(c.Profile()), "cache", "secrets.stamp")
+}
+
+// The profile's mark of fetches, which a follower of the settings looks at too, as the variables change once another process rewrote it
+func (h *Secrets) Marks(c *config.Config) []string {
+	return []string{stampPath(c)}
+}
+
+// What the profile's mark of fetches at the path holds, empty when it is not there: each mark writes the moment it was made
+func markOf(path string) string {
+	held, _ := os.ReadFile(path)
+	return string(held)
+}
+
+// Rewrites the profile's mark of fetches: its version afterwards, empty when another process marked it again since this write (what the
+// file holds is not this write's), so the fetch or sync of that process is taken up here too
+func mark(c *config.Config) string {
+	path := stampPath(c)
+	written := []byte(time.Now().UTC().Format(time.RFC3339Nano) + "\n")
+	if err := fsx.Write(path, written, 0o600); err != nil {
+		log.Debug().Err(err).Msg("The mark of a fetch of the secret stores could not be written")
+	}
+	version := fsx.Version(path)
+	if held, err := os.ReadFile(path); err != nil || !bytes.Equal(held, written) {
+		return ""
+	}
+	return version
 }
 
 // What the stores supplied the profile and the variables of its .op.env, read now when they have not been, what the fetch did said as say
@@ -49,11 +117,19 @@ func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
 	h.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Another process fetched the stores again or a sync set their values since: this one fetches them again too
+	path := stampPath(c)
+	if stamp, _ := fsx.Settled(path); s.ready && (stamp != s.stamp || !s.settled && markOf(path) != s.marked) {
+		s.ready = false
+	}
 	if !s.ready {
 		plain := c.Plain()
+		s.stamp, s.settled = fsx.Settled(path)
+		s.marked = markOf(path)
 		s.fills = gaps(plain)
 		s.report = h.apply(context.Background(), plain, h.unscoped(plain, s.fills), false)
 		s.ready = true
+		s.keep(c)
 		h.say(plain, s.report)
 	}
 	return s.report, s.fills
@@ -178,9 +254,10 @@ func (h *Secrets) Stop(profile string) error {
 	return h.Delete(profile)
 }
 
-// Fetches the stores of the profile again, the report of the fetch coming back
+// Fetches the stores of the profile again, in this process and every other one, the report of the fetch coming back
 func (h *Secrets) Reset(c *config.Config) Report {
 	h.Refresh(c.Profile())
+	mark(c)
 	return h.Report(c)
 }
 
@@ -196,9 +273,14 @@ func (h *Secrets) Export(c *config.Config, source string, values map[string]stri
 		pinned.Values[name] = value
 		pinned.Applied[name] = Applied{Source: source, Authoritative: true}
 	}
+	// The other processes fetch the stores again, which now hold what the sync set
+	stamp := mark(c)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.scopes[c.Profile()] = &scope{ready: true, report: pinned, fills: gaps}
+	s := &scope{ready: true, report: pinned, fills: gaps, stamp: stamp, marked: markOf(stampPath(c))}
+	h.scopes[c.Profile()] = s
+	// Told while no reader can reach the scope yet, so the logs mask the values before anything reads them
+	s.keep(c)
 }
 
 // Credential with the characters outside ASCII taken out, which a header can't carry, the person on the profile told once for each

@@ -82,7 +82,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Where: map[string]string{context: "skills page"},
 		Actions: []keys.Action{
 			{ID: "skills.turn", Context: context, Label: "turn on/off", Doc: "Turn the skill in hand on or off", Default: []string{"t"}},
-			{ID: "skills.search", Context: context, Label: "search", Doc: "Search the registries of the skill hub", Default: []string{"ctrl+f"}},
+			// The list of the skill hub types into its filter, which uses ctrl+f
+			{ID: "skills.search", Context: context, Label: "search", Doc: "Search the registries of the skill hub", Default: []string{"ctrl+o"}},
 		},
 		Pages: func(kit *tui.Kit, name string) []tui.Page { return skillPages(kit, service, name) },
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -203,7 +204,6 @@ func (s *screen) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search skills",
 		Intro:   s.intro,
 		Columns: configapp.Columns,
 		Rows:    func() [][]string { return s.pageCells(s.root.Query() != "") },
@@ -244,7 +244,7 @@ func (s *screen) open(argument string) tea.Cmd {
 	hub.OnClose(s.discardWaiting)
 	s.options = configapp.NewRows(s.kit, hub, s.settings, s.profile)
 	s.options.Watch(s.root)
-	hub.Busy("Reading the skills…")
+	hub.Busy("Reading the skills...")
 	// The skills and the options are read side by side, so options that can't be read leave the skills shown. What the argument opens
 	// over the page opens once what it shows is read: a section of the options once they are, anything else once the skills are
 	argument = strings.TrimSpace(argument)
@@ -390,7 +390,7 @@ func (s *screen) refresh() {
 
 // Scans the skills folders again and says which slash commands came and went once the page shows the skills read again
 func (s *screen) readAgain() tea.Cmd {
-	s.hub.Busy("Reading the skills again…")
+	s.hub.Busy("Reading the skills again...")
 	request := &skillsv1.ReloadRequest{Scope: s.scope()}
 	return tui.Call(s.hub, func() (*skillsv1.ReloadResponse, error) {
 		return s.service.Reload(s.kit.Env.Ctx, request)
@@ -532,30 +532,22 @@ func (s *screen) acts() []*act {
 	out := []*act{
 		{title: "Find skills", about: "Browse, search and install skills from the registries of the skill hub.", verb: "open", opens: true,
 			run: func(*cards.List) tea.Cmd { return s.findSkills() }},
-		{title: "Bundles", value: counted(len(s.bundled), "bundle"), about: "Several skills loaded at once with one slash command.", verb: "open",
+		{title: "Bundles", value: strs.Count(len(s.bundled), "bundle"), about: "Several skills loaded at once with one slash command.", verb: "open",
 			opens: true, run: func(*cards.List) tea.Cmd { return s.bundles() }},
-		{title: "Sources", value: counted(len(s.taps), "source"), about: "GitHub repositories the skill hub searches besides its registries.",
+		{title: "Sources", value: strs.Count(len(s.taps), "source"), about: "GitHub repositories the skill hub searches besides its registries.",
 			verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.sources() }},
-		{title: "Trusted projects", value: counted(len(s.state.GetTrusted()), "folder"), about: "Project folders whose own skills load.",
+		{title: "Trusted projects", value: strs.Count(len(s.state.GetTrusted()), "folder"), about: "Project folders whose own skills load.",
 			verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.trusted() }},
 	}
 	if a := s.trustThis(); a != nil {
 		out = append(out, a)
 	}
-	out = append(out, &act{title: "Waiting for approval", value: counted(int(s.state.GetWaiting()), "change"),
+	out = append(out, &act{title: "Waiting for approval", value: strs.Count(int(s.state.GetWaiting()), "change"),
 		about: "Changes to skills made where nobody could approve them, waiting for your answer.", verb: "open", opens: true,
 		run: func(*cards.List) tea.Cmd { return s.heldPage() }})
-	return append(out, &act{title: "Skills you changed", value: counted(len(s.yours()), "skill"),
+	return append(out, &act{title: "Skills you changed", value: strs.Count(len(s.yours()), "skill"),
 		about: "Built-in skills you edited, and skills you made yourself.", verb: "open", opens: true,
 		run: func(*cards.List) tea.Cmd { return s.changed() }})
-}
-
-// A count of things in words, None for none
-func counted(n int, noun string) string {
-	if n == 0 {
-		return "None"
-	}
-	return strs.Count(n, noun)
 }
 
 // Trusting the project the session works in, nil while it is trusted or there is none

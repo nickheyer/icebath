@@ -109,7 +109,7 @@ func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions
 // Moves a session of the profile of the settings to a folder under the rules of a person's /cd: a folder of this computer that is there,
 // that the profile's guard of the tools lets be read, for a session whose folder no one else names, as a code editor names the folder of
 // a session it shows and a session that works for another works where that one gave it. Near keeps the move to folders inside the one the
-// session works in and those of the projects, as for a person in a chat or an extension. Its commands follow, and every feature hears of
+// session works in and those of the projects, as for a person in a chat app or an extension. Its commands follow, and every feature hears of
 // it. An error says in words why it did not move
 func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder string, near bool) (Entered, error) {
 	if strings.TrimSpace(session) == "" {
@@ -134,9 +134,9 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	switch {
 	case !filepath.IsAbs(folder):
 		return Entered{}, errors.New("Name the folder by its whole path, such as ~/code/site.")
-	case found.GetSource() == acp.Source:
+	case sessions.Surface(found) == acp.Source:
 		return Entered{}, fmt.Errorf("A code editor shows this session and names the folder it works in, so it stays in %s.", fsx.Tilde(from))
-	case found.GetDelegatedFrom() != "":
+	case found.GetSource() == sessions.SourceSubagent:
 		return Entered{}, fmt.Errorf("This session works for another session, in the folder that session gave it, so it stays in %s.",
 			fsx.Tilde(from))
 	case !fsx.IsDir(folder):

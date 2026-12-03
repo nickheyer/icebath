@@ -3,14 +3,17 @@ package logs
 import (
 	"bytes"
 	"errors"
+	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog"
@@ -25,12 +28,33 @@ import (
 // was done
 const holdFor = 30 * time.Second
 
-// How long a profile records were written for counts as one whose secrets are read again every while
-const seenFor = 10 * time.Minute
-
 // Fewest characters a value a profile keeps as a secret must have to be masked wherever it stands, so a short word that happens to be a
 // value is not taken out of every record
 const knownLeast = 8
+
+// Fewest characters a value a profile keeps as a secret must have for a log to show its first six and last four, three quarters of it still
+// hidden; a shorter one shows as ***
+const endsLeast = 40
+
+// Most records of one profile that wait for its secrets to be learned; those past it are left out and counted, never written unmasked
+const waitingMost = 1000
+
+// Longest Spill waits for the secrets of the profiles with records waiting before it writes those records with everything that reads as a
+// secret masked
+const spillWait = 2 * time.Second
+
+// Field a record carries that was written before the secrets of its profile were read, as the process ended first, and what it says
+const (
+	spilledField = "masked"
+	spilledSaid  = "Written as icebath ended, before the profile's secrets were read, so everything that looks like a secret is hidden"
+)
+
+// A record of a profile waiting for its secrets to be learned: its level, the record as it was written, and whether it is shown
+type waitingRecord struct {
+	level  zerolog.Level
+	record []byte
+	shown  bool
+}
 
 // Level a setting of the logs names, zerolog.Disabled for off: by its value, or by any word a log calls a level by, in any case, as a
 // variable may hold it, such as DEBUG or warning; false for a value that names none
@@ -108,6 +132,85 @@ type settings struct {
 	levelSaid, shownSaid string
 }
 
+// A text masked by the patterns of secrets, as every record is before anything else
+func patterns(text string) string {
+	return redact.Text(text, true, redact.Ends)
+}
+
+// Values that mask a text, the longest first, and what puts the mask of each in its place in one pass
+type masks struct {
+	values []string
+	with   *strings.Replacer
+}
+
+// Masks of the values, which secretsOf gave each once and the longest first, so of two that start at one place the longer is masked
+func masksOf(values []string) *masks {
+	pairs := make([]string, 0, 2*len(values))
+	for _, value := range values {
+		pairs = append(pairs, value, hidden(value))
+	}
+	return &masks{values: values, with: strings.NewReplacer(pairs...)}
+}
+
+// The values, none for no masks
+func (m *masks) list() []string {
+	if m == nil {
+		return nil
+	}
+	return m.values
+}
+
+// The text with every value masked
+func (m *masks) apply(text string) string {
+	if m == nil || len(m.values) == 0 {
+		return text
+	}
+	return m.with.Replace(text)
+}
+
+// What a value a profile keeps as a secret shows as in a log: its ends while three quarters of it stay hidden, so a person can tell which
+// key was used, else nothing of it
+func hidden(value string) string {
+	if utf8.RuneCountInString(value) >= endsLeast {
+		return redact.Ends(value)
+	}
+	return "***"
+}
+
+// The text with every value the vault filled for the profile taken out, those of every profile for a text of none
+func fill(profile, text string) string {
+	if profile == "" {
+		return redact.FilledAny(text)
+	}
+	return redact.Filled(profile, text)
+}
+
+// Runs of the characters keys are made of, long enough to be one
+var opaqueRun = regexp.MustCompile(`[A-Za-z0-9_+=~.\-]{8,}`)
+
+// The text with everything that reads as a secret masked, the values given among it: the patterns of a text that leaves the computer and
+// every run of letters with digits or of sixteen characters or more. What a text is masked with while the secrets of its profile are not
+// read yet
+func strictly(text string, values []string) string {
+	text = redact.Shared(text, values...)
+	return opaqueRun.ReplaceAllStringFunc(text, func(run string) string {
+		if keyLike(run) {
+			return "***"
+		}
+		return run
+	})
+}
+
+// Whether a run of characters reads as a key: letters with digits, or sixteen characters or more
+func keyLike(run string) bool {
+	letters, digits := false, false
+	for _, c := range run {
+		letters = letters || unicode.IsLetter(c)
+		digits = digits || unicode.IsDigit(c)
+	}
+	return letters && (digits || utf8.RuneCountInString(run) >= 16)
+}
+
 // Writer every record of the process goes through once the logs are open: one pass over each masks every text in it and reads where it
 // belongs, then it goes to the files of its profile and to the terminal
 type router struct {
@@ -118,23 +221,115 @@ type router struct {
 	// Whether records are drawn on the terminal too, false while the terminal app draws over it
 	terminal atomic.Bool
 	settings atomic.Pointer[settings]
+	// What gives the values a profile keeps as secrets, nil while main.go handed none over, so no record waits
+	known atomic.Pointer[func(cfg *config.Config) []string]
+	// File in the logs folder of the icebath folder that is there while any record of this process waits, so a process that ends before it
+	// writes them is told of at the next start
+	mark string
 
 	mu sync.Mutex
 	// Files open, by path
 	files map[string]*logx.File
 	// Profiles whose folders are about to move, by when that was said
 	held map[string]time.Time
-	// Values each profile keeps as secrets, the longest first, and when records were last written for each
-	secrets map[string][]string
-	seen    map[string]time.Time
+	// Profiles found on this computer as records named them
+	exist map[string]bool
+	// Every profile whose values came into the process or that records were written for: how many times its secrets were asked to be
+	// learned, as it came and as something it reads changed, how many of those the secrets learned answer, and the values learned of it,
+	// every one it had; and how many profiles are behind
+	asked   map[string]int
+	learned map[string]int
+	secrets map[string]*masks
+	behind  int
+	// Records of each profile waiting for its secrets, oldest first, those of no profile under none while any profile is behind; how many
+	// were left out past waitingMost; the profiles whose waiting records are being written; and how many records wait or are being written
+	waiting  map[string][]waitingRecord
+	dropped  map[string]int
+	flushing map[string]bool
+	queued   int
+	// Masks of every value learned of every profile, nil once those changed
+	every *masks
+
+	// Wakes the upkeep without blocking the sender, and whether the settings changed since it last read them
+	wake    chan struct{}
+	changed atomic.Bool
 }
 
+// Made by Open, which holds the lock of the logs
 func newRouter(l *Logs, serving bool) *router {
-	r := &router{logs: l, serving: serving, console: logx.Console(), files: map[string]*logx.File{}, held: map[string]time.Time{},
-		secrets: map[string][]string{}, seen: map[string]time.Time{}}
+	r := &router{logs: l, serving: serving, console: logx.Console(), mark: waitingMark(l.Folder(), os.Getpid()), files: map[string]*logx.File{},
+		held: map[string]time.Time{}, exist: map[string]bool{}, asked: map[string]int{}, learned: map[string]int{}, secrets: map[string]*masks{},
+		waiting: map[string][]waitingRecord{}, dropped: map[string]int{}, flushing: map[string]bool{}, wake: make(chan struct{}, 1)}
 	r.terminal.Store(true)
+	r.know(l.known)
 	r.read()
 	return r
+}
+
+// Takes the way to the values a profile keeps as secrets, nil for none, and has the profiles that are behind learned
+func (r *router) know(known func(cfg *config.Config) []string) {
+	if known == nil {
+		r.known.Store(nil)
+		return
+	}
+	r.known.Store(&known)
+	r.poke()
+}
+
+// Wakes the upkeep; never blocks
+func (r *router) poke() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Has the upkeep read the settings again, as anything they come from changed
+func (r *router) stir() {
+	r.changed.Store(true)
+	r.poke()
+}
+
+// Has the secrets of the profile learned again, those of every profile for none, as something it reads changed; a profile whose values
+// come into the process this way is taken up. Its records wait from now until they are, and while any profile is behind, so do those of no
+// profile. The settings call it before anything reads what changed, holding their own lock, so it takes none but the router's
+func (r *router) freshened(profile string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if profile != "" {
+		r.asked[profile]++
+	} else {
+		for name := range r.asked {
+			r.asked[name]++
+		}
+	}
+	r.recount()
+	r.poke()
+}
+
+// Takes up a profile a record is written for, or whose values came in before the logs opened: its secrets are learned before any record of
+// it is written
+func (r *router) track(profile string) {
+	if profile == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.asked[profile] == 0 {
+		r.asked[profile] = 1
+		r.recount()
+		r.poke()
+	}
+}
+
+// Counts the profiles whose secrets are behind what was asked of them. Called holding the lock
+func (r *router) recount() {
+	r.behind = 0
+	for profile, asked := range r.asked {
+		if r.learned[profile] != asked {
+			r.behind++
+		}
+	}
 }
 
 // Reads the settings again, applying the levels when they changed and the size to every file open
@@ -196,21 +391,244 @@ func (r *router) replay(record []byte) {
 }
 
 // Writes the record, every text in it masked, to the files it belongs to and, when shown, to the terminal, which draws what it shows of
-// the log. A record of no level given takes the level it names
+// the log. A record of no level given takes the level it names. A record whose secrets are not learned yet waits for them
 func (r *router) route(level zerolog.Level, record []byte, shown bool) {
 	s := r.settings.Load()
-	masked, top := logx.Rewrite(record, redact.Logged)
+	masked, top := logx.Rewrite(record, patterns)
 	level = levelOf(level, top)
 	profile, named := r.profileOf(top["profile"], s)
-	if profile != "" {
-		masked = r.secret(profile, masked)
-		if !named {
-			masked = with(masked, "profile", profile)
+	if r.unlearned(profile, level, record, shown) {
+		return
+	}
+	r.deliver(level, masked, top, profile, named, shown, s)
+}
+
+// Holds the record while the secrets of its profile are behind what something it reads changed, or, for a record of no profile, which every
+// profile's mask, while those of any profile are; and while records held before it wait or are being written. True when it is held or left
+// out; never while the logs know no secrets. Past waitingMost records of one profile the newest are left out and counted, never written
+// unmasked. The record is copied, as its writer reuses it
+func (r *router) unlearned(profile string, level zerolog.Level, record []byte, shown bool) bool {
+	if r.known.Load() == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ready(profile) && !r.flushing[profile] && len(r.waiting[profile]) == 0 {
+		return false
+	}
+	if len(r.waiting[profile]) >= waitingMost {
+		r.dropped[profile]++
+		return true
+	}
+	r.waiting[profile] = append(r.waiting[profile], waitingRecord{level: level, record: slices.Clone(record), shown: shown})
+	r.queue(1)
+	return true
+}
+
+// Whether the secrets learned of the profile answer every change asked of them, of every profile for none. Called holding the lock
+func (r *router) ready(profile string) bool {
+	if profile == "" {
+		return r.behind == 0
+	}
+	return r.learned[profile] > 0 && r.learned[profile] == r.asked[profile]
+}
+
+// Counts the records that wait or are being written, the mark of this process in the logs folder there while any do. Called holding the
+// lock
+func (r *router) queue(n int) {
+	was := r.queued
+	r.queued = max(r.queued+n, 0)
+	switch {
+	case was == 0 && r.queued > 0:
+		os.WriteFile(r.mark, nil, 0o600)
+	case was > 0 && r.queued == 0:
+		os.Remove(r.mark)
+	}
+}
+
+// Writes the records that waited for the secrets of the profile, masked by what is learned of them now
+func (r *router) drain(profile string, waiting []waitingRecord) {
+	s := r.settings.Load()
+	for _, w := range waiting {
+		masked, top := logx.Rewrite(w.record, patterns)
+		r.deliver(w.level, masked, top, profile, top["profile"] != "", w.shown, s)
+	}
+}
+
+// Writes the records that wait for the secrets of the profile, as many as wait now, oldest first, once the secrets answer every change asked
+// of them; those that come meanwhile wait behind for the next pass, so a busy profile holds up no other. How many were left out is said
+// once none wait
+func (r *router) flush(profile string) {
+	r.mu.Lock()
+	if r.flushing[profile] || !r.ready(profile) || len(r.waiting[profile]) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	r.flushing[profile] = true
+	waiting := r.waiting[profile]
+	delete(r.waiting, profile)
+	r.mu.Unlock()
+	r.drain(profile, waiting)
+	r.mu.Lock()
+	delete(r.flushing, profile)
+	r.queue(-len(waiting))
+	dropped := 0
+	if len(r.waiting[profile]) == 0 {
+		dropped = r.dropped[profile]
+		delete(r.dropped, profile)
+	} else {
+		r.poke()
+	}
+	r.mu.Unlock()
+	if dropped > 0 {
+		r.note(profile, leftOut(profile), dropped)
+	}
+}
+
+// Writes what waits for each profile whose secrets are learned, one pass each
+func (r *router) flushReady() {
+	r.mu.Lock()
+	var ready []string
+	for profile, waiting := range r.waiting {
+		if len(waiting) > 0 && !r.flushing[profile] && r.ready(profile) {
+			ready = append(ready, profile)
 		}
+	}
+	r.mu.Unlock()
+	for _, profile := range ready {
+		r.flush(profile)
+	}
+}
+
+// What is said of the records of the profile left out while its secrets were read, of no profile for none
+func leftOut(profile string) string {
+	if profile == "" {
+		return "Records were left out of the log while the secrets of the profiles were read"
+	}
+	return "Records were left out of the log while the profile's secrets were read"
+}
+
+// Writes a warning of the router's own of the profile, none for no profile, with how many records it is of, straight to where records go,
+// past any wait
+func (r *router) note(profile, text string, records int) {
+	var built bytes.Buffer
+	writer := zerolog.New(&built)
+	event := writer.Warn().Timestamp().Int("records", records)
+	if profile != "" {
+		event = event.Str("profile", profile)
+	}
+	event.Msg(text)
+	if built.Len() == 0 {
+		return
+	}
+	masked, top := logx.Rewrite(built.Bytes(), patterns)
+	r.deliver(zerolog.WarnLevel, masked, top, profile, profile != "", r.terminal.Load(), r.settings.Load())
+}
+
+// Learns the secrets of every profile that is behind, holding no lock meanwhile, as reading them may write a record, and has the upkeep
+// write what waited for them. Safe on any goroutine that holds no lock of the settings
+func (r *router) catchUp() {
+	known := r.known.Load()
+	if known == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.behind == 0 {
+		r.mu.Unlock()
+		return
+	}
+	var behind []string
+	for profile, asked := range r.asked {
+		if r.learned[profile] != asked {
+			behind = append(behind, profile)
+		}
+	}
+	r.mu.Unlock()
+	for _, profile := range behind {
+		r.learn(*known, profile)
+	}
+}
+
+// Learns the secrets of the profile when something it reads changed since they were last learned: every value they had, those its settings
+// and .env give, read through the settings alone so no store is fetched, and those its stores supplied in this process; then has the upkeep
+// write what waited for them. What reads them may write a record, so no lock is held meanwhile
+func (r *router) learn(known func(cfg *config.Config) []string, profile string) {
+	r.mu.Lock()
+	asked := r.asked[profile]
+	if r.learned[profile] == asked {
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	var values []string
+	if config.Named(profile) {
+		values = secretsOf(known, r.logs.config.In(profile), nil)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Two learnings at once keep every value either found, and every value learned before stays
+	r.secrets[profile] = masksOf(secretsOf(nil, nil, append(slices.Clone(r.secrets[profile].list()), values...)))
+	r.learned[profile] = max(r.learned[profile], asked)
+	r.every = nil
+	r.recount()
+	r.poke()
+}
+
+// Values a profile keeps as secrets, each once, the longest first, past the shortest that is masked: those given, those its settings and
+// .env give through the settings alone, so no store is fetched for them, those its stores supplied in this process, and those the process
+// got for it at run time, such as a key a sign-in returned. None are read without settings
+func secretsOf(known func(cfg *config.Config) []string, cfg *config.Config, given []string) []string {
+	var values []string
+	add := func(value string) {
+		if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= knownLeast && !slices.Contains(values, value) {
+			values = append(values, value)
+		}
+	}
+	for _, value := range given {
+		add(value)
+	}
+	if known != nil && cfg != nil {
+		for _, value := range known(cfg.Plain()) {
+			add(value)
+		}
+		for _, value := range cfg.Supplied() {
+			add(value)
+		}
+		for _, value := range redact.GotOf(cfg.Profile()) {
+			add(value)
+		}
+	}
+	slices.SortStableFunc(values, func(a, b string) int { return utf8.RuneCountInString(b) - utf8.RuneCountInString(a) })
+	return values
+}
+
+// Masks of every value learned of every profile, made again after a change of them: what masks a record of no profile, a line of a log a
+// feature keeps and what reaches the terminal once the logs closed
+func (r *router) everySecret() *masks {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.every == nil {
+		var all []string
+		for _, learned := range r.secrets {
+			all = append(all, learned.list()...)
+		}
+		r.every = masksOf(secretsOf(nil, nil, all))
+	}
+	return r.every
+}
+
+// Writes the record masked by the patterns, every value the profile keeps as a secret masked too, to the files it belongs to and, when
+// shown, to the terminal; and hands its fields, masked the same, to what hears warnings and errors
+func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]string, profile string, named, shown bool, s *settings) {
+	caller := top[zerolog.CallerFieldName]
+	masked = r.secret(profile, masked)
+	top = r.secretFields(profile, top)
+	if profile != "" && !named {
+		masked = with(masked, "profile", profile)
 	}
 	r.logs.heard(level, profile, top)
 	dir, own := r.logs.FolderOf(r.where(profile)), r.logs.Folder()
-	for _, name := range targets(level, top[zerolog.CallerFieldName], s) {
+	for _, name := range targets(level, caller, s) {
 		if _, err := r.file(dir, name, s).Write(masked); err == nil || dir == own {
 			continue
 		}
@@ -226,19 +644,32 @@ func (r *router) route(level zerolog.Level, record []byte, shown bool) {
 // for a record of icebath server that names none or one of another computer. Named says the record names one, so none is added to it
 func (r *router) profileOf(field string, s *settings) (profile string, named bool) {
 	switch {
-	case field != "" && r.logs.config.Exists(field):
+	case field != "" && r.there(field):
 		profile, named = field, true
 	case field != "":
 		return "", true
 	case !r.serving:
 		profile = s.profile
 	}
-	if profile != "" {
-		r.mu.Lock()
-		r.seen[profile] = time.Now()
-		r.mu.Unlock()
-	}
+	r.track(profile)
 	return profile, named
+}
+
+// Whether this computer has the profile, looked at on disk the first time a record names it
+func (r *router) there(profile string) bool {
+	r.mu.Lock()
+	found := r.exist[profile]
+	r.mu.Unlock()
+	if found {
+		return true
+	}
+	if !r.logs.config.Exists(profile) {
+		return false
+	}
+	r.mu.Lock()
+	r.exist[profile] = true
+	r.mu.Unlock()
+	return true
 }
 
 // Profile whose files take a record of the profile: none while its folder is about to move
@@ -314,24 +745,61 @@ func (r *router) file(dir, name string, s *settings) *logx.File {
 	return file
 }
 
-// The record with every value the profile keeps as a secret masked by its ends wherever it stands, and every value the vault filled for
-// the profile taken out
-func (r *router) secret(profile string, record []byte) []byte {
+// Masks of the values that mask a record of the profile: those learned of it, those of every profile for a record of no profile
+func (r *router) masks(profile string) *masks {
+	if profile == "" {
+		return r.everySecret()
+	}
 	r.mu.Lock()
-	values := r.secrets[profile]
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	return r.secrets[profile]
+}
+
+// The record with every value the profile keeps as a secret masked wherever it stands, every profile's for a record of no profile, and
+// every value the vault filled for it taken out
+func (r *router) secret(profile string, record []byte) []byte {
+	values := r.masks(profile)
 	text := string(record)
-	if len(values) == 0 && redact.Filled(profile, text) == text {
+	if len(values.list()) == 0 && fill(profile, text) == text {
 		return record
 	}
 	masked, _ := logx.Rewrite(record, func(text string) string {
-		text = redact.Filled(profile, text)
-		for _, value := range values {
-			text = strings.ReplaceAll(text, value, redact.Ends(value))
-		}
-		return text
+		return values.apply(fill(profile, text))
 	})
 	return masked
+}
+
+// The text fields of a record by name with every value the profile keeps as a secret masked as secret masks them in the record, so what
+// hears warnings and errors gets none of them; nil for none
+func (r *router) secretFields(profile string, fields map[string]string) map[string]string {
+	if fields == nil {
+		return nil
+	}
+	values := r.masks(profile)
+	out := make(map[string]string, len(fields))
+	for name, text := range fields {
+		out[name] = values.apply(fill(profile, text))
+	}
+	return out
+}
+
+// The text, masked by the patterns already, masked as a record of the profile is, of no profile for none, without waiting: by the secrets
+// learned of it, or, while something it reads changed since they were, with everything that reads as a secret masked too
+func (r *router) outward(profile, text string) string {
+	r.mu.Lock()
+	behind := profile == "" && r.behind > 0 || profile != "" && r.asked[profile] != 0 && !r.ready(profile)
+	r.mu.Unlock()
+	if behind && r.known.Load() != nil {
+		return strictly(fill(profile, text), r.everySecret().list())
+	}
+	return r.masks(profile).apply(fill(profile, text))
+}
+
+// A line of a log a feature keeps, masked by the patterns already: every value learned of every profile and every value the vault filled
+// masked too, the profiles that are behind learned first. No feature writes its log holding a lock of the settings
+func (r *router) lines(text string) string {
+	r.catchUp()
+	return r.outward("", text)
 }
 
 // The record with a field of text added at its end
@@ -347,66 +815,100 @@ func with(record []byte, name, value string) []byte {
 	return slices.Concat(record[:end], []byte(field), record[end:])
 }
 
-// Reads again the values each profile written for lately keeps as secrets, outside the lock, since reading them may write a record
-func (r *router) learn() {
-	r.logs.mu.Lock()
-	known := r.logs.known
-	r.logs.mu.Unlock()
-	if known == nil {
-		return
+// What the upkeep does as it wakes: reads the settings again when they changed, learns the secrets of the profiles that are behind and
+// writes what waited for them
+func (r *router) keep() {
+	if r.changed.Swap(false) {
+		r.read()
 	}
-	r.mu.Lock()
-	var profiles []string
-	for profile, at := range r.seen {
-		if time.Since(at) > seenFor {
-			delete(r.seen, profile)
-			delete(r.secrets, profile)
-			continue
-		}
-		profiles = append(profiles, profile)
+	r.catchUp()
+	r.flushReady()
+}
+
+// Learns the secrets of the profile now and writes what waits for them: as its folder is about to move or go, while its files can still be
+// read
+func (r *router) settle(profile string) {
+	if known := r.known.Load(); known != nil {
+		r.learn(*known, profile)
 	}
-	r.mu.Unlock()
-	for _, profile := range profiles {
-		var values []string
-		for _, value := range known(r.logs.config.In(profile)) {
-			if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= knownLeast && !slices.Contains(values, value) {
-				values = append(values, value)
-			}
-		}
-		slices.SortStableFunc(values, func(a, b string) int { return utf8.RuneCountInString(b) - utf8.RuneCountInString(a) })
+	r.flush(profile)
+}
+
+// Learns the secrets of every profile with records waiting and writes them, as the logs close: tried a few times, as something read
+// meanwhile asks for them again; what still waits then is written with everything that reads as a secret masked
+func (r *router) settleAll() {
+	for range 5 {
+		r.catchUp()
+		r.flushReady()
 		r.mu.Lock()
-		r.secrets[profile] = values
+		left := r.queued
 		r.mu.Unlock()
+		if left == 0 {
+			return
+		}
+	}
+	r.spill()
+}
+
+// Writes every record still waiting at once with everything that reads as a secret masked, each saying so, as the secrets of its profile
+// could not be read in time; then how many were left out
+func (r *router) spill() {
+	r.mu.Lock()
+	waiting, dropped := r.waiting, r.dropped
+	r.waiting, r.dropped = map[string][]waitingRecord{}, map[string]int{}
+	r.mu.Unlock()
+	values, s := r.everySecret().list(), r.settings.Load()
+	for profile, records := range waiting {
+		for _, w := range records {
+			masked, top := logx.Rewrite(w.record, func(text string) string { return strictly(fill(profile, text), values) })
+			r.deliver(w.level, with(masked, spilledField, spilledSaid), top, profile, top["profile"] != "", w.shown, s)
+		}
+		r.mu.Lock()
+		r.queue(-len(records))
+		r.mu.Unlock()
+	}
+	for profile, count := range dropped {
+		r.note(profile, leftOut(profile), count)
 	}
 }
 
-// Lets go of the files of the profile, its records going to the files of the icebath folder while its folder moves
+// Lets go of the files of the profile, its records going to the files of the icebath folder while its folder moves. What waits for its
+// secrets is learned and written first, while its files can still be read
 func (r *router) hold(profile string) {
+	r.settle(profile)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.held[profile] = time.Now()
 	r.closeIn(r.logs.FolderOf(profile))
 }
 
-// The profile moved to its new name, whose files take its records from now on
+// The profile moved to its new name, whose files take its records from now on. The new name takes the values learned of the old one and is
+// learned again as its files are read under it, its records waiting for that; the old name keeps them, so a record still written for it is
+// masked
 func (r *router) moved(old, renamed string) {
+	r.settle(old)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.held, old)
+	delete(r.exist, old)
 	r.closeIn(r.logs.FolderOf(old))
-	if values, ok := r.secrets[old]; ok {
-		r.secrets[renamed] = values
-		delete(r.secrets, old)
+	if learned := r.secrets[old].list(); len(learned) > 0 {
+		r.secrets[renamed] = masksOf(secretsOf(nil, nil, append(slices.Clone(r.secrets[renamed].list()), learned...)))
+		r.every = nil
 	}
+	r.asked[renamed]++
+	r.recount()
+	r.poke()
 }
 
-// The profile went, and its files with it
+// The profile went, and its files with it. What waits for its secrets is learned and written first; the values learned of it stay, so a
+// record still written for it is masked
 func (r *router) forget(profile string) {
+	r.settle(profile)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.held, profile)
-	delete(r.secrets, profile)
-	delete(r.seen, profile)
+	delete(r.exist, profile)
 	r.closeIn(r.logs.FolderOf(profile))
 }
 

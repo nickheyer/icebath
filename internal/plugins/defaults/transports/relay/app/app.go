@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/app/known"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -18,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	relayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1/relayv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -40,7 +42,7 @@ func Register(registry *app.Registry) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := relayv1connect.NewRelayServiceClient(conn)
-	settings := configv1connect.NewConfigServiceClient(conn)
+	settings, providers := configv1connect.NewConfigServiceClient(conn), providerv1connect.NewProviderServiceClient(conn)
 	return []tui.Screen{{
 		ID:    relayconfig.Name,
 		Group: tui.GroupModels,
@@ -52,7 +54,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Area:  relayconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, _ := profile.Split(argument)
-			return (&page{kit: kit, service: service, settings: settings, profile: name}).open()
+			return (&page{kit: kit, service: service, settings: settings, providers: providers, profile: name}).open()
 		},
 	}}
 }
@@ -71,6 +73,8 @@ type page struct {
 	rows     []row
 	// Reads asked for and the newest taken
 	asked, heard int
+	// providers lists the profile's providers for a new client.
+	providers providerv1connect.ProviderServiceClient
 }
 
 // Row of the page: the switch, a client, the row that adds one, the models offered, an option or the row of the advanced options
@@ -120,7 +124,7 @@ func (p *page) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the relay…")
+				p.hub.Busy("Reading the relay...")
 				return tea.Batch(p.read(func() tea.Cmd {
 					p.hub.Quiet()
 					return nil
@@ -145,7 +149,7 @@ func (p *page) intro() []string {
 	case s.GetEnabled() && s.GetListening():
 		lines = append(lines, render.Good("Takes requests at http://"+s.GetAddress()+"/v1", t))
 	case s.GetEnabled():
-		lines = append(lines, render.Warm(strs.Filled(s.GetProblem(), "Starting to take requests…"), t))
+		lines = append(lines, render.Warm(strs.Filled(s.GetProblem(), "Starting to take requests..."), t))
 	}
 	return append(lines, render.Dim(relayconfig.Notice, t))
 }
@@ -311,34 +315,43 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	return open()
 }
 
-// Asks the name of a new client, the providers it may reach and its requests a minute, then makes it and copies its key
+// add asks a new client's name, its providers and its requests a minute.
+// It then makes the client and copies its key.
+// The providers are read off the UI loop once the name is given.
 func (p *page) add() tea.Cmd {
-	return p.kit.Ask(p.hub, "New client", cards.Field{Label: "Name", Help: "What the program is, such as cursor or my-script.",
-		Placeholder: "my-program"}, "Next", func(name string) tea.Cmd {
-		return p.kit.AskAny(p.hub, "Providers of "+name, cards.Field{Label: "Providers",
-			Help: "The providers it may reach, separated by commas; empty for every one the relay offers."}, "Next", func(named string) tea.Cmd {
-			var providers []string
-			for _, provider := range strings.Split(named, ",") {
-				if provider = strings.TrimSpace(provider); provider != "" {
-					providers = append(providers, provider)
-				}
+	return p.kit.Ask(p.hub, "New client", cards.Field{Label: "Name"}, "Next", func(name string) tea.Cmd {
+		p.hub.Busy("Reading the providers...")
+		return tui.Async(func() func() tea.Cmd {
+			choices := known.Providers(p.kit.Env.Ctx, p.providers, p.profile)
+			return func() tea.Cmd {
+				p.hub.Quiet()
+				return p.reach(name, choices)
 			}
-			return p.kit.AskAny(p.hub, "Limit of "+name, cards.Field{Label: "Requests a minute", Help: "Empty or 0 for no limit."}, "Make key",
-				func(limit string) tea.Cmd {
-					n, err := strconv.Atoi(strings.TrimSpace(strs.Filled(limit, "0")))
-					if err != nil || n < 0 {
-						return p.hub.Fail("The requests a minute are a whole number, 0 for no limit.")
-					}
-					p.hub.Busy("Making the key…")
-					return tui.Call(p.hub, func() (*relayv1.KeyResponse, error) {
-						return p.service.AddClient(p.kit.Env.Ctx, &relayv1.AddClientRequest{Profile: p.profile, Name: name, Providers: providers,
-							Limit: int32(n)})
-					}, func(made *relayv1.KeyResponse) tea.Cmd {
-						return tea.Batch(clip.Copy(made.GetKey()), p.hub.PopTo(p.list), p.read(func() tea.Cmd {
-							return p.hub.Done("The key of " + name + " is copied: " + made.GetKey() + " It is not shown again.")
-						}))
-					})
-				})
+		})
+	})
+}
+
+// reach asks which providers a new client reaches, then its requests a minute.
+// It then makes the client.
+func (p *page) reach(name string, choices []cards.Choice) tea.Cmd {
+	field := cards.Field{Label: "Providers", Kind: cards.FieldList, Choices: choices, Adding: "Add a provider",
+		Help: "Every provider when none is picked."}
+	return p.kit.AskAny(p.hub, "Providers of "+name, field, "Next", func(named string) tea.Cmd {
+		providers := cards.ItemsOf(named)
+		return p.kit.AskAny(p.hub, "Limit of "+name, cards.Field{Label: "Requests a minute"}, "Make key", func(limit string) tea.Cmd {
+			n, err := strconv.Atoi(strings.TrimSpace(strs.Filled(limit, "0")))
+			if err != nil || n < 0 {
+				return p.hub.Fail("The requests a minute are a whole number, 0 for no limit.")
+			}
+			p.hub.Busy("Making the key...")
+			return tui.Call(p.hub, func() (*relayv1.KeyResponse, error) {
+				return p.service.AddClient(p.kit.Env.Ctx, &relayv1.AddClientRequest{Profile: p.profile, Name: name, Providers: providers,
+					Limit: int32(n)})
+			}, func(made *relayv1.KeyResponse) tea.Cmd {
+				return tea.Batch(clip.Copy(made.GetKey()), p.hub.PopTo(p.list), p.read(func() tea.Cmd {
+					return p.hub.Done("The key of " + name + " is copied: " + made.GetKey() + " It is not shown again.")
+				}))
+			})
 		})
 	})
 }
@@ -346,7 +359,7 @@ func (p *page) add() tea.Cmd {
 // Asks before a client gets a new key, then copies it
 func (p *page) renew(l *cards.List, client *relayv1.Client) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Make " + client.GetName() + " a new key? Its key now is refused from then on.", Verb: "Renew"}, func() tea.Cmd {
-		p.hub.Busy("Making the key…")
+		p.hub.Busy("Making the key...")
 		return tui.Call(p.hub, func() (*relayv1.KeyResponse, error) {
 			return p.service.RenewClient(p.kit.Env.Ctx, &relayv1.ClientRequest{Profile: p.profile, Name: client.GetName()})
 		}, func(made *relayv1.KeyResponse) tea.Cmd {
@@ -361,7 +374,7 @@ func (p *page) renew(l *cards.List, client *relayv1.Client) tea.Cmd {
 // Asks before a client is removed, then removes it
 func (p *page) remove(l *cards.List, client *relayv1.Client) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Remove " + client.GetName() + "? Its key is refused from then on.", Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Removing " + client.GetName() + "…")
+		p.hub.Busy("Removing " + client.GetName() + "...")
 		return tui.Call(p.hub, func() (*relayv1.RemoveClientResponse, error) {
 			return p.service.RemoveClient(p.kit.Env.Ctx, &relayv1.ClientRequest{Profile: p.profile, Name: client.GetName()})
 		}, func(*relayv1.RemoveClientResponse) tea.Cmd {
@@ -373,7 +386,7 @@ func (p *page) remove(l *cards.List, client *relayv1.Client) tea.Cmd {
 
 // Lists the models the relay offers, each copied by enter
 func (p *page) models() tea.Cmd {
-	p.hub.Busy("Reading the models…")
+	p.hub.Busy("Reading the models...")
 	return tui.Call(p.hub, func() (*relayv1.ModelsResponse, error) {
 		return p.service.Models(p.kit.Env.Ctx, &relayv1.ModelsRequest{Profile: p.profile})
 	}, func(listed *relayv1.ModelsResponse) tea.Cmd {

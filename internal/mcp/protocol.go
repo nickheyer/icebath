@@ -199,7 +199,7 @@ const (
 	shownStructured = 64_000
 )
 
-// Copy of the result a person reads in a chat, small enough to keep with the call: each text cut to what a chat shows, each image its
+// Copy of the result a person reads in a session, small enough to keep with the call: each text cut to what a session shows, each image its
 // thumbnail, an embedded resource its address and its text with its bytes left out, the structured content while it is short enough to
 // show, the metadata left out
 func (r *CallToolResult) Shown() *CallToolResult {

@@ -41,7 +41,7 @@ const (
 // Fixed head of the line a background job prints just before its command
 const startPrefix = "__icebath_start_"
 
-// Purpose a background job's process is recorded under in the spawn ledger and stamped with
+// Purpose a background job's process is kept under in this process's record and stamped with
 const backgroundPurpose = "terminal-background"
 
 // Most start-up output held while the start line is awaited
@@ -483,7 +483,7 @@ func (r *Jobs) spawnInEnv(ctx context.Context, s Launch) (*Job, error) {
 	logfile, pid, exit := fmt.Sprintf("%s/icebath_bg_%s.log", temp, j.ID), fmt.Sprintf("%s/icebath_bg_%s.pid", temp, j.ID), fmt.Sprintf("%s/icebath_bg_%s.exit", temp, j.ID)
 	launch := fmt.Sprintf("mkdir -p %s && ( nohup bash -lc %s > %s 2>&1; rc=$?; printf '%%s\\n' \"$rc\" > %s ) & echo $! > %s && cat %s",
 		strs.Quote(temp), strs.Quote(backgroundScript(j.ID, s.Command)), strs.Quote(logfile), strs.Quote(exit), strs.Quote(pid), strs.Quote(pid))
-	result, err := s.Env.Execute(ctx, launch, Exec{Cwd: s.Cwd, Raw: true, Env: s.Vars})
+	result, err := s.Env.Execute(ctx, launch, Exec{Cwd: s.Cwd, Raw: true, Env: s.Vars, Session: s.Session})
 	if err != nil {
 		return nil, err
 	}

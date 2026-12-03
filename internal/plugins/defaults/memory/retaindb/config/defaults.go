@@ -15,8 +15,8 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your RetainDB API key.", Help: "Get one at retaindb.com.", Default: "",
 				Env: []string{"RETAINDB_API_KEY"}, Secret: true},
-			{Key: Project, Title: "Project", About: "Project the memories are kept under.", Default: "", Zero: "icebath and the profile name",
-				Env: []string{"RETAINDB_PROJECT"}},
+			{Key: Project, Title: "Project", About: "Project the memories are kept under.",
+				Help: "Empty uses icebath- and the profile's name.", Default: "", Empty: true, Env: []string{"RETAINDB_PROJECT"}},
 			{Key: User, Title: "User", About: "Whose memories they are.", Default: "default", Advanced: true},
 			{Key: Agent, Title: "Agent", About: "The agent's own name in RetainDB.", Default: "icebath", Advanced: true},
 			{Key: BaseURL, Title: "Address", About: "Address of the RetainDB API.", Default: DefaultBaseURL, Env: []string{"RETAINDB_BASE_URL"},

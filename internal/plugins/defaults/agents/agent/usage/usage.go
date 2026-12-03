@@ -38,7 +38,7 @@ func Empty(used *sessionsv1.Usage) bool {
 	return used.GetApiCalls() == 0 && used.GetInput()+used.GetOutput()+used.GetCacheRead()+used.GetCacheWrite() == 0
 }
 
-// A session's whole usage split by who made the calls: its own model calls, the turns the voice chat model ran counted among them; what each
+// A session's whole usage split by who made the calls: its own model calls, the turns the voice mode model ran counted among them; what each
 // task of the helper models took, the tasks that took nothing left out; and the helpers' together. The whole counts the helpers' calls too
 func Split(whole *sessionsv1.Usage, helpers map[string]*sessionsv1.Usage) (*sessionsv1.Usage, map[string]*sessionsv1.Usage, *sessionsv1.Usage) {
 	byTask := map[string]*sessionsv1.Usage{}

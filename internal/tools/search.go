@@ -57,10 +57,7 @@ type Searching struct {
 // Tool search as the settings say, read the way a person may write them: yes, true and 1 for on, no, false and 0 for off
 func SearchingOf(cfg *config.Config) Searching {
 	most := bounded(cfg.Get(toolsconfig.SearchMost), 25, 1, 50)
-	share, err := cast.ToFloat64E(cfg.Get(toolsconfig.SearchShare))
-	if err != nil {
-		share = 5
-	}
+	share := cast.ToFloat64(cfg.Get(toolsconfig.SearchShare))
 	return Searching{
 		Enabled:       switched(cfg.GetString(toolsconfig.SearchEnabled)),
 		Listing:       switched(cfg.GetString(toolsconfig.SearchListing)),

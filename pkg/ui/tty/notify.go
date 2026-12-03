@@ -123,7 +123,7 @@ func noteText(text string, most int) string {
 	}, text)), " ")
 	if utf8.RuneCountInString(text) > most {
 		runes := []rune(text)
-		text = string(runes[:most-1]) + "…"
+		text = string(runes[:max(most-3, 0)]) + "..."
 	}
 	return text
 }

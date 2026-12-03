@@ -1,4 +1,4 @@
-// Page of Autofill vault in the settings menu: the logins, cards and addresses the agent may fill in, each with a page of its fields, adding
+// Page of Autofill vault in the settings menu: the accounts, cards and addresses the agent may fill in, each with a page of its fields, adding
 // one as a job in steps, the password managers with their pages, locking them all, and the page of the vault key
 package app
 
@@ -38,9 +38,9 @@ const (
 
 // Words of the kinds of items, their headings and what each is for
 var (
-	kinds    = map[string]string{"login": "login", "payment": "card", "address": "address"}
-	titles   = map[string]string{"login": "Login", "payment": "Card", "address": "Address"}
-	headings = map[string]string{"login": "Logins", "payment": "Cards", "address": "Addresses"}
+	kinds    = map[string]string{"login": "account", "payment": "card", "address": "address"}
+	titles   = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
+	headings = map[string]string{"login": "Accounts", "payment": "Cards", "address": "Addresses"}
 	purposes = map[string]string{"login": "A name and a password the agent may sign in with on a site", "payment": "A card the agent may pay with on a site",
 		"address": "An address the agent may type into the forms of a site"}
 )
@@ -61,7 +61,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupSecrets,
 		Order: 20,
 		Title: "Autofill vault",
-		Short: "Keep the logins and cards the agent may fill in",
+		Short: "Keep the accounts and cards the agent may fill in",
 		Slash: []string{"vault"},
 		Usage: "[@profile] [password manager, key or words to search]",
 		Area:  vaultconfig.Key,
@@ -107,7 +107,7 @@ func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []row
 	// Cells of the rows, made once for each read of the vault and each style and handed back as the very rows while neither changes, so a
-	// vault of many logins is neither sorted nor painted again as the list is drawn
+	// vault of many items is neither sorted nor painted again as the list is drawn
 	var cells [][]string
 	var made uint64
 	var look theme.ID
@@ -179,9 +179,9 @@ func (p *page) open(target string) tea.Cmd {
 					p.opened = true
 					return p.managerPage(r.source.GetName())
 				case r.lock:
-					return p.change("Locking every password manager…", func() (string, error) {
+					return p.change("Locking every password manager...", func() (string, error) {
 						_, err := p.service.Lock(p.kit.Env.Ctx, &vaultv1.LockRequest{Profile: p.profile})
-						return "Every password manager is locked. The agent asks you to unlock one when it needs a login.", err
+						return "Every password manager is locked. The agent asks you to unlock one when it needs to sign in.", err
 					})
 				}
 				p.opened = true
@@ -204,7 +204,7 @@ func (p *page) open(target string) tea.Cmd {
 
 // What the area is and why it is safe, then while it holds nothing that nothing is saved yet
 func (p *page) intro() []string {
-	lines := []string{"Logins and cards the agent may fill into web pages. It never sees them."}
+	lines := []string{"Accounts and cards the agent may fill into web pages. It never sees them."}
 	if p.loaded && p.err == nil && len(p.state.GetItems()) == 0 {
 		lines = append(lines, "No items yet.")
 	}
@@ -263,7 +263,7 @@ func (p *page) cells(r row) []string {
 	return []string{"Key", opens, keyWords(p.state.GetKey())}
 }
 
-// Word of a kind of item after the article a sentence starts it with: A login, An address
+// Word of a kind of item after the article a sentence starts it with: A card, An account
 func withArticle(word string) string {
 	if word != "" && strings.ContainsRune("aeiou", rune(word[0])) {
 		return "An " + word
@@ -308,11 +308,11 @@ func (p *page) detail(r row) []string {
 		}
 		return lines
 	case r.add:
-		return []string{"Save a login, a card or an address the agent may fill in."}
+		return []string{"Save an account, a card or an address the agent may fill in."}
 	case r.source != nil:
-		return []string{"The logins kept in " + r.source.GetDisplayName() + ", which the agent may fill in while it is in use."}
+		return []string{"The accounts kept in " + r.source.GetDisplayName() + ", which the agent may fill in while it is in use."}
 	case r.lock:
-		return []string{"Forget every unlock, so the agent asks you again when it needs a login."}
+		return []string{"Forget every unlock, so the agent asks you again when it needs to sign in."}
 	}
 	return []string{"The key that encrypts what this vault keeps."}
 }
@@ -400,7 +400,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the vault and the option rows again at the person's asking, the hub saying so until the vault answers
 func (p *page) again() tea.Cmd {
-	p.hub.Busy("Reading the vault again…")
+	p.hub.Busy("Reading the vault again...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return tea.Batch(cmd, p.options.Load(nil))
@@ -443,7 +443,7 @@ func (p *page) remove(l *cards.List, item *vaultv1.Item) tea.Cmd {
 	question := cards.Question{Text: "Remove " + item.GetLabel() + "? The agent can no longer fill it in, and what it holds is gone for good.",
 		Verb: "Remove", Deletes: true}
 	l.Confirm(question, func() tea.Cmd {
-		return p.change("Removing "+item.GetLabel()+"…", func() (string, error) {
+		return p.change("Removing "+item.GetLabel()+"...", func() (string, error) {
 			_, err := p.service.Remove(p.kit.Env.Ctx, &vaultv1.RemoveRequest{Profile: p.profile, Handle: item.GetHandle()})
 			return "Removed " + item.GetLabel() + ".", err
 		})

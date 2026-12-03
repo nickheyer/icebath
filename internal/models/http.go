@@ -148,6 +148,11 @@ func noted(ctx context.Context, note func(*Unlisted)) {
 	}
 }
 
+// Refused reports whether the provider turned the listing's key away or could not be reached at all.
+func (u Unlisted) Refused() bool {
+	return u.Err != nil || u.Status == http.StatusUnauthorized || u.Status == http.StatusForbidden
+}
+
 // Why the provider with the name has no models of its own to pick, then what to do, in sentences a person reads
 func (u Unlisted) Reason(name string) string {
 	at := ""

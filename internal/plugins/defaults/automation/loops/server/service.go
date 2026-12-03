@@ -66,13 +66,14 @@ func (s *service) List(ctx context.Context, request *loopsv1.ListRequest) (*loop
 		if loop := entry.Loop; loop != nil {
 			out.Prompt, out.State, out.Cadence, out.Runs, out.Until = loop.Prompt, loop.Status, loop.cadence(), int32(loop.Fired), loop.Until
 			out.Times, out.Last, out.Reason, out.Running = int32(max(loop.Times, loop.MaxTicks)), stamp(loop.Last), loop.Reason, loop.Awaiting
+			out.Writable = loop.Writable
 			if loop.Status == active && !loop.Awaiting {
 				out.Next = stamp(loop.Next)
 			}
 		}
 		if beat := entry.Heartbeat; beat != nil {
 			out.Prompt, out.State, out.Cadence, out.Runs = beat.Prompt, beat.Status, "after "+strs.Span(beat.Interval)+" of quiet", int32(beat.Count)
-			out.Last, out.Running = stamp(beat.Last), beat.Awaiting
+			out.Last, out.Running, out.Writable = stamp(beat.Last), beat.Awaiting, beat.Writable
 		}
 		response.Loops = append(response.Loops, out)
 	}
@@ -105,6 +106,9 @@ func (s *service) SetLoop(ctx context.Context, request *loopsv1.SetLoopRequest) 
 	if err != nil {
 		return nil, refused(err)
 	}
+	if err := s.loops.Writable(ctx, cfg, request.GetSession(), KindLoop, request.GetWritable()); err != nil {
+		return nil, refused(err)
+	}
 	return &loopsv1.ChangeResponse{Message: said}, nil
 }
 
@@ -118,10 +122,13 @@ func (s *service) SetHeartbeat(ctx context.Context, request *loopsv1.SetHeartbea
 		return nil, err
 	}
 	if interval == 0 {
-		return nil, refused(errors.New("A heartbeat needs to say how long the chat sits idle before it comes back, such as 10m."))
+		return nil, refused(errors.New("A heartbeat needs to say how long the session sits idle before it comes back, such as 10m."))
 	}
 	said, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt())
 	if err != nil {
+		return nil, refused(err)
+	}
+	if err := s.loops.Writable(ctx, cfg, request.GetSession(), KindHeartbeat, request.GetWritable()); err != nil {
 		return nil, refused(err)
 	}
 	return &loopsv1.ChangeResponse{Message: said}, nil
@@ -139,7 +146,7 @@ func (s *service) Stop(ctx context.Context, request *loopsv1.LoopRequest) (*loop
 	return s.change(ctx, request, verbStop)
 }
 
-// Pauses, resumes or stops the loop or the heartbeat of the request's session, what the chat would be told of it
+// Pauses, resumes or stops the loop or the heartbeat of the request's session, what the session would be told of it
 func (s *service) change(ctx context.Context, request *loopsv1.LoopRequest, verb string) (*loopsv1.ChangeResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

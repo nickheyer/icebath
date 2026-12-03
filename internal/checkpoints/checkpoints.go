@@ -82,6 +82,8 @@ type Store struct {
 	// Each limit the settings write with a reference, by its key, as written: what is said of the limit in the place of what it comes to,
 	// so no message shows the value of a variable it names
 	said map[string]string
+	// Settings folder, whose record of restores every session of every profile working in a folder reads
+	settings string
 }
 
 // Folder of the profile's checkpoints
@@ -98,8 +100,9 @@ func Open(cfg *config.Config) *Store {
 		totalMB:   cfg.GetInt(checkpointsconfig.MaxTotalSize),
 		fileMB:    cfg.GetInt(checkpointsconfig.MaxFileSize),
 		// Longest one git step may take, held by its setting between ten and sixty seconds
-		timeout: cfg.GetDuration(checkpointsconfig.GitTimeout),
-		said:    referenced(cfg, checkpointsconfig.MaxTotalSize, checkpointsconfig.MaxFileSize, checkpointsconfig.GitTimeout),
+		timeout:  cfg.GetDuration(checkpointsconfig.GitTimeout),
+		said:     referenced(cfg, checkpointsconfig.MaxTotalSize, checkpointsconfig.MaxFileSize, checkpointsconfig.GitTimeout),
+		settings: cfg.Dir(),
 	}
 }
 
@@ -139,6 +142,9 @@ func hash(dir string) string {
 func ref(project string) string { return refPrefix + "/" + project }
 
 func (s *Store) index(project string) string { return filepath.Join(s.store(), indexDir, project) }
+
+// Primed reports whether the project's index exists, which makes its next snapshot incremental.
+func (s *Store) Primed(workdir string) bool { return fsx.Exists(s.index(hash(workdir))) }
 
 func (s *Store) meta(project string) string {
 	return filepath.Join(s.store(), projectDir, project+".json")

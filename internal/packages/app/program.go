@@ -118,7 +118,7 @@ func (p *page) programJobs(name string) []*job {
 		if build := program.GetBuild(); build != "" && program.GetPinned() != build {
 			jobs = append(jobs, &job{title: "Reset", about: "Go back to version " + build + ", the one this build of icebath pins", verb: "reset",
 				run: func(l *cards.List) tea.Cmd {
-					l.Confirm(cards.Question{Text: "Put " + name + " back on version " + build + ", for every profile of this computer?", Verb: "Reset"},
+					l.Confirm(cards.Question{Text: "Reset " + name + "?", Verb: "Reset"},
 						func() tea.Cmd {
 							return p.job("Resetting "+name, func(t *packagesv1.Terminal) (Stream, error) {
 								return p.service.Pin(p.kit.Env.Ctx, &packagesv1.PinRequest{Profile: p.profile, Terminal: t, Name: name})
@@ -188,7 +188,7 @@ func (p *page) removeJob(program *packagesv1.Program) *job {
 
 // Looks up the newest version of one program with a spinner, then asks before moving it there, or says it is up to date
 func (p *page) updateOne(l *cards.List, name string) tea.Cmd {
-	p.hub.Busy("Looking up the newest version of " + name + "…")
+	p.hub.Busy("Looking up the newest version of " + name + "...")
 	return tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.Updates(p.kit.Env.Ctx, &packagesv1.UpdatesRequest{Profile: p.profile, Names: []string{name}})
 		return func() tea.Cmd {
@@ -241,12 +241,8 @@ func (p *page) pin(name string) tea.Cmd {
 	if program := p.program(name); program != nil {
 		current = program.GetPinned()
 	}
-	example := current
-	if example == "" {
-		example = "1.2.3"
-	}
 	field := cards.Field{Label: "Version", Value: current, Select: true,
-		Help: "The version of " + name + " every profile of this computer uses from now on, such as " + example + ".",
+		Help: "The version of " + name + " every profile of this computer uses from now on.",
 		Check: func(value string) string {
 			switch value = strings.TrimSpace(value); {
 			case value == "":

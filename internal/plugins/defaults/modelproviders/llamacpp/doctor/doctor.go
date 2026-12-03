@@ -182,7 +182,7 @@ func (c checks) server(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 				Detail: fmt.Sprintf("port %d, %s engine", r.Port, r.Backend)})
 		}
 	case c.engine.Enabled():
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The local model server starts when a chat asks for a local model",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The local model server starts when a session asks for a local model",
 			Key: "stopped"})
 	}
 	restarts := 0

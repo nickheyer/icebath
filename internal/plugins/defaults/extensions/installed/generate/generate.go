@@ -401,7 +401,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 				About: "The image services of " + e.Title() + " and what each draws with", Into: extensionsconfig.Key})
 		}
 		settings := []config.Setting{{Key: o.model(), Title: "Model", About: "The model " + o.title() + " draws with.", Default: "",
-			Zero: "Its default", Picks: generationconfig.ImageModelOf(o.name)}}
+			Empty: true, Picks: generationconfig.ImageModelOf(o.name)}}
 		properties := generation.ImageTakes{Arguments: o.spec.GetArguments().AsMap()}.Properties()
 		for _, name := range slices.Sorted(maps.Keys(properties)) {
 			if setting, ok := argumentSetting(o.argument(name), name, properties[name]); ok {
@@ -421,7 +421,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 		for i := range out {
 			if out[i].Key == key {
 				out[i].Settings = append(out[i].Settings, config.Setting{Key: v.model(), Title: "Model",
-					About: "The model " + v.title() + " makes videos with.", Default: "", Zero: "Its default",
+					About: "The model " + v.title() + " makes videos with.", Default: "", Empty: true,
 					Picks: generationconfig.VideoModelOf(v.name)})
 			}
 		}
@@ -452,16 +452,16 @@ func argumentSetting(key, name string, property map[string]any) (config.Setting,
 	}
 	switch property["type"] {
 	case "integer":
-		setting.Default, setting.Least, setting.Most, setting.Zero = cast.ToInt(property["default"]), bound("minimum"), bound("maximum"), "Its default"
+		setting.Default, setting.Least, setting.Most, setting.Empty = cast.ToInt(property["default"]), bound("minimum"), bound("maximum"), true
 	case "number":
-		setting.Default, setting.Least, setting.Most, setting.Zero = cast.ToFloat64(property["default"]), bound("minimum"), bound("maximum"),
-			"Its default"
+		setting.Default, setting.Least, setting.Most, setting.Empty = cast.ToFloat64(property["default"]), bound("minimum"), bound("maximum"), true
 	case "boolean":
 		setting.Default = cast.ToBool(property["default"])
 	case "string":
-		setting.Default, setting.Zero = "", "Its default"
+		// Left empty, the service takes its own default, which only it knows
+		setting.Default, setting.Empty = "", true
 		if values, ok := property["enum"].([]any); ok && len(values) > 0 {
-			options := []config.Option{{Value: "", Title: "Its default", About: "What the service takes when none is set"}}
+			var options []config.Option
 			for _, value := range values {
 				if text, ok := value.(string); ok && text != "" {
 					options = append(options, config.Option{Value: text, Title: text})

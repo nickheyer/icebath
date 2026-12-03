@@ -84,7 +84,7 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 	return text, nil
 }
 
-// The setup summary to paste when asking for help, in a block a chat shows as it is: each key only as set, its ends with keys, which only
+// The setup summary to paste when asking for help, in a block a session shows as it is: each key only as set, its ends with keys, which only
 // the terminal app shows, as a chat may be read by others and keeps what it is sent
 func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given) (string, error) {
 	keys := false

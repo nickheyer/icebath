@@ -1,4 +1,4 @@
-// 1Password as a source of website logins for the vault, read through the op program once unlocked or with a service account token
+// 1Password as a source of website accounts for the vault, read through the op program once unlocked or with a service account token
 package vault
 
 import (
@@ -44,7 +44,7 @@ type manager struct {
 	// Service account token of the profile, which skips the unlock
 	service string
 	mu      sync.Mutex
-	// Vault each listed login is in, by its id
+	// Vault each listed account is in, by its id
 	vaults map[string]string
 }
 
@@ -181,7 +181,7 @@ func (m *manager) Items(ctx context.Context, session string) ([]vault.Item, erro
 	return out, nil
 }
 
-// Target of op item get for a listed login, naming the vault the listing said it is in
+// Target of op item get for a listed account, naming the vault the listing said it is in
 func (m *manager) selector(ctx context.Context, session, id string) ([]string, error) {
 	m.mu.Lock()
 	_, listed := m.vaults[id]
@@ -195,7 +195,7 @@ func (m *manager) selector(ctx context.Context, session, id string) ([]string, e
 	defer m.mu.Unlock()
 	in, listed := m.vaults[id]
 	if !listed {
-		return nil, errors.New("That 1Password login is no longer in the list. List the logins again, then pick it.")
+		return nil, errors.New("That 1Password account is no longer in the list. List the accounts again, then pick it.")
 	}
 	if in != "" {
 		return []string{id, "--vault", in}, nil

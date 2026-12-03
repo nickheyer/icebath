@@ -1,11 +1,10 @@
 package credentials
 
 import (
-	"errors"
-	"io/fs"
-	"os"
 	"sync"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Longest what was made of a file is used before the file is read again though it did not change, and the most files whose making is kept
@@ -15,57 +14,38 @@ const (
 )
 
 // What was made of files on this computer, such as the sign-in another program keeps in one, by the path of each: used again while the file
-// keeps its size, modification time and mode and for a minute at most, made again once any of them moves or the file comes or goes. What
-// this code writes to a file is seen at once, since a write forgets what was made of it. What is kept is what a read already holds in memory
-// as it is used, and only for that minute
+// keeps its version and for a minute at most, made again once it moves or the file comes or goes, and made on each use while the file
+// changed a moment ago, as a change right after it may keep its version. What this code writes to a file is seen at once, since a write
+// forgets what was made of it. What is kept is what a read already holds in memory as it is used, and only for that minute
 type Files[T any] struct {
 	mu   sync.Mutex
 	kept map[string]madeOf[T]
 }
 
-// What was made of a file, the stamp of the file it was made from and when
+// What was made of a file, the version of the file it was made from and when
 type madeOf[T any] struct {
-	stamp fileStamp
-	at    time.Time
-	value T
-}
-
-// Size, modification time and mode of a file, or that it is not there
-type fileStamp struct {
-	size int64
-	mod  int64
-	mode fs.FileMode
-	gone bool
-}
-
-// Stamp of the file at the path, false when it can't be told, such as for a folder that can't be read
-func stampOf(path string) (fileStamp, bool) {
-	info, err := os.Stat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return fileStamp{gone: true}, true
-	case err != nil:
-		return fileStamp{}, false
-	}
-	return fileStamp{size: info.Size(), mod: info.ModTime().UnixNano(), mode: info.Mode()}, true
+	version string
+	at      time.Time
+	value   T
 }
 
 // What read makes of the file at the path: what it made before while the file is as it was then and a minute has not passed, else made now
-// and kept
+// and kept once the file is settled
 func (f *Files[T]) Read(path string, read func() T) T {
-	stamp, known := stampOf(path)
-	if !known {
-		return read()
-	}
+	version, settled := fsx.Settled(path)
 	f.mu.Lock()
 	kept, ok := f.kept[path]
 	f.mu.Unlock()
-	if ok && kept.stamp == stamp && time.Since(kept.at) < fileKeep {
+	if settled && ok && kept.version == version && time.Since(kept.at) < fileKeep {
 		return kept.value
 	}
 	value := read()
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !settled {
+		delete(f.kept, path)
+		return value
+	}
 	if f.kept == nil {
 		f.kept = map[string]madeOf[T]{}
 	}
@@ -78,7 +58,7 @@ func (f *Files[T]) Read(path string, read func() T) T {
 		}
 		delete(f.kept, oldest)
 	}
-	f.kept[path] = madeOf[T]{stamp: stamp, at: time.Now(), value: value}
+	f.kept[path] = madeOf[T]{version: version, at: time.Now(), value: value}
 	return value
 }
 

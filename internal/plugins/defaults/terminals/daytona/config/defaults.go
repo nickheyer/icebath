@@ -16,12 +16,12 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "Key", About: "Your Daytona API key.", Help: "Get one at daytona.io.", Default: "", Env: []string{"DAYTONA_API_KEY"},
 				Secret: true},
-			{Key: Target, Title: "Region", About: "The region where Daytona sandboxes are made.", Default: "", Zero: "Your account's default",
+			{Key: Target, Title: "Region", About: "The region where Daytona sandboxes are made.", Default: "", Empty: true,
 				Env: []string{"DAYTONA_TARGET"}},
 			{Key: Image, Title: "Image", About: "The image that Daytona sandboxes start from.",
 				Help: "Left at the default, icebath builds its own sandbox image on Daytona.", Default: sandbox.Image, Env: []string{"TERMINAL_DAYTONA_IMAGE"}},
-			{Key: APIURL, Title: "Address", About: "The address of the Daytona API.", Default: "", Zero: "The standard address", Env: []string{"DAYTONA_API_URL"},
-				Advanced: true},
+			{Key: APIURL, Title: "Address", About: "The address of the Daytona API.", Default: StandardURL,
+				Env: []string{"DAYTONA_API_URL", "DAYTONA_SERVER_URL"}, Advanced: true},
 		},
 	}})
 }

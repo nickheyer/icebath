@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -40,7 +41,73 @@ func (r *Runner) Starting() []string {
 			out = append(out, profile)
 		}
 	}
+	r.mu.Lock()
+	if !slices.Equal(out, r.listed) {
+		r.listed = slices.Clone(out)
+		r.shift()
+	}
+	r.mu.Unlock()
 	return out
+}
+
+// Shifted returns a channel that closes once the profiles Starting lists change or a watched file changes.
+// A new profile, a claim that moved, a lifted stop and another icebath that starts or ends each close it.
+func (r *Runner) Shifted() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.shifted == nil {
+		r.shifted = make(chan struct{})
+	}
+	return r.shifted
+}
+
+// Watch adds files that close Shifted when they change, such as a jobs file another icebath may write.
+// The services watch looks at each file when the system reports a change, or every two seconds without a trusted watch.
+func (r *Runner) Watch(files func() []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.watching = append(r.watching, files)
+}
+
+// WatchDatabases adds database files that close Shifted when they change, and that the watch never opens.
+// Closing a second handle on a SQLite file drops the locks SQLite holds on it, so these files get a name watch.
+func (r *Runner) WatchDatabases(files func() []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dbWatching = append(r.dbWatching, files)
+}
+
+// shift closes the channel from Shifted while r.mu is locked.
+func (r *Runner) shift() {
+	if r.shifted != nil {
+		close(r.shifted)
+		r.shifted = nil
+	}
+}
+
+// watched returns the files that the Watch functions list now.
+func (r *Runner) watched() []string {
+	r.mu.Lock()
+	lists := slices.Clone(r.watching)
+	r.mu.Unlock()
+	return joinedFiles(lists)
+}
+
+// watchedDatabases returns the files that the WatchDatabases functions list now.
+func (r *Runner) watchedDatabases() []string {
+	r.mu.Lock()
+	lists := slices.Clone(r.dbWatching)
+	r.mu.Unlock()
+	return joinedFiles(lists)
+}
+
+// joinedFiles joins the files that each function lists now.
+func joinedFiles(lists []func() []string) []string {
+	var files []string
+	for _, list := range lists {
+		files = append(files, list()...)
+	}
+	return files
 }
 
 // Stops the runs of the profile going on in this icebath, every profile's for an empty one, as a stop of icebath comes into force, why as
@@ -63,6 +130,8 @@ func (r *Runner) Unheld() {
 	r.mu.Lock()
 	close(r.freed)
 	r.freed = make(chan struct{})
+	// The profiles the stop held start work again, so Shifted tells those that sleep
+	r.shift()
 	r.mu.Unlock()
 	r.nudge()
 }

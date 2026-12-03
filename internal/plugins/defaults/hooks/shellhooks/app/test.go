@@ -65,7 +65,7 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 		return nil
 	}
 	run := func(tool string) tea.Cmd {
-		p.hub.Busy("Running " + hook.GetCommand() + "…")
+		p.hub.Busy("Running " + hook.GetCommand() + "...")
 		return tui.Call(p.hub, func() (*hooksv1.TestResponse, error) {
 			return p.service.Test(p.kit.Env.Ctx, &hooksv1.TestRequest{Profile: p.profile, Event: hook.GetEvent(), Command: hook.GetCommand(), Tool: tool})
 		}, func(response *hooksv1.TestResponse) tea.Cmd {
@@ -112,7 +112,7 @@ func (p *page) testEvent() tea.Cmd {
 		event := choice.ID
 		data := func(tool string) tea.Cmd {
 			payload := cards.Field{ID: "payload", Label: "Your data", Check: object,
-				Help: "Fields laid over the sample, as JSON such as {\"command\": \"ls\"}.\nLeave empty to use the sample as it is."}
+				Help: "Fields laid over the sample, as JSON."}
 			return f.Ask("", []cards.Field{payload}, "Test", func(values map[string]string) tea.Cmd {
 				return p.runEvent(f, event, tool, strings.TrimSpace(values["payload"]))
 			})
@@ -131,7 +131,7 @@ func (p *page) testEvent() tea.Cmd {
 // Runs the hooks of the event on its sample and shows what each printed as the last step of the flow
 func (p *page) runEvent(f *tui.Flow, event, tool, payload string) tea.Cmd {
 	title := shellconfig.PointOf(event).Title
-	p.hub.Busy("Running the hooks of " + title + "…")
+	p.hub.Busy("Running the hooks of " + title + "...")
 	return tui.Call(p.hub, func() (*hooksv1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, &hooksv1.TestRequest{Profile: p.profile, Event: event, Tool: tool, Payload: payload})
 	}, func(response *hooksv1.TestResponse) tea.Cmd {
@@ -203,7 +203,7 @@ func (p *page) checkLines(c *hooksv1.Checked) []string {
 
 // Checks one hook and shows what was found on a page
 func (p *page) check(hook *hooksv1.Hook) tea.Cmd {
-	p.hub.Busy("Checking " + hook.GetCommand() + "…")
+	p.hub.Busy("Checking " + hook.GetCommand() + "...")
 	return tui.Call(p.hub, func() (*hooksv1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &hooksv1.CheckRequest{Profile: p.profile, Event: hook.GetEvent(), Command: hook.GetCommand()})
 	}, func(response *hooksv1.CheckResponse) tea.Cmd {
@@ -218,7 +218,7 @@ func (p *page) check(hook *hooksv1.Hook) tea.Cmd {
 
 // Checks every hook and shows what was found for each, under its command and event
 func (p *page) checkAll() tea.Cmd {
-	p.hub.Busy("Checking every hook…")
+	p.hub.Busy("Checking every hook...")
 	return tui.Call(p.hub, func() (*hooksv1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &hooksv1.CheckRequest{Profile: p.profile})
 	}, func(response *hooksv1.CheckResponse) tea.Cmd {

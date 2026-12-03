@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Completions, Title: "Completions", About: "Write the tab completions of icebath for each shell you use when it is set up.",
 				Help:    "Bash, zsh, fish and PowerShell then complete the commands, flags and arguments of icebath as you press tab.",
-				Default: true},
+				Default: false},
 		},
 	}})
 }

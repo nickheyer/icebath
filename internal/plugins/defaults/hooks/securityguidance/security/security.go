@@ -28,11 +28,11 @@ func off(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		finding := security.Finding{Key: "off", Severity: security.Low, Title: "Nothing warns of dangerous code the agent writes",
 			About: "Security guidance is off, so code with eval of input, shell commands built from strings, unsafe loads of untrusted data " +
 				"or TLS checks turned off goes into files with no word to the agent.",
-			Fix: "Turn on Warn of dangerous code in the Security guidance settings, and unset SECURITY_GUIDANCE_DISABLE in the profile's .env."}
+			Fix: "Turn on Dangerous code in the Security guidance settings, and unset SECURITY_GUIDANCE_DISABLE in the profile's .env."}
 		if cfg.GetBool(securityguidanceconfig.Enabled) {
 			return []security.Finding{finding}, nil
 		}
-		finding.Repairs = "Turns on Warn of dangerous code."
+		finding.Repairs = "Turns on Dangerous code."
 		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(securityguidanceconfig.Enabled, true); err != nil {
 				return "", err

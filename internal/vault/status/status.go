@@ -16,7 +16,7 @@ func Register(host *status.Status, va *vault.Vault) {
 	host.Register(report{vault: va})
 }
 
-// The autofill vault, in the full report: where its key is kept, and every password manager it reads logins from with how it stands
+// The autofill vault, in the full report: where its key is kept, and every password manager it reads accounts from with how it stands
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil

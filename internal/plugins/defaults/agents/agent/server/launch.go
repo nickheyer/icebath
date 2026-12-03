@@ -9,6 +9,7 @@ import (
 	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -85,16 +86,14 @@ func (a *Agent) launched(ctx context.Context, id string, launch *agentv1.Launch)
 	if len(values) == 0 && bare == nil && len(skills) == 0 {
 		return nil
 	}
-	r.mu.Lock()
-	overrides := r.overrides
-	r.mu.Unlock()
-	merged := overrides.Merge(values, bare)
-	change := merged.Change()
-	if len(skills) > 0 {
-		change.ModelConfig[skillsKey] = skills
-	}
-	if err := store.Update(ctx, id, change); err != nil {
+	merged, err := store.Configure(ctx, id, values, bare, false)
+	if err != nil {
 		return err
+	}
+	if len(skills) > 0 {
+		if err := store.Update(ctx, id, sessions.Change{ModelConfig: map[string]any{skillsKey: skills}}); err != nil {
+			return err
+		}
 	}
 	r.mu.Lock()
 	r.overrides = merged

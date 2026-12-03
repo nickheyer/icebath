@@ -39,7 +39,7 @@ const (
 	cookieMaxCount = 500
 )
 
-// Names of the camofox tools, which the views of the chat name too
+// Names of the camofox tools, which the views in a window name too
 const (
 	Navigate = "browser_navigate"
 	Snapshot = "browser_snapshot"
@@ -642,18 +642,14 @@ func netscape(body string) []map[string]any {
 	return cookies
 }
 
-// browser.camofox.cookies_dir, ~ expanded
-func (s *scope) cookiesDir() string {
-	raw := s.setting(camofoxconfig.CookiesDir)
-	if raw == "" {
-		raw = "~/.camofox/cookies"
-	}
-	return filepath.Clean(fsx.ExpandHome(raw))
-}
-
 // Cookies of a file inside the cookies folder, at most 5 MB, kept to the domain suffix
 func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error) {
-	base := fsx.Resolved(s.cookiesDir())
+	dir := s.cfg.GetPath(camofoxconfig.CookiesDir)
+	// A folder that is not a full path would fence the model into the folder icebath started in
+	if !filepath.IsAbs(dir) {
+		return nil, errors.New("Cookies under Camofox in /settings is not a full path to a folder. Set it there to import cookies.")
+	}
+	base := fsx.Resolved(dir)
 	outside := errors.New("cookies_path must be a relative path within the cookies directory")
 	if filepath.IsAbs(path) {
 		return nil, outside
@@ -825,7 +821,7 @@ func (r *registrant) Ended(env *tools.Env, session string) {
 	r.scope(context.Background(), env.Config, env).cleanupTask(session)
 }
 
-// Ends the sessions of a conversation as it closes, under every profile one ran in
+// Ends the browser sessions of an icebath session as it closes, under every profile one ran in
 func (r *registrant) release(ctx context.Context, session string) {
 	r.mu.Lock()
 	var profiles []string

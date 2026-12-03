@@ -16,26 +16,26 @@ import (
 
 // What a field is called and the line under it where it is typed, by its key; an identifier is called by what it is
 var fieldWords = map[string]struct{ title, help string }{
-	"label":               {"Name", "A name for you, such as GitHub work account."},
-	"origin":              {"Site", "The address of the site it is filled on, such as https://github.com."},
-	"identifier_type":     {"Signs in with", "What the login signs in with."},
-	"email":               {"Email address", "The email address you sign in with, such as you@example.com."},
-	"phone":               {"Phone number", "The phone number you sign in with, such as +1 555 0100."},
-	"username":            {"Username", "The username you sign in with."},
-	"password":            {"Password", "The password of the login. It is never shown again."},
+	"label":               {"Name", "A name for you."},
+	"origin":              {"Site", "The site's address, where it is filled in."},
+	"identifier_type":     {"Signs in with", "What you sign in to the account with."},
+	"email":               {"Email address", ""},
+	"phone":               {"Phone number", ""},
+	"username":            {"Username", ""},
+	"password":            {"Password", "It is never shown again."},
 	"otp_secret":          {"Authenticator key", "The setup key the site shows for two-step sign-in, or an otpauth:// link. It is never shown again."},
-	"card_number":         {"Card number", "The number on the front of the card. It is never shown again."},
-	"cardholder_name":     {"Name on the card", "The name on the card, such as Jane Doe."},
-	"exp_month":           {"Expiry month", "The month the card runs out, such as 04."},
-	"exp_year":            {"Expiry year", "The year the card runs out, such as 2029."},
+	"card_number":         {"Card number", "It is never shown again."},
+	"cardholder_name":     {"Name on the card", ""},
+	"exp_month":           {"Expiry month", ""},
+	"exp_year":            {"Expiry year", ""},
 	"cvc":                 {"Security code", "The three or four digits on the back of the card. It is never shown again."},
-	"billing_postal_code": {"Billing postal code", "The postal code of the address the card bills to, such as 12345."},
-	"address_line1":       {"Address line 1", "The street and number, such as 1 Main Street."},
-	"address_line2":       {"Address line 2", "The flat, floor or building, such as Flat 4."},
-	"city":                {"City", "The town or city, such as Springfield."},
-	"state":               {"State or region", "The state, county or region, such as Oregon."},
-	"postal_code":         {"Postal code", "The postal or ZIP code, such as 12345."},
-	"country":             {"Country", "The country, such as United States."},
+	"billing_postal_code": {"Billing postal code", ""},
+	"address_line1":       {"Address line 1", "The street and number."},
+	"address_line2":       {"Address line 2", "The flat, floor or building."},
+	"city":                {"City", ""},
+	"state":               {"State or region", ""},
+	"postal_code":         {"Postal code", ""},
+	"country":             {"Country", ""},
 }
 
 // Steps of the fields of a new item of each kind after its name and site, each a form of at most three fields under the line that says what
@@ -55,7 +55,7 @@ var steps = map[string][]struct {
 	},
 }
 
-// Title of a field, an identifier by what the login signs in with
+// Title of a field, an identifier by what the account signs in with
 func fieldTitle(key, identifier string) string {
 	if key == "identifier" {
 		key = identifier
@@ -66,7 +66,7 @@ func fieldTitle(key, identifier string) string {
 	return key
 }
 
-// Field of a form for one field of an item, typed into: a secret one never holds what is kept, an optional one says what empty does
+// formField returns a form field for one field of an item. A secret one never holds what is kept.
 func formField(f *vaultv1.Field, identifier, value string) cards.Field {
 	key := f.GetKey()
 	words := fieldWords[key]
@@ -76,9 +76,6 @@ func formField(f *vaultv1.Field, identifier, value string) cards.Field {
 	field := cards.Field{ID: key, Label: words.title, Value: value, Required: f.GetRequired(), Help: words.help}
 	if f.GetSecret() {
 		field.Kind, field.Value = cards.FieldSecret, ""
-	}
-	if !f.GetRequired() {
-		field.Help += " Leave it empty when there is none."
 	}
 	return field
 }
@@ -165,13 +162,16 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 			return cells
 		},
 		Detail: func(i int) []string {
-			switch r := shown[i]; {
+			r := shown[i]
+			switch {
 			case r.remove:
 				return []string{"Take " + item.GetItem().GetLabel() + " out of the vault for good."}
-			case r.key == "identifier":
+			case r.key == "identifier" && fieldWords[identifier()].help != "":
 				return []string{fieldWords[identifier()].help}
+			case r.key == "identifier" || fieldWords[r.key].help == "":
+				return nil
 			}
-			return []string{fieldWords[shown[i].key].help}
+			return []string{fieldWords[r.key].help}
 		},
 		Empty: func() string { return tui.Waiting(loaded, err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -201,7 +201,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 						"gone for good.", Verb: "Remove", Deletes: true}
 					l.Confirm(question, func() tea.Cmd {
 						label := item.GetItem().GetLabel()
-						p.hub.Busy("Removing " + label + "…")
+						p.hub.Busy("Removing " + label + "...")
 						return tui.Call(p.hub, func() (*vaultv1.RemoveResponse, error) {
 							return p.service.Remove(p.kit.Env.Ctx, &vaultv1.RemoveRequest{Profile: p.profile, Handle: handle})
 						}, func(*vaultv1.RemoveResponse) tea.Cmd {
@@ -216,7 +216,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 					}
 					return p.kit.Ask(p.hub, field.Label, field, "Save", save)
 				case r.key == "identifier_type":
-					return p.kit.PickFrom(p.hub, "Signs in with", []string{"What the login signs in with."}, "choose", identifierChoices(), identifier(),
+					return p.kit.PickFrom(p.hub, "Signs in with", []string{"What you sign in to the account with."}, "choose", identifierChoices(), identifier(),
 						func(choice tui.Choice) tea.Cmd { return save(choice.ID) })
 				}
 				field := formField(r.value.GetField(), identifier(), r.value.GetValue())
@@ -238,11 +238,11 @@ func (p *page) askField(field cards.Field, required bool, save func(value string
 	return p.kit.AskAny(p.hub, field.Label, field, "Save", save)
 }
 
-// What a field holds as its row shows it: a secret as dots, Not set for nothing
+// What a field holds as its row shows it: a secret as dots, nothing for an unset field
 func valueWords(value *vaultv1.Value) string {
 	switch {
 	case !value.GetSet():
-		return "Not set"
+		return ""
 	case value.GetField().GetSecret():
 		return "••••••••"
 	case value.GetField().GetKey() == "identifier_type":
@@ -251,7 +251,7 @@ func valueWords(value *vaultv1.Value) string {
 	return value.GetValue()
 }
 
-// What a login may sign in with, as a list to pick from
+// What an account may sign in with, as a list to pick from
 func identifierChoices() []tui.Choice {
 	choices := make([]tui.Choice, len(vault.IdentifierTypes))
 	for i, id := range vault.IdentifierTypes {
@@ -262,7 +262,7 @@ func identifierChoices() []tui.Choice {
 
 // Changes one field of an item, saying what changed, then reads the item and the vault again
 func (p *page) changeField(item *vaultv1.Item, field, value string, then func() tea.Cmd) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*vaultv1.AddResponse, error) {
 		return p.service.Change(p.kit.Env.Ctx, &vaultv1.ChangeRequest{Profile: p.profile, Handle: item.GetHandle(), Field: field, Value: value})
 	}, func(changed *vaultv1.AddResponse) tea.Cmd {
@@ -274,7 +274,7 @@ func (p *page) changeField(item *vaultv1.Item, field, value string, then func() 
 	})
 }
 
-// Adds an item in steps: its kind, its name and site, then its fields in forms of at most three, a login first picking what it signs in
+// Adds an item in steps: its kind, its name and site, then its fields in forms of at most three, an account first picking what it signs in
 // with. Nothing is saved until the last step is answered and the vault takes it
 func (p *page) add() tea.Cmd {
 	if p.state == nil {
@@ -307,7 +307,7 @@ func (p *page) add() tea.Cmd {
 			if kind.GetKind() != "login" {
 				return p.fields(f, "", request, batches(kind), 0)
 			}
-			return f.Pick("What the login signs in with.", identifierChoices(), "", func(choice tui.Choice) tea.Cmd {
+			return f.Pick("What you sign in to the account with.", identifierChoices(), "", func(choice tui.Choice) tea.Cmd {
 				request.Values["identifier_type"] = choice.ID
 				return p.fields(f, choice.ID, request, batches(kind), 0)
 			})
@@ -321,7 +321,7 @@ type batch struct {
 	fields []*vaultv1.Field
 }
 
-// Forms of the fields of a new item of the kind after its name and site: those its steps name, then the rest three at a time; what a login
+// Forms of the fields of a new item of the kind after its name and site: those its steps name, then the rest three at a time; what an account
 // signs in with is picked before them
 func batches(kind *vaultv1.Kind) []batch {
 	byKey := map[string]*vaultv1.Field{}
@@ -374,7 +374,7 @@ func (p *page) fields(f *tui.Flow, identifier string, request *vaultv1.AddReques
 		if !last {
 			return p.fields(f, identifier, request, forms, at+1)
 		}
-		p.hub.Busy("Saving " + request.GetLabel() + "…")
+		p.hub.Busy("Saving " + request.GetLabel() + "...")
 		return tui.Call(p.hub, func() (*vaultv1.AddResponse, error) {
 			return p.service.Add(p.kit.Env.Ctx, request)
 		}, func(added *vaultv1.AddResponse) tea.Cmd {

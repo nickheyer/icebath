@@ -11,6 +11,7 @@ import (
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // What an entry of the allowlist names: a kind of risky action, a pattern of commands or one command exactly. Every page and command lists
@@ -70,76 +71,69 @@ func kindOf(entry string, kinds map[string]config.Option) string {
 	return KindCommand
 }
 
+// What an entry of the allowlist names by what it reads as for use: the broadest kind among them, as an entry lets through all of them,
+// and by its text as written when it reads as nothing, such as one whose variable is not set
+func kindOfAll(written string, used []string, kinds map[string]config.Option) string {
+	if len(used) == 0 {
+		return kindOf(written, kinds)
+	}
+	kind := KindCommand
+	for _, each := range used {
+		if found := kindOf(each, kinds); place(found) < place(kind) {
+			kind = found
+		}
+	}
+	return kind
+}
+
 // Place of a kind of entry in the listing of the allowlist
 func place(kind string) int {
 	return slices.Index([]string{KindAction, KindPattern, KindCommand}, kind)
 }
 
-// One item of a list of text the profile's settings keep, such as an entry of the allowlist or of the blocked commands: as the settings
-// hold it, which a change of another item writes back as it is; its text as a person wrote it, every ${NAME} kept, which is what a person
-// is shown and what a change starts from; and its text as it is read for use, each reference read as the variable it names, which is what a
-// command is matched against
-type item struct {
-	raw           any
-	written, used string
+// Items of the list of text under the key, such as the allowlist or the blocked commands, in the order the settings hold them: each as the
+// settings hold it, which a change of another item writes back as it is; as a person wrote it, every ${NAME} kept, which is what a person
+// is shown and what a change starts from; and as it reads for use, which is what a command is matched against. A list written as one text
+// is one item for each of its lines, never one for each of its words
+func items(cfg *config.Config, key string) []config.Item {
+	return cfg.Items(key)
 }
 
-// Items of the list of text under the key, in the order the settings hold them, each as written and as read for use. A list written as one
-// text is a list of that one item, never of its words
-func items(cfg *config.Config, key string) []item {
-	raw := listOf(cfg.Written(key))
-	used := listOf(cfg.Get(key))
-	out := make([]item, len(raw))
-	for i, each := range raw {
-		out[i] = item{raw: each, written: cast.ToString(each)}
-		out[i].used = out[i].written
-		if i < len(used) {
-			out[i].used = cast.ToString(used[i])
+// The texts the item reads as for use, trimmed, empty ones left out
+func uses(held config.Item) []string {
+	var out []string
+	for _, used := range held.Used {
+		if used = strings.TrimSpace(used); used != "" {
+			out = append(out, used)
 		}
 	}
 	return out
 }
 
-// Items of a list as the settings read it, a value alone being a list of one and nothing a list of none
-func listOf(value any) []any {
-	switch v := value.(type) {
-	case nil:
-		return nil
-	case []any:
-		return slices.Clone(v)
-	case []string:
-		out := make([]any, len(v))
-		for i, text := range v {
-			out[i] = text
-		}
-		return out
-	}
-	return []any{value}
+// Whether the item is the entry alone: written as it, or reading as it and as nothing else
+func alone(each config.Item, entry string) bool {
+	used := uses(each)
+	return strings.TrimSpace(each.Written) == entry || len(used) == 1 && used[0] == entry
 }
 
 // The items as the settings hold them, each written back as it is
-func raws(held []item) []any {
+func raws(held []config.Item) []any {
 	out := make([]any, len(held))
 	for i, each := range held {
-		out[i] = each.raw
+		out[i] = each.Raw
 	}
 	return out
 }
 
 // How many entries the items come to as Listed lists them: each text as written once, empty ones left out
-func count(held []item) int {
+func count(held []config.Item) int {
 	seen := map[string]bool{}
 	for _, each := range held {
-		if text := strings.TrimSpace(each.written); text != "" {
+		if text := strings.TrimSpace(each.Written); text != "" {
 			seen[text] = true
 		}
 	}
 	return len(seen)
-}
-
-// Whether the item is the entry, as a person wrote it or as it reads where it refers to a variable
-func (i item) is(entry string) bool {
-	return strings.TrimSpace(i.written) == entry || strings.TrimSpace(i.used) == entry
 }
 
 // Every entry of the profile's allowlist, in its order
@@ -157,18 +151,18 @@ func (a *Approvals) Listed(cfg *config.Config, kinds []config.Option) []Entry {
 	var out []Entry
 	seen := map[string]bool{}
 	for _, held := range items(cfg, approvalsconfig.Allowlist) {
-		value, used := strings.TrimSpace(held.written), strings.TrimSpace(held.used)
+		value := strings.TrimSpace(held.Written)
 		if value == "" || seen[value] {
 			continue
 		}
 		seen[value] = true
 		referring := config.Referencing(value)
-		entry := Entry{Value: value, Kind: kindOf(used, known), Title: value}
+		entry := Entry{Value: value, Kind: kindOfAll(value, uses(held), known), Title: value}
 		switch entry.Kind {
 		case KindAction:
 			entry.Through = "Every action of this kind"
 			if !referring {
-				kind := known[used]
+				kind := known[value]
 				entry.Title, entry.About = kind.Title, kind.About
 			}
 		case KindPattern:
@@ -203,7 +197,7 @@ func (a *Approvals) Allow(cfg *config.Config, entries []string) ([]string, int, 
 	var added []string
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
-		if entry == "" || slices.Contains(added, entry) || slices.ContainsFunc(held, func(each item) bool { return each.is(entry) }) {
+		if entry == "" || slices.Contains(added, entry) || slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(entry) }) {
 			continue
 		}
 		added = append(added, entry)
@@ -231,7 +225,7 @@ func (a *Approvals) Forbid(cfg *config.Config, entries []string) ([]string, erro
 	var added []string
 	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
-		if entry == "" || slices.Contains(added, entry) || slices.ContainsFunc(held, func(each item) bool { return each.is(entry) }) {
+		if entry == "" || slices.Contains(added, entry) || slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(entry) }) {
 			continue
 		}
 		added = append(added, entry)
@@ -247,15 +241,28 @@ func (a *Approvals) Forbid(cfg *config.Config, entries []string) ([]string, erro
 }
 
 // Takes command globs out of the profile's list of commands blocked always, every other item kept exactly as it is written; whether it took
-// anything out
+// anything out. A glob that an item blocks among others, such as one of the globs a variable it refers to holds, is refused and nothing is
+// taken out, as taking the item out would let the others through too
 func (a *Approvals) Unforbid(cfg *config.Config, entries []string) (bool, error) {
 	a.allow.Lock()
 	defer a.allow.Unlock()
 	held := items(cfg, approvalsconfig.Deny)
 	kept := []any{}
 	for _, each := range held {
-		if !slices.ContainsFunc(entries, each.is) {
-			kept = append(kept, each.raw)
+		switch {
+		case slices.ContainsFunc(entries, func(entry string) bool { return alone(each, strings.TrimSpace(entry)) }):
+		case slices.ContainsFunc(entries, each.Is):
+			var named []string
+			for _, entry := range entries {
+				if each.Is(entry) {
+					named = append(named, strings.TrimSpace(entry))
+				}
+			}
+			written := strings.TrimSpace(each.Written)
+			return false, fmt.Errorf("%s blocks more than %s, so nothing was unblocked. Change %s itself.", written, strs.Or(named),
+				written)
+		default:
+			kept = append(kept, each.Raw)
 		}
 	}
 	if len(kept) == len(held) {
@@ -279,8 +286,8 @@ func (a *Approvals) Disallow(cfg *config.Config, entries []string) (bool, error)
 	held := items(cfg, approvalsconfig.Allowlist)
 	kept := []any{}
 	for _, each := range held {
-		if !slices.ContainsFunc(gone, each.is) {
-			kept = append(kept, each.raw)
+		if !slices.ContainsFunc(gone, each.Is) {
+			kept = append(kept, each.Raw)
 		}
 	}
 	if len(kept) == len(held) {
@@ -297,9 +304,9 @@ func (a *Approvals) Change(cfg *config.Config, old, entry string) error {
 	defer a.allow.Unlock()
 	old, entry = strings.TrimSpace(old), strings.TrimSpace(entry)
 	held := items(cfg, approvalsconfig.Allowlist)
-	match := func(each item) bool { return strings.TrimSpace(each.written) == old }
+	match := func(each config.Item) bool { return strings.TrimSpace(each.Written) == old }
 	if !slices.ContainsFunc(held, match) {
-		match = func(each item) bool { return strings.TrimSpace(each.used) == old }
+		match = func(each config.Item) bool { return alone(each, old) }
 	}
 	at := slices.IndexFunc(held, match)
 	switch {
@@ -308,6 +315,10 @@ func (a *Approvals) Change(cfg *config.Config, old, entry string) error {
 	case entry == old:
 		return nil
 	case at < 0:
+		if within := slices.IndexFunc(held, func(each config.Item) bool { return each.Is(old) }); within >= 0 {
+			return fmt.Errorf("%s is allowed through %s, which allows more than it. Change %s instead.", old,
+				strings.TrimSpace(held[within].Written), strings.TrimSpace(held[within].Written))
+		}
 		return fmt.Errorf("%s is no longer allowed, so there is nothing to change.", old)
 	}
 	list := make([]any, 0, len(held))
@@ -316,10 +327,10 @@ func (a *Approvals) Change(cfg *config.Config, old, entry string) error {
 		case i == at:
 			list = append(list, entry)
 		case match(each):
-		case each.is(entry):
+		case each.Is(entry):
 			return fmt.Errorf("%s is allowed already.", entry)
 		default:
-			list = append(list, each.raw)
+			list = append(list, each.Raw)
 		}
 	}
 	return cfg.Set(approvalsconfig.Allowlist, list)
@@ -340,7 +351,11 @@ func (a *Approvals) writeAllowlist(cfg *config.Config, key string, value any) (b
 	_, setting, _ := cfg.Setting(approvalsconfig.Allowlist)
 	// A list of text is checked as the list of anything it is read as
 	if texts, ok := value.([]string); ok {
-		value = listOf(texts)
+		list := make([]any, len(texts))
+		for i, text := range texts {
+			list[i] = text
+		}
+		value = list
 	}
 	checked, err := setting.Check(value)
 	if err != nil {
@@ -359,8 +374,8 @@ func (a *Approvals) writeAllowlist(cfg *config.Config, key string, value any) (b
 			continue
 		}
 		seen = append(seen, entry)
-		if at := slices.IndexFunc(held, func(each item) bool { return each.written == text }); at >= 0 {
-			list = append(list, held[at].raw)
+		if at := slices.IndexFunc(held, func(each config.Item) bool { return each.Written == text }); at >= 0 {
+			list = append(list, held[at].Raw)
 		} else {
 			list = append(list, entry)
 		}
@@ -490,7 +505,7 @@ func (a *Approvals) Skip(id string, on bool) (string, error) {
 	return SkipNote(on), nil
 }
 
-// Why nothing asks while icebath runs, which wins over Mode and over a chat that asks again
+// Why nothing asks while icebath runs, which wins over Mode and over a session that asks again
 const launched = "icebath started with ICEBATH_YOLO_MODE set, so no session asks until icebath starts again."
 
 // What skipping approvals in a session says once it changed
@@ -501,7 +516,7 @@ func SkipNote(on bool) string {
 	return approvalsconfig.SkipTitle + " is now Off. The agent asks again before risky commands."
 }
 
-// What a chat says when it opens on a session whose record kept skipping approvals
+// What a window says when it opens on a session whose record kept skipping approvals
 func SkipKept() string {
 	return approvalsconfig.SkipTitle + " is still On. The agent runs every command without asking."
 }

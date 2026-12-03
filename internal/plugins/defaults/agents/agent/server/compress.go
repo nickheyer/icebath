@@ -3,11 +3,9 @@ package server
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -28,14 +26,11 @@ import (
 )
 
 const (
-	// Life of the session's compression lock, refreshed while a compression runs
-	compressionLease   = 120 * time.Second
-	compressionRefresh = 30 * time.Second
 	// Wait for a compression the watchdog gave up on to let go before going on without it
 	cancelGrace = 5 * time.Second
 	// Compressions running at once over every session, beyond which one is refused for the cycle
 	compressionSlots = 4
-	// Recent exchanges a manual compression of the start of the chat keeps whole, and the most it keeps
+	// Recent exchanges a manual compression of the start of the session keeps whole, and the most it keeps
 	keepLast    = 2
 	maxKeepLast = 100
 )
@@ -52,7 +47,7 @@ type compressing struct {
 	// The cooldown after a failed summary is not consulted
 	bypass     bool
 	aggressive bool
-	// Exchanges at the end kept whole outside the compression, 0 to compress the whole chat
+	// Exchanges at the end kept whole outside the compression, 0 to compress the whole session
 	keep int
 	// Made beside the session's own work, such as the cleanup of a chat before a reply: on an engine of its own, whatever the engine's
 	// trigger says, tried once within the limits given in place of the settings', stored in the session's place whatever the settings
@@ -75,7 +70,7 @@ type compressed struct {
 	result        *contexts.Result
 }
 
-// Compresses the session's conversation with its engine under the session's compression lock and the watchdog, storing the result in
+// Compresses the session's messages with its engine under the session's compression lock and the watchdog, storing the result in
 // place or in a continuation of the session. The turn calls it with the lease of its turn held
 func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, ask compressing) (compressed, error) {
 	store, err := a.store()
@@ -96,42 +91,17 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		out.reason = "saturated"
 		return out, nil
 	}
-	holder := fmt.Sprintf("pid=%d:backend=%s:session=%s:nonce=%s", os.Getpid(), a.life.backend.ID, env.Session, rand.Text()[:8])
-	acquired, err := store.AcquireCompression(ctx, env.Session, holder, compressionLease)
-	if err != nil {
-		return out, err
-	}
-	if !acquired {
-		other, _ := store.CompressionHolder(ctx, env.Session)
+	// Only the process that runs a session compresses it, one compression of it at a time
+	release, taken := a.compressionOf(env.Session)
+	if !taken {
 		r.mu.Lock()
-		r.cx.deferred = "lock:" + cmp.Or(other, "unconfirmed")
+		r.cx.deferred = "lock:another compression of this session"
 		r.mu.Unlock()
-		log.Info().Msgf("Compression skipped: compression lock held by another path (session=%s holder=%s)", env.Session,
-			cmp.Or(other, "unconfirmed"))
+		log.Info().Msgf("Compression skipped: another compression of the session runs (session=%s)", env.Session)
 		out.reason = "lock"
 		return out, nil
 	}
-	refreshing, stopRefresh := context.WithCancel(context.WithoutCancel(ctx))
-	go func() {
-		ticker := time.NewTicker(compressionRefresh)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-refreshing.Done():
-				return
-			case <-ticker.C:
-				if ok, err := store.RefreshCompression(refreshing, env.Session, holder, compressionLease); err != nil || !ok {
-					log.Warn().Str("session", env.Session).Err(err).Msg("Session compression lock lost")
-				}
-			}
-		}
-	}()
-	defer func() {
-		stopRefresh()
-		if err := store.ReleaseCompression(context.WithoutCancel(ctx), env.Session, holder); err != nil {
-			log.Debug().Str("session", env.Session).Err(err).Msg("Could not release the session compression lock")
-		}
-	}()
+	defer release()
 	if tip, err := store.Tip(ctx, env.Session); err == nil && tip != "" && tip != env.Session {
 		// What works beside the session leaves moving it on to its own work
 		if ask.beside {
@@ -157,6 +127,11 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 			}
 			return out, nil
 		}
+	}
+	// Where the transcript stands is read before its messages, so a change of them in place before the summary is stored refuses it
+	_, _, revision, err := store.TranscriptMark(ctx, env.Session)
+	if err != nil {
+		return out, err
 	}
 	history, err := store.Messages(ctx, env.Session, sessions.Model)
 	if err != nil {
@@ -248,10 +223,19 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		out.reason = "refused"
 		return out, nil
 	}
-	rotated, err := a.commit(ctx, r, store, env, history, list, holder, ask.beside || settings.GetBool(contextsconfig.InPlace))
+	rotated, err := a.commit(ctx, r, store, env, history, list, revision, ask.beside || settings.GetBool(contextsconfig.InPlace))
 	if err != nil {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
+		}
+		// The transcript was changed in place while the summary was made, so the summary of what it held then is let go; the next
+		// compression summarizes what it holds now
+		if errors.Is(err, sessions.ErrStale) {
+			log.Info().Msgf("Compression let go: the transcript changed while it was summarized (session=%s)", env.Session)
+			engine.Settled(contexts.Outcome{Refused: true})
+			a.telemetry(env, ask, result, "aborted", "stale", len(history), len(history))
+			out.reason = "stale"
+			return out, nil
 		}
 		log.Warn().Msgf("Session DB compression split failed — new session will NOT be indexed: %s", err)
 		engine.Settled(contexts.Outcome{Failure: err.Error()})
@@ -292,10 +276,7 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, request *contexts.Request,
 	restore func()) (*contexts.Result, error) {
 	idle := max(settings.GetDuration(contextsconfig.IdleTimeout), 0)
-	ceiling := max(settings.GetDuration(contextsconfig.TotalCeiling), 0)
-	if ceiling <= 0 {
-		ceiling = 600 * time.Second
-	}
+	ceiling := settings.GetDuration(contextsconfig.TotalCeiling)
 	if idle <= 0 {
 		return engine.Compress(ctx, env, request)
 	}
@@ -523,8 +504,8 @@ func same(a, b []*sessionsv1.Message) bool {
 	return slices.EqualFunc(a, b, func(x, y *sessionsv1.Message) bool { return proto.Equal(x, y) })
 }
 
-// Start of the chat to compress and the end kept whole: from the keep-th last message of the person on; the whole chat and nothing kept
-// when that would leave nothing to compress
+// Start of the session to compress and the end kept whole: from the keep-th last message of the person on; the whole session and nothing
+// kept when that would leave nothing to compress
 func splitKeep(history []*sessionsv1.Message, keep int) ([]*sessionsv1.Message, []*sessionsv1.Message) {
 	boundary, seen := 0, 0
 	for i := len(history) - 1; i >= 0; i-- {
@@ -745,22 +726,19 @@ func withUserTurn(original, list []*sessionsv1.Message) []*sessionsv1.Message {
 }
 
 // Stores the compacted list: in place of the session's messages up to the one given, as inPlace says, or in a new session continuing it;
-// the id of the new session, empty for in place
+// the id of the new session, empty for in place. Either is refused with sessions.ErrStale when the transcript was changed in place since
+// the revision it was read at
 func (a *Agent) commit(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, list []*sessionsv1.Message,
-	holder string, inPlace bool) (string, error) {
+	revision int64, inPlace bool) (string, error) {
 	through := history[len(history)-1].GetId()
 	stored := storable(history, list, inPlace)
-	guard := sessions.Guard{Compression: holder}
-	r.mu.Lock()
-	turn := r.busy
-	r.mu.Unlock()
-	if turn {
-		guard.Turn = a.holder(r)
-	}
+	// No other change of the transcript is written or told while the compaction is stored
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	if inPlace {
-		return "", store.Compact(ctx, env.Session, through, stored, guard)
+		return "", store.Compact(ctx, env.Session, through, revision, stored)
 	}
-	child, err := store.Continue(ctx, env.Session, &sessionsv1.Session{Model: env.Route.Model}, stored)
+	child, err := store.Continue(ctx, env.Session, revision, &sessionsv1.Session{Model: env.Route.Model}, stored)
 	if err != nil {
 		return "", err
 	}
@@ -790,26 +768,20 @@ func storable(history, list []*sessionsv1.Message, inPlace bool) []*sessionsv1.M
 	return out
 }
 
-// Moves the run onto the session its conversation goes on in after a compression continued it there: the turn lease, the approvals and
-// the windows watching it go with it
+// Moves the run onto the session its conversation goes on in after a compression continued it there: the session is this process's to run,
+// and the approvals and the windows watching it go with it
 func (a *Agent) adopt(ctx context.Context, r *run, next string) error {
 	store, err := a.store()
 	if err != nil {
 		return err
 	}
-	r.mu.Lock()
-	previous, turn := r.sessionID(), r.busy
-	r.mu.Unlock()
+	previous := r.sessionID()
 	if previous == next {
 		return nil
 	}
-	if turn {
-		if acquired, err := store.AcquireTurn(ctx, next, a.holderOf(next), leaseTTL); err != nil {
-			return err
-		} else if !acquired {
-			return fmt.Errorf("Another running icebath holds the session %s, which this one went on in after it was summarized. Close it there, "+
-				"then try again.", next)
-		}
+	// The store gave the continuation to this process as it made it; one found already made is taken here
+	if err := store.Own(ctx, next); err != nil {
+		return err
 	}
 	yolo := a.approvals.Yolo(previous)
 	a.mu.Lock()
@@ -838,11 +810,7 @@ func (a *Agent) adopt(ctx context.Context, r *run, next string) error {
 	}
 	// The standing goal goes on in the new session
 	a.moveGoal(context.WithoutCancel(ctx), store, previous, next)
-	if turn {
-		if err := store.ReleaseTurn(context.WithoutCancel(ctx), previous, a.holderOf(previous)); err != nil {
-			log.Debug().Str("session", previous).Err(err).Msg("Could not release the turn lease of the compressed session")
-		}
-	}
+	a.stir()
 	log.Info().Msgf("Compression continued session %s in %s", previous, next)
 	r.mu.Lock()
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: next}})

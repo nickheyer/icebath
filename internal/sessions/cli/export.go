@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -37,7 +35,7 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
-			request := &sessionsv1.SaveRequest{Format: format, Session: sessionID, Profile: picked.Picked(r.ctx()), Prompts: only != "",
+			request := &sessionsv1.SaveRequest{Format: format, Session: sessionID, Prompts: only != "",
 				Redact: redactFlag, Raw: noRedact, Lineage: lineage == "logical", Upload: upload, Public: public, DeleteAfter: deleteAfter,
 				Force: force, DryRun: f.dryRun}
 			// The token of this shell goes to the server only for an upload, which takes the profile's when the shell has none
@@ -130,7 +128,7 @@ func (r *run) preview(request *sessionsv1.SaveRequest, list []*sessionsv1.Sessio
 	r.printf("Would export %s, %s. Nothing was written, because you passed --dry-run.", strs.Count(len(list), "session"), what)
 	var table [][]string
 	for _, s := range list[:min(100, len(list))] {
-		table = append(table, []string{s.GetId(), cmp.Or(s.GetSource(), "Unknown")})
+		table = append(table, []string{s.GetId(), s.GetSource()})
 	}
 	cli.NewConsole(r.cmd).Table([]string{"ID", "Source"}, table)
 	if len(list) > 100 {

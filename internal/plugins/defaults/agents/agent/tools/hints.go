@@ -62,7 +62,8 @@ func (h *Hints) Add(ctx context.Context, def tools.Def, call *tools.Call, _ stri
 		return ""
 	}
 	cfg := env.Config
-	if !cfg.GetBool(agentconfig.SubdirectoryHints) || cfg.GetBool(agentconfig.IgnoreRules) {
+	// A subagent always has IgnoreRules on. Its spawn copies the parent's hints choice into SubdirectoryHints.
+	if !cfg.GetBool(agentconfig.SubdirectoryHints) || cfg.GetBool(agentconfig.IgnoreRules) && env.Delegated == nil {
 		return ""
 	}
 	paths, command := reached(def, call)

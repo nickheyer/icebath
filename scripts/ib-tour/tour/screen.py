@@ -1,25 +1,17 @@
-"""Reading a screen of the app from the text of the terminal: the window or dialog in front with its trail of names, the buttons along its
-bottom edge, the row its marker stands on, and the text inside it. The app draws every window the same way, which is what is read here:
-a frame whose top edge names it after a notch when it is the one in front, a trail of the views opened inside it, and its buttons with
-their keys on its bottom edge."""
-
 import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass, field
 
-# Glyphs of the style the app wears unless told otherwise, as pkg/ui/theme names them
 NOTCH, BACK, FORWARD, CLOSE, ELLIPSIS = "▍", "❮", "❯", "✕", "⋯"
 CORNERS = {"┌": ("┐", "└", "┘"), "╭": ("╮", "╰", "╯"), "┏": ("┓", "┗", "┛"), "╔": ("╗", "╚", "╝")}
 RULES = "─━═"
 SIDES = "│┃║"
-# Marks a toast opens with, by how serious it is
 TOAST = "◈✓◬✘"
 
 
 @dataclass(frozen=True)
 class Glyphs:
-    """What a style of the app draws its frames and markers with."""
     notch: str
     cursor: str
     back: str
@@ -30,25 +22,28 @@ class Glyphs:
 
 
 DRAWN = Glyphs(NOTCH, NOTCH, BACK, FORWARD, RULES, SIDES, TOAST)
-# The style for terminals without box drawing, which draws everything in ASCII
 PLAIN = Glyphs("|", ">", "<", ">", "-", "|", "*+!x")
-# The top left corner of a frame of every style, with its top right and bottom left ones and the glyphs of its style
 FRAMES = {**{corner: (right, low, DRAWN) for corner, (right, low, _) in CORNERS.items()}, "+": ("+", "+", PLAIN)}
 
-# Words a button shows after its label that are the key that presses it
-_KEY = re.compile(r"^(?:(?:ctrl|alt|shift|super)\+)*(?:[a-z0-9]|f\d{1,2}|enter|esc|tab|space|backspace|delete|insert|home|end|pgup|pgdown|up|"
-                  r"down|left|right|[^\w\s])$")
+_KEY = re.compile(r"^(?:(?:ctrl|alt|shift|super)\+)*(?:[A-Za-z0-9]|f\d{1,2}|enter|esc|tab|space|backspace|delete|insert|home|end|pgup|pgdown|"
+                  r"up|down|left|right|[^\w\s])$")
+_LEAD = re.compile(r"^(?:(?:ctrl|alt|shift|super)\+)+\S+$")
+
+
+def _split(words):
+    parts = words.split(" ")
+    if len(parts) >= 3 and _KEY.match(parts[-1]) and _LEAD.match(parts[-2]):
+        return " ".join(parts[:-2]), " ".join(parts[-2:])
+    if len(parts) >= 2 and _KEY.match(parts[-1]):
+        return " ".join(parts[:-1]), parts[-1]
+    return words, ""
 
 
 def _keyed(words):
-    """Whether the words of a button end in the key that presses it."""
-    return " " in words and bool(_KEY.match(words.rsplit(" ", 1)[1]))
+    return _split(words)[1] != ""
 
 
 def cells(line, cols):
-    """The line as the cells of the terminal: one text per column, empty for the second column of a wide character, so a position in the
-    list is a column of the screen."""
-    # A line of as many characters as the screen has columns has one in each
     if len(line) == cols:
         return list(line)
     out = []
@@ -72,7 +67,6 @@ class Button:
 
 @dataclass
 class Front:
-    """The window or dialog in front."""
     top: int
     left: int
     bottom: int
@@ -94,8 +88,6 @@ class Front:
         return None
 
     def panes(self):
-        """Columns of the body each list of the view lies between, as (first, past the last): one pair for a plain view, two for a menu,
-        whose areas stand at the left, a line down the body between them and its page. The areas come first."""
         if not self.body:
             return []
         width = len(self.body[0])
@@ -106,8 +98,6 @@ class Front:
         return [(0, width)]
 
     def marked(self):
-        """Rows the marker of a selection stands on, as (pane, row of the body, text of the row after the marker): the mark of the
-        style with nothing before it in its pane."""
         found = []
         for pane, (first, last) in enumerate(self.panes()):
             for index, row in enumerate(self.body):
@@ -119,8 +109,6 @@ class Front:
         return found
 
     def selected(self):
-        """The row the keys act on: the marked row of the page of a menu once the keys are in the page, as the trail says, else the
-        marked row of the first list. As (pane, row of the body, text), None when no row is marked there."""
         marked = self.marked()
         if len(marked) == 1:
             return marked[0]
@@ -133,16 +121,12 @@ class Front:
 
 
 class Screen:
-    """One screen of the terminal as text, laid out in cells."""
-
     def __init__(self, lines, cols):
         self.cols = cols
         self.rows = [cells(line, cols) for line in lines]
         self.lines = ["".join(row) for row in self.rows]
 
     def front(self):
-        """The window or dialog in front: the frame whose top edge carries the notch before its name. None when no frame does, as on a
-        shell, on an empty stage or under the command palette."""
         for top, row in enumerate(self.rows):
             for left, cell in enumerate(row):
                 if cell not in FRAMES:
@@ -153,7 +137,6 @@ class Screen:
         return None
 
     def _framed(self, top, left):
-        """The frame whose top left corner is at the place, when its top edge names it in front."""
         right_corner, bottom_left, glyphs = FRAMES[self.rows[top][left]]
         text = "".join(cell or " " for cell in self.rows[top][left:])
         rules = re.escape(glyphs.rules)
@@ -175,7 +158,6 @@ class Screen:
         if bottom is None:
             return None
         title = named.group(1).strip()
-        # The trail opens with the mark that leads back
         names = re.sub(r"^%s\s+" % re.escape(glyphs.back), "", title) if len(title) > 1 else title
         trail = tuple(part.strip() for part in names.split(f" {glyphs.forward} "))
         buttons = self._buttons(self.rows[bottom][left + 1:right], left + 1, glyphs)
@@ -183,7 +165,6 @@ class Screen:
         return Front(top, left, bottom, right, title, trail, buttons, body, glyphs)
 
     def _buttons(self, cells, start, glyphs):
-        """Buttons on the bottom edge of a frame, each with the key shown after its label and the column it starts at on the screen."""
         edge = "".join(cell or " " for cell in cells)
         buttons = []
         for found in re.finditer(r"(?<=  )(\S(?:.*?\S)?)(?=  )", edge):
@@ -191,15 +172,13 @@ class Screen:
             if all(character in glyphs.rules for character in words):
                 continue
             buttons.append(Button(words, "", start + found.start()))
-        # The way out stands last and always has a key, so a bar whose last button shows none shows no keys at all
         if buttons and _keyed(buttons[-1].label):
             for button in buttons:
                 if _keyed(button.label):
-                    button.label, button.key = button.label.rsplit(" ", 1)
+                    button.label, button.key = _split(button.label)
         return buttons
 
     def toasts(self, front=None):
-        """Rows a toast shows on: a line near the top right that opens with the mark of a notice, outside the frame in front."""
         found = []
         for index, line in enumerate(self.lines[:12]):
             if front and front.top <= index <= front.bottom:
@@ -214,13 +193,8 @@ class Screen:
         return re.search(pattern, "\n".join(self.lines))
 
 
-# Text that differs from one run to the next with nothing of the interface changed: times, dates, how long ago, sizes, ids and spinners.
-# Each is read as the same mark, so two screens that differ only there are the same screen
 _VOLATILE = [
-    # What a window says of itself at the right of its top edge, which says how long its session has run and so starts at another column
-    # from one moment to the next, with the line that leads up to it
-    (re.compile(r"[─━═]* (?:@|⋯)[^─━═│┌┐]*?\bsession \d+(?:\.\d+)?(?:ms|s|m|h|d)\b[^─━═│┌┐]*"), "<status>"),
-    # The mark at the end of the prompt that beats while the agent works
+    (re.compile(r"[─━═]* (?:[^─━═│┌┐]*? )?(?:@|⋯)[^─━═│┌┐]*?\bsession \d+(?:\.\d+)?(?:ms|s|m|h|d)\b[^─━═│┌┐]*"), "<status>"),
     (re.compile(r"■ ?(?=\s*[│┃]?\s*$)"), "<working>"),
     (re.compile(r"\b\d{8}_\d{6}_[0-9a-f]{6}\b"), "<session>"),
     (re.compile(r"\b\d{8}[-_T]\d{6}(?:[-_][0-9a-z]{4,}\b)?"), "<stamp>"),
@@ -238,7 +212,6 @@ _VOLATILE = [
     (re.compile(r"\b[0-9A-HJKMNP-TV-Z]{26}\b"), "<id>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"), "<id>"),
     (re.compile(r"\bpid \d+\b|\bPID \d+\b"), "<pid>"),
-    # What a running program counts of itself, which is another number every time it is looked at
     (re.compile(r"\b\d[\d.,]* (?:goroutines?|threads?|cycles?|events?|open files?|files?|connections?|requests?|spans?|samples?)\b"),
      "<count>"),
     (re.compile(r"127\.0\.0\.1:\d+|localhost:\d+"), "<address>"),
@@ -246,14 +219,10 @@ _VOLATILE = [
     (re.compile(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒◴◷◶◵🌑🌒🌓🌔🌕🌖🌗🌘]"), "<spin>"),
 ]
 
-
-# The marks a name is read with: a row or a view named by a moment, such as a session by its number or a snapshot by how long ago it was
-# taken, is the same row a minute later, while one named by a length of time or a size is named by just that
 _MOMENTS = ("<session>", "<stamp>", "<date>", "<day>", "<time>", "<ago>", "<temp>", "<address>", "<pid>")
 
 
 def named(text):
-    """The name with the moments in it read as marks of their kind."""
     for pattern, mark in _VOLATILE:
         if mark in _MOMENTS:
             text = pattern.sub(mark, text)
@@ -261,19 +230,15 @@ def named(text):
 
 
 def steady(text):
-    """The text with everything that differs from run to run read as a mark of its kind."""
     for pattern, mark in _VOLATILE:
         text = pattern.sub(mark, text)
     return text
 
 
-# What parts the fields of a row from one another: two blank cells or more, and the lines of frames
-_PARTED = re.compile(r"\s{2,}|[\u2500-\u257f]")
+_PARTED = re.compile(r"\s{2,}|[─-╿]")
 
 
 def volatile(line):
-    """Spans of a line, as (start, end) in characters, that differ from run to run: every text that does, with the rest of the field
-    it stands in, as a time of another length moves the words beside it."""
     edges = [0]
     for parted in _PARTED.finditer(line):
         edges += [parted.start(), parted.end()]
@@ -289,6 +254,5 @@ def volatile(line):
 
 
 def mark(lines):
-    """A short mark of what the lines say, the same for two screens that differ only in what differs from run to run."""
     said = "\n".join(steady(line.rstrip()) for line in lines)
     return hashlib.blake2b(said.encode(), digest_size=12).hexdigest()

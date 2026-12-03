@@ -29,12 +29,9 @@ const (
 	sandboxBuild = 45 * time.Minute
 )
 
-// Image the setting names, else icebath's own sandbox image as a docker URL
+// configured returns the image setting without surrounding spaces.
 func configured(cfg *config.Config) string {
-	if image := strings.TrimSpace(cfg.GetString(singularityconfig.Image)); image != "" {
-		return image
-	}
-	return "docker://" + sandbox.Image
+	return strings.TrimSpace(cfg.GetString(singularityconfig.Image))
 }
 
 // Image instances start from as the settings give it, a bare reference made a docker URL as reference makes it: as it is used, and as a

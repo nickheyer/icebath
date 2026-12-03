@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -94,6 +95,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 			for _, work := range t.after {
 				work()
 			}
+			s.boards.stir()
 			return nil
 		}
 		if !contended(err) {
@@ -538,26 +540,36 @@ func (b *Boards) journal(ctx context.Context, db *sql.DB, path string) error {
 
 // Checks an existing file whole before the board uses it, on a connection of its own closed after: index damage alone is mended with
 // REINDEX once a copy is kept aside; any other damage refuses the open with a copy kept aside, and the refusal stands with no check again
-// while the file and its log stay as they were. Called holding the lock of the boards
+// while the file and its log keep their versions and were settled as the damage was found. One found while they had changed a moment
+// before is checked again, read only, and told as it was when the damage stands. Called holding the lock of the boards
 func (b *Boards) examine(ctx context.Context, slug, path string) error {
-	if found, ok := b.refused[path]; ok && found.still(path) {
+	found, known := b.refused[path]
+	known = known && found.still(path)
+	if known && found.settled {
 		return found.err
 	}
 	delete(b.refused, path)
 	refuse := func(backup string, messages []string) error {
 		err := damage(slug, backup, messages)
-		if file, missing := os.Stat(path); missing == nil {
-			wal, _ := os.Stat(path + "-wal")
-			b.refused[path] = damaged{file: file, log: wal, err: err}
+		if kept := damagedNow(path, err); kept.file != "" {
+			b.refused[path] = kept
 		}
 		log.Error().Str("board", slug).Str("backup", backup).Err(err).
 			Msg("A board's file failed its integrity check, so the board was not opened")
 		return err
 	}
+	// The damage found before, found again on the file as it was then: told as it was, with no other copy kept aside and no mend again
+	again := func() error {
+		b.refused[path] = damagedNow(path, found.err)
+		return found.err
+	}
 	// A check that could not finish refuses the open for damage SQLite found on the way, with a copy kept aside, the probe closed first
 	// so closing the copy's handles lets go of no lock of SQLite; any other failure is said as it is
 	failed := func(err error) error {
-		if broken(err) {
+		switch {
+		case broken(err) && known:
+			return again()
+		case broken(err):
 			return refuse(keepAside(path), []string{said(err)})
 		}
 		return plainly(slug, path, err)
@@ -582,6 +594,8 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 		return failed(err)
 	case ok:
 		return nil
+	case known:
+		return again()
 	}
 	backup := keepAside(path)
 	names := indexOnly(messages)
@@ -609,24 +623,25 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 	return nil
 }
 
-// Damage an open found in a file, which stands while the file and its write-ahead log stay as they were: the two as the damage found
-// them, none for a log that was not there, and the refusal the person was told
+// Damage an open found in a file, which stands while the file and its write-ahead log keep the versions they had as the damage found them
+// (fsx.Settled), empty for a log that was not there, and the refusal the person was told. Settled says neither had changed a moment
+// before: a refusal found while one had is checked again, read only, at the next open, as a change right after may keep its version
 type damaged struct {
-	file, log os.FileInfo
+	file, log string
+	settled   bool
 	err       error
 }
 
-// Whether the file at the path and its write-ahead log are still as the damage found them
+// The damage as the file at the path and its write-ahead log stand now, with the refusal told
+func damagedNow(path string, err error) damaged {
+	file, fileSettled := fsx.Settled(path)
+	wal, walSettled := fsx.Settled(path + "-wal")
+	return damaged{file: file, log: wal, settled: fileSettled && walSettled, err: err}
+}
+
+// Whether the file at the path and its write-ahead log keep the versions the damage found them at
 func (d damaged) still(path string) bool {
-	file, err := os.Stat(path)
-	if err != nil || !os.SameFile(file, d.file) || file.Size() != d.file.Size() || !file.ModTime().Equal(d.file.ModTime()) {
-		return false
-	}
-	wal, err := os.Stat(path + "-wal")
-	if err != nil || d.log == nil {
-		return err != nil && d.log == nil
-	}
-	return wal.Size() == d.log.Size() && wal.ModTime().Equal(d.log.ModTime())
+	return d.file != "" && fsx.Version(path) == d.file && fsx.Version(path+"-wal") == d.log
 }
 
 // Refusal of the open of a damaged board, naming what the check said first and where a copy of its file is kept, when one could be

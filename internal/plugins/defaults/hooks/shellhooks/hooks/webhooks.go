@@ -53,7 +53,7 @@ type Target struct {
 	// Key the posts are signed with, empty for unsigned posts
 	Secret string
 	// Variable named to hold the secret, as it is read for use and as the settings write it, and whether that variable is not set, which
-	// leaves the posts unsigned
+	// stops the posts
 	SecretEnv, Variable string
 	Missing             bool
 	Matcher             Matcher
@@ -204,7 +204,7 @@ func (r *Registrant) target(cfg *config.Config, key string, raw, written any) *T
 		t.SecretEnv, t.Variable = strings.TrimSpace(variable), text(shellconfig.SecretEnv)
 		if t.Secret = cfg.Getenv(t.SecretEnv); t.Secret == "" {
 			t.Missing = true
-			warn(".secret_env=%s is not set in the environment, so posts go UNSIGNED", show(t.Variable))
+			warn(".secret_env=%s is not set in the environment, so the webhook posts nothing until it is", show(t.Variable))
 		}
 	} else if secret, ok := entry[shellconfig.Secret].(string); ok {
 		t.Secret = secret
@@ -227,6 +227,10 @@ func (r *Registrant) posts(cfg *config.Config) []hooks.Hook {
 	var out []hooks.Hook
 	seen := map[[2]string]bool{}
 	for _, target := range r.Targets(cfg) {
+		// An unset secret variable stops the webhook's posts, because the settings ask for signed posts
+		if target.Missing {
+			continue
+		}
 		for _, event := range target.Events {
 			if seen[[2]string{event, target.URL}] {
 				continue

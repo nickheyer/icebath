@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -17,7 +18,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/running"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -31,30 +35,51 @@ const (
 	TitleUser    = "user"
 )
 
-// Why a session ended
+// Why a conversation ended at a session. Nothing else ends a session: whether one runs now is told by its owner
 const (
 	// The person started a new session in its window
 	EndNewSession = "new_session"
 	// It went on in a child session holding its summary
 	EndCompression = "compression"
-	// A process that died left it open
-	EndOrphan = "startup_orphan_reap"
-	// Its last window went away and it sat idle
-	EndDisconnected = "ws_orphan_reap"
-	// The server closed it to stay under its live session limit, or as it stopped
-	EndClosed = "agent_close"
-	// The person closed it from the sessions screen
-	EndUserClosed = "tui_close"
-	// A messaging chat was reset, switched to another session, or its session expired after sitting idle, a day, or suspended
-	EndReset         = "session_reset"
-	EndSwitch        = "session_switch"
-	EndIdle          = "idle"
-	EndDaily         = "daily"
-	EndSuspended     = "suspended"
+	// A chat app's chat was reset, moved to another session, or started over after sitting idle, at a new day, or once suspended
+	EndReset     = "session_reset"
+	EndSwitch    = "session_switch"
+	EndIdle      = "idle"
+	EndDaily     = "daily"
+	EndSuspended = "suspended"
+	// A session of a chat app waited to go on after a restart longer than it may
 	EndResumeExpired = "resume_pending_expired"
 	// It was imported from another agent, ended as it came
 	EndImported = "imported"
 )
+
+// How a session came from its parent
+const (
+	// It goes on where compression ended its parent
+	RelationContinuation = "continuation"
+	// A person cloned its parent
+	RelationBranch = "branch"
+	// Its parent's agent started it for a task
+	RelationSubagent = "subagent"
+	// It started from a copy of its parent's messages, such as a memory review
+	RelationFork = "fork"
+	// Its parent started it without copying its messages, such as a background task
+	RelationSpawned = "spawned"
+)
+
+// Relations a session may have, in the order a person reads them
+var Relations = []string{RelationContinuation, RelationBranch, RelationSubagent, RelationFork, RelationSpawned}
+
+// Source of every session of a subagent's conversation, its continuations included
+const SourceSubagent = "subagent"
+
+// Surface that has the session now, such as tui, acp or a chat app's name, the one that made it when none took it up since
+func Surface(session *sessionsv1.Session) string {
+	if surface := strings.TrimSpace(session.GetSurface()); surface != "" {
+		return strings.ToLower(surface)
+	}
+	return strings.ToLower(strings.TrimSpace(session.GetSource()))
+}
 
 // Whether a session that ended for the reason was left on purpose, its conversation over: a new session or a reset chat
 func Boundary(reason string) bool {
@@ -65,8 +90,8 @@ func Boundary(reason string) bool {
 	return false
 }
 
-// Title of the hidden session a bot's chat lives in, whose name is its identity: it is never renamed and keeps its title from others
-const BotChat = "Bot Chat"
+// Title of the hidden session a bot answers its messages in, whose name is its identity: it is never renamed and keeps its title from others
+const BotChat = "Bot Session"
 
 // Messages of a session a read returns
 type View int
@@ -92,13 +117,14 @@ type Change struct {
 	// Keys merged into the model settings of the session, a nil value removing its key
 	ModelConfig map[string]any
 	Peer        *sessionsv1.Peer
-	Source      *string
-}
-
-// Who may write a session's transcript: the holder of its turn lease, a compressor holding its lock
-type Guard struct {
-	Turn        string
-	Compression string
+	// Surface that has the session now; the surface that made it never changes
+	Surface *string
+	// Account of its provider the session is on
+	Account *string
+	// Effort and speed the requests of the session's last step asked for, empty speed for the usual one
+	Effort, Speed *string
+	// Why the session's last step ran on another route than its own settings give: fallback, mixture or voice; empty for its own
+	RouteFrom *string
 }
 
 // Messages around one of a session's messages
@@ -109,14 +135,39 @@ type Window struct {
 	Start, End []*sessionsv1.Message
 }
 
-// Process serving sessions out of the store, whose beat says it is alive
-type Backend struct {
-	ID      string
-	PID     int
-	Started time.Time
-	Profile string
-	Host    string
+// Process that runs a session now
+type Owner struct {
+	Process string
+	Since   time.Time
 }
+
+// Refusal of a write to a session another live process runs
+type Elsewhere struct {
+	Session string
+	Owner   running.Process
+}
+
+func (e *Elsewhere) Error() string {
+	if e.Owner.Purpose == running.AsServer {
+		return "The server runs this session. Clone it to continue here."
+	}
+	return "This session is running in another terminal. Clone it to continue here."
+}
+
+// The refusal as a service answers it
+func (e *Elsewhere) Unwrap() error {
+	return connect.NewError(connect.CodeFailedPrecondition, e.Error())
+}
+
+// Refusal of a transcript write to a session this process does not run
+var ErrNotOwned = errors.New("This session is not running here, so nothing was saved to it.")
+
+// Refusal to run a session in a process that could not record itself among the processes of the settings folder
+var ErrNoProcess = errors.New("This terminal could not record itself in the settings folder, so it can't run sessions. Check that the " +
+	"settings folder is writable, then start icebath again.")
+
+// Refusal of a compaction whose session changed in place since its messages were read; a new summary of the messages now there is made
+var ErrStale = errors.New("The session changed while it was being summarized.")
 
 // Store of sessions and their messages, shared by every process that opens it
 type Store interface {
@@ -124,12 +175,34 @@ type Store interface {
 	Transcripts
 	Prompts
 	Upkeep
-	Coordination
+	Ownership
 	Admissions
 	Compression
 	Gateway
-	// Tells the channel the ids of sessions as they are made, changed or deleted, none for when anything may have changed, until stop
+	Tallies
+	// Tells the channel the ids of sessions as they are made, changed or deleted, by this process or another, none for when anything may
+	// have changed, until stop
 	Subscribe() (changes <-chan []string, stop func())
+	// Name of the database open now, which no other database the store opens while the process runs shares, nor the same file opened
+	// again; the name changes as the store lets go of a file and as it opens one
+	Database() string
+	// Lets go of the files it holds open and of what it found of them, opening the files then there on its next use, as a restore of a
+	// backup writes over them
+	LetGo() error
+}
+
+// Who runs each session: one live process at a time, which alone writes its transcript
+type Ownership interface {
+	// Takes the session for this process. Refused with *Elsewhere while another live process has it. A dead owner's session is taken
+	// over, and its admissions move to this process in the same transaction
+	Own(ctx context.Context, id string) error
+	// Lets the session go
+	Disown(ctx context.Context, id string) error
+	// Sessions of the profile, of every profile for none, that a live process runs
+	Owned(ctx context.Context, profile string) ([]*sessionsv1.Session, error)
+	// OwnedElsewhere counts sessions that other live processes run, without subagents when top is set.
+	// A profile narrows the count to that profile.
+	OwnedElsewhere(ctx context.Context, profile string, top bool) (int, error)
 }
 
 // What model calls ran on: the model, and the provider and address that billed them as the settings write them, every ${NAME} kept; an
@@ -138,9 +211,10 @@ type Billing struct {
 	Model, Provider, BaseURL string
 }
 
-// Session records
+// Session records. A write to a session another live process runs is refused with *Elsewhere
 type Records interface {
-	Create(ctx context.Context, session *sessionsv1.Session) (*sessionsv1.Session, error)
+	// Makes a session holding the messages given; a session with a parent names its relation
+	Create(ctx context.Context, session *sessionsv1.Session, messages ...*sessionsv1.Message) (*sessionsv1.Session, error)
 	Get(ctx context.Context, id string) (*sessionsv1.Session, error)
 	// Session of the profile an id, the unique start of one among the profile's, or a title names, a title followed to its newest numbered
 	// continuation. An empty profile takes a session of any profile, and of a title the newest of any that holds it
@@ -149,24 +223,40 @@ type Records interface {
 	Titled(ctx context.Context, profile, title string) (*sessionsv1.Session, error)
 	// Sessions the filter matches, and whether more do than its limit let through
 	List(ctx context.Context, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error)
+	// Lists as List does, none read for its preview
+	Bare(ctx context.Context, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error)
+	// Sessions the filter matches as List finds them, in its order, whose model settings hold the key with a value other than null, none
+	// carrying its preview; the filter's limit and offset are left out, so every one of them is listed
+	Holding(ctx context.Context, filter *sessionsv1.Filter, key string) ([]*sessionsv1.Session, error)
+	// Subagents of the sessions of the ids, as the filter lets them through, each the first session of its conversation, none carrying its
+	// preview; the filter's limit and offset are left out
+	Subagents(ctx context.Context, filter *sessionsv1.Filter, parents []string) ([]*sessionsv1.Session, error)
 	// Sets the title at the authority of its source, returning the title stored: empty when one of more authority holds the session
 	SetTitle(ctx context.Context, id, title, source string) (string, error)
 	// Title after the base not yet taken among the profile's sessions: the base itself, else the base numbered one past its highest
 	NextTitle(ctx context.Context, profile, base string) (string, error)
-	// Deletes the session, the sessions it continued and those it delegated to, returning them all
+	// Deletes the session's conversation and the conversations of its subagents, returning every session deleted
 	Delete(ctx context.Context, id string) ([]string, error)
 	Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessionsv1.Session, error)
 	Update(ctx context.Context, id string, change Change) error
-	// Runs the session on another profile from now on, with the whole compression chain it is in and the sessions its agents delegated to; a
-	// title the profile holds already is numbered anew
+	// Merges values into the session's own settings key by key, a nil value dropping its key, and bare when given: into the values chosen
+	// for the session, or with fixed into the base it took from its profile, marked fixed; the settings as stored after
+	Configure(ctx context.Context, id string, values map[string]any, bare *bool, fixed bool) (*Overrides, error)
+	// Sets the key of the model settings of the session this process runs to the value, a nil value dropping it, only while the text field
+	// of what the key holds still reads as expected, empty for a key or field not set; whether it was set
+	Swap(ctx context.Context, id, key, field, expected string, value any) (bool, error)
+	// Runs the session on another profile from now on, with its whole conversation and its subagents' conversations; a title the profile
+	// holds already is numbered anew
 	Move(ctx context.Context, id, profile string) error
 	// Deletes every session run on the profile, and what the gateway keeps of its chats
 	Clear(ctx context.Context, profile string) error
 	// Moves every session of a renamed profile, the keys of its chats and its routes to its new name
 	Rekey(ctx context.Context, old, renamed string) error
-	// Marks the session ended, keeping the first reason it was ended for
+	// Ends the conversation at the session for a boundary reason, keeping the first reason it was ended for
 	End(ctx context.Context, id, reason string) error
+	// Takes back the boundary a person left the conversation at, as they go back to it; a compression is never taken back
 	Reopen(ctx context.Context, id string) error
+	// Clones the session: its committed messages copied into a new session whoever runs it
 	Branch(ctx context.Context, branch *sessionsv1.BranchRequest) (*sessionsv1.Session, error)
 	// Counts what calls of the session took, by what they ran on and the helper task they ran for, empty for its own turns; a usage whose
 	// cost status is unknown counts its calls as not priced, one that is included as covered by a subscription
@@ -180,9 +270,9 @@ type Transcripts interface {
 	// assistant that calls tools, with its calls, and each tool result, with its text, every one carrying only its id, role, time and the id
 	// of the call it answers besides
 	ToolTraffic(ctx context.Context, id string, after int64) ([]*sessionsv1.Message, error)
-	// Stores the messages at the end of the session, giving each its id, time and uid
-	Append(ctx context.Context, id string, guard Guard, messages ...*sessionsv1.Message) error
-	// Takes back the user's message and everything after it, returning how many messages went
+	// Stores the messages at the end of the session this process runs, giving each its id, time and uid
+	Append(ctx context.Context, id string, messages ...*sessionsv1.Message) error
+	// Takes back the user's message and everything after it in the session this process runs, returning how many messages went
 	Rewind(ctx context.Context, id string, message int64) (int, error)
 	// Replaces what is kept of the messages a person sent the session under the id a chat app knows them by, and of every copy of them a
 	// branch or a compaction made: their text becomes the text given and what they carried is dropped. Reworded names lines that other
@@ -198,61 +288,22 @@ type Transcripts interface {
 	// Session a message belongs to, and the message, rewound or folded away by compaction as well; ErrNotFound when there is none
 	Locate(ctx context.Context, message int64) (string, *sessionsv1.Message, error)
 	Export(ctx context.Context, export *sessionsv1.ExportRequest) ([]*sessionsv1.Transcript, error)
-	Import(ctx context.Context, transcripts []*sessionsv1.Transcript) (*sessionsv1.ImportResponse, error)
-}
-
-// A store that lists the sessions whose model settings hold a key without reading the others, for a caller that looks at those alone
-type HoldingLister interface {
-	// Sessions the filter matches as List finds them, in its order, whose model settings hold the key with a value other than null, none
-	// carrying its preview; the filter's limit and offset are left out, so every one of them is listed
-	Holding(ctx context.Context, filter *sessionsv1.Filter, key string) ([]*sessionsv1.Session, error)
-}
-
-// A store that lists the sessions the agents of some sessions delegated to without reading the others
-type DelegatedLister interface {
-	// Sessions the filter matches as List finds them, in its order, whose model settings say one of the parents delegated to them, none
-	// carrying its preview; the filter's limit and offset are left out, so every one of them is listed
-	Delegated(ctx context.Context, filter *sessionsv1.Filter, parents []string) ([]*sessionsv1.Session, error)
-}
-
-// A store that counts the messages of a session a person sees without reading them
-type ShownCounter interface {
+	// Stores the transcripts, each of the profile given when it names none
+	Import(ctx context.Context, profile string, transcripts []*sessionsv1.Transcript) (*sessionsv1.ImportResponse, error)
 	// How many messages Messages reads of the session for Display, 0 for no session of the id
 	Shown(ctx context.Context, id string) (int, error)
-}
-
-// How many messages of the session a person sees, as Messages reads them for Display: counted by the store when it can, else, or when its
-// count failed, read
-func ShownCount(ctx context.Context, store Store, id string) (int, error) {
-	if counter, ok := store.(ShownCounter); ok {
-		if n, err := counter.Shown(ctx, id); err == nil {
-			return n, nil
-		}
-	}
-	messages, err := store.Messages(ctx, id, Display)
-	return len(messages), err
-}
-
-// A store that tells where the transcript of a session stands without reading it
-type TranscriptMarker interface {
 	// How many messages the session stores, rewound and folded ones too, the highest id among them, 0 for none, and a count that every edit
 	// in place of one of them moves. Of one database the three stay the same only while the messages do: a message stored takes an id past
 	// every id the database gave before, one taken out lowers the count, and an edit moves the third. ErrNotFound for no session of the id
 	TranscriptMark(ctx context.Context, id string) (count, last, revision int64, err error)
-}
-
-// A store that tells the newest message of many sessions at once
-type HeadReader interface {
 	// Highest id of the messages each session of the ids stores, rewound and folded ones too; a session that stores none, or an id of no
 	// session, is not in the map
 	Heads(ctx context.Context, ids []string) (map[string]int64, error)
 }
 
-// A store that names the database it reads, so what is kept of its answers is told apart from what another database answered
-type DatabaseNamer interface {
-	// Name of the database open now, which no other database the store opens while the process runs shares, nor the same file opened
-	// again; the name changes as the store lets go of a file and as it opens one
-	Database() string
+// How many messages of the session a person sees, as Messages reads them for Display
+func ShownCount(ctx context.Context, store Store, id string) (int, error) {
+	return store.Shown(ctx, id)
 }
 
 // System prompts sessions keep, so a provider's prompt cache holds them from run to run
@@ -295,48 +346,49 @@ type Unneeded struct {
 
 func (e *Unneeded) Error() string { return e.Text }
 
-// What lets several processes share the store: one turn at a time per session, and beats of the processes serving it
-type Coordination interface {
-	// Takes the session for one turn of the holder, false while another holder has it
-	AcquireTurn(ctx context.Context, id, holder string, ttl time.Duration) (bool, error)
-	RefreshTurn(ctx context.Context, id, holder string, ttl time.Duration) (bool, error)
-	ReleaseTurn(ctx context.Context, id, holder string) error
-	Beat(ctx context.Context, backend Backend) error
-	EndBeat(ctx context.Context, id string) error
-	Backends(ctx context.Context) ([]Backend, error)
-	// Ends the sessions of the sources a process that died left open and idle past the window, returning them
-	SweepOrphans(ctx context.Context, sources []string, idle time.Duration) ([]string, error)
-}
-
-// Messages sent to sessions, kept until their turn settles so a turn cut short is known when the server starts again
+// Messages sent to sessions, kept until their turn settles so a turn cut short is known when its process is gone. A session taken over
+// from a dead owner has that owner's started admissions marked lost and its queued ones moved to this process
 type Admissions interface {
-	// Records a message sent to the session by the backend, queued for its turn
-	Admit(ctx context.Context, session, text, backend string) (*sessionsv1.Admission, error)
-	// Marks the admission's turn started by the backend, a lost one's again
-	Begin(ctx context.Context, id, backend string) error
-	Settle(ctx context.Context, id, outcome string) error
+	// Records a message sent to the session this process runs, queued for its turn, under the id given, else one of its own
+	Admit(ctx context.Context, admission *sessionsv1.Admission) error
+	// Marks the admission's turn started, a lost one's again
+	Begin(ctx context.Context, id string) error
+	// Settles the admission whose turn ended or whose message will not be sent; a settled admission is not kept
+	Settle(ctx context.Context, id string) error
 	// Admissions not settled: queued, started or lost
 	Pending(ctx context.Context, session string) ([]*sessionsv1.Admission, error)
-	// Turns started by backends no longer alive become lost; returns every lost one and the messages those backends left queued
-	Recover(ctx context.Context, alive []string) ([]*sessionsv1.Admission, error)
+	// Admissions not settled of sessions no live process runs, for the server that takes them up
+	Stranded(ctx context.Context) ([]*sessionsv1.Admission, error)
 	Discard(ctx context.Context, session string, ids []string) ([]string, error)
 }
 
-// What context compression keeps: its lock, its failures, the compacted transcript and the chain of sessions it continues into
+// What insights read of sessions without reading all of their messages
+type Tallies interface {
+	// How many times each tool was called, by its name, in the messages of the sessions of the ids that the person sees, as Messages reads
+	// them for Display. Read is how many of the sessions it read
+	ToolCalls(ctx context.Context, ids []string) (calls map[string]int64, read int, err error)
+	// What each model and helper task of the sessions of the ids took, as RecordUsage kept it
+	Usages(ctx context.Context, ids []string) ([]insights.Row, error)
+	// Calls of the tools of the names among the messages of the sessions of the ids that the person sees, and those messages by who wrote
+	// them
+	Calls(ctx context.Context, ids, names []string) ([]Called, insights.Roles, error)
+}
+
+// What context compression keeps: its failures, the compacted transcript and the chain of sessions it continues into. Only the process
+// that runs a session compresses it
 type Compression interface {
-	AcquireCompression(ctx context.Context, id, holder string, ttl time.Duration) (bool, error)
-	RefreshCompression(ctx context.Context, id, holder string, ttl time.Duration) (bool, error)
-	ReleaseCompression(ctx context.Context, id, holder string) error
-	CompressionHolder(ctx context.Context, id string) (string, error)
 	// Failure that holds compression off until the time, and how many fallbacks and ineffective passes came in a row
 	CompressionCooldown(ctx context.Context, id string) (Cooldown, error)
 	SetCompressionCooldown(ctx context.Context, id string, cooldown Cooldown) error
 	// Folds the active messages up to and with the one given away, still shown but no longer sent to the model, and stores the messages
 	// given after them in their place for the model; the first summary among those takes the uids of the folded ones as absorbed. Messages
-	// at the start of those given that carry the id of one stored stay as they are
-	Compact(ctx context.Context, id string, through int64, messages []*sessionsv1.Message, guard Guard) error
-	// Ends the session for compression and starts its continuation, a child holding the messages given
-	Continue(ctx context.Context, id string, child *sessionsv1.Session, messages []*sessionsv1.Message) (*sessionsv1.Session, error)
+	// at the start of those given that carry the id of one stored stay as they are, and those stored since the summary was made follow it.
+	// Revision is the session's transcript revision as TranscriptMark gave it before the messages summarized were read: a session edited in
+	// place since is refused with ErrStale
+	Compact(ctx context.Context, id string, through, revision int64, messages []*sessionsv1.Message) error
+	// Ends the session for compression and starts its continuation, a child holding the messages given; refused with ErrStale when the
+	// session was edited in place since the revision, or was continued already
+	Continue(ctx context.Context, id string, revision int64, child *sessionsv1.Session, messages []*sessionsv1.Message) (*sessionsv1.Session, error)
 	// Newest continuation of the session, itself when it has none
 	Tip(ctx context.Context, id string) (string, error)
 	// Sessions of the compression chain the session is in, oldest first
@@ -412,6 +464,8 @@ type Gateway interface {
 	// Has the sessions of the profile wait again that were claimed for the app and never finished, as whatever claimed them ended before
 	// it took them over; how many
 	ReclaimHandoffs(ctx context.Context, profile, platform string) (int, error)
+	// Has the session claimed for the app wait again, as the icebath it was handed over from still lets go of it
+	ReturnHandoff(ctx context.Context, id string) error
 	FinishHandoff(ctx context.Context, id, failure string) error
 	// Counts a failure of the cleanup of the chat of the key before a reply, or forgets those counted once one shortened the chat; how
 	// many failed in a row since
@@ -435,58 +489,66 @@ type Registry struct {
 	registrants []Registrant
 	starts      []func(ctx context.Context)
 	releases    []func(ctx context.Context, session string)
+	// Refusals of a write of a session by the window of the request, such as one another window of this server holds; the host's keeps them
+	guards []func(ctx context.Context, session string) error
 	// Functions that name the folder a new session of a profile starts in when nothing names one, kept by the host's own registry
 	places []func(cfg *config.Config) string
+	// What hears that this process took a session to run or let one go, kept by the host's own registry
+	owning []func()
 	// Host the registry is nested in, nil for the host's own
 	host *Sessions
 	// Hook points of the host's own registry, which hear of the sessions taken out of the store
 	hooks *hooks.Hooks
-	// What the host's own registry has to tell the person, oldest first, until the app or the command line shows it
-	told    sync.Mutex
-	notices []notice
+	// What the server has to tell the person, by profile, read once by each window; nil until the server hands it over
+	notices atomic.Pointer[server.Notices]
+	// This process's record among the processes of the settings folder, nil until it is handed over
+	self atomic.Pointer[running.Self]
 }
 
-// Something to tell the person once, and the profile it is of, empty for one every profile is told
-type notice struct {
-	profile, text string
+// This process's record among the processes of the settings folder, nil when it has none: then it runs no session
+func (r *Registry) Self() *running.Self {
+	if r.host != nil {
+		return r.host.Registry.Self()
+	}
+	return r.self.Load()
 }
 
-// Tells the person something once, such as a session database set aside: the app shows it in the chat in front, the command line prints it
-// when its command ends
+// Key of this process among the processes of the settings folder, empty when it has none
+func (r *Registry) Key() string {
+	if self := r.Self(); self != nil {
+		return self.Key()
+	}
+	return ""
+}
+
+// Tells the person something once, such as a session database set aside: every window shows it once, the command line prints it when its
+// command ends
 func (r *Registry) Tell(text string) {
 	r.TellIn("", text)
 }
 
-// Tells the person on the profile something once, such as the result of a scheduled job: only a window or a command of that profile is
-// shown it, so no profile hears of another's
+// Tells the person on the profile something once, such as the result of a scheduled job: only the windows and commands of that profile
+// are shown it, so no profile hears of another's
 func (r *Registry) TellIn(profile, text string) {
 	if r.host != nil {
 		r.host.Registry.TellIn(profile, text)
 		return
 	}
-	r.told.Lock()
-	defer r.told.Unlock()
-	if told := (notice{profile: profile, text: text}); !slices.Contains(r.notices, told) {
-		r.notices = append(r.notices, told)
+	if n := r.notices.Load(); n != nil {
+		n.Tell(profile, text)
 	}
 }
 
-// What there is to tell the person on the profile, oldest first, each handed out once: what every profile is told and what the profile is
-func (r *Registry) Notices(profile string) []string {
+// What the reader, a window by its id, has not read yet of what there is to tell the person on the profile, oldest first: what every
+// profile is told and what the profile is; a reader that names none, such as a command, reads them all
+func (r *Registry) Read(profile, reader string) []string {
 	if r.host != nil {
-		return r.host.Registry.Notices(profile)
+		return r.host.Registry.Read(profile, reader)
 	}
-	r.told.Lock()
-	defer r.told.Unlock()
-	var out []string
-	r.notices = slices.DeleteFunc(r.notices, func(n notice) bool {
-		if n.profile != "" && n.profile != profile {
-			return false
-		}
-		out = append(out, n.text)
-		return true
-	})
-	return out
+	if n := r.notices.Load(); n != nil {
+		return n.Read(profile, reader)
+	}
+	return nil
 }
 
 // Tells the session hooks of sessions taken out of the store by a delete, a prune, an archive or a sweep: the profile of the settings they
@@ -523,6 +585,50 @@ func (r *Registry) OnStart(start func(ctx context.Context)) {
 // Runs the function as a session is closed or deleted, to let go of what it holds outside the store, such as the shell its commands ran in
 func (r *Registry) OnRelease(release func(ctx context.Context, session string)) {
 	r.releases = append(r.releases, release)
+}
+
+// Has the function called each time this process takes a session to run or lets one go, such as the profiles finding again the ones its
+// sessions run on; it returns at once and waits on nothing
+func (r *Registry) OnOwning(owning func()) {
+	if r.host != nil {
+		r.host.Registry.OnOwning(owning)
+		return
+	}
+	r.owning = append(r.owning, owning)
+}
+
+// Tells every function given to OnOwning that this process took a session to run or let one go, as a store does once that is written
+func (r *Registry) Owning() {
+	if r.host != nil {
+		r.host.Registry.Owning()
+		return
+	}
+	for _, owning := range r.owning {
+		owning()
+	}
+}
+
+// Has the function refuse a write of a session by the window of a request, such as the agent's gate for a session another window of this
+// server holds
+func (r *Registry) Guarding(guard func(ctx context.Context, session string) error) {
+	if r.host != nil {
+		r.host.Registry.Guarding(guard)
+		return
+	}
+	r.guards = append(r.guards, guard)
+}
+
+// Why the window of the request may not write the session, nil when it may: the first refusal of a function given to Guarding
+func (r *Registry) Guard(ctx context.Context, session string) error {
+	if r.host != nil {
+		return r.host.Registry.Guard(ctx, session)
+	}
+	for _, guard := range r.guards {
+		if err := guard(ctx, session); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Has the function name the folder a new session of a profile starts in when nothing names one, such as the main folder of the project the
@@ -679,6 +785,16 @@ func (s *Sessions) Register(registrant Registrant) {
 	s.Registry.Register(registrant)
 }
 
+// Hands the store this process's record, which every session it runs is owned by
+func (s *Sessions) Noticing(n *server.Notices) {
+	s.Registry.notices.Store(n)
+}
+
+// Hands the store this process's record, which every session it runs is owned by
+func (s *Sessions) Running(self *running.Self) {
+	s.Registry.self.Store(self)
+}
+
 // Store sessions are kept in
 func (s *Sessions) Current() (Store, error) {
 	return s.Of(s.config)
@@ -698,13 +814,14 @@ func (s *Sessions) Delete(profile string) error {
 	return store.Clear(context.Background(), profile)
 }
 
-// Moves the sessions of a renamed profile and what the gateway keeps of its chats to its new name
-func (s *Sessions) Rename(old, renamed string) error {
+// Moves the sessions of a renamed profile and what the gateway keeps of its chats to its new name; moving what moved already is no
+// failure
+func (s *Sessions) Move(old, renamed string) ([]string, error) {
 	store, err := s.Current()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return store.Rekey(context.Background(), old, renamed)
+	return nil, store.Rekey(context.Background(), old, renamed)
 }
 
 // Refusal to load a session back that holds more messages than the resume limit
@@ -722,7 +839,7 @@ func TooLarge(id string, limit int64) error {
 
 type resumeKey struct{}
 
-// Context of an app run that opens the session in place of a new chat
+// Context of an app run that opens the session in place of a new session
 func WithResume(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, resumeKey{}, id)
 }

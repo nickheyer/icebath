@@ -119,7 +119,6 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Search:  "Search local models",
 		Intro: func() []string {
 			return []string{"Models that run on this computer with llama.cpp: nothing leaves it, and no key is needed. Every profile of " +
 				"this computer shares the models and the server."}
@@ -198,7 +197,7 @@ func (p *page) open() tea.Cmd {
 func (p *page) load(busy bool) tea.Cmd {
 	busy = busy && !p.hub.Waiting()
 	if busy {
-		p.hub.Busy("Reading the local models…")
+		p.hub.Busy("Reading the local models...")
 	}
 	ctx := p.kit.Env.Ctx
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
@@ -311,9 +310,7 @@ func (p *page) order() []row {
 
 // Rows of the computer: its graphics, its memory, its battery and its processor, and what each lets the models do
 func (p *page) computer(o *llamacppv1.OverviewResponse) []row {
-	t := p.kit.Env.Theme
-	graphics := row{group: computerGroup, title: "Graphics", value: render.Dim("None", t),
-		about: "No graphics icebath can use, so the models run on the processor"}
+	graphics := row{group: computerGroup, title: "Graphics", about: "No graphics icebath can use, so the models run on the processor"}
 	if gpus := o.GetGpus(); len(gpus) > 0 {
 		graphics.value, graphics.about = gpus[0].GetName(), gpuWords(gpus[0])
 		for _, g := range gpus {
@@ -374,7 +371,7 @@ func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 	t := p.kit.Env.Theme
 	var engine row
 	if o.GetEngine() == "" {
-		engine = row{group: engineGroup, title: "Engine", value: render.Warm("None", t), about: "Install the build of llama.cpp for this computer",
+		engine = row{group: engineGroup, title: "Engine", about: "Install the build of llama.cpp for this computer",
 			verb: "install", run: func(*cards.List) tea.Cmd { return p.install() }}
 		engine.detail = []string{"llama.cpp runs the local models. Install picks the build this computer's graphics run best, and the next " +
 			"one down where it does not start."}
@@ -437,7 +434,7 @@ func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 		r.verb = "stop"
 		r.run = func(l *cards.List) tea.Cmd {
 			l.Confirm(cards.Question{Text: "Stop the local model server? Every model in memory is unloaded.", Verb: "Stop"}, func() tea.Cmd {
-				return p.act("Stopping the server…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+				return p.act("Stopping the server...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 					return p.service.Stop(ctx, &llamacppv1.StopRequest{Profile: p.profile})
 				})
 			})
@@ -449,7 +446,7 @@ func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 		r.value = render.Dim("Stopped", t)
 		r.about = "Start it to load models"
 		if o.GetEnabled() {
-			r.about = "It starts when a chat asks for a local model"
+			r.about = "It starts when a session asks for a local model"
 		}
 		r.verb = "start"
 		r.run = func(*cards.List) tea.Cmd {
@@ -494,9 +491,9 @@ func (p *page) inMemory(l *llamacppv1.Loaded) row {
 	}
 	id := l.GetId()
 	r.run = func(cl *cards.List) tea.Cmd {
-		cl.Confirm(cards.Question{Text: "Unload " + id + "? Its memory is freed, and the next chat that asks loads it again.", Verb: "Unload"},
+		cl.Confirm(cards.Question{Text: "Unload " + id + "? Its memory is freed, and the next session that asks loads it again.", Verb: "Unload"},
 			func() tea.Cmd {
-				return p.act("Unloading "+id+"…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+				return p.act("Unloading "+id+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 					return p.service.Unload(ctx, &llamacppv1.ModelRequest{Profile: p.profile, Model: id})
 				})
 			})
@@ -536,7 +533,7 @@ func (p *page) job(j *llamacppv1.Job) row {
 	switch {
 	case j.GetPausable():
 		r.verb, r.run = "pause", func(*cards.List) tea.Cmd {
-			return p.act("Pausing…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+			return p.act("Pausing...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 				return p.service.Pause(ctx, &llamacppv1.JobRequest{Profile: p.profile, Id: id})
 			})
 		}
@@ -618,7 +615,7 @@ func (p *page) model(o *llamacppv1.OverviewResponse, m *llamacppv1.Model) row {
 		r.detail = append(r.detail, strs.Sentence(strings.Join(facts, ", "))+".")
 	}
 	if primary {
-		r.detail = append(r.detail, "New chats use it.")
+		r.detail = append(r.detail, "New sessions use it.")
 	}
 	r.detail = append(r.detail, render.Dim(m.GetPath(), t))
 	r.run = func(*cards.List) tea.Cmd { return p.modelActions(o, m) }
@@ -631,8 +628,8 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 	request := &llamacppv1.ModelRequest{Profile: p.profile, Model: id}
 	inMemory := slices.ContainsFunc(o.GetLoaded(), func(l *llamacppv1.Loaded) bool { return l.GetId() == id })
 	choices := []tui.Choice{
-		{ID: "use", Title: "Use", Detail: "Make it the model of new chats and load it now"},
-		{ID: "choose", Title: "Choose", Detail: "Make it the model of new chats, loaded when a chat asks"},
+		{ID: "use", Title: "Use", Detail: "Make it the model of new sessions and load it now"},
+		{ID: "choose", Title: "Choose", Detail: "Make it the model of new sessions, loaded when a session asks"},
 	}
 	if inMemory {
 		choices = append(choices, tui.Choice{ID: "unload", Title: "Unload", Detail: "Free the memory it holds"})
@@ -649,11 +646,11 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 		case "use":
 			return follow(p, "Getting "+id+" ready", p.service.Use, request)
 		case "choose":
-			return p.act("Choosing "+id+"…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+			return p.act("Choosing "+id+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 				return p.service.Choose(ctx, request)
 			})
 		case "unload":
-			return p.act("Unloading "+id+"…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+			return p.act("Unloading "+id+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 				return p.service.Unload(ctx, request)
 			})
 		case "load":
@@ -663,7 +660,7 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 		}
 		p.list.Confirm(cards.Question{Text: fmt.Sprintf("Delete %s from this computer? It frees %s, and downloading it again takes a while.",
 			id, render.Bytes(m.GetSize())), Verb: "Delete", Deletes: true}, func() tea.Cmd {
-			return p.act("Deleting "+id+"…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+			return p.act("Deleting "+id+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 				return p.service.Delete(ctx, request)
 			})
 		})
@@ -716,7 +713,7 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 		id = f.GetDownloaded()
 	}
 	ctx := p.kit.Env.Ctx
-	p.hub.Busy("Reading the licence of " + f.GetName() + "…")
+	p.hub.Busy("Reading the licence of " + f.GetName() + "...")
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		license := ""
 		if read, err := p.service.License(ctx, &llamacppv1.LicenseRequest{Profile: p.profile, Repo: f.GetRepo()}); err == nil {
@@ -733,7 +730,7 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 			if f.GetDownloaded() == "" {
 				intro = append(intro, fmt.Sprintf("It downloads %s.", render.Bytes(f.GetSize())))
 			}
-			choices := []tui.Choice{{ID: "use", Title: "Use", Detail: "Make it the model of new chats and load it, downloaded first where it is missing"}}
+			choices := []tui.Choice{{ID: "use", Title: "Use", Detail: "Make it the model of new sessions and load it, downloaded first where it is missing"}}
 			if f.GetDownloaded() == "" {
 				choices = append(choices, tui.Choice{ID: "download", Title: "Download", Detail: "Download it alone, to use later"})
 			}
@@ -763,7 +760,7 @@ func (p *page) more() []row {
 		{group: moreGroup, title: "Catalog", about: "Read the models icebath offers again from icebath.app", verb: "read",
 			detail: []string{"The catalog is read again every few hours by itself."},
 			run: func(*cards.List) tea.Cmd {
-				return p.act("Reading the catalog…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+				return p.act("Reading the catalog...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 					return p.service.Refresh(ctx, &llamacppv1.RefreshRequest{Profile: p.profile})
 				})
 			}},
@@ -772,10 +769,10 @@ func (p *page) more() []row {
 
 // Searches Hugging Face for the words asked, then picks a repository, then one of its builds, then downloads it
 func (p *page) search() tea.Cmd {
-	field := cards.Field{Label: "Words", Placeholder: "qwen3 coder", Help: "Words of the name of the model, such as gemma 3 or qwen3 coder."}
+	field := cards.Field{Label: "Model name"}
 	return p.kit.Ask(p.hub, "Search Hugging Face", field, "Search", func(words string) tea.Cmd {
 		ctx := p.kit.Env.Ctx
-		p.hub.Busy("Searching Hugging Face…")
+		p.hub.Busy("Searching Hugging Face...")
 		return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 			found, err := p.service.Search(ctx, &llamacppv1.SearchRequest{Profile: p.profile, Words: words})
 			return func() tea.Cmd {
@@ -805,7 +802,7 @@ func (p *page) search() tea.Cmd {
 // Builds of a repository of Hugging Face with how each fits, one picked and downloaded
 func (p *page) builds(repo string) tea.Cmd {
 	ctx := p.kit.Env.Ctx
-	p.hub.Busy("Reading " + repo + "…")
+	p.hub.Busy("Reading " + repo + "...")
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		files, err := p.service.Files(ctx, &llamacppv1.FilesRequest{Profile: p.profile, Repo: repo})
 		return func() tea.Cmd {
@@ -845,7 +842,7 @@ func (p *page) builds(repo string) tea.Cmd {
 // Other servers of models on this computer, one picked and added to the profile as a provider
 func (p *page) servers() tea.Cmd {
 	ctx := p.kit.Env.Ctx
-	p.hub.Busy("Looking for servers of models…")
+	p.hub.Busy("Looking for servers of models...")
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		found, err := p.service.Servers(ctx, &llamacppv1.ServersRequest{Profile: p.profile})
 		return func() tea.Cmd {
@@ -875,7 +872,7 @@ func (p *page) servers() tea.Cmd {
 						return p.hub.Done(fmt.Sprintf("%s is the provider %s of the profile already.", s.GetKind(), s.GetProvider()))
 					}
 					port := s.GetPort()
-					return p.act("Adding "+s.GetKind()+"…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+					return p.act("Adding "+s.GetKind()+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 						return p.service.AddServer(ctx, &llamacppv1.AddServerRequest{Profile: p.profile, Port: port})
 					})
 				}
@@ -939,7 +936,7 @@ func (p *page) engines() tea.Cmd {
 			}
 			if rung.GetFailed() != "" {
 				backend := rung.GetBackend()
-				return p.act("Letting "+rung.GetTitle()+" be tried again…", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
+				return p.act("Letting "+rung.GetTitle()+" be tried again...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 					return p.service.Retry(ctx, &llamacppv1.RetryRequest{Profile: p.profile, Backend: backend})
 				})
 			}

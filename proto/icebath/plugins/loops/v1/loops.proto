@@ -35,13 +35,15 @@ message Loop {
   int32 times = 8;
   // What ends a loop once the judge finds it met
   string until = 9;
-  // When it comes back next, unset when it waits for the chat to sit idle or is not on
+  // When it comes back next, unset when it waits for the session to sit idle or is not on
   google.protobuf.Timestamp next = 10;
   google.protobuf.Timestamp last = 11;
   // Why it paused or ended
   string reason = 12;
   // A wakeup of it runs now
   bool running = 13;
+  // Folders its wakeups change without asking, besides the session's folder
+  repeated string writable = 14;
 }
 
 message ListRequest {
@@ -63,14 +65,16 @@ message SetLoopRequest {
   int32 times = 5;
   // What ends it once the judge finds it met, empty for none
   string until = 6;
+  repeated string writable = 7;
 }
 
 message SetHeartbeatRequest {
   string profile = 1;
   string session = 2;
-  // How long the chat sits idle before it comes back, as typed, such as 10m
+  // How long the session sits idle before it comes back, as typed, such as 10m
   string every = 3;
   string prompt = 4;
+  repeated string writable = 5;
 }
 
 // The loop or the heartbeat of a session
@@ -82,6 +86,6 @@ message LoopRequest {
 }
 
 message ChangeResponse {
-  // What the chat would be told of it
+  // What the session would be told of it
   string message = 1;
 }

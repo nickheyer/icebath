@@ -73,21 +73,19 @@ var roomsKeys = []keys.Action{
 		Default: []string{"d"}},
 	{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the file in hand in the folder this window works in",
 		Default: []string{"w"}},
+	// The room's keys follow the leader, as a macOS terminal types a character for an alt chord
 	{ID: "rooms.room.page", Context: roomContext, Label: "room",
-		Doc:     "Open the page of the room: what waits on you, its members, its files and what can be done with it",
-		Default: []string{"alt+p"}},
-	{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a file of this computer to the next message",
-		Default: []string{"alt+a"}},
-	{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Take the files attached to the next message off it",
-		Default: []string{"alt+shift+a"}},
+		Doc: "Open the page of the room: what waits on you, its members, its files and what can be done with it"},
+	{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a file of this computer to the next message"},
+	{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Take the files attached to the next message off it"},
 	{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file of the messages of the room"},
-	{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Let the discussion that paused go on",
-		Default: []string{"alt+c"}},
-	{ID: "rooms.room.stop", Context: roomContext, Label: "stop", Doc: "Stop the work in the room", Default: []string{"alt+x"}},
-	// Keys after the leader of an open room, as alpha has them; its page holds what waits in the room as well as its menu
+	{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Let the discussion that paused go on"},
+	{ID: "rooms.room.stop", Context: roomContext, Label: "stop", Doc: "Stop the work in the room"},
 	keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the next message of the room", "u"),
+	keys.Leading("room", "rooms.room.detach", "drop files", "Take the files attached to the next message off it", "U"),
 	keys.Leading("room", "rooms.room.files", "files", "Open or save a file of the messages of the room", "F"),
 	keys.Leading("room", "rooms.room.page", "room", "Open the page of the room: what waits on you, its members and files", "M", "P"),
+	keys.Leading("room", "rooms.room.continue", "continue", "Let the discussion that paused go on", "G"),
 	keys.Leading("room", "rooms.room.stop", "stop", "Stop the work running in the room", "X"),
 }
 
@@ -106,7 +104,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Rooms",
 		Short:   "Rooms where several profiles answer you together, one after another",
 		Slash:   []string{"rooms"},
-		Usage:   "[open <room>|<command> …]",
+		Usage:   "[open <room>|<command> ...]",
 		Actions: roomsKeys,
 		Where:   map[string]string{roomsContext: "rooms", roomContext: "an open room"},
 		Open:    func(kit *tui.Kit, argument string) tea.Cmd { return d.at(kit).lobby(argument) },
@@ -184,9 +182,9 @@ func (d *desk) openRoom(id, name string) tea.Cmd {
 	return d.kit.WM.OpenHere(r)
 }
 
-// What the windows of the rooms show on the bar, asked for on every frame: each space holding a room that waits on the person, stalled,
-// holds a reply the person has not read or works reads so, and the first room outside the window in hand that waits on the person is
-// named in the field of the bar, which goes to it
+// What the windows of the rooms show on the bar, asked for again only once a room's part of it changed: the signal of each room that
+// waits on the person, stalled, holds a reply the person has not read or works, and the first room outside the window in hand that waits
+// on the person named in the field of the bar, which goes to it
 func (d *desk) report(status *wm.Status) {
 	focused := d.kit.Focused()
 	var first *room
@@ -196,14 +194,7 @@ func (d *desk) report(status *wm.Status) {
 		if signal == wm.Idle {
 			continue
 		}
-		space := d.kit.WM.WorkspaceOf(r)
-		if space == nil {
-			continue
-		}
-		if lane := status.Lanes[space]; signal > lane.Signal {
-			lane.Signal = signal
-			status.Lanes[space] = lane
-		}
+		status.Cards[r] = signal
 		if n := r.waiting(); n > 0 && focused != wm.Card(r) {
 			if first == nil {
 				first = r
@@ -217,7 +208,7 @@ func (d *desk) report(status *wm.Status) {
 	}
 }
 
-// Session of the chat in front as the screen opens, which words of /rooms are run for; empty when no chat is open
+// Session of the window in front as the screen opens, which words of /rooms are run for; empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]

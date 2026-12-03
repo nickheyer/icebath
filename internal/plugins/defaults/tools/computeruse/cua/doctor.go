@@ -244,7 +244,7 @@ func (d *Driver) versionCheck(ctx context.Context, cfg *config.Config, binary st
 	if m := versionRe.FindStringSubmatch(text); m != nil {
 		return status, m[1]
 	}
-	return status, cmp.Or(firstLine(text, 1<<30), "Unknown")
+	return status, firstLine(text, 1<<30)
 }
 
 // Row of one grant check_permissions reports
@@ -527,9 +527,11 @@ func sayReport(say Say, r map[string]any, identity map[string]any) {
 		}
 		if data, ok := c["data"].(map[string]any); ok {
 			for _, k := range slices.Sorted(maps.Keys(data)) {
-				value := "None"
+				value := ""
 				switch v := data[k].(type) {
 				case nil:
+					// The report's empty fields are left out
+					continue
 				case bool:
 					value = map[bool]string{true: "Yes", false: "No"}[v]
 				default:

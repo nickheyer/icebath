@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Whether the goal has a barrier set, met or not
@@ -24,6 +25,12 @@ func (g *goalState) clearWait() {
 
 // Longest a look at whether a process runs takes on the backend the session's commands run on
 const pidCheck = 10 * time.Second
+
+// Whether the program of the pid on this computer is there, such as a background process of a session, signal zero asking without
+// sending anything
+func processAlive(pid int) bool {
+	return !proc.Gone(pid)
+}
 
 // Whether the process of the pid runs where the session's commands run: on this computer for a session whose commands run here, else
 // asked of the container or machine they run on

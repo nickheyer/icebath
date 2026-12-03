@@ -13,7 +13,7 @@ const (
 )
 
 // Address the relay takes when the settings name none
-const DefaultAddress = "127.0.0.1:8645"
+const DefaultAddress = "127.0.0.1:8652"
 
 // Name of the relay as a service of the runner, and of its screen and slash word
 const Name = "relay"

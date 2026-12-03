@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 
 	tea "charm.land/bubbletea/v2"
@@ -139,9 +140,9 @@ func (p *page) placeState(name string) []string {
 	t := p.kit.Env.Theme
 	var lines []string
 	switch {
-	// In use with nothing chosen: it is the one icebath comes to by what is set up, which choosing another changes
+	// In use under Automatic: the key held decides it, which choosing a place changes
 	case place.GetChosen() && p.places.GetChosen() == "":
-		lines = []string{render.Good("In use while you choose no other. The agent's web pages open in "+place.GetTitle()+".", t)}
+		lines = []string{render.Good("In use under Automatic. The agent's web pages open in "+place.GetTitle()+".", t)}
 	case place.GetChosen():
 		lines = []string{render.Good("In use. The agent's web pages open in "+place.GetTitle()+".", t)}
 	case place.GetReady():
@@ -221,7 +222,7 @@ func (p *page) use(name string) tea.Cmd {
 		return nil
 	}
 	value := strconv.Quote(name)
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: browserconfig.CloudProvider, Value: value})
 	}, func(*configv1.SetResponse) tea.Cmd {
@@ -240,7 +241,7 @@ func (p *page) use(name string) tea.Cmd {
 // Picker of where pages open: this computer, the cloud services and the browsers holding pages of their own, each with how it stands. One
 // that is ready is chosen; one that needs a key opens its page, where the key is set
 func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
-	hub.Busy("Reading where pages can open…")
+	hub.Busy("Reading where pages can open...")
 	return tui.Call(hub, func() (*browserv1.ServicesResponse, error) {
 		return service.Services(kit.Env.Ctx, &browserv1.ServicesRequest{Profile: ask.Profile})
 	}, func(response *browserv1.ServicesResponse) tea.Cmd {
@@ -259,11 +260,21 @@ func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserSer
 				current = place.GetName()
 			}
 		}
+		// Automatic follows this computer in the list, and is current while the setting reads auto
+		auto := tui.Choice{ID: browserconfig.Auto, Title: browserconfig.AutoTitle, Detail: "A cloud browser a key is held for, else this computer"}
+		if len(choices) > 0 {
+			auto.Group = choices[0].Group
+		}
+		choices = slices.Insert(choices, min(1, len(choices)), auto)
+		ready[browserconfig.Auto] = true
+		if response.GetChosen() == "" {
+			current = browserconfig.Auto
+		}
 		intro := ask.Intro
 		if len(intro) == 0 {
 			intro = []string{"Where the agent's web pages open."}
 		}
-		return kit.PickFrom(hub, cmp.Or(ask.Title, "Location"), intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+		return kit.PickAsked(hub, ask, cmp.Or(ask.Title, "Location"), intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 			if !ready[choice.ID] {
 				return kit.Open(Screen, profile.Join(ask.Profile, choice.ID))
 			}

@@ -79,7 +79,7 @@ func (b backends) post(ctx context.Context, cfg *config.Config, token, path stri
 	if err != nil {
 		return nil, err
 	}
-	target := endpoint(cmp.Or(strings.TrimSpace(cfg.GetString(parallelconfig.BaseURL)), parallelconfig.DefaultBaseURL), path)
+	target := endpoint(strings.TrimSpace(cfg.GetString(parallelconfig.BaseURL)), path)
 	custom := extra(cfg)
 	for retry := 0; ; retry++ {
 		response, err := b.send(ctx, cfg, target, body, headers(token, custom, async, retry))

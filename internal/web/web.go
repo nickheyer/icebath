@@ -180,9 +180,9 @@ func (b Backend) Set(cfg *config.Config) bool {
 	return b.Ready != nil && b.Ready(cfg)
 }
 
-// Whether it can answer on a free plan with the settings
+// Whether it can answer on a free plan of its own with the settings
 func (b Backend) FreeReady(cfg *config.Config) bool {
-	return (b.Keyless || b.Free != nil) && FreeOn(cfg) && Tier(cfg, b.Name) != webconfig.Paid
+	return (b.Keyless || b.Free != nil) && Tier(cfg, b.Name) != webconfig.Paid
 }
 
 type Registrant interface {
@@ -202,7 +202,8 @@ func (r *Registry) Register(registrant Registrant) {
 // extension never shadows a built in one
 func (r *Registry) Backends(cfg *config.Config) []Backend {
 	var backends []Backend
-	taken := map[string]bool{}
+	// Free and Automatic are choices of web.backend, so no backend takes their names
+	taken := map[string]bool{webconfig.Free: true, webconfig.Auto: true}
 	for _, registrant := range r.registrants {
 		for _, backend := range registrant.Backends(cfg) {
 			if !taken[backend.Name] {
@@ -295,11 +296,14 @@ func (r *Registry) Choice(cfg *config.Config, capability Capability) string {
 	return ""
 }
 
-// Name of the backend the settings or what is set up give the capability: the one pinned for it, else the one chosen for both, else
-// the first set up. Empty when it is left to the free ring
+// Name of the backend the settings or what is set up give the capability: the one pinned for it, else the one chosen for both, else on
+// Automatic the first set up. Empty when it is left to the free ring
 func (r *Registry) Settled(cfg *config.Config, capability Capability) string {
 	if chosen := r.Named(cfg, capability); chosen != "" {
 		return chosen
+	}
+	if Main(cfg) != webconfig.Auto {
+		return ""
 	}
 	for _, backend := range r.Backends(cfg) {
 		if !backend.Explicit && backend.Set(cfg) {
@@ -331,25 +335,27 @@ func (r *Registry) free(cfg *config.Config) string {
 }
 
 // Backend that answers the capability when it is asked for by what is set up rather than by name: the one chosen when it serves it, else
-// the only one set up, else the first set up by rank, else a free one
+// on Automatic the only one set up, else the first set up by rank, else on Free or Automatic a free one
 func (r *Registry) Active(cfg *config.Config, capability Capability) (Backend, bool) {
 	if chosen := r.Named(cfg, capability); chosen != "" {
 		if backend, ok := r.Backend(cfg, chosen); ok && backend.serves(capability) {
 			return backend, true
 		}
 	}
-	var set []Backend
-	for _, backend := range r.Backends(cfg) {
-		if backend.serves(capability) && backend.Set(cfg) {
-			set = append(set, backend)
+	if Main(cfg) == webconfig.Auto {
+		var set []Backend
+		for _, backend := range r.Backends(cfg) {
+			if backend.serves(capability) && backend.Set(cfg) {
+				set = append(set, backend)
+			}
 		}
-	}
-	if len(set) == 1 {
-		return set[0], true
-	}
-	ranked := slices.DeleteFunc(slices.Clone(set), func(backend Backend) bool { return backend.Rank == 0 })
-	if len(ranked) > 0 {
-		return slices.MinFunc(ranked, func(a, b Backend) int { return a.Rank - b.Rank }), true
+		if len(set) == 1 {
+			return set[0], true
+		}
+		ranked := slices.DeleteFunc(slices.Clone(set), func(backend Backend) bool { return backend.Rank == 0 })
+		if len(ranked) > 0 {
+			return slices.MinFunc(ranked, func(a, b Backend) int { return a.Rank - b.Rank }), true
+		}
 	}
 	if FreeOn(cfg) {
 		for _, backend := range r.ring(cfg, -1) {
@@ -374,7 +380,7 @@ func (r *Registry) Available(cfg *config.Config) bool {
 		}
 	}
 	for _, backend := range r.Backends(cfg) {
-		if !backend.Explicit && backend.Set(cfg) {
+		if Main(cfg) == webconfig.Auto && !backend.Explicit && backend.Set(cfg) {
 			return true
 		}
 	}
@@ -455,9 +461,19 @@ func pin(capability Capability) string {
 	return webconfig.ExtractBackend
 }
 
-// Backend a web backend setting names, lower cased, empty when unset
+// Backend a web backend setting names, lower cased; empty for Free, Automatic or an empty pin
 func Chosen(cfg *config.Config, key string) string {
-	return normal(cfg.GetString(key))
+	switch name := normal(cfg.GetString(key)); name {
+	case webconfig.Free, webconfig.Auto:
+		return ""
+	default:
+		return name
+	}
+}
+
+// Main reads web.backend's choice: free, auto, or a backend's name.
+func Main(cfg *config.Config) string {
+	return normal(cfg.GetString(webconfig.Backend))
 }
 
 // Whether any web backend setting names the backend
@@ -488,14 +504,42 @@ type Web struct {
 	Registry
 }
 
+// FreeAbout says where Free sends searches and page reads, naming the free services in turn.
+func (r *Registry) FreeAbout(cfg *config.Config) string {
+	var searching, reading []string
+	for _, backend := range r.ring(cfg, 0) {
+		if Tier(cfg, backend.Name) == webconfig.Paid {
+			continue
+		}
+		if backend.Free.Search != nil {
+			searching = append(searching, backend.Title)
+		}
+		if backend.Free.Extract != nil {
+			reading = append(reading, backend.Title)
+		}
+	}
+	switch {
+	case len(searching) == 0 && len(reading) == 0:
+		return "No free service is installed"
+	case slices.Equal(searching, reading):
+		return "Searches and page reads go to " + strs.And(searching) + " in turn, with no key"
+	case len(reading) == 0:
+		return "Searches go to " + strs.And(searching) + " in turn, with no key, and no free service reads pages"
+	case len(searching) == 0:
+		return "Page reads go to " + strs.And(reading) + " in turn, with no key, and no free service searches"
+	}
+	return "Searches go to " + strs.And(searching) + ", and page reads to " + strs.And(reading) + ", in turn, with no key"
+}
+
 // The choices of service the settings offer list those of the profile whose settings are read
 func New(cfg *config.Config) *Web {
 	w := &Web{}
 	webconfig.Register(cfg, func(values *config.Config, capability string) []config.Option {
-		// Left empty, the main setting picks a service by the keys set and a pinned one follows the main setting
-		options := []config.Option{{Value: "", Title: "Automatic", About: "The first service you have a key for, else a free one"}}
-		if capability != "" {
-			options = []config.Option{{Value: "", Title: "Main service", About: "The service that answers both searches and page reads"}}
+		// The main setting offers Free and Automatic first, and an empty pin follows the main setting
+		var options []config.Option
+		if capability == "" {
+			options = []config.Option{{Value: webconfig.Free, Title: "Free", About: w.FreeAbout(values)},
+				{Value: webconfig.Auto, Title: "Automatic", About: "The first service you have a key for, else Free"}}
 		}
 		for _, backend := range w.Backends(values) {
 			if capability == "" || backend.serves(Capability(capability)) {

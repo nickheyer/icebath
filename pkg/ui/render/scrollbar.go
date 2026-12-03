@@ -13,7 +13,7 @@ import (
 const ScrollbarWidth = 40
 
 // Scrollbar beside content that scrolls: a column of one cell per row, its caps naming the paging keys, its track a timeline of turns and
-// matches. Pages, lists, forms, the detail of a list, the palette and the transcript of a chat all draw this one, in the last column
+// matches. Pages, lists, forms, the detail of a list, the palette and the transcript of a window all draw this one, in the last column
 type Scrollbar struct {
 	// Rows tall, lines of content in all, the first line in view and the lines in view
 	Height, Total, Offset, Visible int

@@ -30,10 +30,10 @@ var endings = []string{"running", board.OutcomeCompleted, board.OutcomeBlocked, 
 // Mark of each severity of a warning, the longer the more urgent
 var alarms = map[string]string{board.Warning: "⚠", board.Error: "!!", board.Critical: "!!!"}
 
-// Most characters an answer to words typed in a chat holds
+// Most characters an answer to /kanban typed in a session or a chat app holds, which one message of a chat app takes
 const chatLength = 3800
 
-// The answer as a chat shows it: at most chatLength characters, its start and its end kept and the cut said between them
+// The answer as a session or a chat app shows it: at most chatLength characters, its start and its end kept and the cut said between them
 func clipped(text string) string {
 	return strs.Middle(text, chatLength*3/4, chatLength/4, func(omitted, _ int) string {
 		return fmt.Sprintf("\n… (%d characters left out here; the Kanban screen of the terminal app shows the whole answer)\n", omitted)

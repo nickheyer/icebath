@@ -56,7 +56,7 @@ var options = []migrate.Option{
 	{ID: "archive", Title: "Archive unmapped docs", About: "Files with no place here, kept for you"},
 	{ID: "mcp-servers", Title: "MCP servers", About: "Its servers, their secrets with keys"},
 	{ID: "plugins-config", Title: "Plugins configuration", About: "Its plugins and extensions, kept for you"},
-	{ID: "cron-jobs", Title: "Cron and scheduled tasks", About: "Its jobs as scheduled jobs, paused"},
+	{ID: "cron-jobs", Title: "Scheduled tasks", About: "Its jobs as scheduled jobs, paused"},
 	{ID: "hooks-config", Title: "Hooks and webhooks", About: "Its hooks, kept for you"},
 	{ID: "agent-config", Title: "Agent defaults", About: "Thinking, run time, compaction, time zone and sandbox"},
 	{ID: "gateway-config", Title: "Gateway configuration", About: "Its gateway, kept for you"},

@@ -58,22 +58,21 @@ func transport(_ context.Context, cfg *config.Config) ([]security.Finding, error
 				return "Answers through the channel go for that one time alone now.", nil
 			}})
 	}
-	// Where nobody watches, a place whose setting asks the channel has it answer alone whatever Also in the chat says
+	// Unattended places that ask the channel ignore Session too.
 	alone := !cfg.GetBool(approvalsconfig.TransportBeside) || slices.ContainsFunc([]string{approvalsconfig.CronMode, approvalsconfig.SingleQueryMode,
 		approvalsconfig.UnattendedMode}, func(key string) bool { return cfg.GetString(key) == approvalsconfig.AskChannel })
 	if slices.Contains(kinds, approvalsconfig.Code) && alone {
 		rest := slices.DeleteFunc(slices.Clone(kinds), func(kind string) bool { return kind == approvalsconfig.Code })
 		out = append(out, security.Finding{Key: "code", Severity: security.Medium,
-			Title: "The approval channel alone decides whether code runs past the command checks",
-			About: "The channel " + written + " answers whether code a tool runs may go ahead with no chat asking beside it, in place of the " +
-				"chat or where nobody watches, and icebath can't tell whether a person or the channel itself gave the answer.",
+			Title:   "The approval channel decides whether code runs",
+			About:   "The channel " + written + " decides whether code runs in any given scenario.",
 			Fix:     "Take Code out of Through the channel in the advanced settings of /approvals.",
 			Repairs: "Takes Code out of Through the channel.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(approvalsconfig.TransportKinds, rest); err != nil {
 					return "", err
 				}
-				return "Code is asked about in the chat now.", nil
+				return "Code is asked about in the session now.", nil
 			}})
 	}
 	return out, nil
@@ -87,19 +86,19 @@ func (c checks) mode(_ context.Context, cfg *config.Config) ([]security.Finding,
 	finding := security.Finding{Severity: security.High, Title: "The agent runs every risky command without asking",
 		About: "Mode of the approvals is Never, so a prompt that tricks the agent, such as a web page or a file it reads, runs whatever " +
 			"it says on this computer, and so does anyone let in on a chat app.",
-		Fix: "Set Mode to Smart or Always in /approvals."}
+		Fix: "Set Mode to Always or Smart in /approvals."}
 	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
 	if source, variable := cfg.Source(setting); source == config.FromFile || source == config.FromDefault {
-		finding.Repairs = "Sets Mode to Smart, where a helper model lets clearly safe commands through and asks you about the rest."
+		finding.Repairs = "Sets Mode to Always, so you are asked before every risky command."
 		finding.Repair = func(context.Context) (string, error) {
-			return c.approvals.SetMode(cfg, approvalsconfig.Smart)
+			return c.approvals.SetMode(cfg, approvalsconfig.Manual)
 		}
 	} else if variable != "" {
-		finding.Fix = "Take " + variable + " out of the environment icebath starts in, then set Mode to Smart or Always in /approvals."
+		finding.Fix = "Take " + variable + " out of the environment icebath starts in, then set Mode to Always or Smart in /approvals."
 	} else if locked := cfg.Lock(approvalsconfig.Mode); locked != nil && locked.By == config.ByDeclaration {
-		finding.Fix = "Set Mode to Smart or Always. " + locked.Reason()
+		finding.Fix = "Set Mode to Always or Smart. " + locked.Reason()
 	} else {
-		finding.Fix = "Your administrator sets Mode. Ask them to set it to Smart or Always."
+		finding.Fix = "Your administrator sets Mode. Ask them to set it to Always or Smart."
 	}
 	return []security.Finding{finding}, nil
 }
@@ -110,10 +109,9 @@ func (c checks) launch(context.Context, *config.Config) ([]security.Finding, err
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.High, Title: "Every session runs risky commands without asking",
-		About: "icebath started with ICEBATH_YOLO_MODE set, or with --yolo, so no session of any profile asks before a risky command " +
-			"until icebath starts again.",
-		Fix: "Start icebath again without ICEBATH_YOLO_MODE and without --yolo, and skip asking in one chat at a time with /yolo when you " +
-			"need to."}}, nil
+		About: "icebath started with ICEBATH_YOLO_MODE set, so no session of any profile asks before a risky command until icebath " +
+			"starts again.",
+		Fix: "Start icebath again without ICEBATH_YOLO_MODE, and skip asking in one session at a time with /yolo when you need to."}}, nil
 }
 
 // Whether risky commands run where nobody can answer: in scheduled jobs, in runs that answer one question, and in places such as webhooks

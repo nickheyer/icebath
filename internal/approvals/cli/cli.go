@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -71,7 +70,7 @@ func suggest(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			d := int32(days)
-			response, err := service.Suggest(cmd.Context(), &approvalsv1.SuggestRequest{Profile: picked.Picked(cmd.Context()), Days: &d, MinCount: int32(least), Limit: int32(limit), Store: store})
+			response, err := service.Suggest(cmd.Context(), &approvalsv1.SuggestRequest{Days: &d, MinCount: int32(least), Limit: int32(limit), Store: store})
 			if err != nil {
 				if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeNotFound {
 					fmt.Fprintf(out, "✗ The session store could not be found. %s\n", failure.Message())
@@ -90,7 +89,7 @@ func suggest(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 				for _, i := range indices {
 					patterns = append(patterns, proposals[i].GetPattern())
 				}
-				allowed, err := service.Allow(cmd.Context(), &approvalsv1.AllowRequest{Profile: picked.Picked(cmd.Context()), Patterns: patterns})
+				allowed, err := service.Allow(cmd.Context(), &approvalsv1.AllowRequest{Patterns: patterns})
 				if err != nil {
 					return err
 				}
@@ -274,7 +273,7 @@ func test(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 				fmt.Fprintln(out, "Name the command to test after --.\nUsage: icebath approvals test [--env-type TYPE] [--json] -- <command...>")
 				return exit(1)
 			}
-			v, err := service.Test(cmd.Context(), &approvalsv1.TestRequest{Profile: picked.Picked(cmd.Context()), Command: strings.Join(words, " "), Backend: backend})
+			v, err := service.Test(cmd.Context(), &approvalsv1.TestRequest{Command: strings.Join(words, " "), Backend: backend})
 			if err != nil {
 				return err
 			}

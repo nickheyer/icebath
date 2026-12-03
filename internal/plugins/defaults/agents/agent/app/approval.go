@@ -30,15 +30,15 @@ var approvalKeys = []keys.Action{
 	{ID: "agent.approval.top", Context: approvalContext, Label: "show top", Doc: "Show the first page of a long command", Default: []string{"g", "home"}, Quiet: true},
 	{ID: "agent.approval.down", Context: approvalContext, Label: "move down", Doc: "Move to the next answer", Default: []string{"j"}, Quiet: true},
 	{ID: "agent.approval.up", Context: approvalContext, Label: "move up", Doc: "Move to the answer before", Default: []string{"k"}, Quiet: true},
-	{ID: "agent.approval.scroll.down", Context: approvalContext, Label: "scroll down", Doc: "Scroll the chat behind the question down a page", Default: []string{"pgdown"}, Quiet: true},
-	{ID: "agent.approval.scroll.up", Context: approvalContext, Label: "scroll up", Doc: "Scroll the chat behind the question up a page", Default: []string{"pgup"}, Quiet: true},
-	{ID: "agent.yolo", Context: keys.Session, Label: "skip approvals", Doc: "Run commands without asking in this session, or ask again", Default: []string{"alt+y"}},
+	{ID: "agent.approval.scroll.down", Context: approvalContext, Label: "scroll down", Doc: "Scroll the session behind the question down a page", Default: []string{"pgdown"}, Quiet: true},
+	{ID: "agent.approval.scroll.up", Context: approvalContext, Label: "scroll up", Doc: "Scroll the session behind the question up a page", Default: []string{"pgup"}, Quiet: true},
+	{ID: "agent.yolo", Context: keys.Session, Label: "skip approvals", Doc: "Run commands without asking in this session, or ask again"},
 }
 
 // Rows of a long command shown at once, the page key bringing the rest
 const commandPage = 10
 
-// Approval prompt asked in the chat in place of the prompt: what it was flagged as, the command a page at a time, the answers it takes
+// Approval prompt asked in the window in place of the prompt: what it was flagged as, the command a page at a time, the answers it takes
 // picked with the arrows and enter or their number, and the row that goes to the prompt to deny and tell the agent what to do instead.
 // Enter on an untouched prompt denies
 type approval struct {
@@ -56,7 +56,7 @@ type approval struct {
 	drawn   sheetLines
 }
 
-// Lines of a sheet asked in the chat as last drawn: the change of the sheet, the width and look they were drawn for and the key a long
+// Lines of a sheet asked in the window as last drawn: the change of the sheet, the width and look they were drawn for and the key a long
 // command pages with, whether a deadline they name had passed, and the line of the row under the cursor among them
 type sheetLines struct {
 	version, width int
@@ -105,7 +105,7 @@ func (a *approval) Contexts() []string        { return []string{approvalContext}
 func (a *approval) ClosesItself() bool        { return true }
 func (a *approval) FitIn(w, h int) (int, int) { return w, min(len(a.lines(w)), h) }
 
-// Where the prompt stands over everything, its chat open nowhere: it came up by itself, so it holds its answer keys back a moment after it
+// Where the prompt stands over everything, its window open nowhere: it came up by itself, so it holds its answer keys back a moment after it
 // appears and while typing goes on, it stays through a click elsewhere until it is answered, and the wheel turned beside it scrolls the
 // window under the pointer, as alpha's prompts do
 func (a *approval) Guarded() bool     { return true }
@@ -331,7 +331,8 @@ func (c *chat) ask() tea.Cmd {
 		return nil
 	}
 	var request *agentv1.Approval
-	if len(pending) > 0 {
+	// A window that may not write its session answers nothing for it: the terminal that runs the session asks there
+	if len(pending) > 0 && !c.readOnly() {
 		request = pending[0]
 	}
 	if c.sheet != nil && request != nil && c.sheet.request.GetId() == request.GetId() {
@@ -366,8 +367,12 @@ func (c *chat) reply() tea.Cmd {
 
 // Answers the prompt: yes once, for the session or always, or no with what the user said
 func (c *chat) decide(request string, scope agentv1.ApprovalScope, reason string) tea.Cmd {
+	// A window that may not write its session answers no approval of it, whatever asked
+	if c.readOnly() {
+		return nil
+	}
 	id, on := c.id, c.on()
-	sending := c.await("Sending your answer…")
+	sending := c.await("Sending your answer...")
 	return tui.Async(func() func() tea.Cmd {
 		var err error
 		outcome := "denied"
@@ -381,7 +386,7 @@ func (c *chat) decide(request string, scope agentv1.ApprovalScope, reason string
 		return func() tea.Cmd {
 			sending()
 			if err != nil {
-				c.log.note("**Your answer was not sent.** " + tui.Reason(err))
+				c.log.note(failed("Your answer was not sent.", err))
 				return nil
 			}
 			c.outcome = outcome
@@ -390,10 +395,13 @@ func (c *chat) decide(request string, scope agentv1.ApprovalScope, reason string
 	})
 }
 
-// Asks in the chat before a command that deletes or resets something, unless confirmations are off, then runs it; a cancel says so
+// Asks in the window before a command that deletes or resets something, unless confirmations are off, then runs it; a cancel says so
 func (c *chat) confirm(command, detail string, then func() tea.Cmd) tea.Cmd {
+	if c.readOnly() {
+		return nil
+	}
 	id, on := c.id, c.on()
-	asking := c.await("Checking before /" + command + " runs…")
+	asking := c.await("Checking before /" + command + " runs...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.agents.Confirm(c.kit.Env.Ctx, &agentv1.ConfirmRequest{SessionId: id, Command: command, Detail: detail, Profile: on})
 		return func() tea.Cmd {

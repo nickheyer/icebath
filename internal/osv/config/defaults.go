@@ -19,7 +19,7 @@ func Register(cfg *config.Config) {
 					"are checked. The security audit asks it about known flaws of what icebath runs.",
 				Env: []string{"OSV_ENDPOINT"}, Starts: []string{"https://", "http://"}, Advanced: true},
 			{Key: CacheTTL, Title: "Keep answers for", About: "How long icebath keeps an answer of the malware check before it asks again.",
-				Default: time.Hour, Zero: "Not kept", Min: config.Bound(0), Env: []string{"OSV_CHECK_CACHE_TTL"}, Advanced: true},
+				Default: time.Hour, Min: config.Bound(0), Env: []string{"OSV_CHECK_CACHE_TTL"}, Advanced: true},
 		},
 	}})
 }

@@ -42,7 +42,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes Feishu's posts.",
 			Help: "Feishu reaches only public addresses, so a tunnel or a proxy forwards to this one. With none, the API takes the posts " +
 				"at /api/platforms/feishu/events.",
-			Default: "127.0.0.1:8650", Zero: "None", Env: []string{"FEISHU_WEBHOOK_LISTEN"}, Advanced: true},
+			Default: "127.0.0.1:8650", Empty: true, Env: []string{"FEISHU_WEBHOOK_LISTEN"}, Advanced: true},
 		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that Feishu posts to.",
 			Default: "/feishu/webhook", Starts: []string{"/"}, Env: []string{"FEISHU_WEBHOOK_PATH"}, Advanced: true},
 	)

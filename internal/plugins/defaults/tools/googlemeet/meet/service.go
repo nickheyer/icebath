@@ -66,8 +66,8 @@ func (m *Meet) serverRuns() bool {
 	return false
 }
 
-// One look: the summaries owed made, and every call a profile wants taken up when this icebath may: icebath server takes any whose lock
-// is free, a window its own profile's alone and only while icebath server does not run the service
+// Makes the summaries that are due and takes up waiting calls: the server takes any call whose lock is free; a terminal takes calls of the
+// profiles it works on, and only while the server does not run the service
 func (m *Meet) looked(ctx context.Context) {
 	names, err := profile.Names(m.config)
 	if err != nil {
@@ -87,7 +87,7 @@ func (m *Meet) looked(ctx context.Context) {
 		_, driving := m.bots[name]
 		m.mu.Unlock()
 		// A call of a profile a stop of icebath holds is taken up once the stop is lifted
-		if driving || !server && (name != m.config.Profile() || elsewhere) || m.host.Held(name) != "" {
+		if driving || !server && (!m.host.Uses(name) || elsewhere) || m.host.Held(name) != "" {
 			continue
 		}
 		release, free, err := fsx.TryLock(lockPath(cfg))

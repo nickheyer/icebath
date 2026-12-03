@@ -569,7 +569,7 @@ func (p *Projects) refresh(ctx context.Context, was, now Project) {
 	real := map[string]string{}
 	for _, name := range names {
 		found, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: name, IncludeArchived: true, IncludeHidden: true,
-			IncludeChildren: true, IncludeEmpty: true, IncludeOpen: true, IncludePinned: true})
+			IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
 		if err != nil {
 			log.Debug().Str("profile", name).Err(err).Msg("A session's prompt was not built again after its project changed")
 			continue

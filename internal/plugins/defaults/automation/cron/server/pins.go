@@ -23,7 +23,7 @@ func (s *Scheduler) Pinning(providers *provider.Registry, host *models.Models) {
 	s.pins = pinning{providers: providers, models: host}
 }
 
-// The main model of the profile and its provider, as the settings new chats take them from hold them; empty where nothing names them
+// The main model of the profile and its provider, as the settings new sessions take them from hold them; empty where nothing names them
 func (s *Scheduler) mainModel(cfg *config.Config) (string, string) {
 	if s.pins.providers == nil {
 		return "", ""

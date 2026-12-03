@@ -35,7 +35,7 @@ const (
 	partRun
 )
 
-// One part of the transcript as the chat draws it: an entry, an aside or a line the person ran, by its place among those of its kind
+// One part of the transcript as the window draws it: an entry, an aside or a line the person ran, by its place among those of its kind
 type part struct {
 	kind, index int
 }
@@ -55,7 +55,7 @@ type paintKey struct {
 	expanded bool
 	tools    int
 	shown    int
-	// Times beside messages, room between parts and tool lines, as Chat display sets them (display.go)
+	// Times beside messages, room between parts and tool lines, as Session display sets them (display.go)
 	display displayLook
 }
 
@@ -66,7 +66,7 @@ type drawing struct {
 	version int
 }
 
-// What the chat drew of its transcript, so a frame draws again only what changed: the rows of each part, the parts in order and the rows
+// What the window drew of its transcript, so a frame draws again only what changed: the rows of each part, the parts in order and the rows
 // of them all in a row, the live tail after them
 type painting struct {
 	key   paintKey
@@ -87,13 +87,13 @@ type painting struct {
 	// Part each fold is drawn in, so toggling it draws that part alone again, and whether each fold was drawn open
 	owner map[string]part
 	opens map[string]bool
-	// Parts drawn again for what the chat changed in them, whether every part is drawn again, and whether the lines run moved among them
+	// Parts drawn again for what the window changed in them, whether every part is drawn again, and whether the lines run moved among them
 	stale     map[part]bool
 	all       bool
 	runsMoved bool
 	// Key that stops a line still running, as the lines name it
 	stop string
-	// Whether the painting started over and is not laid out whole yet, and since when; what the chat shows of the transcript, which stays
+	// Whether the painting started over and is not laid out whole yet, and since when; what the window shows of the transcript, which stays
 	// what it showed before the painting started over until it is laid out whole; and whether the markdown that messages took away goes
 	// once it is
 	fresh   bool
@@ -106,12 +106,12 @@ type painting struct {
 	ready   uint64
 }
 
-// Most time one drawing of the chat spends laying out parts, the frames after it going on from where it stopped, so a long transcript drawn
-// whole, as when a long session opens, the width or the look changes or every call folds, or many parts that came while the chat was out of
+// Most time one drawing of the window spends laying out parts, the frames after it going on from where it stopped, so a long transcript drawn
+// whole, as when a long session opens, the width or the look changes or every call folds, or many parts that came while the window was out of
 // view, never holds the UI loop
 const layoutBudget = 8 * time.Millisecond
 
-// Rows of the transcript as the chat shows them: the rows, how many of them come before the live tail, and the first row of each turn the
+// Rows of the transcript as the window shows them: the rows, how many of them come before the live tail, and the first row of each turn the
 // person started among them
 type laidOut struct {
 	rows    []row
@@ -133,7 +133,7 @@ type markdownAt struct {
 }
 
 // Takes the markdown drawn at the width and look of the key, kept from when they were last in use, in place of that of the width and look
-// before, which is kept in its turn: a window that opens beside the chat and closes again has none of the transcript's markdown drawn again
+// before, which is kept in its turn: a window that opens beside the window and closes again has none of the transcript's markdown drawn again
 func (c *chat) rewrap(key paintKey) {
 	was := markdownAt{width: c.painted.key.width, look: c.painted.key.look, lines: c.rendered}
 	c.rendered = nil
@@ -151,7 +151,7 @@ func (c *chat) laying() bool { return len(c.painted.starts) < len(c.painted.part
 
 // Rows of the transcript at the width: the parts drawn before as they were, those whose rows changed drawn again and laid out from the
 // first of them on, then the live tail of the reply as it streams. The parts are laid out a share of a frame at a time: a painting that
-// started over shows what the chat showed before meanwhile, or that the session opens when that was nothing, and one that grew shows the
+// started over shows what the window showed before meanwhile, or that the session opens when that was nothing, and one that grew shows the
 // parts laid out so far
 func (c *chat) paint(w int) []row {
 	p, t := &c.painted, &c.log
@@ -225,7 +225,7 @@ func (c *chat) paint(w int) []row {
 		c.layout(from, w)
 	}
 	if len(p.starts) < len(p.parts) {
-		// A painting that started over shows what the chat showed before until it is laid out whole, or that the session opens when that was
+		// A painting that started over shows what the window showed before until it is laid out whole, or that the session opens when that was
 		// nothing; one that only grew shows the parts laid out so far, those after them coming over the frames to come
 		switch {
 		case !p.fresh:
@@ -424,7 +424,7 @@ func (c *chat) draw(pt part, w int) []row {
 }
 
 // Rows of the live tail after the settled rows: the reasoning and the reply as they stream, the subagents running, the working line, and
-// what the chat waits on that it started itself, each beside its spinner
+// what the window waits on that it started itself, each beside its spinner
 func (c *chat) tail(w int) {
 	p, t := &c.painted, &c.log
 	look := c.kit.Env.Theme
@@ -443,7 +443,7 @@ func (c *chat) tail(w int) {
 	working := c.fold(agentconfig.PartActivity) != toggle.FoldHidden
 	if working && t.busy && t.text.Len() == 0 && t.reasoning.Len() == 0 && len(t.approvals) == 0 && t.questions == nil {
 		d.gap()
-		d.add(render.Dim("Working…", look))
+		d.add(render.Dim("Working...", look))
 	}
 	for _, e := range c.errands {
 		d.gap()
@@ -468,7 +468,7 @@ type pacing struct {
 const paceFactor = 4
 
 // Lines of the text from its stream: those drawn last while the text only grew since and the wait the last drawing earned is not over,
-// the chat drawn again once it is; else drawn now, at once for a text that started over or another width or look
+// the window drawn again once it is; else drawn now, at once for a text that started over or another width or look
 func (c *chat) paced(p *pacing, s *render.Stream, text string, w int, look theme.Theme) []string {
 	if p.lines != nil && p.width == w && p.look == look.ID() && len(text) > len(p.text) && strings.HasPrefix(text, p.text) {
 		if due := p.at.Add(paceFactor * p.took); time.Now().Before(due) {
@@ -731,9 +731,9 @@ func (c *chat) markup(text string, w int) []string {
 // Line of a call still running: how far it got and what it does now, as far as its tool tells
 func running(p *agentv1.Progress) string {
 	if p == nil {
-		return "Running…"
+		return "Running..."
 	}
-	line := "Running…"
+	line := "Running..."
 	switch {
 	case p.Total != nil && p.GetTotal() > 0:
 		line += fmt.Sprintf(" %d%%", int(math.Round(min(max(p.GetProgress()/p.GetTotal(), 0), 1)*100)))
@@ -746,7 +746,7 @@ func running(p *agentv1.Progress) string {
 	return line
 }
 
-// How the chat shows the calls of the tool, false when they are shown as their text
+// How the window shows the calls of the tool, false when they are shown as their text
 func (c *chat) view(tool string) (toolsapp.View, bool) {
 	if c.desk.views == nil {
 		return toolsapp.View{}, false

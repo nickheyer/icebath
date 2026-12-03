@@ -353,7 +353,7 @@ type account struct {
 
 // Checks that signal-cli answers and starts reading the messages it streams
 func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (gateway.Connection, error) {
-	a := &account{link: link, base: strings.TrimRight(strs.Filled(link.Config.GetString(signalconfig.HTTPURL), signalconfig.DefaultURL), "/"),
+	a := &account{link: link, base: strings.TrimRight(link.Config.GetString(signalconfig.HTTPURL), "/"),
 		number: strings.TrimSpace(link.Config.GetString(signalconfig.Account)), client: link.Client(0), done: make(chan struct{}),
 		sounds: sounds, ids: map[string]string{}, numbers: map[string]string{}, asked: map[string]time.Time{}, unshown: map[string]int{},
 		resting: map[string]time.Time{}, shown: map[string]bool{}, noticed: map[string]time.Time{}, edits: map[int64]*change{}}

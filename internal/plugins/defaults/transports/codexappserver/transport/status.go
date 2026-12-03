@@ -180,7 +180,8 @@ func (c *Codex) Use(ctx context.Context, cfg *config.Config, name, session strin
 	case !on && held:
 		value = ""
 	}
-	return store.Update(ctx, session, sessions.OverridesOf(record).Merge(map[string]any{key: value}, nil).Change())
+	_, err = store.Configure(ctx, session, map[string]any{key: value}, nil, false)
+	return err
 }
 
 // Installs Codex with the package manager, or updates it to the version pinned, answering where its program is
@@ -420,7 +421,7 @@ func (c *Codex) Threads(ctx context.Context, cfg *config.Config) (map[string]Bou
 		return nil, err
 	}
 	listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: cfg.Profile(), IncludeArchived: true, IncludeHidden: true,
-		IncludeChildren: true, IncludeEmpty: true, IncludeOpen: true, IncludePinned: true})
+		IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
 	if err != nil {
 		return nil, err
 	}

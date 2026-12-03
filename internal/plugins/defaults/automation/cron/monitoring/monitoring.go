@@ -88,13 +88,14 @@ func (m measures) each(read func(profiled) float64) func(ctx context.Context) []
 	}
 }
 
-// A measure of the time since the moment, none before it came
-func since(read func(server.Pulse) time.Time, pulse func() server.Pulse) func(context.Context) []monitoring.Point {
+// past measures the seconds since the moment the pulse names. A zero moment or one still to come measures 0.
+func past(read func(server.Pulse) time.Time, pulse func() server.Pulse) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
-		if at := read(pulse()); !at.IsZero() {
-			return []monitoring.Point{{Value: time.Since(at).Seconds()}}
+		at := read(pulse())
+		if at.IsZero() {
+			return []monitoring.Point{{Value: 0}}
 		}
-		return nil
+		return []monitoring.Point{{Value: max(time.Since(at).Seconds(), 0)}}
 	}
 }
 
@@ -120,10 +121,15 @@ func (m measures) Metrics() []monitoring.Metric {
 	}
 	pulse := m.scheduler.Pulse
 	return []monitoring.Metric{
-		{Name: "icebath.cron.scheduler.heartbeat_age", About: "Time since the scheduler last began a look for jobs due", Unit: "s",
-			Kind: monitoring.Gauge, Read: since(func(p server.Pulse) time.Time { return p.Beat }, pulse)},
-		{Name: "icebath.cron.scheduler.last_success_age", About: "Time since the scheduler last read the jobs of every profile it runs",
-			Unit: "s", Kind: monitoring.Gauge, Read: since(func(p server.Pulse) time.Time { return p.Good }, pulse)},
+		{Name: "icebath.cron.scheduler.overdue", About: "How late the scheduler's planned look is, 0 while it is on time or waits for a change",
+			Unit: "s", Kind: monitoring.Gauge, Read: past(func(p server.Pulse) time.Time { return p.Next }, pulse)},
+		{Name: "icebath.cron.scheduler.failing_for", About: "How long the scheduler has failed to read the jobs, 0 while it reads them",
+			Unit: "s", Kind: monitoring.Gauge, Read: past(func(p server.Pulse) time.Time {
+				if p.Fault == "" {
+					return time.Time{}
+				}
+				return p.FaultAt
+			}, pulse)},
 		{Name: "icebath.cron.scheduler.catch_up", About: "Runs of jobs that came late and were made up", Unit: "{run}",
 			Kind: monitoring.Counter, Labels: labels, Read: counted(func(p server.Pulse) map[string]int { return p.Caught }, pulse)},
 		{Name: "icebath.cron.runs.skipped", About: "Runs of jobs skipped: too late with missed runs not made up, or jobs that could not be read",

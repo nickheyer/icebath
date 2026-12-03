@@ -12,8 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/app/known"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
@@ -27,29 +26,18 @@ import (
 // Board every folder of boards has, which can't be removed
 const defaultBoard = "default"
 
-// What a blocked task may wait on, by the kind the board keeps, none named first
-var waitsOn = []cards.Choice{{Value: "", Label: "Not named"}, {Value: "needs_input", Label: "A person's answer"},
-	{Value: "dependency", Label: "Another task"}, {Value: "capability", Label: "Something no agent can do"},
-	{Value: "transient", Label: "A failure that may pass"}}
+// waitsOn lists what a blocked task may wait on, by the kind the board keeps.
+// A task may wait on nothing named.
+var waitsOn = []cards.Choice{{Value: "needs_input", Label: "Person's answer"}, {Value: "dependency", Label: "Another task"},
+	{Value: "capability", Label: "No capable agent"}, {Value: "transient", Label: "Passing failure"}}
 
 // Reasoning efforts a new task's worker may run at, the profile's own first, each named as the settings name it
 func efforts() []cards.Choice {
 	var choices []cards.Choice
-	for _, option := range provider.EffortOptions(config.Option{Title: "The profile's own"}) {
+	for _, option := range provider.EffortChoices() {
 		choices = append(choices, cards.Choice{Value: option.Value, Label: option.Title})
 	}
 	return choices
-}
-
-// Items of a list typed with commas between them, trimmed, the empty ones left out
-func split(text string) []string {
-	var items []string
-	for _, item := range strings.Split(text, ",") {
-		if item = strings.TrimSpace(item); item != "" {
-			items = append(items, item)
-		}
-	}
-	return items
 }
 
 // When a wake time as typed falls: a time such as 2026-12-01T09:00:00Z, or a length from now such as 2h or 3d; the zero time for none,
@@ -71,7 +59,7 @@ func wakeOf(text string) (time.Time, bool) {
 // What is wrong with a wake time as typed, empty for one to come or none
 func wake(value string) string {
 	if _, ok := wakeOf(value); !ok {
-		return "A wake time is a time to come, such as 2026-12-01T09:00:00Z, or a length from now, such as 2h or 3d."
+		return "A wake time is a time to come in RFC 3339, or a length from now in m, h or d."
 	}
 	return ""
 }
@@ -126,22 +114,20 @@ func (p *page) move(id string, on *cards.List) tea.Cmd {
 // and what a blocked one waits on; what was done, for a completion, whether the move or the done key makes it, and the summary of a review
 // asked for; what a review sends back for, and what an unblocked task waited for, each kept as a comment its worker reads
 func (p *page) asks(move *kanbanv1.Move) []cards.Field {
-	why := cards.Field{ID: "reason", Label: "Why", Help: "Optional, kept as a comment on the task"}
+	why := cards.Field{ID: "reason", Label: "Why"}
 	switch move.GetVerb() {
 	case block:
-		return []cards.Field{why, {ID: "kind", Label: "Waits on", Kind: cards.FieldChoice, Choices: waitsOn,
-			Help: "What the task waits for, kept with the block"}}
+		return []cards.Field{why, {ID: "kind", Label: "Waits on", Kind: cards.FieldChoice, Choices: waitsOn, Unset: true}}
 	case schedule:
-		return []cards.Field{why, {ID: "until", Label: "Until", Check: wake,
-			Help: "When it goes back to work on its own, such as 2h, 3d or 2026-12-01T09:00:00Z; empty waits for an unblock"}}
+		return []cards.Field{why, {ID: "until", Label: "Until", Check: wake}}
 	case complete:
-		return []cards.Field{{ID: "reason", Label: "What was done", Help: "Optional, kept as the summary of the task's completion"}}
+		return []cards.Field{{ID: "reason", Label: "What was done"}}
 	case requestReview:
-		return []cards.Field{{ID: "reason", Label: "Summary", Help: "Optional, what the reviewer reads first"}}
+		return []cards.Field{{ID: "reason", Label: "Summary"}}
 	case reopenReview:
-		return []cards.Field{{ID: "reason", Label: "Changes", Help: "Optional, what to change, kept as a comment its worker reads"}}
+		return []cards.Field{{ID: "reason", Label: "Changes"}}
 	case unblock:
-		return []cards.Field{{ID: "reason", Label: "Answer", Help: "Optional, what it waited for, kept as a comment its worker reads"}}
+		return []cards.Field{{ID: "reason", Label: "Answer"}}
 	}
 	if move.GetAsks() {
 		return []cards.Field{why}
@@ -180,7 +166,7 @@ func (p *page) moving(task *kanbanv1.Row, move *kanbanv1.Move, said func(changed
 func (p *page) moved(task *kanbanv1.Row, request *kanbanv1.MoveRequest, said func(changed *kanbanv1.TaskResponse) string,
 	on *cards.List) tea.Cmd {
 	return p.stopping(task, on, "Move", func() tea.Cmd {
-		return p.change(on, "Saving…", func() (*kanbanv1.TaskResponse, error) {
+		return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
 			return p.service.Move(p.kit.Env.Ctx, request)
 		}, said)
 	})
@@ -205,7 +191,7 @@ func (p *page) toggle(id string, on *cards.List) tea.Cmd {
 func (p *page) comment(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 	field := cards.Field{ID: "comment", Label: "Comment", Help: "Kept on the task for its worker and whoever reads it"}
 	return p.kit.Ask(p.hub, task.GetTitle(), field, "Comment", func(text string) tea.Cmd {
-		return p.change(on, "Saving…", func() (*kanbanv1.TaskResponse, error) {
+		return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
 			return p.service.Comment(p.kit.Env.Ctx, &kanbanv1.CommentRequest{Profile: p.profile, Board: p.board, Id: task.GetId(), Text: text})
 		}, saying("Added a comment to "+task.GetTitle()+"."))
 	})
@@ -220,22 +206,18 @@ func (p *page) assignees(current string) []string {
 	return names
 }
 
-// Choices of the project a new task is linked to: the board's first, else none, then each project not archived, then none while the board
-// has a project of its own
+// linking returns every project a new task may join, the board's own first, archived or not.
 func (p *page) linking() []cards.Choice {
-	own := p.view.GetProject()
-	if own == "" {
-		choices := []cards.Choice{{Value: "", Label: "none"}}
-		for _, place := range p.view.GetProjects() {
+	var choices []cards.Choice
+	if own := p.view.GetProject(); own != "" {
+		choices = append(choices, cards.Choice{Value: own, Label: p.bound()})
+	}
+	for _, place := range p.view.GetProjects() {
+		if place.GetId() != p.view.GetProject() {
 			choices = append(choices, cards.Choice{Value: place.GetId(), Label: place.GetTitle()})
 		}
-		return choices
 	}
-	choices := []cards.Choice{{Value: "", Label: "the board's: " + p.bound()}}
-	for _, place := range p.view.GetProjects() {
-		choices = append(choices, cards.Choice{Value: place.GetId(), Label: place.GetTitle()})
-	}
-	return append(choices, cards.Choice{Value: "none", Label: "none"})
+	return choices
 }
 
 // Title of the project the board shown is bound to, archived ones too, its id when the project is gone; empty for none
@@ -256,7 +238,7 @@ func (p *page) assign(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 			return nil
 		}
 		give := func() tea.Cmd {
-			return p.change(on, "Saving…", func() (*kanbanv1.TaskResponse, error) {
+			return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
 				return p.service.Assign(p.kit.Env.Ctx, &kanbanv1.AssignRequest{Profile: p.profile, Board: p.board, Id: task.GetId(),
 					Assignee: choice.ID, Reclaim: stop})
 			}, saying(task.GetTitle()+" now goes to "+choice.Title+"."))
@@ -288,7 +270,7 @@ func (p *page) choose(f *cards.Form, field cards.Field) tea.Cmd {
 func whole(value string) string {
 	if text := strings.TrimSpace(value); text != "" {
 		if _, err := strconv.Atoi(text); err != nil {
-			return "A priority is a whole number, such as 2."
+			return "a whole number"
 		}
 	}
 	return ""
@@ -299,37 +281,58 @@ func whole(value string) string {
 // are projects. The tasks given as those it waits on are filled in. It takes no second send while the board has not answered, and stays
 // open with what was typed when the board refused
 func (p *page) form(task *kanbanv1.Row, on *cards.List, after []string) tea.Cmd {
+	if task != nil {
+		return p.formOf(task, on, after, nil)
+	}
+	// A new task picks from the profile's skills, which are read off the UI loop first.
+	p.hub.Busy("Reading the skills...")
+	return tui.Async(func() func() tea.Cmd {
+		skills := known.Skills(p.kit.Env.Ctx, p.skills, p.profile)
+		return func() tea.Cmd {
+			p.hub.Quiet()
+			return p.formOf(task, on, after, skills)
+		}
+	})
+}
+
+// formOf is the form of form, a new task's skills picked from those given.
+func (p *page) formOf(task *kanbanv1.Row, on *cards.List, after []string, skills []cards.Choice) tea.Cmd {
 	creating := task == nil
 	if creating {
 		task = &kanbanv1.Row{}
 	}
-	priority := ""
-	if task.GetPriority() != 0 {
-		priority = strconv.Itoa(int(task.GetPriority()))
-	}
 	fields := []cards.Field{
-		{ID: "title", Label: "Title", Value: task.GetTitle(), Required: true, Help: "One line naming the work"},
+		{ID: "title", Label: "Title", Value: task.GetTitle(), Required: true},
 		{ID: "body", Label: "Details", Value: task.GetBody(), Help: "What done looks like, links, anything the worker needs"},
-		{ID: "priority", Label: "Priority", Kind: cards.FieldNumber, Value: priority, Placeholder: "0",
+		{ID: "priority", Label: "Priority", Kind: cards.FieldNumber, Value: strconv.Itoa(int(task.GetPriority())),
 			Help: "Tasks with a higher number go first", Check: whole},
+		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(task.GetWritable()), Path: cards.PathFolder,
+			More: true, Adding: "Add a folder", Help: "Folders the worker may write to."},
 	}
 	if creating {
-		people := []cards.Choice{{Value: "", Label: "nobody"}}
+		var people []cards.Choice
 		for _, name := range p.assignees("") {
 			people = append(people, cards.Choice{Value: name, Label: name})
 		}
+		// The board's tasks it may wait on, shown by title.
+		var tasks []cards.Choice
+		for _, row := range p.rows {
+			tasks = append(tasks, cards.Choice{Value: row.GetId(), Label: row.GetTitle(), Meaning: row.GetStatus()})
+		}
 		fields = append(fields,
-			cards.Field{ID: "assignee", Label: "Assignee", Kind: cards.FieldChoice, Choices: people,
-				Help: "Profile that picks the task up; with nobody the default profile of Dispatch takes it, or it waits for you"},
-			cards.Field{ID: "parents", Label: "Depends on", Value: strings.Join(after, ", "), More: len(after) == 0,
-				Help: "Tasks it waits on by their ids, separated by commas, such as t_1a2b3c4d; it starts once they are done"},
-			cards.Field{ID: "skills", Label: "Skills", More: true, Help: "Skills the worker loads, separated by commas"},
-			cards.Field{ID: "effort", Label: "Effort", Kind: cards.FieldChoice, Choices: efforts(), More: true,
+			cards.Field{ID: "assignee", Label: "Assignee", Kind: cards.FieldChoice, Choices: people, Unset: true,
+				Help: "Profile that picks the task up"},
+			cards.Field{ID: "parents", Label: "Depends on", Kind: cards.FieldList, Value: cards.ItemsValue(after), Choices: tasks,
+				More: len(after) == 0, Help: "Tasks it waits on. It starts once they are done."},
+			cards.Field{ID: "skills", Label: "Skills", Kind: cards.FieldList, Choices: skills, More: true, Adding: "Add a skill",
+				Help: "Skills the worker loads"},
+			cards.Field{ID: "effort", Label: "Effort", Kind: cards.FieldChoice, Choices: efforts(), Unset: true, More: true,
 				Help: "How hard the worker's model thinks"},
-			cards.Field{ID: "triage", Label: "Needs a spec first", Kind: cards.FieldBool, Value: "false", More: true,
+			cards.Field{ID: "triage", Label: "Spec first", Kind: cards.FieldBool, Value: "false", More: true,
 				Help: "Park it in triage so a helper model writes it up first"})
 		if len(p.view.GetProjects()) > 0 || p.view.GetProject() != "" {
-			fields = append(fields, cards.Field{ID: "project", Label: "Project", Kind: cards.FieldChoice, Choices: p.linking(), More: true,
+			fields = append(fields, cards.Field{ID: "project", Label: "Project", Kind: cards.FieldChoice, Value: p.view.GetProject(),
+				Choices: p.linking(), Unset: true, More: true,
 				Help: "Project the task is linked to; it works in a worktree of the project's repository, else in its main folder"})
 		}
 	}
@@ -347,9 +350,15 @@ func (p *page) form(task *kanbanv1.Row, on *cards.List, after []string) tea.Cmd 
 			typed := strings.TrimSpace(values["priority"])
 			rank, _ := strconv.Atoi(cmp.Or(typed, "0"))
 			if creating {
+				// The service links a task sent with no project to the board's project, so an emptied one is sent as none
+				project := values["project"]
+				if project == "" && p.view.GetProject() != "" {
+					project = "none"
+				}
 				request := &kanbanv1.SaveRequest{Profile: p.profile, Board: p.board, Title: proto.String(name), Assignee: values["assignee"],
-					Parents: split(values["parents"]), Skills: split(values["skills"]), Effort: values["effort"],
-					Triage: values["triage"] == "true", Session: p.chat, Project: values["project"]}
+					Parents: cards.ItemsOf(values["parents"]), Skills: cards.ItemsOf(values["skills"]), Effort: values["effort"],
+					Triage: values["triage"] == "true", Session: p.chat, Project: project,
+					Writable: &kanbanv1.Folders{Folders: cards.ItemsOf(values["writable"])}}
 				if body != "" {
 					request.Body = proto.String(body)
 				}
@@ -370,7 +379,10 @@ func (p *page) form(task *kanbanv1.Row, on *cards.List, after []string) tea.Cmd 
 			if rank != int(task.GetPriority()) {
 				request.Priority = proto.Int32(int32(rank))
 			}
-			if request.Title == nil && request.Body == nil && request.Priority == nil {
+			if folders := cards.ItemsOf(values["writable"]); !slices.Equal(folders, task.GetWritable()) {
+				request.Writable = &kanbanv1.Folders{Folders: folders}
+			}
+			if request.Title == nil && request.Body == nil && request.Priority == nil && request.Writable == nil {
 				return p.hub.PopTo(on)
 			}
 			return p.sent(f, on, func() (*kanbanv1.TaskResponse, error) {
@@ -388,7 +400,7 @@ func (p *page) rename(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 		if title == strings.TrimSpace(task.GetTitle()) {
 			return nil
 		}
-		return p.change(on, "Saving…", func() (*kanbanv1.TaskResponse, error) {
+		return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
 			return p.service.Save(p.kit.Env.Ctx, &kanbanv1.SaveRequest{Profile: p.profile, Board: p.board, Id: task.GetId(),
 				Title: proto.String(title)})
 		}, saying("Saved "+title+"."))
@@ -399,11 +411,11 @@ func (p *page) rename(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 func (p *page) remove(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 	gone := task.GetStatus() == archived
 	question := cards.Question{Text: "Archive the task " + task.GetTitle() + "?", Verb: "Archive"}
-	busy, said := "Archiving…", "Archived "+task.GetTitle()+"."
+	busy, said := "Archiving...", "Archived "+task.GetTitle()+"."
 	switch {
 	case gone:
-		question = cards.Question{Text: "Delete the task " + task.GetTitle() + " for good?", Verb: "Delete", Deletes: true}
-		busy, said = "Deleting…", "Deleted "+task.GetTitle()+"."
+		question = cards.Question{Text: "Delete " + task.GetTitle() + "?", Verb: "Delete", Deletes: true}
+		busy, said = "Deleting...", "Deleted "+task.GetTitle()+"."
 	case task.GetStatus() == running && task.GetLive():
 		question.Text += " The worker running it stops."
 	}
@@ -444,13 +456,13 @@ func worked(read *kanbanv1.TaskResponse) *kanbanv1.Run {
 	return newest
 }
 
-// Opens the session of the task's newest worker on the sessions screen, as the profile that ran it
+// Opens the session of the task's newest worker in a window of its own, on the profile that ran it
 func (p *page) worker(read *kanbanv1.TaskResponse) tea.Cmd {
 	run := worked(read)
 	if run == nil {
 		return p.hub.Fail("No worker of " + read.GetTask().GetTitle() + " has a session yet.")
 	}
-	return tea.Batch(p.hub.Leave(), p.kit.Open(sessionsScreen, profile.Join(run.GetProfile(), run.GetSession())))
+	return tea.Batch(p.hub.Leave(), p.kit.OpenSession(run.GetProfile(), run.GetSession()))
 }
 
 // How many tasks each column holds, in board order, the columns holding none left out; empty for none
@@ -558,7 +570,7 @@ func (p *page) boards() tea.Cmd {
 			}),
 			"hub.remove": s.with(s.remove),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the boards…")
+				p.hub.Busy("Reading the boards...")
 				s.reading = true
 				return s.load()
 			},
@@ -572,7 +584,7 @@ func (p *page) boards() tea.Cmd {
 		},
 	})
 	s.list.ToggleDetail()
-	p.hub.Busy("Reading the boards…")
+	p.hub.Busy("Reading the boards...")
 	s.reading = true
 	return tea.Batch(p.hub.Push(s.list), s.load())
 }
@@ -703,7 +715,7 @@ func (s *shelf) detail(i int) []string {
 	case board.GetArchived():
 		lines = append(lines, render.Warm("Archived: "+p.kit.Env.Keys.Display("hub.use")+" brings it back with its tasks.", t))
 	case board.GetCurrent():
-		lines = append(lines, render.Dim("The board in use where none is named, such as by /kanban in a chat.", t))
+		lines = append(lines, render.Dim("The board in use where none is named.", t))
 	}
 	if board.GetWorkdir() != "" {
 		lines = append(lines, field("Repository", board.GetWorkdir()))
@@ -763,7 +775,7 @@ func (s *shelf) hints(i int) []wm.Hint {
 func (s *shelf) use(board *kanbanv1.Board) tea.Cmd {
 	p := s.p
 	name := cmp.Or(board.GetName(), board.GetSlug())
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*kanbanv1.BoardsResponse, error) {
 		return p.service.UseBoard(p.kit.Env.Ctx, &kanbanv1.UseBoardRequest{Profile: p.profile, Slug: board.GetSlug()})
 	}, func(used *kanbanv1.BoardsResponse) tea.Cmd {
@@ -777,7 +789,7 @@ func (s *shelf) restore(board *kanbanv1.Board) tea.Cmd {
 	p := s.p
 	name := cmp.Or(board.GetName(), board.GetSlug())
 	s.list.Confirm(cards.Question{Text: "Bring the board " + name + " back with its tasks?", Verb: "Bring back"}, func() tea.Cmd {
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*kanbanv1.BoardsResponse, error) {
 			return p.service.SaveBoard(p.kit.Env.Ctx, &kanbanv1.SaveBoardRequest{Profile: p.profile, Slug: board.GetSlug(), Create: true})
 		}, func(saved *kanbanv1.BoardsResponse) tea.Cmd {
@@ -793,11 +805,11 @@ func (s *shelf) remove(board *kanbanv1.Board) tea.Cmd {
 	name := cmp.Or(board.GetName(), board.GetSlug())
 	gone := board.GetArchived()
 	question := cards.Question{Text: "Archive the board " + name + "? Its tasks go with it, and it can be brought back.", Verb: "Archive"}
-	busy, said := "Archiving…", "Archived the board "+name+"."
+	busy, said := "Archiving...", "Archived the board "+name+"."
 	if gone {
 		question = cards.Question{Text: "Delete the board " + name + " for good? Its tasks, files and logs go with it.", Verb: "Delete",
 			Deletes: true}
-		busy, said = "Deleting…", "Deleted the board "+name+"."
+		busy, said = "Deleting...", "Deleted the board "+name+"."
 	}
 	s.list.Confirm(question, func() tea.Cmd {
 		p.hub.Busy(busy)
@@ -829,14 +841,16 @@ func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
 			Help: "Letters, digits and dashes, used in commands"})
 	}
 	fields = append(fields,
-		cards.Field{ID: "name", Label: "Name", Value: board.GetName(), Help: "Shown on the board; made from the short name when empty"},
-		cards.Field{ID: "description", Label: "Description", Value: board.GetDescription(), More: true, Help: "What the board is for"},
+		cards.Field{ID: "name", Label: "Name", Value: board.GetName()},
+		cards.Field{ID: "description", Label: "Description", Value: board.GetDescription(), More: true},
 		cards.Field{ID: "icon", Label: "Icon", Value: board.GetIcon(), More: true, Help: "An emoji or one character shown before its name"},
-		cards.Field{ID: "color", Label: "Color", Value: board.GetColor(), More: true, Help: "A hex color, such as #8b5cf6"},
+		cards.Field{ID: "color", Label: "Color", Value: board.GetColor(), More: true, Help: "A hex color"},
 		cards.Field{ID: "workdir", Label: "Repository", Value: board.GetWorkdir(), Path: cards.PathFolder, More: true,
-			Help: "Repository its worktree tasks are made in, a whole path such as ~/code/project"})
+			Help: "Repository its worktree tasks are made in"},
+		cards.Field{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(board.GetWritable()),
+			Path: cards.PathFolder, More: true, Adding: "Add a folder", Help: "Folders its tasks may write to."})
 	if len(s.projects) > 0 || board.GetProject() != "" {
-		places := []cards.Choice{{Value: "", Label: "none"}}
+		var places []cards.Choice
 		for _, place := range s.projects {
 			places = append(places, cards.Choice{Value: place.GetId(), Label: place.GetTitle()})
 		}
@@ -847,7 +861,7 @@ func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
 			places = append(places, cards.Choice{Value: own, Label: cmp.Or(board.GetProjectTitle(), own)})
 		}
 		fields = append(fields, cards.Field{ID: "project", Label: "Project", Kind: cards.FieldChoice, Choices: places,
-			Value: board.GetProject(), More: true, Help: "New tasks of the board are linked to it"})
+			Value: board.GetProject(), Unset: true, More: true, Help: "New tasks of the board are linked to it"})
 	}
 	title, submit := "Edit "+cmp.Or(board.GetName(), board.GetSlug()), "Save"
 	if creating {
@@ -871,12 +885,15 @@ func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
 					*change.to = proto.String(value)
 				}
 			}
+			if folders := cards.ItemsOf(values["writable"]); !slices.Equal(folders, board.GetWritable()) {
+				request.Writable = &kanbanv1.Folders{Folders: folders}
+			}
 			name := cmp.Or(strings.TrimSpace(values["name"]), board.GetName(), slug)
 			said := "Saved the board " + name + "."
 			switch known := s.find(slug); {
 			case !creating:
 				if request.Name == nil && request.Description == nil && request.Icon == nil && request.Color == nil && request.Workdir == nil &&
-					request.Project == nil {
+					request.Project == nil && request.Writable == nil {
 					return p.hub.PopTo(s.list)
 				}
 			case known != nil && !known.GetArchived():
@@ -887,7 +904,7 @@ func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
 				said = "Created the board " + name + "."
 			}
 			f.SetBusy(true)
-			p.hub.Busy("Saving…")
+			p.hub.Busy("Saving...")
 			return tui.Async(func() func() tea.Cmd {
 				saved, err := p.service.SaveBoard(p.kit.Env.Ctx, request)
 				return func() tea.Cmd {

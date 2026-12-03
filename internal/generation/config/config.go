@@ -2,7 +2,7 @@ package config
 
 const (
 	ImageKey = "image_gen"
-	// Service that makes images, the first that is ready when empty
+	// Service that makes images, the first that is ready for Auto
 	ImageProvider = ImageKey + ".provider"
 	// Pictures drawn at the same time when the agent asks for several in one reply
 	ImageParallel = ImageKey + ".max_parallel_requests"
@@ -11,8 +11,10 @@ const (
 	VideoKey = "video_gen"
 	// Whether the agent makes videos at all, the one control of it: video_generate is offered only while it is on
 	VideoEnabled = VideoKey + ".enabled"
-	// Service that makes videos while they are made, the first that is ready when empty
+	// Service that makes videos while they are made, the first that is ready for Auto
 	VideoProvider = VideoKey + ".provider"
+	// Auto picks the first service that is ready.
+	Auto = "auto"
 )
 
 // Kinds of thing the model setting of a service names, as the pages of Images and Videos register their pickers: the models of the service

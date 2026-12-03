@@ -42,7 +42,6 @@ const (
 	optionOffered   = "offered"
 	optionAddress   = "address"
 	optionUsed      = "used"
-	optionOrder     = "order"
 	optionExhausted = "exhausted"
 	optionUsage     = "usage"
 	optionAdvanced  = "advanced"
@@ -51,11 +50,10 @@ const (
 
 // Settings of a provider the options stand for, by option
 var optionKeys = map[string]string{optionName: providerconfig.Title, optionDefault: providerconfig.DefaultModel, optionModels: providerconfig.Models,
-	optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account, optionOrder: providerconfig.Strategy,
-	optionExhausted: providerconfig.OnExhausted}
+	optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account, optionExhausted: providerconfig.OnExhausted}
 
 // Options that stand for a setting, in one order, so the settings a page was drawn with are told from those of a later read
-var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionAddress, optionUsed, optionOrder, optionExhausted}
+var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionAddress, optionUsed, optionExhausted}
 
 // What the rows of a provider's page were made of: the provider as read, the look, the names of providers kept, the day that words of the
 // clock follow, how many settings its Advanced row counts and the setting each option stands for. The everyday settings of its kind are
@@ -103,11 +101,8 @@ func (p *providers) entries(entry *providerv1.Provider, everyday []*configv1.Set
 	if entry.GetOwn() {
 		options = append(options, optionAddress)
 	}
-	// How the accounts are chosen matters with two or more, or one and a credential found outside it; their order only with two or more
-	switch n := len(entry.GetAccounts()); {
-	case n > 1:
-		options = append(options, optionUsed, optionOrder, optionExhausted)
-	case n == 1 && entry.GetOutsideSource() != "":
+	// How the accounts are chosen matters with two or more, or one and a credential found outside it
+	if n := len(entry.GetAccounts()); n > 1 || n == 1 && entry.GetOutsideSource() != "" {
 		options = append(options, optionUsed, optionExhausted)
 	}
 	for _, option := range options {
@@ -320,7 +315,7 @@ func (p *providers) signedLines(name string) []string {
 	case signed.err != nil:
 		return []string{render.Warm("The sign-in could not be read. "+strs.Sentence(tui.Reason(signed.err)), t)}
 	case signed.reading && len(signed.details) == 0:
-		return []string{render.Dim("Reading the sign-in…", t)}
+		return []string{render.Dim("Reading the sign-in...", t)}
 	}
 	shown := map[string]string{}
 	var order []string
@@ -353,7 +348,7 @@ func (p *providers) checkSigned(name string) tea.Cmd {
 	}
 	signed.checking = true
 	reads := signed.reads
-	p.hub.Busy("Checking the sign-in…")
+	p.hub.Busy("Checking the sign-in...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Status(p.kit.Env.Ctx, &providerv1.StatusRequest{Provider: name, Profile: p.profile, Check: true})
 		return func() tea.Cmd {
@@ -474,15 +469,19 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 	return []string{row.option, "", ""}
 }
 
-// The models a provider offers in the model list, in words
+// offeredWords names the models picked, and says nothing while none are picked.
 func offeredWords(entry *providerv1.Provider) string {
-	switch n := len(entry.GetModels()); n {
+	// A hidden provider offers none, which its Listed row says
+	if slices.Contains(entry.GetModels(), providerconfig.NoModels) {
+		return ""
+	}
+	switch models := chosen(entry); len(models) {
 	case 0:
-		return "All"
+		return ""
 	case 1:
-		return entry.GetModels()[0]
+		return models[0]
 	default:
-		return strs.Count(n, "model")
+		return strs.Count(len(models), "model")
 	}
 }
 
@@ -604,7 +603,7 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 	case optionModels:
 		return p.models(entry.GetName())
 	case optionOffered:
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*providerv1.SetOfferedResponse, error) {
 			return p.service.SetOffered(p.kit.Env.Ctx, &providerv1.SetOfferedRequest{Profile: p.profile, Provider: entry.GetName(), On: entry.GetHidden()})
 		}, func(offered *providerv1.SetOfferedResponse) tea.Cmd {
@@ -614,7 +613,7 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 		return p.address(entry)
 	case optionUsed:
 		return p.pickUsed(entry)
-	case optionOrder, optionExhausted:
+	case optionExhausted:
 		return p.pickChoice(entry, p.settingOf(entry, row.option))
 	case optionUsage:
 		return p.usage(entry.GetName())
@@ -628,7 +627,7 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 
 // Turns the use of a credential found outside the accounts on or off, the one control of that choice
 func (p *providers) turnOutside(entry *providerv1.Provider, source string, on bool) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*providerv1.SetOutsideResponse, error) {
 		return p.service.SetOutside(p.kit.Env.Ctx, &providerv1.SetOutsideRequest{Profile: p.profile, Provider: entry.GetName(), Source: credentials.SourceName(source), On: on})
 	}, func(turned *providerv1.SetOutsideResponse) tea.Cmd {
@@ -638,13 +637,13 @@ func (p *providers) turnOutside(entry *providerv1.Provider, source string, on bo
 
 // Asks the name the provider is shown by, which the key it is kept under follows; the page opens again under its new key
 func (p *providers) renameProvider(entry *providerv1.Provider) tea.Cmd {
-	field := cards.Field{Label: "Name", Value: entry.GetDisplayName(), Select: true, Help: "The name this provider is shown by, such as Work Claude."}
+	field := cards.Field{Label: "Name", Value: entry.GetDisplayName(), Select: true}
 	return p.kit.Ask(p.hub, "Rename", field, "Rename", func(title string) tea.Cmd { return p.rename(entry, title) })
 }
 
 // Gives the provider the name it is shown by, the name of its kind for none, and opens its page again under the key that followed it
 func (p *providers) rename(entry *providerv1.Provider, title string) tea.Cmd {
-	p.hub.Busy("Renaming…")
+	p.hub.Busy("Renaming...")
 	return tui.Call(p.hub, func() (*providerv1.RenameResponse, error) {
 		return p.service.Rename(p.kit.Env.Ctx, &providerv1.RenameRequest{Profile: p.profile, Provider: entry.GetName(), Title: title})
 	}, func(renamed *providerv1.RenameResponse) tea.Cmd {
@@ -661,7 +660,7 @@ func (p *providers) unname(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 	if setting == nil || setting.GetSource() != configv1.Source_SOURCE_FILE {
 		return nil
 	}
-	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + " to " + setting.GetDefaultShown() + "?", Verb: "Reset"},
+	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + "?", Verb: "Reset"},
 		func() tea.Cmd { return p.rename(entry, "") })
 	return nil
 }
@@ -678,7 +677,7 @@ func (p *providers) pickDefault(entry *providerv1.Provider) tea.Cmd {
 
 // Saves one setting of the provider, as YAML, through the one function the server has for it, and says what it is now
 func (p *providers) save(entry *providerv1.Provider, key, value string) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: value})
 	}, func(*configv1.SetResponse) tea.Cmd {
@@ -694,7 +693,7 @@ func (p *providers) save(entry *providerv1.Provider, key, value string) tea.Cmd 
 
 // Saves one value under a key of the provider, as YAML, through the server, and says what came of it in the words given
 func (p *providers) store(entry *providerv1.Provider, key, value, said string) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: value})
 	}, func(*configv1.SetResponse) tea.Cmd {
@@ -704,8 +703,7 @@ func (p *providers) store(entry *providerv1.Provider, key, value, said string) t
 
 // Asks the address of the provider's server
 func (p *providers) address(entry *providerv1.Provider) tea.Cmd {
-	field := cards.Field{Label: "Address", Value: entry.GetBaseUrl(), Select: true, Check: checkAddress,
-		Help: "Where requests to " + entry.GetDisplayName() + " go, such as http://localhost:8080/v1. It starts with http:// or https://."}
+	field := cards.Field{Label: "Address", Value: entry.GetBaseUrl(), Select: true, Check: checkAddress}
 	return p.kit.Ask(p.hub, "Address", field, "Save", func(address string) tea.Cmd {
 		return p.save(entry, entry.GetSection()+"."+providerconfig.BaseURL, strconv.Quote(strings.TrimRight(address, "/")))
 	})
@@ -720,14 +718,14 @@ func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 	case entry.GetPinned():
 		current = entry.GetAccount()
 	}
-	choices := []tui.Choice{{ID: "", Title: "Every account in order", Detail: "The first that works, then the next when one runs out"},
+	choices := []tui.Choice{{ID: "", Title: "In order", Detail: "The first that works, then the next when one runs out"},
 		{ID: providerconfig.Rotation, Title: "Take turns", Detail: "The accounts that take turns, in the rotation order"}}
 	for _, account := range entry.GetAccounts() {
 		choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: "Every request goes to this account"})
 	}
 	return p.kit.PickFrom(p.hub, "Account used", []string{"Which account requests to " + entry.GetDisplayName() + " are made with."}, "choose", choices,
 		current, func(choice tui.Choice) tea.Cmd {
-			p.hub.Busy("Saving…")
+			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*providerv1.UseAccountResponse, error) {
 				return p.service.UseAccount(p.kit.Env.Ctx, &providerv1.UseAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: choice.ID})
 			}, func(*providerv1.UseAccountResponse) tea.Cmd {
@@ -758,7 +756,7 @@ func (p *providers) removeAccount(l *cards.List, entry *providerv1.Provider, acc
 		text = "Remove the account " + account.GetTitle() + "? " + entry.GetDisplayName() + " then has no account of its own."
 	}
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Removing " + account.GetTitle() + "…")
+		p.hub.Busy("Removing " + account.GetTitle() + "...")
 		return tui.Call(p.hub, func() (*providerv1.RemoveAccountResponse, error) {
 			return p.service.RemoveAccount(p.kit.Env.Ctx, &providerv1.RemoveAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: account.GetName()})
 		}, func(removed *providerv1.RemoveAccountResponse) tea.Cmd {

@@ -160,9 +160,9 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	cfg := link.Config
 	b := &bot{link: link, app: strings.TrimSpace(cfg.GetString(yuanbaoconfig.AppID)),
 		secret:    strings.TrimSpace(cfg.GetString(yuanbaoconfig.AppSecret)),
-		api:       strings.TrimRight(strs.Filled(strings.TrimSpace(cfg.GetString(yuanbaoconfig.APIDomain)), yuanbaoconfig.DefaultAPIDomain), "/"),
+		api:       strings.TrimRight(strings.TrimSpace(cfg.GetString(yuanbaoconfig.APIDomain)), "/"),
 		route:     strings.TrimSpace(cfg.GetString(yuanbaoconfig.RouteEnv)),
-		socketURL: strs.Filled(strings.TrimSpace(cfg.GetString(yuanbaoconfig.SocketURL)), yuanbaoconfig.DefaultSocketURL),
+		socketURL: strings.TrimSpace(cfg.GetString(yuanbaoconfig.SocketURL)),
 		id:        strings.TrimSpace(cfg.GetString(yuanbaoconfig.BotID)),
 		client:    link.Client(0),
 		pending:   map[string]chan reply{},

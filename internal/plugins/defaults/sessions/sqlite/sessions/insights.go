@@ -29,10 +29,11 @@ func priced(usage *sessionsv1.Usage) (int64, int64) {
 
 // What each model and helper task of the sessions of the ids took, as RecordUsage kept it, every group of ids in one query
 func (s *store) Usages(ctx context.Context, ids []string) ([]insights.Row, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	var out []insights.Row
 	for _, group := range chunks(ids) {
 		rows, err := db.QueryContext(ctx, `SELECT session_id, model, billing_provider, billing_base_url, task, api_call_count, input_tokens,
@@ -69,10 +70,11 @@ func usageRows(rows *sql.Rows) ([]insights.Row, error) {
 // the message that made them, and those messages by who wrote them, every group of ids in one query each. A message is decoded only
 // where SQLite found one of the names among its calls
 func (s *store) Calls(ctx context.Context, ids, names []string) ([]sessions.Called, insights.Roles, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, insights.Roles{}, err
 	}
+	defer done()
 	holding := make([]string, len(names))
 	for i := range names {
 		holding[i] = "instr(tool_calls, ?) > 0"

@@ -21,8 +21,11 @@ import (
 // Screen of the emergency stop
 const Screen = "pause"
 
-// How often the app asks how the stop stands, so a stop put in force anywhere shows on the bar within seconds
-const every = 5 * time.Second
+// The first and the longest pause before a broken stop stream opens again
+const (
+	followPause     = time.Second
+	followPauseMost = time.Minute
+)
 
 type screens struct{}
 
@@ -52,35 +55,59 @@ type watch struct {
 	hub     *cards.Hub
 }
 
-// Starts asking how the stop stands every few seconds off the UI loop, what changed handed to it, and shows a stop that holds the window's
-// profile on the bar
+// start follows the server's stream of stops off the UI loop, and shows a stop over the window's profile on the bar.
+// A broken stream opens again after a pause that grows to followPauseMost.
 func (w *watch) start(kit *tui.Kit) tea.Cmd {
 	w.kit = kit
 	kit.Report(w.report)
 	ctx := kit.Env.Ctx
 	go func() {
-		tick := time.NewTicker(every)
-		defer tick.Stop()
+		pause := followPause
 		var last *pausev1.GetResponse
-		for {
-			if response, err := w.service.Get(ctx, &pausev1.GetRequest{}); err == nil && !proto.Equal(response, last) {
-				last = response
-				kit.Apply(func() tea.Cmd {
-					w.state = response
-					if w.list != nil {
-						w.list.Refresh()
+		for ctx.Err() == nil {
+			stream, err := w.service.Watch(ctx, &pausev1.GetRequest{})
+			if err == nil {
+				for {
+					var response *pausev1.GetResponse
+					if response, err = stream.Receive(); err != nil {
+						break
 					}
-					return nil
-				})
+					pause = followPause
+					if proto.Equal(response, last) {
+						continue
+					}
+					last = response
+					kit.Apply(func() tea.Cmd {
+						w.take(response)
+						if w.list != nil {
+							w.list.Refresh()
+						}
+						return nil
+					})
+				}
+				stream.Close()
+			}
+			if ctx.Err() != nil {
+				return
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick.C:
+			case <-time.After(pause):
 			}
+			pause = min(2*pause, followPauseMost)
 		}
 	}()
 	return nil
+}
+
+// Takes in how the stop stands, and has the bar ask again once whether one holds the window's profile changed
+func (w *watch) take(response *pausev1.GetResponse) {
+	held := w.state.GetHolding() != nil
+	w.state = response
+	if held != (response.GetHolding() != nil) {
+		w.kit.Restatus()
+	}
 }
 
 // Dial on the bar while a stop holds the window's profile, which opens the screen
@@ -126,7 +153,7 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 		Columns: []render.Column{{}, {Flex: 1}},
 		Intro: func() []string {
 			return []string{"While icebath is paused nothing starts on its own: jobs, webhooks, loops and the board wait, and no message of a " +
-				"chat app is passed on. /pause and /unpause do the same from any chat."}
+				"chat app is passed on. /pause and /unpause do the same from any session."}
 		},
 		Rows: func() [][]string {
 			shown = rows()
@@ -206,7 +233,7 @@ func (w *watch) read() tea.Cmd {
 			if err != nil {
 				return w.hub.Fail("How the emergency stop stands could not be read. " + tui.Reason(err))
 			}
-			w.state = response
+			w.take(response)
 			w.list.Refresh()
 			return nil
 		}
@@ -215,7 +242,7 @@ func (w *watch) read() tea.Cmd {
 
 // Puts a stop in force over everything or over the window's profile, saying what it did
 func (w *watch) pause(everyone bool) tea.Cmd {
-	w.hub.Busy("Pausing…")
+	w.hub.Busy("Pausing...")
 	return tui.Call(w.hub, func() (*pausev1.PauseResponse, error) {
 		return w.service.Pause(context.WithoutCancel(w.kit.Env.Ctx), &pausev1.PauseRequest{Everything: everyone})
 	}, func(r *pausev1.PauseResponse) tea.Cmd {
@@ -225,7 +252,7 @@ func (w *watch) pause(everyone bool) tea.Cmd {
 
 // Lifts the stop, saying what runs again
 func (w *watch) lift(stop *pausev1.Stop) tea.Cmd {
-	w.hub.Busy("Lifting the stop…")
+	w.hub.Busy("Lifting the stop...")
 	return tui.Call(w.hub, func() (*pausev1.UnpauseResponse, error) {
 		return w.service.Unpause(context.WithoutCancel(w.kit.Env.Ctx), &pausev1.UnpauseRequest{Profile: stop.GetProfile(),
 			Everything: stop.GetProfile() == "", OnlyProfile: stop.GetProfile() != ""})

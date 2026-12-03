@@ -40,17 +40,17 @@ const clip = 500
 
 // Events of a hook folder as its HOOK.yaml names them
 const (
-	GatewayStartup  = "gateway:startup"
-	SessionStart    = "session:start"
-	SessionEnd      = "session:end"
-	SessionReset    = "session:reset"
-	AgentStart      = "agent:start"
-	AgentStep       = "agent:step"
-	AgentEnd        = "agent:end"
-	ReactionAdded   = "reaction:added"
-	ReactionRemoved = "reaction:removed"
-	SessionCompress = "session:compress"
-	LoginExhausted  = "login:exhausted"
+	GatewayStartup   = "gateway:startup"
+	SessionStart     = "session:start"
+	SessionEnd       = "session:end"
+	SessionReset     = "session:reset"
+	AgentStart       = "agent:start"
+	AgentStep        = "agent:step"
+	AgentEnd         = "agent:end"
+	ReactionAdded    = "reaction:added"
+	ReactionRemoved  = "reaction:removed"
+	SessionCompress  = "session:compress"
+	AccountExhausted = "account:exhausted"
 	// Start of the event of a slash command, the command's name after it
 	CommandOf = "command:"
 	// End of an event that stands for every event of the part before it, such as agent:*
@@ -59,38 +59,38 @@ const (
 
 // Hook points of icebath the events of a folder are heard on, by the names the hooks host gives them
 const (
-	onGatewayStartup = "on_gateway_startup"
-	onSessionStart   = "on_session_start"
-	onSessionEnd     = "on_session_finalize"
-	onSessionReset   = "on_session_reset"
-	preLLMCall       = "pre_llm_call"
-	preAPIRequest    = "pre_api_request"
-	postLLMCall      = "post_llm_call"
-	preCommand       = "pre_command"
-	platformEvent    = "gateway_platform_event"
-	postCompaction   = "post_compaction"
-	onLoginExhausted = "on_login_exhausted"
+	onGatewayStartup   = "on_gateway_startup"
+	onSessionStart     = "on_session_start"
+	onSessionEnd       = "on_session_finalize"
+	onSessionReset     = "on_session_reset"
+	preLLMCall         = "pre_llm_call"
+	preAPIRequest      = "pre_api_request"
+	postLLMCall        = "post_llm_call"
+	preCommand         = "pre_command"
+	platformEvent      = "gateway_platform_event"
+	postCompaction     = "post_compaction"
+	onAccountExhausted = "on_account_exhausted"
 )
 
 // Point each event of a folder is heard on
 var heard = map[string]string{
-	GatewayStartup:  onGatewayStartup,
-	SessionStart:    onSessionStart,
-	SessionEnd:      onSessionEnd,
-	SessionReset:    onSessionReset,
-	AgentStart:      preLLMCall,
-	AgentStep:       preAPIRequest,
-	AgentEnd:        postLLMCall,
-	ReactionAdded:   platformEvent,
-	ReactionRemoved: platformEvent,
-	SessionCompress: postCompaction,
-	LoginExhausted:  onLoginExhausted,
+	GatewayStartup:   onGatewayStartup,
+	SessionStart:     onSessionStart,
+	SessionEnd:       onSessionEnd,
+	SessionReset:     onSessionReset,
+	AgentStart:       preLLMCall,
+	AgentStep:        preAPIRequest,
+	AgentEnd:         postLLMCall,
+	ReactionAdded:    platformEvent,
+	ReactionRemoved:  platformEvent,
+	SessionCompress:  postCompaction,
+	AccountExhausted: onAccountExhausted,
 }
 
 // Every event of a folder, in the order a person is shown them, the command of a slash command written with an example name
 func Events() []string {
 	return []string{GatewayStartup, SessionStart, SessionEnd, SessionReset, AgentStart, AgentStep, AgentEnd, CommandOf + "<name>", ReactionAdded,
-		ReactionRemoved, SessionCompress, LoginExhausted}
+		ReactionRemoved, SessionCompress, AccountExhausted}
 }
 
 // One event a folder's hook runs on
@@ -558,8 +558,8 @@ func Context(fired string, fields map[string]any, chat Chat) map[string]any {
 		}
 		return map[string]any{"platform": platform, "session_id": session, "old_session_id": old, "in_place": inPlace,
 			"compression_count": fields["compression_count"], "kind": text("kind")}
-	case LoginExhausted:
-		return map[string]any{"provider": fields["provider"], "login": fields["login"], "resets_at": fields["resets_at"], "reason": fields["reason"],
+	case AccountExhausted:
+		return map[string]any{"provider": fields["provider"], "account": fields["account"], "resets_at": fields["resets_at"], "reason": fields["reason"],
 			"ready": listOf(fields["ready"])}
 	}
 	if name, ok := strings.CutPrefix(fired, CommandOf); ok {

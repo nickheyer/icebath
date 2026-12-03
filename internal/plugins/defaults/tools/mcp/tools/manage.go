@@ -194,7 +194,8 @@ func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]
 	if err := m.refused(cfg, name, entry); err != nil {
 		return err
 	}
-	own := m.config.In(cfg.Profile())
+	// Written through the view the caller gave, so a plan's group of writes covers these too
+	own := cfg.In(cfg.Profile())
 	if m.Stored(cfg, name) == nil {
 		return m.saved(cfg, name, entry)
 	}
@@ -270,7 +271,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	if store := p.store(to); store.HasTokens() || store.Client() != nil {
 		return true, fmt.Errorf("The MCP server %s has a sign-in of its own already, so %s was not renamed.", to, name)
 	}
-	if err := m.config.In(cfg.Profile()).Move(key, to); err != nil {
+	if err := cfg.In(cfg.Profile()).Move(key, to); err != nil {
 		return true, err
 	}
 	p.drop(name)

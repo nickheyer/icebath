@@ -54,9 +54,7 @@ const (
 	imdsUnavailable = "No managed identity answered, because the instance metadata service did not respond."
 	invalidTenant   = "That tenant ID can't be right. Find yours as https://learn.microsoft.com/partner-center/find-ids-and-domain-names shows."
 	azdNotFound     = "The Azure Developer CLI is not installed. Install it from https://aka.ms/azure-dev, then sign in with `azd auth login`."
-	// Default scope of Azure AI Foundry
-	DefaultScope = "https://ai.azure.com/.default"
-	probeHint    = "Azure's sign-in is slow when its token service can't be reached or your az login is old. Run `az login`, or set AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_CLIENT_SECRET."
+	probeHint       = "Azure's sign-in is slow when its token service can't be reached or your az login is old. Run `az login`, or set AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_CLIENT_SECRET."
 )
 
 var tenantName = regexp.MustCompile(`^[0-9A-Za-z.-]+$`)

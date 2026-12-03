@@ -33,9 +33,10 @@ func (c commands) cd(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(answer, err)
 }
 
-// Runs the words after /projects as the profile of the session they were typed in, as words of a chat: a relative folder is read in the
-// folder the session works in, a folder brought into a project lies inside it, and a person a chat app limits to some of its commands runs
-// only the verbs that read. A usage error is the answer itself, so the chat shows it as it is rather than under the mark of a refusal
+// Runs the words after /projects as the profile of the session they were typed in, as words typed in a session: a relative folder is read
+// in the folder the session works in, a folder brought into a project lies inside it, and a person a chat app limits to some of its
+// commands runs only the verbs that read. A usage error is the answer itself, so the session shows it as it is rather than under the mark
+// of a refusal
 func (c commands) projects(ctx context.Context, call *slash.Call) (string, error) {
 	answer, err := c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Session: call.SessionID, Cwd: call.Cwd,
 		Limited: call.Commands != nil, Chat: true}, call.Argument)

@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The folder only the account may use while it runs, its XDG_RUNTIME_DIR: the container's, else the one a login of the account gets,
+// The folder only the account may use while it runs, its XDG_RUNTIME_DIR: the container's, else the one a sign-in of the account gets,
 // /run/user/<uid>. A process started as root makes it, hands it with what is in it to the account and keeps it to the account alone; one
 // started as the account makes it itself. A folder that is a link, or another user's, is never used: the next is tried, and with none
 // left the variable is unset rather than naming a folder someone else holds. Called before this process becomes the account

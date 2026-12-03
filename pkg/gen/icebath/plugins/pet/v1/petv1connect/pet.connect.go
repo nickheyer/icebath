@@ -224,7 +224,7 @@ type PetServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Pets of the index the profile names, each marked when it is installed
 	Index(context.Context, *v1.IndexRequest) (*v1.IndexResponse, error)
-	// Installs a pet: one of the index by its name, one at an address, or one of a file the window hands over
+	// Installs a pet: one of the index by its name, one at an address, or one of a file the terminal hands over
 	Install(context.Context, *v1.InstallRequest) (*v1.PetResponse, error)
 	// Shows the pet in the profile, installing it from the index first when no pet of the name is installed
 	Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error)
@@ -236,9 +236,9 @@ type PetServiceClient interface {
 	Rename(context.Context, *v1.RenameRequest) (*v1.PetResponse, error)
 	// An installed pet as a zip of its folder
 	Export(context.Context, *v1.NameRequest) (*v1.ExportResponse, error)
-	// The sheet a pet is drawn from, its bytes left out when the window holds that revision already
+	// The sheet a pet is drawn from, its bytes left out when the terminal holds that revision already
 	Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error)
-	// How a window draws the pet, which the doctor and the report of the installation say
+	// How a terminal draws the pet, which the doctor and the report of the installation say
 	Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error)
 	// Downloads again the pets that were downloaded once and whose files are gone, such as after a restore
 	Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error)
@@ -297,7 +297,7 @@ type PetServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Pets of the index the profile names, each marked when it is installed
 	Index(context.Context, *v1.IndexRequest) (*v1.IndexResponse, error)
-	// Installs a pet: one of the index by its name, one at an address, or one of a file the window hands over
+	// Installs a pet: one of the index by its name, one at an address, or one of a file the terminal hands over
 	Install(context.Context, *v1.InstallRequest) (*v1.PetResponse, error)
 	// Shows the pet in the profile, installing it from the index first when no pet of the name is installed
 	Choose(context.Context, *v1.NameRequest) (*v1.PetResponse, error)
@@ -309,9 +309,9 @@ type PetServiceHandler interface {
 	Rename(context.Context, *v1.RenameRequest) (*v1.PetResponse, error)
 	// An installed pet as a zip of its folder
 	Export(context.Context, *v1.NameRequest) (*v1.ExportResponse, error)
-	// The sheet a pet is drawn from, its bytes left out when the window holds that revision already
+	// The sheet a pet is drawn from, its bytes left out when the terminal holds that revision already
 	Sheet(context.Context, *v1.SheetRequest) (*v1.SheetResponse, error)
-	// How a window draws the pet, which the doctor and the report of the installation say
+	// How a terminal draws the pet, which the doctor and the report of the installation say
 	Drawn(context.Context, *v1.DrawnRequest) (*v1.DrawnResponse, error)
 	// Downloads again the pets that were downloaded once and whose files are gone, such as after a restore
 	Refetch(context.Context, *v1.RefetchRequest) (*v1.RefetchResponse, error)

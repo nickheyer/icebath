@@ -18,6 +18,8 @@ const (
 	Voice         = TTS + ".voice"
 	MaxTextLength = TTS + "." + speechconfig.MaxTextLength
 	DefaultVoice  = "default"
+	// DefaultLimit is the default character limit, equal to speech's general limit.
+	DefaultLimit = 4000
 )
 
 // Speech recognition

@@ -590,7 +590,7 @@ func ordered(table map[string]*Job, seq func(*Job) int64) []*Job {
 }
 
 // Kill sources that are a session's cleanup rather than a deliberate stop, sparing jobs kept on release
-var lifecycleSources = []string{"agent_close", "session_end"}
+var lifecycleSources = []string{"session_end"}
 
 // Kills the running jobs of the session, every session's when it is empty, answering how many it stopped
 func (r *Jobs) KillAll(ctx context.Context, session, source string, consume bool) int {

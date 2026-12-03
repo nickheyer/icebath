@@ -57,7 +57,7 @@ message ThumbnailReply {
   string path = 1;
   // Why the picture was withheld, human_has_control while a person holds the screen
   string suppressed = 2;
-  // The picture as JPEG, which the window shows whichever computer it runs on
+  // The picture as JPEG, which the terminal shows whichever computer it runs on
   bytes data = 3;
 }
 

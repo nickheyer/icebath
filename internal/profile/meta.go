@@ -135,22 +135,11 @@ func ReadMeta(dir string) Meta {
 // What the profile.yaml files read told, kept until a file changes
 var keptMeta kept[Meta]
 
-// How long after a change of a file its size and time of change may still not tell it from a change right after it, as a file system may
-// keep the time of change to the second or two
-const settling = 2 * time.Second
-
-// What tells whether a file was written since it was read: the file as it stood just before it was read, and when it was read
+// What tells whether a file was written since it was read: its version just before it was read (fsx.Settled), kept only from a settled
+// file, as one changed a moment ago may change again without its version moving, and when it was read
 type stamp struct {
-	file os.FileInfo
-	read time.Time
-}
-
-// Whether the file is the one read and unchanged since: the same file of the same size and time of change, read long enough after that
-// change that no later one could keep its time. A file read within that time, or before its time of change as a clock set back has it, is
-// read again
-func (s stamp) same(info os.FileInfo) bool {
-	return s.file != nil && os.SameFile(s.file, info) && info.Size() == s.file.Size() && info.ModTime().Equal(s.file.ModTime()) &&
-		s.read.Sub(s.file.ModTime()) >= settling
+	version string
+	read    time.Time
 }
 
 // Most files whose readings one memo keeps
@@ -171,19 +160,19 @@ type keptFile[T any] struct {
 // What read makes of the file at the path, made again only once the file changed since; read runs each time for a file that is not there,
 // saying what that is, and a failure of read is never kept
 func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
-	info, err := os.Stat(path)
-	if err != nil {
+	version, settled := fsx.Settled(path)
+	if version == "" {
 		return read()
 	}
 	k.mu.Lock()
 	found, ok := k.files[path]
 	k.mu.Unlock()
-	if ok && found.stamp.same(info) {
+	if ok && settled && found.stamp.version == version {
 		return found.value, nil
 	}
 	at := time.Now()
 	value, err := read()
-	if err != nil {
+	if err != nil || !settled {
 		return value, err
 	}
 	k.mu.Lock()
@@ -200,16 +189,15 @@ func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 		}
 		delete(k.files, oldest)
 	}
-	k.files[path] = keptFile[T]{stamp: stamp{file: info, read: at}, value: value}
+	k.files[path] = keptFile[T]{stamp: stamp{version: version, read: at}, value: value}
 	return value, nil
 }
 
-// Top mapping of a YAML file as a node, so a change keeps the order and comments of the rest; an empty one for a file missing, broken or
-// holding no mapping
-func mappingNode(path string) *yaml.Node {
+// Top mapping of a YAML file's text as a node, so a change keeps the order and comments of the rest; an empty one for text that is empty,
+// broken or holds no mapping
+func mappingNode(data []byte) *yaml.Node {
 	var doc yaml.Node
-	data, err := os.ReadFile(path)
-	if err == nil && utf8.Valid(data) && yaml.Unmarshal(bytes.TrimPrefix(data, bom), &doc) == nil && len(doc.Content) == 1 &&
+	if utf8.Valid(data) && yaml.Unmarshal(bytes.TrimPrefix(data, bom), &doc) == nil && len(doc.Content) == 1 &&
 		doc.Content[0].Kind == yaml.MappingNode {
 		return doc.Content[0]
 	}
@@ -266,13 +254,19 @@ func nested(mapping *yaml.Node, key string) *yaml.Node {
 	return node
 }
 
-// Changes the fields given of the profile folder's profile.yaml, keeping everything else it holds in its order
+// Changes the fields given of the profile folder's profile.yaml under the lock beside it, keeping everything else it holds in its order
 func WriteMeta(dir string, update MetaUpdate) error {
 	if !fsx.IsDir(dir) {
 		return &NotFoundError{fmt.Sprintf("The folder of the profile, %s, does not exist.", dir)}
 	}
-	path := filepath.Join(dir, metaFile)
-	mapping := mappingNode(path)
+	return fsx.Update(filepath.Join(dir, metaFile), 0o644, func(data []byte) ([]byte, error) {
+		return changedMeta(data, update)
+	})
+}
+
+// The text of profile.yaml with the fields given changed
+func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
+	mapping := mappingNode(data)
 	var errs []error
 	if update.Description != nil {
 		errs = append(errs, put(mapping, "description", strings.TrimSpace(*update.Description)))
@@ -320,11 +314,7 @@ func WriteMeta(dir string, update MetaUpdate) error {
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
-		return err
+		return nil, err
 	}
-	out, err := yaml.Marshal(mapping)
-	if err != nil {
-		return err
-	}
-	return fsx.Replace(path, out, 0o644)
+	return yaml.Marshal(mapping)
 }

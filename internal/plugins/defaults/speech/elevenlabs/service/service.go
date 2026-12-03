@@ -176,9 +176,9 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return request.Path, err
 }
 
-// PCM at 24 kHz of a sentence, the live model over the speech model
+// stream returns a sentence as PCM at 24 kHz, spoken by the live model.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
-	model := strs.Filled(job.Text(config.StreamingModelID, ""), job.Text(config.ModelID, config.DefaultModel))
+	model := job.Text(config.StreamingModelID, "")
 	response, err := post(ctx, job, voice(job, ""), "pcm_24000", model, text)
 	if err != nil {
 		return nil, err

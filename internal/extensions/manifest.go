@@ -136,6 +136,9 @@ type SettingSpec struct {
 	Default yaml.Node `yaml:"default"`
 	Options []choice  `yaml:"options"`
 	Env     words     `yaml:"env"`
+	// How a list written as one text splits into its items, by a word of config.SplitNames: words, the default, at commas and spaces;
+	// names at commas and new lines; lines, one item for each; or arguments, as a shell splits a command line
+	Split string `yaml:"split"`
 }
 
 // One value a setting may take: the value alone, or with its title and what it means

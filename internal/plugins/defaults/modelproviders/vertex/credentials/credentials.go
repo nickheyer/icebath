@@ -209,10 +209,15 @@ func ignored(account credentials.Account, keyPath string, g *google) bool {
 	return keyPath == "" && account.Ignores(g.title)
 }
 
-// Project and region the provider's requests go to: its settings, else the project of its credentials and the global region
+// Project and region the account's requests go to: the account's project, else the provider's, else the project of its credentials; the
+// provider's region, else the global one
 func target(account credentials.Account, project string) (string, string) {
-	return cmp.Or(strings.TrimSpace(account.Provider.Settings.GetString(vertexconfig.Project)), project),
-		cmp.Or(strings.TrimSpace(account.Provider.Settings.GetString(vertexconfig.Region)), vertexconfig.DefaultRegion)
+	own := ""
+	if account.Name != "" {
+		own = strings.TrimSpace(account.Fields.GetString(vertexconfig.Project))
+	}
+	return cmp.Or(own, strings.TrimSpace(account.Provider.Settings.GetString(vertexconfig.Project)), project),
+		strings.TrimSpace(account.Provider.Settings.GetString(vertexconfig.Region))
 }
 
 // Address of the OpenAI compatible Vertex API of a project and region, the bare host for the global region

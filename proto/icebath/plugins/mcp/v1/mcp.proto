@@ -382,7 +382,7 @@ message LoginEvent {
 message CallbackRequest {
   string id = 1;
   string pasted = 2;
-  // Profile the sign-in is of, the window's when empty
+  // Profile the sign-in is of, the terminal's when empty
   string profile = 3;
 }
 
@@ -390,7 +390,7 @@ message CallbackResponse {}
 
 message CancelLoginRequest {
   string id = 1;
-  // Profile the sign-in is of, the window's when empty
+  // Profile the sign-in is of, the terminal's when empty
   string profile = 2;
 }
 
@@ -456,7 +456,7 @@ message RespondRequest {
   repeated TargetAnswer answers = 2;
   // Continue: settle with the targets as they stand
   bool settle = 3;
-  // Profile the operation is of, the window's when empty
+  // Profile the operation is of, the terminal's when empty
   string profile = 4;
 }
 
@@ -464,7 +464,7 @@ message RespondResponse {}
 
 message WakeRequest {
   string id = 1;
-  // Profile the operation is of, the window's when empty
+  // Profile the operation is of, the terminal's when empty
   string profile = 2;
 }
 
@@ -473,7 +473,7 @@ message WakeResponse {}
 message RetryRequest {
   string id = 1;
   repeated string names = 2;
-  // Profile the operation is of, the window's when empty
+  // Profile the operation is of, the terminal's when empty
   string profile = 3;
 }
 

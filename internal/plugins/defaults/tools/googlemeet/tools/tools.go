@@ -24,7 +24,7 @@ const (
 // Toolset of the Google Meet tools
 const toolset = "google_meet"
 
-// Most of a transcript a call returns kept in the chat before it is saved to a file
+// Most of a transcript a call returns kept in the session before it is saved to a file
 const maxResult = 100000
 
 type registrant struct {
@@ -60,7 +60,7 @@ func (r registrant) Tools() []tools.Def {
 			"opens the call and asks to join: follow it with meet_status, read what was said with meet_transcript, end it with meet_leave. "+
 			"As it is let in, the bot says in the call's chat who it is and that it takes notes, unless the settings turn that off; then "+
 			"tell the people in the call yourself, with meet_say when it speaks. A summary is made once the call ends and delivered to "+
-			"this chat unless the settings name another place.", []string{"url"}, map[string]any{
+			"this session unless the settings name another place.", []string{"url"}, map[string]any{
 			"url": tools.Property("string", "Whole address of the call, such as https://meet.google.com/abc-defg-hij."),
 			"mode": map[string]any{"type": "string", "enum": []string{"transcribe", "speak"}, "description": "transcribe listens alone, " +
 				"its microphone off; speak also lets meet_say talk in the call in the profile's voice. The setting when none."},
@@ -69,7 +69,7 @@ func (r registrant) Tools() []tools.Def {
 			"headed":     tools.Property("boolean", "Show the window of the bot's browser. The setting when left out."),
 			"summary":    tools.Property("boolean", "Make a summary once the call ends. The setting when left out."),
 			"deliver": tools.Property("string", "Places the summary goes, as the deliveries of scheduled jobs name them, such as "+
-				"telegram:12345 or file:~/notes/meet.md. This chat when none."),
+				"telegram:12345 or file:~/notes/meet.md. This session when none."),
 			"node": node,
 		}), tools.Bind(r.join))
 	join.Subject = "url"

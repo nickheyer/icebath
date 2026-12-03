@@ -100,7 +100,6 @@ func (s *extensions) open(argument string) tea.Cmd {
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search extensions",
 		Intro: func() []string {
 			if s.safe {
 				return []string{intro, render.Warm("Safe mode is on, so no extension loads.", s.kit.Env.Theme)}
@@ -595,7 +594,7 @@ func (s *extensions) watchOnce(ctx context.Context, service extensionsv1connect.
 
 // Reads the extensions, their options, their widgets and their styles again
 func (s *extensions) refresh() tea.Cmd {
-	s.hub.Busy("Reading your extensions…")
+	s.hub.Busy("Reading your extensions...")
 	return tea.Batch(s.load(""), s.options.Load(nil), s.shelf.reload(func(found reading) tea.Cmd {
 		if problem := found.problem(); problem != "" {
 			return s.hub.Fail(problem)
@@ -608,9 +607,9 @@ func (s *extensions) refresh() tea.Cmd {
 func (s *extensions) toggle(e *extensionsv1.Extension) tea.Cmd {
 	on, name, title := !e.GetOn(), e.GetName(), e.GetTitle()
 	if on {
-		s.hub.Busy("Turning " + title + " on…")
+		s.hub.Busy("Turning " + title + " on...")
 	} else {
-		s.hub.Busy("Turning " + title + " off…")
+		s.hub.Busy("Turning " + title + " off...")
 	}
 	return tui.Call(s.hub, func() (*extensionsv1.TurnResponse, error) {
 		return s.service.Turn(s.kit.Env.Ctx, &extensionsv1.TurnRequest{Profile: s.profile, Name: name, On: on})
@@ -630,7 +629,7 @@ func (s *extensions) toggle(e *extensionsv1.Extension) tea.Cmd {
 // Checks that an extension's files are those it was installed with
 func (s *extensions) verify(e *extensionsv1.Extension) tea.Cmd {
 	name, title := e.GetName(), e.GetTitle()
-	s.hub.Busy("Checking " + title + "…")
+	s.hub.Busy("Checking " + title + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.VerifyResponse, error) {
 		return s.service.Verify(s.kit.Env.Ctx, &extensionsv1.VerifyRequest{Profile: s.profile, Name: name})
 	}, func(r *extensionsv1.VerifyResponse) tea.Cmd {
@@ -650,7 +649,7 @@ func (s *extensions) restart(e *extensionsv1.Extension) tea.Cmd {
 	if !runs(e) {
 		return s.hub.Fail(title + " has no code to start.")
 	}
-	s.hub.Busy("Starting " + title + " again…")
+	s.hub.Busy("Starting " + title + " again...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := s.service.Restart(s.kit.Env.Ctx, &extensionsv1.RestartRequest{Profile: s.profile, Name: name})
 		return func() tea.Cmd {
@@ -668,7 +667,7 @@ func (s *extensions) restart(e *extensionsv1.Extension) tea.Cmd {
 
 // Asks the source of every extension for newer files
 func (s *extensions) checkUpdates() tea.Cmd {
-	s.hub.Busy("Checking for updates…")
+	s.hub.Busy("Checking for updates...")
 	return tui.Call(s.hub, func() (*extensionsv1.CheckUpdatesResponse, error) {
 		return s.service.CheckUpdates(s.kit.Env.Ctx, &extensionsv1.CheckUpdatesRequest{Profile: s.profile})
 	}, func(r *extensionsv1.CheckUpdatesResponse) tea.Cmd {
@@ -704,7 +703,7 @@ func (s *extensions) remove(e *extensionsv1.Extension) tea.Cmd {
 		{ID: "purge", Title: "Delete its data", Detail: "Its settings and the files it kept go too", Verb: "Remove"},
 	}
 	return f.PickVerb("Remove "+title+"? What it adds goes with it.", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
-		s.hub.Busy("Removing " + title + "…")
+		s.hub.Busy("Removing " + title + "...")
 		return tui.Call(s.hub, func() (*extensionsv1.RemoveResponse, error) {
 			return s.service.Remove(s.kit.Env.Ctx, &extensionsv1.RemoveRequest{Profile: s.profile, Name: name, Purge: choice.ID == "purge"})
 		}, func(*extensionsv1.RemoveResponse) tea.Cmd {

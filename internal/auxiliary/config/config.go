@@ -15,14 +15,14 @@ const (
 	TransientRetries = Key + ".transient_retries"
 )
 
+// DefaultOpenRouterModel is the free model side jobs use on OpenRouter.
+const DefaultOpenRouterModel = "nvidia/nemotron-3-ultra-550b-a55b:free"
+
 // Names of the settings every task keeps below its own key
 const (
+	// Provider of the profile the task runs on, by its id, or one of the choices below
 	Provider          = "provider"
 	Model             = "model"
-	BaseURL           = "base_url"
-	APIKey            = "api_key"
-	KeyEnv            = "key_env"
-	APIMode           = "api_mode"
 	Timeout           = "timeout"
 	NoProgressTimeout = "no_progress_timeout"
 	ReasoningEffort   = "reasoning_effort"
@@ -32,14 +32,12 @@ const (
 	Speed = "speed"
 )
 
-// Providers a task's provider setting names besides those of the profile
+// Choices a task's provider setting holds besides the ids of the profile's providers, each starting with @, which no id does
 const (
 	// Picks one: the main model of the session first
-	Auto = "auto"
-	// The session's main provider
-	Main = "main"
-	// The endpoint the task's base URL names
-	Custom = "custom"
+	Auto = "@auto"
+	// The provider of the session the job is for
+	Main = "@session"
 )
 
 // Task that looks at images, the one every tool that hands the helper an image calls, and the setting of how varied its descriptions are
@@ -58,7 +56,7 @@ const (
 // The value of one extra request field, as a list of names and values asks for it: text, a number, true or false, or JSON for a list or a
 // group of values
 var RequestField = config.Setting{Title: "Value", About: "The value sent for this field.",
-	Help: "Text, a number, true or false, or JSON such as {\"order\": [\"groq\"]}.", Default: ""}
+	Help: "Text, a number, true or false, or JSON.", Default: ""}
 
 // A value of an extra request field as it is sent: text that reads as JSON, such as 0.2, true or {"order": ["groq"]}, taken as that JSON,
 // any other value as it is

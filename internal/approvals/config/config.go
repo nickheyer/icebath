@@ -23,8 +23,8 @@ const (
 	// Channel prompts go through, and what a failed one falls back to
 	Transport         = Key + ".transport"
 	TransportFallback = Key + ".transport_fallback"
-	// The prompt waits in the chat too while the channel shows it, the first answer taken; the kinds of approval the channel takes, the rest
-	// asked in the chat; and whether an answer through it may last past that one time
+	// The prompt waits in the session too while the channel shows it, the first answer taken; the kinds of approval the channel takes, the
+	// rest asked in the session; and whether an answer through it may last past that one time
 	TransportBeside  = Key + ".transport_beside"
 	TransportKinds   = Key + ".transport_kinds"
 	TransportLasting = Key + ".transport_lasting"
@@ -52,7 +52,7 @@ const (
 	AskChannel = "channel"
 )
 
-// Transport of the prompt in the chat itself, and the fallback to it
+// Transport of the prompt in the session itself, and the fallback to it
 const Builtin = "builtin"
 
 // Helper task smart approvals run on
@@ -61,8 +61,8 @@ const Task = "approval"
 // Variable that turns the confirmation of destructive slash commands off when it is true
 const NoConfirmEnv = "ICEBATH_TUI_NO_CONFIRM"
 
-// Name of the switch that skips approvals in one chat, what /yolo flips, as the Approvals page, the notes and /status say it
+// Name of the switch that skips approvals in one session, what /yolo flips, as the Approvals page, the notes and /status say it
 const SkipTitle = "Skip"
 
-// Refusal of skipping approvals in a chat that has no session yet
-const NoSession = "This chat has no session yet. Send a message first, then skip approvals in it."
+// Refusal of skipping approvals in a window that has no session yet
+const NoSession = "This window has no session yet. Send a message first, then skip approvals in it."

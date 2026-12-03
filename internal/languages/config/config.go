@@ -2,7 +2,7 @@ package config
 
 const (
 	Key = "language"
-	// Language icebath speaks to the people of the profile, empty for Automatic
+	// Use is empty for this computer's language.
 	Use = Key + ".use"
 	// The agent is told the person's language
 	Agent = Key + ".agent"

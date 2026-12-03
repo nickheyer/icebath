@@ -1,6 +1,6 @@
 # Ukrainian words of the example plugin, the template every feature's translation follows
 "Example plugin": "Приклад плагіна"
-"Asking the example plugin for its greeting…": "Запитуємо привітання в прикладу плагіна…"
+"Asking the example plugin for its greeting...": "Запитуємо привітання в прикладу плагіна..."
 "The example plugin did not answer. %s": "Приклад плагіна не відповів. %s"
 "Greeting": "Привітання"
 "Shows how a plugin adds settings of its own": "Показує, як плагін додає власні налаштування"

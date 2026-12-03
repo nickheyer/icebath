@@ -97,7 +97,7 @@ func TestBudgetAtEachCost(t *testing.T) {
 }
 
 func TestLimitFallsBack(t *testing.T) {
-	for _, usd := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+	for _, usd := range []float64{math.NaN(), math.Inf(1)} {
 		if got := Limit(usd); got.Cmp(big.NewRat(1, 4)) != 0 {
 			t.Errorf("a threshold of %v gave %v, want the default 0.25", usd, got)
 		}

@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// A line the person ran in the chat after the mark of a liner, and what it printed so far
+// A line the person ran in the window after the mark of a liner, and what it printed so far
 type lineRun struct {
 	liner *toolsapp.Liner
 	ran   toolsapp.Ran
@@ -46,7 +46,7 @@ func (c *chat) running() *lineRun {
 	return nil
 }
 
-// Runs the line in the chat, what it prints shown under it as it comes; one line runs at a time. The person's shell is found off the UI
+// Runs the line in the window, what it prints shown under it as it comes; one line runs at a time. The person's shell is found off the UI
 // loop, as finding it reads the disk, and the line starts once it is
 func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	c.follow = true
@@ -62,7 +62,7 @@ func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		request.Shell = still.Env.Shell().Path
 		return func() tea.Cmd {
-			// A line stopped before it started, or one of a session the chat left meanwhile, never starts
+			// A line stopped before it started, or one of a session the window left meanwhile, never starts
 			if epoch != c.epoch || run.ran.Done {
 				return nil
 			}
@@ -73,7 +73,7 @@ func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 }
 
 // Takes what the line printed and how it ended as the liner tells it off the UI loop: each telling holds all of it so far, so the newest
-// kept stands for those before it, and the chat takes it in at most once a frame however fast the line prints
+// kept stands for those before it, and the window takes it in at most once a frame however fast the line prints
 func (c *chat) printed(run *lineRun, epoch int) func(ran toolsapp.Ran) {
 	var mu sync.Mutex
 	var latest toolsapp.Ran

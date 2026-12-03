@@ -21,6 +21,7 @@ import (
 	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -78,7 +79,10 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 	if reply.Text != "" {
 		kept = append(kept, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: reply.Text})
 	}
-	if err := s.store.Append(ctx, run.Session, sessions.Guard{}, kept...); err != nil {
+	if err := s.store.Own(ctx, run.Session); err != nil {
+		return reply, err
+	}
+	if err := s.store.Append(ctx, run.Session, kept...); err != nil {
 		return reply, err
 	}
 	return reply, s.store.RecordUsage(ctx, run.Session, sessions.Billing{Model: "test-model"}, "", &sessionsv1.Usage{Input: 11, Output: 7})
@@ -104,6 +108,12 @@ func answering(t *testing.T) (*API, *config.Config, *scripted, string) {
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
+	self, err := running.Join(dir, running.Process{Purpose: running.AsCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { self.Close() })
+	host.Running(self)
 	sqliteconfig.Register(cfg)
 	sqlitesessions.Register(&host.Registry, cfg)
 	hk := hooks.New(cfg)

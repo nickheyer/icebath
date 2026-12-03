@@ -42,7 +42,7 @@ const githubLimit = 30 * time.Second
 // Most pages of one list GitHub gives that are read, a hundred items each; a list that goes on past them is evidence not read whole
 const githubPages = 100
 
-// Variables of the profile's GitHub login that gh signs in with
+// Variables of the profile's GitHub account that gh signs in with
 var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 
 // Checks a completion contract as typed, the one it is kept as
@@ -66,7 +66,7 @@ type receipt struct {
 	Payload                map[string]any
 }
 
-// A read of GitHub that failed: refused when GitHub turned the login down, else the evidence was not there to read
+// A read of GitHub that failed: refused when GitHub turned the account down, else the evidence was not there to read
 type githubFailure struct {
 	refused bool
 	words   string
@@ -109,9 +109,9 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 		}
 	}()
 	assignee := strings.TrimSpace(task.Assignee)
-	login := "the ambient gh login"
+	login := "the ambient gh account"
 	if assignee != "" {
-		login = fmt.Sprintf("assignee profile '%s''s gh login", assignee)
+		login = fmt.Sprintf("assignee profile '%s''s gh account", assignee)
 		if !s.boards.known(assignee) {
 			r.Classification = "auth"
 			r.Detail = refusedDetail(fmt.Sprintf("assignee profile '%s' cannot be resolved", assignee), login)
@@ -141,13 +141,13 @@ func (s *Store) acceptance(ctx context.Context, task Task, metadata map[string]a
 	return r, nil
 }
 
-// Detail of a receipt GitHub refused the read of, with what it refused and whose login read it
+// Detail of a receipt GitHub refused the read of, with what it refused and whose account read it
 func refusedDetail(refusal, login string) string {
 	return fmt.Sprintf("GitHub refused the acceptance read (%s) as %s; fix that profile's GitHub credentials/access to the repository, then "+
 		"retry completion.", refusal, login)
 }
 
-// Reads the checks the base branch of the pull request requires as they stand on its head, under the GitHub login of the settings, and
+// Reads the checks the base branch of the pull request requires as they stand on its head, under the GitHub account of the settings, and
 // classifies the receipt by them: success when every one passed
 func (s *Store) collect(ctx context.Context, cfg *config.Config, r *receipt, repo, number string) error {
 	owner, name, _ := strings.Cut(repo, "/")
@@ -428,7 +428,7 @@ func (s *Store) github(ctx context.Context, cfg *config.Config, into any, endpoi
 		case match != nil:
 			return &githubFailure{refused: true, words: "HTTP " + match[1] + " on " + short}
 		case ran.Code == 4:
-			return &githubFailure{refused: true, words: "gh has no login for " + short}
+			return &githubFailure{refused: true, words: "gh is signed in to no account for " + short}
 		}
 		return &githubFailure{words: strs.Filled(ran.Err, err.Error())}
 	}

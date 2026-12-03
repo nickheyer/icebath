@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 			Help: "Needed only when the topic is protected: a token that starts with tk, or a user name and a password with a colon " +
 				"between them.", Default: "", Secret: true, Env: []string{"NTFY_TOKEN"}},
 		{Key: Publish, Title: "Answer topic", About: "The topic that answers are published on.",
-			Help: "Set it to keep what you write and what the agent answers on two topics.", Default: "", Zero: "Same topic",
+			Help: "Set it to keep what you write and what the agent answers on two topics.", Default: "", Empty: true, Follows: Topic,
 			Env: []string{"NTFY_PUBLISH_TOPIC"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "ntfy", gatewayconfig.Has{})...)

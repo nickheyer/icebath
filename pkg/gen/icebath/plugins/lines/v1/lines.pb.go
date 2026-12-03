@@ -24,12 +24,12 @@ const (
 
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session of the chat, empty before it has one
+	// Session of the window, empty before it has one
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile of the chat, the one in use when empty
+	// Profile of the window, the one in use when empty
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	Line    string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
-	// Folder of a chat that has no session yet
+	// Folder of a window that has no session yet
 	Folder string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
 	// The person's shell, the server's own when empty or not found there
 	Shell         string `protobuf:"bytes,5,opt,name=shell,proto3" json:"shell,omitempty"`

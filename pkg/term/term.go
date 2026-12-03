@@ -135,6 +135,8 @@ type Emulator struct {
 	}
 	// Selective erase protection the pen writes with
 	protect bool
+	// running is true between a shell's command start mark and its next prompt or end mark.
+	running bool
 }
 
 // Builds an emulator of w columns by h rows
@@ -340,6 +342,14 @@ func (e *Emulator) AltScreen() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.modes.alt
+}
+
+// Running reports whether the shell marked a command as started and not yet ended.
+// Only shells that send OSC 133 marks set it, so false proves nothing.
+func (e *Emulator) Running() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.running
 }
 
 // Whether the program tracks the mouse in any mode

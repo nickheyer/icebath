@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -138,9 +139,21 @@ func Short(value string) string {
 }
 
 // Text as a log file keeps it: every secret in it masked by its ends, the values of secret named assignments too, so whoever reads the log
-// can still tell which key was used and never use one
+// can still tell which key was used and never use one; then every value the logs learned as a secret, once they are open
 func Logged(text string) string {
-	return Text(text, true, Ends)
+	text = Text(text, true, Ends)
+	if mask := learned.Load(); mask != nil {
+		text = (*mask)(text)
+	}
+	return text
+}
+
+// What masks the values the logs learned as secrets in every text Logged gives, nil before the logs open
+var learned atomic.Pointer[func(text string) string]
+
+// Has every text Logged gives masked by mask too, after the patterns: the values the logs learned as secrets of every profile
+func Learned(mask func(text string) string) {
+	learned.Store(&mask)
 }
 
 // Text with its secrets masked by the mask given, Ends or one that keeps nothing; a text that holds secrets, such as a .env read or an

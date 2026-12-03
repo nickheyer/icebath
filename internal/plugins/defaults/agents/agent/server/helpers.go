@@ -19,22 +19,16 @@ func (a *Agent) helpers(r *run, settings *config.Config, main provider.Route) *a
 		Providers:   a.providers,
 		Transports:  a.transports,
 		Credentials: a.credentials,
-		State:       a.learned,
+		Seat:        r.seat,
 		Main:        main,
 		Chosen:      chosen || settings.GetString(agentconfig.Provider) != "",
 		ImageInput:  settings.GetString(agentconfig.ImageInput),
 		Fallbacks:   a.chain(settings),
 		Scope:       a.cacheScope(a.ctx, r),
 		Used: func(task string, route provider.Route, usage provider.Usage) {
-			a.record(r, route, task, &usage, 0)
+			a.countUsage(r, route, task, &usage, 0)
 		},
 		Waiting: r.helperWait(),
-	}
-	switch settings.GetString(agentconfig.SupportsVision) {
-	case agentconfig.Sees:
-		client.MainSees = new(true)
-	case agentconfig.Blind:
-		client.MainSees = new(false)
 	}
 	return client
 }

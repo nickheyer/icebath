@@ -15,13 +15,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
 	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -50,10 +51,14 @@ type Scheduler struct {
 	told tellings
 	// The hosts a pin of a job's model asks: the main model, and the guards of models (pins.go)
 	pins pinning
+	// wake takes one signal when a job is made, changed or resumed in this process.
+	wake chan struct{}
+	// files are the jobs files the last look read, which the runner watches for other icebaths' writes. s.mu guards it.
+	files []string
 }
 
 func New(cfg *config.Config, host *runner.Runner, skillset *skills.Registry, toolset *tools.Registry) *Scheduler {
-	return &Scheduler{config: cfg, host: host, skills: skillset, tools: toolset, drives: map[string]*drive{}}
+	return &Scheduler{config: cfg, host: host, skills: skillset, tools: toolset, drives: map[string]*drive{}, wake: make(chan struct{}, 1)}
 }
 
 func (s *Scheduler) Sources() []runner.Source {
@@ -148,7 +153,15 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) b
 	holds := s.Holds(cfg)
 	// A job paused until a time resumes once its time came, a run missed meanwhile kept due for its misfire rule (pauses.go)
 	var resumed []*Job
-	err := store.Change(ctx, func(jobs []*Job) ([]*Job, error) {
+	// The look reads the kept copy, and the lock and a write come only when some job has to change
+	listed, err := store.Load()
+	if err == nil && !slices.ContainsFunc(listed, func(job *Job) bool {
+		at := lookAt(cfg, store, holds, job, now, outside)
+		return !at.IsZero() && !at.After(now)
+	}) {
+		return true
+	}
+	err = store.Change(ctx, func(jobs []*Job) ([]*Job, error) {
 		resumed = resumeDue(jobs, now, loc)
 		kept := jobs[:0]
 		for _, job := range jobs {
@@ -261,6 +274,8 @@ func (s *Scheduler) start(cfg *config.Config, id, extra, by string) bool {
 		return false
 	}
 	s.host.Go(cfg.Profile(), func(ctx context.Context) {
+		// The run may finish, retry or reschedule the job, so the scheduler looks again after the run releases it
+		defer s.poke()
 		defer release()
 		defer s.unclaim(cfg, id, by)
 		if err := s.run(ctx, cfg, id, extra); err != nil {
@@ -309,7 +324,7 @@ func (s *Scheduler) session(ctx context.Context, cfg *config.Config, job *Job) s
 
 // The speed the job's runs ask of their provider: the job's own, else Speed of the jobs settings, normal where neither names one
 func Speed(cfg *config.Config, job *Job) string {
-	return cmp.Or(job.Speed, strings.TrimSpace(cfg.GetString(cronconfig.Speed)), auxiliaryconfig.NormalSpeed.Value)
+	return cmp.Or(job.Speed, strings.TrimSpace(cfg.GetString(cronconfig.Speed)), provider.SpeedNormal)
 }
 
 // One run of the job through the runner: its script, its monitor, then the agent, then what came of it recorded and delivered
@@ -337,6 +352,7 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 	}
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: job.ID, Title: job.Title(), Directory: fsx.ExpandHome(job.Workdir),
 		Display: job.Prompt, Model: model, Provider: provider, Effort: job.ReasoningEffort, Skills: job.Skills, Unattended: true, Limit: job.Limit,
+		Settings: filesconfig.JobSettings(job.Writable),
 		// The job's own speed, else the one the settings give jobs, normal unless a person chose another: never the profile's Speed
 		Speed: Speed(cfg, job),
 		// The answer is delivered once the run ends, so a message the agent sends to the same place on the way would say it twice

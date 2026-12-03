@@ -401,7 +401,7 @@ func spawnTypescript(b *build) (*spec, error) {
 	return b.spec("typescript", []string{bin, "--stdio"}, base, true), nil
 }
 
-// PowerShellEditorServices bundle: from the command the settings give, the bundlePath option, the bundle setting, then the profile's copy
+// psesBundle tries the server command, then the bundlePath option, then the bundle setting.
 func (b *build) psesBundle() string {
 	var candidates []string
 	if command := b.s.settings.commands["powershell"]; len(command) > 0 {
@@ -410,7 +410,7 @@ func (b *build) psesBundle() string {
 	if path, ok := b.s.settings.inits["powershell"]["bundlePath"].(string); ok && path != "" {
 		candidates = append(candidates, path)
 	}
-	candidates = append(candidates, b.s.settings.bundle, filepath.Join(b.s.m.dir(b.s.cfg), "PowerShellEditorServices"))
+	candidates = append(candidates, b.s.settings.bundle)
 	for _, candidate := range candidates {
 		if candidate == "" {
 			continue
@@ -436,7 +436,7 @@ func spawnPowershell(b *build) (*spec, error) {
 	if bundle == "" {
 		b.s.m.warnOnce("pses-bundle", "powershell: pwsh found but the PowerShellEditorServices bundle is missing. Download the release zip from "+
 			"https://github.com/PowerShell/PowerShellEditorServices/releases, extract it, and either set "+lspconfig.Servers+".powershell.command to the "+
-			"bundle path, set "+lspconfig.PowerShellBundle+", or unzip it to "+filepath.Join(b.s.m.dir(b.s.cfg), "PowerShellEditorServices")+".")
+			"bundle path, or unzip it to "+lspconfig.PowerShellBundle+" ("+b.s.settings.bundle+").")
 		return nil, nil
 	}
 	sessions := filepath.Join(b.s.m.dir(b.s.cfg), "pses")

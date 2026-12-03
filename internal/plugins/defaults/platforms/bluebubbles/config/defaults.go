@@ -15,7 +15,7 @@ var Shape = access.Shape{Env: "BLUEBUBBLES", Groups: true, Mentions: true,
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: ServerURL, Title: "Server", About: "The address of the BlueBubbles server on your Mac.",
-			Help: "Such as http://192.168.1.20:1234. It is shown in the BlueBubbles server app.", Default: "",
+			Help: "The BlueBubbles server app shows it.", Default: "",
 			Starts: []string{"http://", "https://"}, Env: []string{"BLUEBUBBLES_SERVER_URL"}},
 		{Key: Password, Title: "Password", About: "The password of the BlueBubbles server.", Default: "", Secret: true,
 			Env: []string{"BLUEBUBBLES_PASSWORD"}},
@@ -25,9 +25,9 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes the server's posts.",
 			Help: "The Mac must reach it, so name an address of your network when the server runs on another computer. With none, the " +
 				"API takes the posts at the address Webhook names.",
-			Default: "127.0.0.1:8645", Zero: "None", Env: []string{"BLUEBUBBLES_WEBHOOK_LISTEN"}},
+			Default: "127.0.0.1:8645", Empty: true, Env: []string{"BLUEBUBBLES_WEBHOOK_LISTEN"}},
 		config.Setting{Key: WebhookURL, Title: "Webhook", About: "The address that the server posts to, when it is not this computer's own.",
-			Help: "Set it when a tunnel or a proxy stands between the Mac and icebath.", Default: "", Zero: "This computer's",
+			Help: "Set it when a tunnel or a proxy stands between the Mac and icebath.", Default: "", Empty: true,
 			Starts: []string{"http://", "https://"}, Env: []string{"BLUEBUBBLES_WEBHOOK_URL"}, Advanced: true},
 		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that the server posts to.",
 			Default: "/bluebubbles-webhook", Starts: []string{"/"}, Env: []string{"BLUEBUBBLES_WEBHOOK_PATH"}, Advanced: true},

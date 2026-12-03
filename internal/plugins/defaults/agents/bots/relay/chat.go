@@ -14,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The Bot Chat of the profile: the session of its own that holds the title, marked as a Bot Chat and hidden from the lists a person picks a
-// session from wherever it came from; made when it has none and make says so, else nil. One put aside is no longer its Bot Chat
+// The Bot Session of the profile: the session of its own that holds the title, marked as a Bot Session and hidden from the lists a person picks a
+// session from wherever it came from; made when it has none and make says so, else nil. One put aside is no longer its Bot Session
 func (r *Relay) Chat(ctx context.Context, name string, make bool) (*sessionsv1.Session, error) {
 	if name != profile.Default && !r.config.Exists(name) {
 		return nil, fmt.Errorf("There is no profile named %s. Your profiles are in /profiles.", name)
@@ -46,12 +46,12 @@ func (r *Relay) Chat(ctx context.Context, name string, make bool) (*sessionsv1.S
 		if found, again := r.titled(ctx, store, name); again == nil && found != nil {
 			return found, nil
 		}
-		return nil, fmt.Errorf("The Bot Chat of %s could not be made: %s", name, strs.Sentence(err.Error()))
+		return nil, fmt.Errorf("The Bot Session of %s could not be made: %s", name, strs.Sentence(err.Error()))
 	}
 	return r.marked(ctx, store, made)
 }
 
-// The session of the profile that holds the title of a Bot Chat and is not put aside, marked; nil when there is none
+// The session of the profile that holds the title of a Bot Session and is not put aside, marked; nil when there is none
 func (r *Relay) titled(ctx context.Context, store sessions.Store, name string) (*sessionsv1.Session, error) {
 	found, err := store.Titled(ctx, name, sessions.BotChat)
 	switch {
@@ -66,7 +66,7 @@ func (r *Relay) titled(ctx context.Context, store sessions.Store, name string) (
 	return r.marked(ctx, store, found)
 }
 
-// The session marked as a Bot Chat among its own settings, which the teammate rules and the message tool go by, and hidden, as one made
+// The session marked as a Bot Session among its own settings, which the teammate rules and the message tool go by, and hidden, as one made
 // through the HTTP API or by a person comes as neither
 func (r *Relay) marked(ctx context.Context, store sessions.Store, chat *sessionsv1.Session) (*sessionsv1.Session, error) {
 	overrides := sessions.OverridesOf(chat)
@@ -74,7 +74,7 @@ func (r *Relay) marked(ctx context.Context, store sessions.Store, chat *sessions
 		return chat, nil
 	}
 	if overrides == nil || overrides.Values[botsconfig.Chat] != true {
-		if err := store.Update(ctx, chat.GetId(), overrides.Merge(map[string]any{botsconfig.Chat: true}, nil).Change()); err != nil {
+		if _, err := store.Configure(ctx, chat.GetId(), map[string]any{botsconfig.Chat: true}, nil, false); err != nil {
 			return nil, err
 		}
 	}
@@ -87,7 +87,7 @@ func (r *Relay) marked(ctx context.Context, store sessions.Store, chat *sessions
 	return store.Get(ctx, chat.GetId())
 }
 
-// Puts the Bot Chat of the profile aside, archived and hidden, so the next message to its bot starts a new one; whether it had one
+// Puts the Bot Session of the profile aside, archived and hidden, so the next message to its bot starts a new one; whether it had one
 func (r *Relay) Fresh(ctx context.Context, name string) (bool, error) {
 	chat, err := r.Chat(ctx, name, false)
 	if err != nil || chat == nil {

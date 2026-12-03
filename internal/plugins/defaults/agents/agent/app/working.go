@@ -16,13 +16,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What the chats of the window do while the agent works, as While it works says: the bell of the terminal as a reply ends and as the
+// What the windows of the terminal do while the agent works, as While it works says: the bell of the terminal as a reply ends and as the
 // agent waits on the person, and, each kept by what it leaves out so the zero value is the setting's default, the words between tool calls,
 // the tokens that came in so far and the hint of the key of the agents view
 type works struct {
 	bellDone, bellQuestion bool
 	noInterim, noFlow      bool
-	noHint                 bool
+	// agentsHint starts off, the same as its setting's default.
+	agentsHint bool
 	// The bell as a reply fails, and the shortest reply whose end rings it, zero for every one
 	bellFailed bool
 	bellAfter  time.Duration
@@ -31,7 +32,7 @@ type works struct {
 // How long the hint of the agents view shows
 const hintFor = 6 * time.Second
 
-// What follows the settings of While it works, each chat drawn again where what it shows changed
+// What follows the settings of While it works, each window drawn again where what it shows changed
 func (d *desk) worksFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 	return map[string]func(*tui.Kit, string) tea.Cmd{
 		agentconfig.BellDone:     func(_ *tui.Kit, value string) tea.Cmd { d.works.bellDone = app.On(value); return nil },
@@ -54,7 +55,7 @@ func (d *desk) worksFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			return nil
 		},
 		agentconfig.TokenFlow:  func(_ *tui.Kit, value string) tea.Cmd { d.works.noFlow = !app.On(value); return nil },
-		agentconfig.AgentsHint: func(_ *tui.Kit, value string) tea.Cmd { d.works.noHint = !app.On(value); return nil },
+		agentconfig.AgentsHint: func(_ *tui.Kit, value string) tea.Cmd { d.works.agentsHint = app.On(value); return nil },
 	}
 }
 
@@ -80,16 +81,34 @@ func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool
 		cmds = append(cmds, c.kit.Attend(c.attention(tui.ReplyFailed, w.bellFailed)))
 	case busy && !c.log.busy:
 		cmds = append(cmds, c.kit.Attend(c.attention(tui.ReplyDone, w.bellDone)))
-	case waits && !waited:
+	case waits && !waited && c.freshWait():
 		cmds = append(cmds, c.kit.Attend(c.attention(tui.WaitsOnYou, w.bellQuestion)))
 	}
-	if response.GetSubagent() != nil && !w.noHint && !c.agentsTold && c.tree == nil {
+	if response.GetSubagent() != nil && w.agentsHint && !c.agentsTold && c.tree == nil {
 		c.agentsTold = true
-		if key := c.kit.Env.Keys.Display(agentsAction); key != "" {
+		if key := c.kit.Env.Keys.Reach(agentsAction); key != "" {
 			cmds = append(cmds, c.kit.WM.Toast("Subagents are at work. "+key+" shows them.", wm.Info, hintFor))
 		}
 	}
 	return tea.Batch(cmds...)
+}
+
+// Whether the session waits on an approval or a question set the window has not called the person for yet, each then remembered: a stream
+// opened again replays the waits the window already called for, which must not ring a second time
+func (c *chat) freshWait() bool {
+	if c.callers == nil {
+		c.callers = map[string]bool{}
+	}
+	fresh := false
+	for _, pending := range c.log.approvals {
+		if id := pending.GetId(); !c.callers[id] {
+			c.callers[id], fresh = true, true
+		}
+	}
+	if q := c.log.questions; q != nil && !c.callers[q.GetId()] {
+		c.callers[q.GetId()], fresh = true, true
+	}
+	return fresh
 }
 
 // The tokens that came in for the reply running, beside the working sign while Tokens flowing says so, as alpha counts them: four

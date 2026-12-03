@@ -159,7 +159,7 @@ func Symbols(cfg *config.Config, named string) []string {
 	return symbols
 }
 
-// The sources Ticker sources lists, in its order, else every one in its own
+// Listed returns the sources Ticker sources lists, in its order.
 func Listed(cfg *config.Config) []feeds.Source {
 	var out []feeds.Source
 	for _, name := range cfg.GetStringSlice(widgetsconfig.Sources) {
@@ -168,9 +168,6 @@ func Listed(cfg *config.Config) []feeds.Source {
 		}) {
 			out = append(out, source)
 		}
-	}
-	if len(out) == 0 {
-		return feeds.Sources
 	}
 	return out
 }

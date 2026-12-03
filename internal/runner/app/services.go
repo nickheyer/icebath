@@ -162,7 +162,7 @@ func (s *services) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the services…")
+				s.hub.Busy("Reading the services...")
 				s.reading = true
 				return s.load()
 			},
@@ -171,7 +171,7 @@ func (s *services) open() tea.Cmd {
 	s.list.ToggleDetail()
 	hub, cmd := s.kit.Show(ServicesScreen, s.list)
 	s.hub = hub
-	s.hub.Busy("Reading the services…")
+	s.hub.Busy("Reading the services...")
 	s.reading = true
 	return tea.Batch(cmd, s.load(), s.watch())
 }
@@ -334,7 +334,7 @@ func (s *services) tick() tea.Cmd {
 
 // Asks the service the verb in the icebath it runs in, then reads the services again
 func (s *services) control(row *runnerv1.Service, verb string) tea.Cmd {
-	s.hub.Busy(strs.Capital(verb) + " " + row.GetTitle() + "…")
+	s.hub.Busy(strs.Capital(verb) + " " + row.GetTitle() + "...")
 	pid := int32(0)
 	if row.GetElsewhere() {
 		pid = row.GetPid()

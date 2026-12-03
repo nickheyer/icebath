@@ -307,7 +307,7 @@ func (g *guardrails) observe(tool string, args map[string]any, result, id string
 		}
 	}
 	if count >= 2 && !failed && len(result) >= stubMinChars {
-		stub = tools.Repeated(tool, g.streakFirst, strs.Fit(canonical(args), stubPreviewRune+1, "…"))
+		stub = tools.Repeated(tool, g.streakFirst, strs.Fit(canonical(args), stubPreviewRune+3, "..."))
 	}
 	return notice, stub
 }

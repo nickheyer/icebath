@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,39 +17,25 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Share of pages a database must have free before automatic cleanup compacts it
 const vacuumFreelist = 0.25
 
-// Sources whose sessions left open are ended by automatic cleanup once older than the keep time
-var staleOpenSources = []string{"cli", "tui", "cron", "kanban", "acp", "api_server", "subagent", "tool", "recovered"}
-
-// Sources whose sessions a process that died left open are closed when the server starts
-var orphanSources = []string{"tui", "subagent", "unknown"}
-
-// Sessions open in the pinned head of a compression chain, which its pin covers too, over aliases c and p
-const pinnedTail = `WITH RECURSIVE tail(id) AS (
-	SELECT c.id FROM sessions c JOIN sessions p ON p.id = c.parent_session_id WHERE p.pinned = 1 AND ` + continuation + `
-	UNION SELECT c.id FROM tail JOIN sessions p ON p.id = tail.id JOIN sessions c ON c.parent_session_id = p.id WHERE ` + continuation + `
-) SELECT id FROM tail`
-
-// Selection of a prune or archive over alias s: ended sessions unless open ones are asked for, archived ones only when asked, pinned ones
-// never unless asked, the conditions of the filter
-func (s *store) selection(f *sessionsv1.Filter, archive bool) ([]string, []any) {
+// Selection of a prune or archive over alias s: the newest session of each conversation the filter matches, those a live process runs only
+// when asked, archived ones only when asked, pinned ones never unless asked. Every session of a conversation selected goes with it
+func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any) {
 	where, args := s.where(f, true)
-	if !f.GetIncludeOpen() {
-		where = append(where, "s.ended_at IS NOT NULL")
+	where = append(where, "NOT "+continuedSQL("s"))
+	if !f.GetIncludeOwned() && len(keys) > 0 {
+		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
+		args = append(args, strings2any(keys)...)
 	}
 	if !f.GetIncludeArchived() {
 		where = append(where, "s.archived = 0")
 	}
 	if !f.GetIncludePinned() {
-		where = append(where, "s.pinned = 0 AND s.id NOT IN ("+pinnedTail+")")
-	}
-	if archive {
-		where = append(where, "COALESCE(s.end_reason, '') <> 'compression'")
+		where = append(where, "s.pinned = 0")
 	}
 	return where, args
 }
@@ -73,12 +58,12 @@ func (s *store) candidates(ctx context.Context, q querier, where []string, args 
 	return out, rows.Err()
 }
 
-// How many sessions the filter matches that a rule spares: those still open and those pinned
-func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, archive bool) (int32, int32, error) {
+// How many sessions the filter matches that a rule spares: those a live process runs and those pinned
+func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, keys []string) (int32, int32, error) {
 	count := func(change func(f *sessionsv1.Filter)) (int32, error) {
 		copied := cloneFilter(f)
 		change(copied)
-		where, args := s.selection(copied, archive)
+		where, args := s.selection(copied, keys)
 		var n int32
 		err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s`+whereSQL(where), args...).Scan(&n)
 		return n, err
@@ -87,13 +72,13 @@ func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, arc
 	if err != nil {
 		return 0, 0, err
 	}
-	var open, pinned int32
-	if !f.GetIncludeOpen() {
-		all, err := count(func(f *sessionsv1.Filter) { f.IncludeOpen = true })
+	var owned, pinned int32
+	if !f.GetIncludeOwned() {
+		all, err := count(func(f *sessionsv1.Filter) { f.IncludeOwned = true })
 		if err != nil {
 			return 0, 0, err
 		}
-		open = all - total
+		owned = all - total
 	}
 	if !f.GetIncludePinned() {
 		all, err := count(func(f *sessionsv1.Filter) { f.IncludePinned = true })
@@ -102,7 +87,7 @@ func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, arc
 		}
 		pinned = all - total
 	}
-	return open, pinned, nil
+	return owned, pinned, nil
 }
 
 func cloneFilter(f *sessionsv1.Filter) *sessionsv1.Filter {
@@ -113,50 +98,68 @@ func cloneFilter(f *sessionsv1.Filter) *sessionsv1.Filter {
 	return &copied
 }
 
+// The sessions the filter selects and what the rules spare, read once
+func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []string) ([]*sessionsv1.Session, int32, int32, error) {
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer done()
+	owned, pinned, err := s.spared(ctx, db, f, keys)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	where, args := s.selection(f, keys)
+	list, err := s.candidates(ctx, db, where, args)
+	return list, owned, pinned, err
+}
+
 func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
 	f, dryRun := request.GetFilter(), request.GetDryRun()
-	if f.GetIncludeOpen() {
-		return nil, errors.New("Deleting never takes sessions that are still open. Archive them instead.")
+	if f.GetIncludeOwned() {
+		return nil, errors.New("Deleting never takes a session a terminal or the server runs now. Archive it instead.")
 	}
-	db, err := s.read(ctx)
-	if err != nil {
-		return nil, err
-	}
+	keys := s.living()
 	out := &sessionsv1.PruneResponse{}
-	if out.Open, out.Pinned, err = s.spared(ctx, db, f, false); err != nil {
-		return nil, err
-	}
-	where, args := s.selection(f, false)
-	// A chain is deleted whole or not at all: an ancestor a kept continuation still holds is kept
-	where = append(where, "s.id NOT IN (WITH RECURSIVE kept(id) AS (SELECT p.id FROM sessions c JOIN sessions p ON p.id = c.parent_session_id WHERE "+
-		continuation+" AND c.id NOT IN (SELECT s.id FROM sessions s"+whereSQL(where)+") UNION SELECT p.id FROM kept JOIN sessions c ON c.id = kept.id "+
-		"JOIN sessions p ON p.id = c.parent_session_id WHERE "+continuation+") SELECT id FROM kept)")
-	args = append(args, args...)
-	if out.Sessions, err = s.candidates(ctx, db, where, args); err != nil {
+	var err error
+	if out.Sessions, out.Owned, out.Pinned, err = s.selected(ctx, f, keys); err != nil {
 		return nil, err
 	}
 	if dryRun || len(out.GetSessions()) == 0 {
 		return out, nil
 	}
-	if refused := refusal("Deleting sessions", s.path, foreignHolders(s.path), request.GetForce()); refused != "" {
-		return nil, &sessions.HeldError{Text: refused}
-	}
 	var removed []string
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		where, args := s.selection(f, keys)
 		rows, err := tx.QueryContext(ctx, `SELECT s.id FROM sessions s`+whereSQL(where), args...)
 		if err != nil {
 			return err
 		}
-		ids, err := collect(rows)
+		tips, err := collect(rows)
 		if err != nil {
 			return err
 		}
-		held, err := guarded(ctx, tx, ids)
-		if err != nil {
-			return err
+		// A conversation goes whole or stays whole: one with a session another process took up since it was read stays
+		removed = nil
+		for _, tip := range tips {
+			chain, err := lineage(ctx, tx, tip)
+			if err != nil {
+				return err
+			}
+			taken := false
+			for _, id := range chain {
+				if err := s.check(ctx, tx, id, false); err != nil {
+					if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
+						taken = true
+						break
+					}
+					return err
+				}
+			}
+			if !taken {
+				removed = append(removed, chain...)
+			}
 		}
-		removed = slices.DeleteFunc(ids, func(id string) bool { return slices.Contains(held, id) })
-		out.Busy = int32(len(held))
 		return deleteRows(ctx, tx, removed)
 	})
 	if err != nil {
@@ -169,18 +172,11 @@ func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*s
 }
 
 func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error) {
-	db, err := s.read(ctx)
-	if err != nil {
-		return nil, err
-	}
 	f = cloneFilter(f)
 	f.IncludeArchived, f.IncludePinned = false, false
 	out := &sessionsv1.ArchiveResponse{}
-	if out.Open, out.Pinned, err = s.spared(ctx, db, f, true); err != nil {
-		return nil, err
-	}
-	where, args := s.selection(f, true)
-	if out.Sessions, err = s.candidates(ctx, db, where, args); err != nil {
+	var err error
+	if out.Sessions, out.Owned, out.Pinned, err = s.selected(ctx, f, s.living()); err != nil {
 		return nil, err
 	}
 	if dryRun {
@@ -189,6 +185,10 @@ func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) 
 	var ids []string
 	for _, session := range out.GetSessions() {
 		if err := s.archive(ctx, session.GetId(), false); err != nil {
+			// A session another process took up since it was read stays, as the prune leaves it
+			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
+				continue
+			}
 			s.deleted(ctx, out.GetSessions(), ids, "archive", "")
 			return nil, err
 		}
@@ -199,12 +199,21 @@ func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) 
 	return out, nil
 }
 
-// Archives the session with its compression chain, marked as done by the idle sweep when automatic
+// Archives the session with its whole conversation, marked as done by the idle sweep when automatic
 func (s *store) archive(ctx context.Context, id string, automatic bool) error {
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, id, false); err != nil {
+			return err
+		}
 		chain, err := lineage(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		// Every part of the conversation is checked: its newest one may run in another live process while an older one was selected
+		for _, member := range chain {
+			if err := s.check(ctx, tx, member, false); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE sessions SET archived = 1, auto_archived = ? WHERE id IN (`+marks(len(chain))+`)`,
 			append([]any{boolInt(automatic)}, strings2any(chain)...)...)
@@ -217,10 +226,24 @@ func (s *store) archive(ctx context.Context, id string, automatic bool) error {
 }
 
 func (s *store) Stats(ctx context.Context, profile string) (*sessionsv1.StatsResponse, error) {
-	db, err := s.read(ctx)
+	out, err := s.counted(ctx, profile)
 	if err != nil {
 		return nil, err
 	}
+	if out.Indexing, err = s.Indexing(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// How many sessions and messages the store keeps of the profile, of every profile for none, and where they came from, with the size of its
+// files
+func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsResponse, error) {
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	out := &sessionsv1.StatsResponse{Path: s.path, JournalMode: s.mode, Profile: profile}
 	// Every profile's sessions for none
 	of, args := "", []any{}
@@ -252,14 +275,11 @@ func (s *store) Stats(ctx context.Context, profile string) (*sessionsv1.StatsRes
 			out.Bytes += info.Size()
 		}
 	}
-	if out.Indexing, err = s.Indexing(ctx); err != nil {
-		return nil, err
-	}
 	return out, nil
 }
 
-// Cleanup a long-lived server runs as it starts: archiving idle sessions, deleting old ones and compacting the file, each when its setting
-// asks and its spacing allows, then closing sessions a process that died left open
+// Cleanup a long-lived server runs as it starts: mending the search index, archiving idle sessions, deleting old ones and compacting the
+// file, each when its setting asks and its spacing allows
 func (s *store) Start(ctx context.Context) {
 	s.mu.Lock()
 	s.background = ctx
@@ -271,54 +291,46 @@ func (s *store) Start(ctx context.Context) {
 		}
 		s.notice(ctx)
 	}()
-	grace, idle := s.config.GetDuration(sessionsconfig.OrphanReapGrace), s.config.GetDuration(sessionsconfig.OrphanSweepIdle)
-	if !s.config.GetBool(sessionsconfig.StartupOrphanSweep) || grace <= 0 || idle <= 0 {
-		return
-	}
-	time.AfterFunc(grace, func() {
-		swept, err := s.SweepOrphans(ctx, orphanSources, idle)
-		switch {
-		case err != nil:
-			log.Warn().Err(err).Msg("Orphaned session row sweep failed")
-		case len(swept) > 0:
-			log.Info().Msgf("Closed %s from a previous process (startup_orphan_reap): %s", strs.Count(len(swept), "orphaned session row"),
-				strings.Join(swept, ", "))
-		}
-	})
 }
 
 func (s *store) housekeeping(ctx context.Context) error {
-	interval := s.config.GetDuration(sessionsconfig.MinIntervalHours)
-	if s.config.GetBool(sessionsconfig.AutoArchive) {
-		if err := s.autoArchive(ctx, s.config.GetDuration(sessionsconfig.AutoArchiveDays), interval); err != nil {
-			log.Warn().Err(err).Msg("Session auto-archive failed")
-		}
-	}
-	if !s.config.GetBool(sessionsconfig.AutoPrune) {
-		return nil
-	}
-	// How long a session sits unused before it is deleted, the default for a length under 0
-	keep := s.config.GetDuration(sessionsconfig.RetentionDays)
 	file, err := s.file()
 	if err != nil {
 		return err
 	}
+	interval := s.config.GetDuration(sessionsconfig.MinIntervalHours)
+	// One process at a time tidies the store, the others leaving it to that one
 	return sqlitex.Locked(file+".maintenance.lock", 0, func(locked bool) error {
 		if !locked {
 			return nil
 		}
-		return s.autoPrune(ctx, keep, interval)
+		if s.config.GetBool(sessionsconfig.AutoArchive) {
+			if err := s.autoArchive(ctx, s.config.GetDuration(sessionsconfig.AutoArchiveDays), interval); err != nil {
+				log.Warn().Err(err).Msg("Session auto-archive failed")
+			}
+		}
+		if !s.config.GetBool(sessionsconfig.AutoPrune) {
+			return nil
+		}
+		// How long a session sits unused before it is deleted, the default for a length under 0
+		return s.autoPrune(ctx, s.config.GetDuration(sessionsconfig.RetentionDays), interval)
 	})
 }
 
-// Archives sessions idle for the length given, once per interval
-func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) error {
-	db, err := s.read(ctx)
+// A stored time of the database, false when it was never set
+func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
+	db, done, err := s.read(ctx)
 	if err != nil {
-		return err
+		return "", false, err
 	}
+	defer done()
+	return meta(ctx, db, key)
+}
+
+// Archives sessions idle for the length given, once per interval; a session a live process runs is never archived by itself
+func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) error {
 	at := now()
-	if last, ok, err := meta(ctx, db, "last_auto_archive"); err != nil {
+	if last, ok, err := s.stamped(ctx, "last_auto_archive"); err != nil {
 		return err
 	} else if since, valid := elapsed(at, last, ok); valid && since < interval.Seconds() {
 		return nil
@@ -326,15 +338,29 @@ func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) e
 	if idle < 0 {
 		return nil
 	}
-	stale, err := s.candidates(ctx, db, []string{`s.archived = 0 AND COALESCE(s.end_reason, '') <> 'compression' AND s.pinned = 0 AND s.id NOT IN (` +
-		pinnedTail + `) AND NOT (s.hidden <> 0 AND COALESCE(s.title, '') = ?) AND COALESCE(s.last_activity_at, s.started_at) < ?`},
-		[]any{sessions.BotChat, at - idle.Seconds()})
+	keys := s.living()
+	where := []string{`s.archived = 0 AND NOT ` + continuedSQL("s") + ` AND s.pinned = 0 AND NOT (s.hidden <> 0 AND COALESCE(s.title, '') = ?)
+		AND COALESCE(s.last_activity_at, s.started_at) < ?`}
+	args := []any{sessions.BotChat, at - idle.Seconds()}
+	if len(keys) > 0 {
+		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
+		args = append(args, strings2any(keys)...)
+	}
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return err
+	}
+	stale, err := s.candidates(ctx, db, where, args)
+	done()
 	if err != nil {
 		return err
 	}
 	var ids []string
 	for _, session := range stale {
 		if err := s.archive(ctx, session.GetId(), true); err != nil {
+			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
+				continue
+			}
 			s.deleted(ctx, stale, ids, "archive", "")
 			return err
 		}
@@ -352,14 +378,10 @@ func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) e
 	return nil
 }
 
-// Deletes sessions inactive past the keep time, ends stale open ones and compacts the file when enough of it is free, once per interval
+// Deletes sessions inactive past the keep time and compacts the file when enough of it is free, once per interval
 func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) error {
-	db, err := s.read(ctx)
-	if err != nil {
-		return err
-	}
 	at := now()
-	if last, ok, err := meta(ctx, db, "last_auto_prune"); err != nil {
+	if last, ok, err := s.stamped(ctx, "last_auto_prune"); err != nil {
 		return err
 	} else if since, valid := elapsed(at, last, ok); valid && since < interval.Seconds() {
 		return nil
@@ -369,27 +391,22 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 		return nil
 	}
 	cutoff := fromSeconds(at - keep.Seconds())
-	result, err := s.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{ActiveBefore: timestampOf(cutoff)}, Force: true})
-	if err != nil {
-		return err
-	}
-	closed, err := s.SweepOrphans(ctx, staleOpenSources, keep)
+	result, err := s.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{ActiveBefore: timestampOf(cutoff)}})
 	if err != nil {
 		return err
 	}
 	vacuumed := false
-	last, ok, err := meta(ctx, db, "last_vacuum")
+	last, ok, err := s.stamped(ctx, "last_vacuum")
 	if err != nil {
 		return err
 	}
 	since, valid := elapsed(at, last, ok)
 	due := !valid || since >= s.config.GetDuration(sessionsconfig.MinVacuumIntervalDays).Seconds()
 	if s.config.GetBool(sessionsconfig.VacuumAfterPrune) && result.GetDeleted() > 0 && due {
-		ratio, known := s.freelist(ctx, db)
+		ratio, known := s.freelist(ctx)
 		switch holders := foreignHolders(s.path); {
 		case len(holders) > 0:
-			log.Debug().Msgf("Session auto-maintenance: skipping VACUUM, %s the store or a WAL sidecar",
-				strs.Agreeing(len(holders), "other process", "holds", "hold"))
+			log.Debug().Int("holders", len(holders)).Msg("Session auto-maintenance: skipping VACUUM while other processes hold the store")
 		case !known || ratio > vacuumFreelist:
 			if err := s.vacuum(ctx); err != nil {
 				log.Warn().Err(err).Msg("Session database VACUUM failed")
@@ -409,9 +426,9 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	}); err != nil {
 		return err
 	}
-	if len(closed) > 0 || result.GetDeleted() > 0 {
-		log.Info().Int("closed", len(closed)).Int32("pruned", result.GetDeleted()).Dur("inactive", keep).Bool("vacuumed", vacuumed).
-			Msg("Session auto-maintenance closed stale open sessions and pruned inactive ones")
+	if result.GetDeleted() > 0 {
+		log.Info().Int32("pruned", result.GetDeleted()).Dur("inactive", keep).Bool("vacuumed", vacuumed).
+			Msg("Session auto-maintenance pruned inactive sessions")
 	}
 	return nil
 }
@@ -429,7 +446,12 @@ func elapsed(at float64, raw string, ok bool) (float64, bool) {
 }
 
 // Share of the file's pages that are free, false when it can't be read
-func (s *store) freelist(ctx context.Context, db *sql.DB) (float64, bool) {
+func (s *store) freelist(ctx context.Context) (float64, bool) {
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return 0, false
+	}
+	defer done()
 	var pages, free int64
 	if db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages) != nil || db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free) != nil {
 		return 0, false
@@ -445,10 +467,11 @@ func (s *store) vacuum(ctx context.Context) error {
 	if err := s.health(); err != nil {
 		return err
 	}
-	db, err := s.open(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return err
 	}
+	defer done()
 	s.optimizeIndexes(ctx, db)
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -497,14 +520,15 @@ func (s *store) notice(ctx context.Context) {
 	if s.config.GetString(sqliteconfig.FTSOptimizeNotice) == sqliteconfig.Off {
 		return
 	}
-	db, err := s.read(ctx)
-	if err != nil {
-		return
-	}
 	info, err := os.Stat(s.path)
 	if err != nil || info.Size() < 512<<20 {
 		return
 	}
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return
+	}
+	defer done()
 	if _, _, running, err := progressOf(ctx, db, wordBackfill); err == nil && running {
 		log.Warn().Msg("The last rebuild of the session search index was cut short. Search still works. Run Rebuild search in /storage " +
 			"again to finish it.")

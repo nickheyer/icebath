@@ -481,9 +481,6 @@ func (s *signins) Renew(ctx context.Context, account credentials.Account) (bool,
 		return false, credentials.Failed(account.Spec(), "signin_renew_empty", "The extension "+m.extension.Title()+" renewed the sign-in "+
 			"with no key. Sign in again in /providers.", true, nil)
 	}
-	if err := account.Fields.Set(providerconfig.APIKeyField, granted.GetApiKey()); err != nil {
-		return false, err
-	}
 	kept := ""
 	if len(granted.GetKept()) > 0 {
 		data, err := json.Marshal(granted.GetKept())
@@ -492,10 +489,8 @@ func (s *signins) Renew(ctx context.Context, account credentials.Account) (bool,
 		}
 		kept = string(data)
 	}
-	if err := account.Fields.Set(providerconfig.SignInKept, cmp.Or(kept, account.Fields.GetString(providerconfig.SignInKept))); err != nil {
-		return false, err
-	}
-	return true, account.Fields.Set(providerconfig.SignInExpires, granted.GetExpires())
+	return true, account.Rewrite(map[string]any{providerconfig.APIKeyField: granted.GetApiKey(),
+		providerconfig.SignInKept: cmp.Or(kept, account.Fields.GetString(providerconfig.SignInKept)), providerconfig.SignInExpires: granted.GetExpires()})
 }
 
 // What the account's sign-in is beyond its key: the way it signed in and until when, and, as a person checks it, who it is and whether it

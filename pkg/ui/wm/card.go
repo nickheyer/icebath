@@ -28,9 +28,23 @@ type Glypher interface {
 	Glyph() string
 }
 
-// Card with a short trailer for its bottom edge
+// Card with a short trailer at the right of its top edge
 type Statuser interface {
 	Status() string
+}
+
+// Card whose top edge carries a line beside its title: what it does now, then its facts, most important first
+type Liner interface {
+	Line() Line
+}
+
+// Line of a card's top edge. Doing always shows. Whole facts are left out from the least important end when the edge is narrow, never cut,
+// and the title gives way before the first Keep facts do; the line then ends in "...". A click on the line fires Action
+type Line struct {
+	Doing  string
+	Facts  []string
+	Keep   int
+	Action string
 }
 
 // Card that places the terminal cursor relative to its content origin
@@ -91,6 +105,41 @@ func raw(c Card) bool {
 // Card that wraps others and can say whether it holds one
 type Holder interface {
 	Holds(Card) bool
+}
+
+// Copier is a card that copies the text it has selected.
+// It reports false when nothing is selected, and the interrupt key then does its own work.
+type Copier interface {
+	CopySelection() (tea.Cmd, bool)
+}
+
+// Selector is a card that selects all of its text on the select-all command.
+type Selector interface {
+	SelectAll()
+}
+
+// topper is a card that shows one of the views it stacks, such as a dialog.
+type topper interface {
+	Top() Card
+}
+
+// inner returns the card a container shows now: a tab group's current tab, or a dialog's top view.
+func inner(c Card) Card {
+	for range 8 {
+		switch v := c.(type) {
+		case *Tabs:
+			c = v.current()
+		case topper:
+			if top := v.Top(); top != nil && top != c {
+				c = top
+				continue
+			}
+			return c
+		default:
+			return c
+		}
+	}
+	return c
 }
 
 // Card that paints its content into cells itself, the buffer sized to its content and cleared beforehand
@@ -207,7 +256,7 @@ type Hinter interface {
 	Hints() []Hint
 }
 
-// Card that names its kind, such as Chat or Terminal, for the commands the palette lists for it
+// Card that names its kind, such as Session or Terminal, for the commands the palette lists for it
 type Kinded interface {
 	Kind() string
 }

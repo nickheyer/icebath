@@ -467,7 +467,7 @@ func (m *Model) layEmpty(c *laidEmpty, key emptyKey) {
 	keyW, labelW := 0, 0
 	for _, id := range m.empty {
 		a, ok := m.keys.Action(id)
-		k := m.keys.Display(id)
+		k := m.keys.Reach(id)
 		if !ok || k == "" {
 			continue
 		}
@@ -589,15 +589,19 @@ func (m *Model) paintBody(e *entry, dx int, shown bool, veil float64) {
 		m.paintClose(face, f, m.hover == e && m.hoverEdge == rClose, p.lit)
 	}
 	title := e.card.Title()
-	sw := m.paintStatus(face, e, w-right, w-6-right-max(e.chrome.named(m, title), minTitleW), p.lit)
 	avail := w - 4 - right
-	if sw > 0 {
-		avail -= sw + 2
+	if l, ok := lineOf(e.card); ok {
+		avail = m.paintLine(face, e, l, title, avail, w-right, p.x, p.lit)
+	} else {
+		e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
+		if sw := m.paintStatus(face, e, w-right, w-6-right-max(e.chrome.named(m, title), minTitleW), p.lit); sw > 0 {
+			avail -= sw + 2
+		}
 	}
 	m.paintTitle(face, e, title, avail, p.lit)
 	focused := e.ws == nil || (shown && e.ws.focus == e && m.overlay == nil)
-	if _, own := e.card.(Footer); own && !e.closing {
-		m.paintFooter(face, e, p.x, w, h)
+	if line, own := footerLine(e.card, w-9); own && !e.closing {
+		m.paintFooter(face, e, line, p.x, w, h)
 	} else if focused && !e.closing {
 		m.paintHints(face, e, 0, h-1, p.x, w)
 	}
@@ -1034,6 +1038,7 @@ type chrome struct {
 	measuredLook  uint64
 	titleWidth    int
 	status        strip[statusKey]
+	line          laidLine
 	hints         laidHints
 	footer        laidFooter
 	sheet         strip[sheetKey]
@@ -1637,7 +1642,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, key hintsKey) {
 	for _, h := range hints {
 		if label := m.buttonLabel(h); label != "" {
 			labels = append(labels, label)
-			chords = append(chords, m.keys.Display(h.Action))
+			chords = append(chords, m.keys.Reach(h.Action))
 			c.buttons = append(c.buttons, h.Action)
 		}
 	}
@@ -1767,14 +1772,9 @@ func (m *Model) buttonLabel(h Hint) string {
 // Writes the card's own footer, its status, into the bottom edge on the frame surface, one part from the left corner and one up to the
 // right corner with the border between them, and records the spans a click fires. A card with a footer names the keys that matter in it
 // itself, so no legend is painted over it
-func (m *Model) paintFooter(face screen, e *entry, sx, w, h int) {
+func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int) {
 	e.hints = e.hints[:0]
-	f, ok := e.card.(Footer)
 	room := w - 9
-	if !ok || room < minTitleW {
-		return
-	}
-	line := f.Footer(room)
 	c := &e.chrome.footer
 	key := footerKey{look: m.look, left: line.Left, right: line.Right, room: room}
 	if c.left.stale(key) || c.right.stale(key) {
@@ -1797,6 +1797,153 @@ func (m *Model) paintFooter(face screen, e *entry, sx, w, h int) {
 			e.hints = append(e.hints, hintSpan{x0: sx + at + s.X0, x1: sx + at + s.X1, id: s.Action})
 		}
 	}
+}
+
+// Footer of the card, the shown tab's for a tab group; false for a card that paints none
+func footerOf(c Card) (Footer, bool) {
+	if g, grouped := c.(*Tabs); grouped {
+		return footerOf(g.current())
+	}
+	f, ok := c.(Footer)
+	return f, ok
+}
+
+// Footer line the card paints into its bottom edge at the room, false for a card with none or with nothing to say there now, whose edge
+// keeps the buttons
+func footerLine(c Card, room int) (FooterLine, bool) {
+	f, ok := footerOf(c)
+	if !ok || room < minTitleW {
+		return FooterLine{}, false
+	}
+	line := f.Footer(room)
+	return line, line.Left != "" || line.Right != ""
+}
+
+// Line of the card's top edge, the shown tab's for a tab group; false for a card with none
+func lineOf(c Card) (Line, bool) {
+	if g, grouped := c.(*Tabs); grouped {
+		return lineOf(g.current())
+	}
+	if l, ok := c.(Liner); ok {
+		return l.Line(), true
+	}
+	return Line{}, false
+}
+
+// What the line of a card's top edge is drawn from
+type lineKey struct {
+	look         uint64
+	doing, facts string
+	keep, room   int
+	title        int
+	lit          float64
+}
+
+// Line of a top edge as last fitted: the facts it shows, the columns it leaves the title, whether its doing text was cut, and its drawing
+type laidLine struct {
+	shown, title int
+	cut          bool
+	row          strip[lineKey]
+}
+
+// Fits the line into room columns beside the title and draws it ending end columns from the left of the face: doing first, then the facts
+// that fit whole, the least important left out first and the title giving way before the first Keep do, "..." after the line when any is
+// left out. Records where a click fires the line's action, and returns the columns the title keeps
+func (m *Model) paintLine(face screen, e *entry, l Line, title string, room, end, sx int, lit float64) int {
+	full := e.chrome.named(m, title)
+	key := lineKey{look: m.look, doing: l.Doing, facts: strings.Join(l.Facts, "\x00"), keep: l.Keep, room: room, title: full, lit: lit}
+	c := &e.chrome.line
+	if c.row.stale(key) {
+		c.shown, c.title = fitLine(l, full, room)
+		var text string
+		text, c.cut = m.lineText(l, c.shown, room)
+		c.row.set(m, key, text, ansi.StringWidth(text))
+	}
+	e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
+	if c.row.width == 0 {
+		return room
+	}
+	at := end - 2 - c.row.width
+	c.row.draw(face, at, 0)
+	if l.Action != "" && (len(l.Facts) > 0 || c.cut) {
+		e.lineX0, e.lineX1, e.lineAction = sx+at, sx+at+c.row.width, l.Action
+	}
+	return c.title
+}
+
+// Separator of the parts of a top edge line, and its mark of facts left out
+const (
+	lineSep  = " · "
+	lineMore = " ..."
+)
+
+// Columns the line takes with n facts shown, a blank either side
+func lineWidth(l Line, n int) int {
+	w, parts := 2, 0
+	if l.Doing != "" {
+		w += ansi.StringWidth(l.Doing)
+		parts++
+	}
+	for _, f := range l.Facts[:n] {
+		if parts > 0 {
+			w += ansi.StringWidth(lineSep)
+		}
+		w += ansi.StringWidth(f)
+		parts++
+	}
+	if n < len(l.Facts) {
+		w += len(lineMore)
+	}
+	return w
+}
+
+// How many facts show whole and the columns the title keeps, 0 for none: the least important facts go first while more than Keep show,
+// then the title shrinks and goes, then the rest of the facts
+func fitLine(l Line, title, room int) (shown, keep int) {
+	fits := func(n, tw int) bool {
+		if tw == 0 {
+			return lineWidth(l, n) <= room
+		}
+		return tw+2+lineWidth(l, n) <= room
+	}
+	n := len(l.Facts)
+	for n > l.Keep && !fits(n, title) {
+		n--
+	}
+	tw := title
+	if !fits(n, tw) {
+		if tw = room - 2 - lineWidth(l, n); tw < minTitleW {
+			tw = 0
+		}
+	}
+	for n > 0 && !fits(n, tw) {
+		n--
+	}
+	return n, tw
+}
+
+// Text of the line with n facts, and whether the doing text was cut, which happens only when it alone runs past the room
+func (m *Model) lineText(l Line, n, room int) (string, bool) {
+	t := m.theme
+	base := lipgloss.NewStyle().Background(t.Surface)
+	var parts []string
+	if l.Doing != "" {
+		parts = append(parts, l.Doing)
+	}
+	parts = append(parts, l.Facts[:n]...)
+	if len(parts) == 0 {
+		return "", false
+	}
+	sep := base.Foreground(t.Steel).Render(strings.TrimSpace(lineSep))
+	text := strings.Join(parts, base.Render(" ")+sep+base.Render(" "))
+	if n < len(l.Facts) {
+		text += base.Foreground(t.TextDim).Render(lineMore)
+	}
+	cut := ansi.StringWidth(text)+2 > room
+	if cut {
+		text = ansi.Truncate(text, max(room-2, 0), "...")
+	}
+	return base.Render(" ") + text + base.Render(" "), cut
 }
 
 // What the footer of a card is drawn from

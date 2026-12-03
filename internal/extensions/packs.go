@@ -439,7 +439,7 @@ func (h *Extensions) seeds(cfg *config.Config, pack *packs.Pack, parts []PackPar
 			}
 			declared := setting(name, manifest.Settings[spec])
 			s.Title = declared.Title
-			checked, err := declared.Check(seed.Values[key])
+			checked, err := declared.Check(asDeclared(declared, seed.Values[key]))
 			switch {
 			case declared.Secret:
 				s.Problem = "It holds a secret, which a pack never sets."
@@ -614,7 +614,7 @@ func (h *Extensions) seedPack(cfg *config.Config, settings []PackSetting, in map
 			record.Failed = append(record.Failed, part+" was not set, as "+s.Extension+" is not installed.")
 			continue
 		case cfg.Holds(s.Key):
-			steps = append(steps, PackStep{Part: part, Done: true, Said: part + " keeps your value, " + s.From + "."})
+			steps = append(steps, PackStep{Part: part, Done: true, Said: part + " keeps your value."})
 			continue
 		}
 		_, declared, ok := cfg.Setting(s.Key)
@@ -633,7 +633,7 @@ func (h *Extensions) seedPack(cfg *config.Config, settings []PackSetting, in map
 			continue
 		}
 		record.Seeded = append(record.Seeded, s.Key)
-		steps = append(steps, PackStep{Part: part, Done: true, Said: "Set " + part + " to " + s.To + "."})
+		steps = append(steps, PackStep{Part: part, Done: true, Said: "Set " + part + "."})
 	}
 	return steps
 }

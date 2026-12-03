@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -112,7 +111,7 @@ func (p *page) sheet(task *kanbanv1.Row) tea.Cmd {
 	s.remake()
 	p.sheets = append(p.sheets, s)
 	// The page shows the task as the board showed it at once, and says along the bottom that it is read whole until the first read answers
-	p.hub.Busy("Reading the task…")
+	p.hub.Busy("Reading the task...")
 	return p.hub.Push(s.list)
 }
 
@@ -344,7 +343,7 @@ func (s *sheet) attempt(run *kanbanv1.Run) entry {
 	if run.GetSession() != "" {
 		e.verb = "session"
 		e.use = func() tea.Cmd {
-			return tea.Batch(p.hub.Leave(), p.kit.Open(sessionsScreen, profile.Join(run.GetProfile(), run.GetSession())))
+			return tea.Batch(p.hub.Leave(), p.kit.OpenSession(run.GetProfile(), run.GetSession()))
 		}
 	}
 	return e
@@ -439,7 +438,7 @@ func (s *sheet) reclaim() tea.Cmd {
 	task := s.task()
 	s.list.Confirm(cards.Question{Text: "Stop the worker of " + task.GetTitle() + " and put the task back to start again?", Verb: "Reclaim"},
 		func() tea.Cmd {
-			p.hub.Busy("Saving…")
+			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*kanbanv1.CommandResponse, error) {
 				return p.service.Command(p.kit.Env.Ctx, &kanbanv1.CommandRequest{Profile: p.profile, Board: s.board,
 					Words: "reclaim " + task.GetId(), Session: p.chat})

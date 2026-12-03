@@ -30,7 +30,7 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 	found, _ := look.Credential(account)
 	found = sourced(account, found)
 	state, resets := look.State(account)
-	status := credentials.StatusOf(account)
+	status := look.Status(account)
 	reason := status.Reason
 	if message := strs.Fit(strs.Line(status.Message), reasonLength, "…"); message != "" {
 		reason = strings.TrimSpace(reason + ": " + message)
@@ -51,7 +51,6 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 		Rotate:           account.Fields.GetBool(providerconfig.InRotation),
 		Priority:         int32(account.Fields.GetInt(providerconfig.Priority)),
 		KeyEnv:           account.Fields.WrittenString(providerconfig.KeyEnv),
-		Requests:         int64(account.Fields.GetInt(providerconfig.Requests)),
 		Renewable:        !found.Expires.IsZero(),
 		Program:          strings.TrimSpace(account.Fields.WrittenString(providerconfig.Program)),
 	}
@@ -84,8 +83,8 @@ func (s *service) named(ctx context.Context, profile, name, account string) (pro
 		return instance, credentials.Account{}, connect.NewError(connect.CodeNotFound, instance.Label()+" has no account named "+account+".")
 	}
 	if account == "" {
-		if using, _, err := s.credentials.Ready(instance, s.transports.Factories()); err == nil {
-			return instance, using, nil
+		if viewed, err := s.credentials.View(instance, "", "", s.transports.Factories()); err == nil {
+			return instance, viewed.Account, nil
 		}
 	}
 	return instance, credentials.Of(instance, account), nil
@@ -105,7 +104,7 @@ func (s *service) Renew(ctx context.Context, request *providerv1.RenewRequest) (
 		}
 		return nil, connect.NewError(code, err.Error())
 	}
-	if _, err := credentials.Reset(account); err != nil {
+	if _, err := s.credentials.Reset(account); err != nil {
 		return nil, err
 	}
 	instance, err = s.instance(ctx, request.GetProfile(), request.GetProvider())
@@ -133,7 +132,7 @@ func (s *service) Reset(ctx context.Context, request *providerv1.ResetRequest) (
 	}
 	response := &providerv1.ResetResponse{}
 	for _, name := range names {
-		cleared, err := credentials.Reset(credentials.Of(instance, name))
+		cleared, err := s.credentials.Reset(credentials.Of(instance, name))
 		if err != nil {
 			return nil, err
 		}
@@ -196,48 +195,40 @@ func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest)
 		}
 		response.Details = append(response.Details, &providerv1.Detail{Name: name, Value: value})
 	}
-	// Every credential the status reads is read once for it
+	// Every credential the status reads is read once for it, as it is kept: looking at a provider never renews its sign-in
 	look := s.credentials.Look()
-	using, found, err := look.Ready(instance, s.transports.Factories())
-	if err == nil {
-		var route provider.Route
-		// Looking at a provider never renews its sign-in, so the status reads the credential as it is kept
-		route, err = look.Peek(instance, "")
-		using = credentials.Carried(instance, route)
-		found, _ = look.Credential(using)
-		found = sourced(using, found)
-		if err == nil {
-			account = using
-			response.LoggedIn = true
-			detail("Sign-in", authWords[cmp.Or(signsIn(instance, found), provider.AuthNone)])
-			if using.Name != "" {
-				detail("Account", instance.AccountTitle(using.Name))
-			}
-			detail("Source", found.Source)
-			detail("Identity", found.Identity)
-			if !found.Expires.IsZero() {
-				detail("Expires", found.Expires.Local().Format("2006-01-02 15:04"))
-			}
-			detail("Address", route.Shown())
-			// What the provider adds to every request, its kind's variables and its own Headers and Query, what of them is left out, and the
-			// variables of its kind's own hosts its address is not one of
-			keyed := strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
-			if additions, failed := instance.Spec.Additional(instance.Settings, route.BaseURL, keyed, route.Sign != nil); failed != nil {
-				detail("Headers", failed.Error())
-			} else {
-				detail("Headers", additions.Shown())
-				var query []string
-				for _, added := range additions.Query {
-					query = append(query, added.Name)
-				}
-				detail("Query", strings.Join(query, ", "))
-				detail("Left out", strings.Join(additions.Refused, " "))
-				detail("Not sent", strings.Join(additions.Unsent, " "))
-			}
-		}
-	}
+	viewed, err := look.View(instance, "", "", s.transports.Factories())
 	if err != nil {
 		response.Error = err.Error()
+	} else {
+		route, found := viewed.Route, sourced(viewed.Account, viewed.Credential)
+		account = viewed.Account
+		response.LoggedIn = true
+		detail("Signs in with", authWords[cmp.Or(signsIn(instance, found), provider.AuthNone)])
+		if account.Name != "" {
+			detail("Account", instance.AccountTitle(account.Name))
+		}
+		detail("Source", found.Source)
+		detail("Identity", found.Identity)
+		if !found.Expires.IsZero() {
+			detail("Expires", found.Expires.Local().Format("2006-01-02 15:04"))
+		}
+		detail("Address", route.Shown())
+		// What the provider adds to every request: its kind's variables and its own headers and query, what of them is left out, and the
+		// variables of its kind's own hosts its address is not one of
+		keyed := strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
+		if additions, failed := instance.Spec.Additional(instance.Settings, route.BaseURL, keyed, route.Sign != nil); failed != nil {
+			detail("Headers", failed.Error())
+		} else {
+			detail("Headers", additions.Shown())
+			var query []string
+			for _, added := range additions.Query {
+				query = append(query, added.Name)
+			}
+			detail("Query", strings.Join(query, ", "))
+			detail("Left out", strings.Join(additions.Refused, " "))
+			detail("Not sent", strings.Join(additions.Unsent, " "))
+		}
 	}
 	reportCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

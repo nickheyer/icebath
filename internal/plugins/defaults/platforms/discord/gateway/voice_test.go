@@ -129,7 +129,8 @@ func flat(sample int16, rate int) []byte {
 }
 
 func TestVoiceChannels(t *testing.T) {
-	b, heard, fake, server := voiced(t, map[string]any{discordconfig.VoiceEffects: true, discordconfig.VoiceAckPhrases: []string{"Hold on."}})
+	b, heard, fake, server := voiced(t, map[string]any{discordconfig.VoiceEffects: true, discordconfig.VoiceAmbient: true,
+		discordconfig.VoiceAckPhrases: []string{"Hold on."}})
 	ctx := context.Background()
 	chat := gateway.Chat{ID: "c", Kind: gateway.Channel, Title: "#general", Scope: "g"}
 	ada := gateway.Person{ID: "7", Name: "Countess"}
@@ -312,7 +313,8 @@ func TestVoiceChannels(t *testing.T) {
 }
 
 func TestVoiceChannelsGoQuiet(t *testing.T) {
-	b, _, fake, _ := voiced(t, map[string]any{discordconfig.VoiceIdle: 500 * time.Millisecond})
+	// The shortest stay the setting takes
+	b, _, fake, _ := voiced(t, map[string]any{discordconfig.VoiceIdle: time.Second})
 	permit(t, b)
 	chat := gateway.Chat{ID: "c", Kind: gateway.Channel, Scope: "g"}
 	if _, err := b.Join(context.Background(), chat, gateway.Person{ID: "7"}); err != nil {
@@ -320,7 +322,7 @@ func TestVoiceChannelsGoQuiet(t *testing.T) {
 	}
 	// A room the bot works on a reply for is not quiet, however long the work takes
 	b.Working(context.Background(), chat, gateway.WorkBegan)
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(2200 * time.Millisecond)
 	if _, in := b.Room(chat); !in {
 		t.Fatal("the bot left a room it was working on a reply for")
 	}

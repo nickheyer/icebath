@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	setupconfig "github.com/nickheyer/icebath/v2/internal/setup/config"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	setupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1/setupv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -33,7 +34,7 @@ const stepsContext = "setup"
 var stepKeys = []keys.Action{
 	{ID: "setup.open", Context: stepsContext, Label: "open", Doc: "Open the page of the step in hand", Default: []string{"enter"}},
 	{ID: "setup.skip", Context: stepsContext, Label: "skip", Doc: "Skip the step in hand, or take its skip back", Default: []string{"s"}},
-	{ID: "setup.try", Context: stepsContext, Label: "try", Doc: "Try the step in hand, such as the model asked for one word",
+	{ID: "setup.try", Context: stepsContext, Label: "try", Doc: "Try the selected step",
 		Default: []string{"t"}},
 	{ID: "setup.next", Context: stepsContext, Label: "next", Doc: "Go to the next step that waits", Default: []string{"n"}},
 	{ID: "setup.finish", Context: stepsContext, Label: "finish", Doc: "End the first run, which then opens only when you type /setup",
@@ -64,7 +65,8 @@ func Register(host *app.App) {
 }
 
 func (s screens) Screens(conn *connect.Client) []tui.Screen {
-	f := &firstRun{host: s.host, service: setupv1connect.NewSetupServiceClient(conn), open: true, proofs: map[string]proof{}}
+	f := &firstRun{host: s.host, service: setupv1connect.NewSetupServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn),
+		open: true, proofs: map[string]proof{}}
 	return []tui.Screen{{
 		ID:      Screen,
 		Group:   tui.GroupApp,
@@ -101,8 +103,9 @@ type row struct {
 
 // The first run of the window's profile as the screen shows it
 type firstRun struct {
-	host    *app.App
-	service setupv1connect.SetupServiceClient
+	host     *app.App
+	service  setupv1connect.SetupServiceClient
+	settings configv1connect.ConfigServiceClient
 	// Open by itself says so
 	open bool
 	kit  *tui.Kit
@@ -132,18 +135,38 @@ func (f *firstRun) fetch(kit *tui.Kit) ([]firstrun.Step, []firstrun.Step, firstr
 	return append(stepsOf(response.GetSteps()), here...), here, progressOf(response.GetProgress()), nil
 }
 
-// Opens the first run once it is due for the profile of the window and Open by itself says so: a first run that never started while
-// something icebath needs is not set up, or one left before its end
+// due opens the first needed step's page while Open by itself is on and the first run is not finished.
+// Every other step waits for /setup.
 func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		steps, _, progress, err := f.fetch(kit)
 		return func() tea.Cmd {
-			if err != nil || !f.open || f.hub != nil && kit.WM.ShowsOverlay(f.hub) || !firstrun.Make(steps, progress).Due {
+			if err != nil || !f.open || f.hub != nil && kit.WM.ShowsOverlay(f.hub) {
 				return nil
 			}
-			return f.show(kit, "")
+			plan := firstrun.Make(steps, progress)
+			if plan.Finished || len(plan.Needs) == 0 {
+				return nil
+			}
+			return f.alone(kit, plan.Needs[0])
 		}
 	})
+}
+
+// alone opens a needed step's page by itself over the first window.
+// Esc closes it onto the window.
+// Any other step opens over the steps list.
+func (f *firstRun) alone(kit *tui.Kit, step firstrun.Step) tea.Cmd {
+	if step.Setting == "" {
+		return f.show(kit, step.ID)
+	}
+	f.kit = kit
+	ctx := context.WithoutCancel(kit.Env.Ctx)
+	viewed := tui.Behind(func() func() tea.Cmd {
+		f.service.Mark(ctx, &setupv1.MarkRequest{Mark: setup.MarkView, About: step.ID})
+		return nil
+	})
+	return tea.Batch(viewed, configapp.Alone(kit, f.settings, "", step.Setting))
 }
 
 // Opens the screen on what the argument names: the step in view, a step by its id with its page opened over it, a way chosen, the first
@@ -538,7 +561,7 @@ func (f *firstRun) tryRow(_ *cards.List, i int) tea.Cmd {
 
 // Tries the step, such as the model asked for one word, and says what came of it: a step is said to work only once its try worked
 func (f *firstRun) try(step firstrun.Step) tea.Cmd {
-	f.hub.Busy("Trying " + strs.Lower(step.Title) + "…")
+	f.hub.Busy("Trying " + strs.Lower(step.Title) + "...")
 	ctx := context.WithoutCancel(f.kit.Env.Ctx)
 	return tui.Call(f.hub, func() (*setupv1.ProveResponse, error) {
 		return f.service.Prove(ctx, &setupv1.ProveRequest{Step: step.ID})
@@ -616,7 +639,7 @@ func (f *firstRun) blank() tea.Cmd {
 				if i != 0 {
 					return nil
 				}
-				f.hub.Busy("Turning them off…")
+				f.hub.Busy("Turning them off...")
 				ctx := context.WithoutCancel(f.kit.Env.Ctx)
 				return tui.Call(f.hub, func() (*setupv1.BlankResponse, error) {
 					return f.service.Blank(ctx, &setupv1.BlankRequest{Apply: true})

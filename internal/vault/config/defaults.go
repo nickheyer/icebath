@@ -8,14 +8,14 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Autofill vault",
-		About: "Logins and cards the agent may fill into web pages",
+		About: "Accounts and cards the agent may fill into web pages",
 		Group: config.GroupSecrets,
 		Order: 20,
 		Settings: []config.Setting{
 			{Key: KeyStorage, Title: "Key", About: "Where the key that encrypts the vault is kept.", Default: "file",
 				Options: config.Options(
 					config.Option{Value: "file", Title: "A file", About: "A key file in the profile folder, beside the vault"},
-					config.Option{Value: "keychain", Title: "The keychain", About: "The keychain of this computer"},
+					config.Option{Value: "keychain", Title: "The keychain"},
 				), Custom: true},
 		},
 	}})

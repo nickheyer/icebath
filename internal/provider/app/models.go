@@ -62,6 +62,11 @@ type offered struct {
 	said   []bool
 }
 
+// Models of the provider the model list offers as its Models setting names them, never the mark of a hidden provider, which is no model
+func chosen(entry *providerv1.Provider) []string {
+	return slices.DeleteFunc(slices.Clone(entry.GetModels()), func(model string) bool { return model == providerconfig.NoModels })
+}
+
 // Models the provider lists, each ticked or not for the model list; with none ticked it offers every model listed. A provider whose own
 // list is missing takes a model name typed on purpose. ctrl+r reads the list from the provider again
 func (p *providers) models(name string) tea.Cmd {
@@ -83,7 +88,7 @@ func (p *providers) models(name string) tea.Cmd {
 	rows := func() [][]string {
 		entry, look := current(), p.kit.Env.Theme
 		if !o.ok || o.entry != entry || o.read != l.read {
-			ids := slices.Clone(entry.GetModels())
+			ids := chosen(entry)
 			ticked := make(map[string]bool, len(ids))
 			for _, id := range ids {
 				ticked[id] = true
@@ -109,7 +114,7 @@ func (p *providers) models(name string) tea.Cmd {
 			o.cells = make([][]string, len(o.ids))
 			for i, model := range o.ids {
 				if model == "" {
-					o.cells[i] = []string{"", render.Dim("Type a model name", look), "", "", ""}
+					o.cells[i] = []string{"", render.Dim("Other model", look), "", "", ""}
 					continue
 				}
 				box := "[ ]"
@@ -129,7 +134,7 @@ func (p *providers) models(name string) tea.Cmd {
 	var list *cards.List
 	read := func(refresh bool) tea.Cmd {
 		if refresh {
-			p.hub.Busy("Asking " + current().GetDisplayName() + " for its models…")
+			p.hub.Busy("Asking " + current().GetDisplayName() + " for its models...")
 		}
 		l.asked++
 		asked := l.asked
@@ -165,7 +170,7 @@ func (p *providers) models(name string) tea.Cmd {
 		})
 	}
 	tick := func(model string, on bool) tea.Cmd {
-		picked := slices.Clone(current().GetModels())
+		picked := chosen(current())
 		if on && !slices.Contains(picked, model) {
 			picked = append(picked, model)
 		} else if !on {
@@ -175,7 +180,7 @@ func (p *providers) models(name string) tea.Cmd {
 		if err != nil {
 			return p.hub.Fail(err.Error())
 		}
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 			return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: current().GetSection() + "." + providerconfig.Models,
 				Value: string(value)})
@@ -198,7 +203,6 @@ func (p *providers) models(name string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     true,
-		Search:  "Search models",
 		Intro: func() []string {
 			return []string{"The models of " + current().GetDisplayName() + " that the model list offers. While none is ticked, it offers them all."}
 		},
@@ -222,7 +226,7 @@ func (p *providers) models(name string) tea.Cmd {
 			look := p.kit.Env.Theme
 			switch {
 			case !l.loaded && len(o.ids) > 0:
-				return render.Dim("Asking "+current().GetDisplayName()+" for its models…", look)
+				return render.Dim("Asking "+current().GetDisplayName()+" for its models...", look)
 			case l.failed != nil:
 				return render.Warm("The list could not be read: "+unread(l.failed), look)
 			case l.fallback && l.unlisted != "":
@@ -254,8 +258,8 @@ func (p *providers) models(name string) tea.Cmd {
 				if model := o.ids[i]; model != "" {
 					return tick(model, !o.ticked[model])
 				}
-				field := cards.Field{Label: "Model", Help: "The name of a model that " + current().GetDisplayName() + " serves, such as llama3.1:8b."}
-				return p.kit.Ask(p.hub, "Type a model name", field, "Add", func(typed string) tea.Cmd { return tick(typed, true) })
+				field := cards.Field{Label: "Model", Help: "The name of a model that " + current().GetDisplayName() + " serves."}
+				return p.kit.Ask(p.hub, "Other model", field, "Add", func(typed string) tea.Cmd { return tick(typed, true) })
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd { return read(true) },
 		},
@@ -267,16 +271,14 @@ func (p *providers) models(name string) tea.Cmd {
 
 // Prices of a model's input and output for a million tokens, empty when not known
 func prices(detail *providerv1.Model) string {
-	if detail.GetInputPrice() == "" && detail.GetOutputPrice() == "" {
-		return ""
+	var parts []string
+	if said := models.PerMillion(detail.GetInputPrice()); said != "" {
+		parts = append(parts, said+" in")
 	}
-	shown := func(price string) string {
-		if price == "" {
-			return "unknown"
-		}
-		return models.PerMillion(price)
+	if said := models.PerMillion(detail.GetOutputPrice()); said != "" {
+		parts = append(parts, said+" out")
 	}
-	return shown(detail.GetInputPrice()) + " in · " + shown(detail.GetOutputPrice()) + " out"
+	return strings.Join(parts, " · ")
 }
 
 // What is known of a model: how much it reads and writes at once, its prices and what it can do
@@ -291,10 +293,10 @@ func describeModel(detail *providerv1.Model, t theme.Theme) []string {
 	if detail.GetMaxOutput() > 0 {
 		lines = append(lines, "Writes up to "+strs.Thousands(detail.GetMaxOutput())+" tokens in one reply.")
 	}
-	if detail.GetInputPrice() != "" || detail.GetOutputPrice() != "" {
-		line := "Price for a million tokens: " + prices(detail)
-		if detail.GetCacheReadPrice() != "" {
-			line += ", " + models.PerMillion(detail.GetCacheReadPrice()) + " read from the cache"
+	if said := prices(detail); said != "" {
+		line := "Price for a million tokens: " + said
+		if cache := models.PerMillion(detail.GetCacheReadPrice()); cache != "" {
+			line += ", " + cache + " read from the cache"
 		}
 		lines = append(lines, line+".")
 	}
@@ -351,7 +353,7 @@ func (p *providers) usage(name string) tea.Cmd {
 	shown := entry.GetDisplayName()
 	read := func(again bool) tea.Cmd {
 		if again {
-			p.hub.Busy("Asking " + shown + " what the account may still spend…")
+			p.hub.Busy("Asking " + shown + " what the account may still spend...")
 		}
 		asked++
 		at := asked
@@ -389,7 +391,7 @@ func (p *providers) usage(name string) tea.Cmd {
 		Rows: func() [][]string {
 			rows := make([][]string, len(reading.GetWindows()))
 			for i, window := range reading.GetWindows() {
-				bar, share := "", render.Dim("Not known", t)
+				bar, share := "", ""
 				if window.Used != nil {
 					used := min(max(window.GetUsed(), 0), 100) / 100
 					bar, share = provider.Bar(used, usageBar), provider.PercentUsed(used)+" used"

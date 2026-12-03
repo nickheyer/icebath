@@ -212,11 +212,6 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 			Msg("A long chat is not shortened before this reply, a summary of it having failed lately")
 		return
 	}
-	// A summary of the session that may run already, which a failed look counts as, is not joined by another
-	if holder, err := store.CompressionHolder(ctx, session); err != nil || holder != "" {
-		link.Log().Info().Str("session", session).Err(err).Msg("A long chat is not shortened before this reply, a summary of it running already")
-		return
-	}
 	limits := tidyLimits(cfg, length.Tokens)
 	link.Log().Info().Str("session", session).Int("messages", length.Messages).Int("tokens", length.Tokens).Int("window", length.Window).
 		Msg("A long chat is shortened before the reply")

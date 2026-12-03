@@ -25,8 +25,7 @@ import (
 func (s *extensions) askValidate() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Validate an extension or a pack")
 	fields := []cards.Field{{ID: "path", Label: "Folder or pack", Required: true, Path: cards.PathFile,
-		Placeholder: "~/code/my-extension or ~/packs/mine.yaml",
-		Help:        "An extension's folder or a pack's file you write. Its code runs as a trial, reaching nothing outside it."}}
+		Help: "An extension's folder or a pack's file you write. Its code runs as a trial, reaching nothing outside it."}}
 	return f.Ask("What to validate.", fields, "Validate", func(values map[string]string) tea.Cmd {
 		return s.validate(f, strings.TrimSpace(values["path"]))
 	})
@@ -34,7 +33,7 @@ func (s *extensions) askValidate() tea.Cmd {
 
 // Validates the folder or the pack and shows its report, which validating again reads anew
 func (s *extensions) validate(f *tui.Flow, path string) tea.Cmd {
-	s.hub.Busy("Validating " + path + "…")
+	s.hub.Busy("Validating " + path + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.ValidateResponse, error) {
 		return s.service.Validate(s.kit.Env.Ctx, &extensionsv1.ValidateRequest{Profile: s.profile, Path: path})
 	}, func(r *extensionsv1.ValidateResponse) tea.Cmd {
@@ -192,7 +191,7 @@ func (s *extensions) doctorPage() tea.Cmd {
 			}
 		})
 	}
-	again := func() tea.Cmd { return run(&doctorv1.RunRequest{Profile: s.profile}, "Checking the extensions…") }
+	again := func() tea.Cmd { return run(&doctorv1.RunRequest{Profile: s.profile}, "Checking the extensions...") }
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
 		Title:   "Doctor of extensions",
 		Glyph:   s.kit.Env.Theme.Glyphs.Findings,
@@ -265,7 +264,7 @@ func (s *extensions) doctorPage() tea.Cmd {
 				if i < 0 || i >= len(rows) || rows[i].finding == nil || !rows[i].finding.GetRepairable() || rows[i].finding.GetDismissed() {
 					return nil
 				}
-				return run(&doctorv1.RunRequest{Profile: s.profile, Finding: rows[i].finding.GetRef()}, "Repairing…")
+				return run(&doctorv1.RunRequest{Profile: s.profile, Finding: rows[i].finding.GetRef()}, "Repairing...")
 			},
 			"hub.remove": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(rows) || rows[i].finding == nil {

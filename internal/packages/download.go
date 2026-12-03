@@ -985,23 +985,23 @@ func collectPartials(root string) error {
 	return nil
 }
 
-// Hex sha256 of the file at an address fetched in the environment, the way a pin is made
-func hashURL(ctx context.Context, env httpx.Env, rawURL string) (string, error) {
-	return retry(ctx, func() (string, error) {
+// hashURL fetches the file at the address and returns its pin: the hex sha256 and the length in bytes.
+func hashURL(ctx context.Context, env httpx.Env, rawURL string) (Artifact, error) {
+	return retry(ctx, func() (Artifact, error) {
 		resp, err := open(ctx, env, rawURL, nil, 600*time.Second)
 		if err != nil {
-			return "", err
+			return Artifact{}, err
 		}
 		defer resp.Body.Close()
 		h := sha256.New()
 		n, err := io.CopyBuffer(h, resp.Body, make([]byte, chunk))
 		if err != nil {
-			return "", err
+			return Artifact{}, err
 		}
 		if declared, _ := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64); n < declared {
-			return "", &shortRead{expected: declared - n}
+			return Artifact{}, &shortRead{expected: declared - n}
 		}
-		return hex.EncodeToString(h.Sum(nil)), nil
+		return Artifact{URL: rawURL, SHA256: hex.EncodeToString(h.Sum(nil)), Size: n}, nil
 	}, retrying{})
 }
 

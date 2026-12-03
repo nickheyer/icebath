@@ -93,13 +93,15 @@ type Job struct {
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
 	// How fast its provider serves its runs: normal, slow, fast or ultrafast; Speed of the jobs settings when empty
 	Speed string `json:"speed,omitempty"`
+	// Writable lists the folders its runs change without asking, besides the session's folder.
+	Writable []string `json:"writable,omitempty"`
 	// Zone its cron expression is read in, the profile's when empty
 	Timezone string `json:"timezone,omitempty"`
 	// How late a run may still start, the profile's or worked out from its cadence when zero; and whether runs missed while icebath was
 	// off run once on its return, the profile's setting when nil
 	Grace   time.Duration `json:"grace,omitempty"`
 	CatchUp *bool         `json:"catch_up,omitempty"`
-	// Every run goes on in the one session of the job, which the person can open and answer and whose conversation each run sees; and
+	// Every run goes on in the one session of the job, which the person can open and answer and whose messages each run sees; and
 	// that session, once a run made it
 	Attach  bool   `json:"attach,omitempty"`
 	Session string `json:"session,omitempty"`

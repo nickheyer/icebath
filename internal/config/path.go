@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -31,6 +32,10 @@ type Path struct {
 	Exists bool
 	// The text names several, separated as PATH separates its folders
 	Several bool
+	// A relative value is below the folder of the profile the settings are of, as GetPath writes it out
+	InProfile bool
+	// InSettings puts a relative value below the settings folder.
+	InSettings bool
 }
 
 // Words of the kind of a path in a sentence
@@ -42,6 +47,21 @@ func (k PathKind) words() string {
 		return "program"
 	}
 	return "file"
+}
+
+// What text naming the path may be, as a refused input is told
+func (p *Path) takes() string {
+	switch {
+	case p.Kind == PathProgram:
+		return "a program on PATH or its full path"
+	case p.InProfile:
+		return "a path in the profile or a full path"
+	case p.InSettings:
+		return "a path in the settings folder or a full path"
+	case p.Exists:
+		return "a " + p.Kind.words() + " that exists"
+	}
+	return "a full path starting with / or ~"
 }
 
 // The value a person saved with the path it names written out, or why it names none. One rule for every reader of a path: a leading ~ is
@@ -83,6 +103,34 @@ func (s Setting) Located(value any) (any, error) {
 	return value, nil
 }
 
+// pathsUnusable reports whether a path text, or any entry in a Several text, has an unusable shape.
+// Usable shapes are a full path after ~, a local path in an InProfile or InSettings setting, a program's bare name, and a reference.
+func (s Setting) pathsUnusable(text string) bool {
+	if s.Path == nil {
+		return false
+	}
+	if !s.Path.Several {
+		return s.pathUnusable(text)
+	}
+	return slices.ContainsFunc(filepath.SplitList(text), s.pathUnusable)
+}
+
+// pathUnusable reports whether one path text has a shape no reader may use, a relative path in the folder icebath started in among them.
+func (s Setting) pathUnusable(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" || Referencing(text) {
+		return false
+	}
+	if s.Path.Kind == PathProgram && !strings.ContainsAny(text, `/\~`) {
+		return false
+	}
+	path := fsx.ExpandHome(text)
+	if filepath.IsAbs(path) {
+		return false
+	}
+	return !((s.Path.InProfile || s.Path.InSettings) && filepath.IsLocal(path))
+}
+
 // One path written out, or why it can't be kept. A path that holds a reference, such as ${workspaceFolder}/tools, is kept as it is written,
 // as what it names is known only once it is read
 func (s Setting) locate(text string) (string, error) {
@@ -97,13 +145,17 @@ func (s Setting) locate(text string) (string, error) {
 	if s.Path.Kind == PathProgram && !strings.ContainsAny(text, `/\~`) {
 		found, err := exec.LookPath(text)
 		if err != nil {
-			return "", fmt.Errorf("There is no program named %s on PATH. Write the whole path of the program, such as /usr/local/bin/%s.", text, text)
+			return "", fmt.Errorf("%s: %s", s.Title, s.Path.takes())
 		}
 		text = found
 	}
 	path := fsx.ExpandHome(text)
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("Write the whole path of the %s, starting with / or ~, such as ~/%s.", what, filepath.Base(text))
+		// A relative path of a setting kept in the profile stays relative, inside the profile's folder, which GetPath writes it out under
+		if (s.Path.InProfile || s.Path.InSettings) && filepath.IsLocal(path) {
+			return filepath.Clean(path), nil
+		}
+		return "", fmt.Errorf("%s: %s", s.Title, s.Path.takes())
 	}
 	path = filepath.Clean(path)
 	if !s.Path.Exists {
@@ -112,15 +164,15 @@ func (s Setting) locate(text string) (string, error) {
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("There is no %s at %s.", what, path)
+		return "", fmt.Errorf("%s: a %s that exists", s.Title, what)
 	case err != nil:
-		return "", fmt.Errorf("The %s at %s can't be read. Check that you may open it.", what, path)
+		return "", fmt.Errorf("%s: a %s you may open", s.Title, what)
 	case s.Path.Kind == PathFolder && !info.IsDir():
-		return "", fmt.Errorf("%s is a file, and %s takes a folder.", path, s.Title)
+		return "", fmt.Errorf("%s: a folder", s.Title)
 	case s.Path.Kind != PathFolder && info.IsDir():
-		return "", fmt.Errorf("%s is a folder, and %s takes a %s.", path, s.Title, what)
+		return "", fmt.Errorf("%s: a %s", s.Title, what)
 	case s.Path.Kind == PathProgram && runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0:
-		return "", fmt.Errorf("%s is not a program you may run.", path)
+		return "", fmt.Errorf("%s: a program you may run", s.Title)
 	}
 	return path, nil
 }

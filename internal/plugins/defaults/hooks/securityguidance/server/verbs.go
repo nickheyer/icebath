@@ -20,7 +20,7 @@ import (
 // Word of the slash command the verbs are typed after
 const Command = "security-guidance"
 
-// The words of /security-guidance as chats, the screen and the Connect service run them, answered in text a person reads
+// The words of /security-guidance as sessions, the screen and the Connect service run them, answered in text a person reads
 type Verbs struct {
 	config   *config.Config
 	guidance *guidance.Guidance
@@ -92,7 +92,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		if err := cfg.Set(securityguidanceconfig.Mode, mode); err != nil {
 			return "", err
 		}
-		return "On a dangerous write, security guidance " + modes[mode] + "." + v.overridden(cfg), nil
+		return "On dangerous writes, security guidance " + modes[mode] + "." + v.overridden(cfg), nil
 	case verb == "rules":
 		return v.rules(cfg), nil
 	case verb == "rule":

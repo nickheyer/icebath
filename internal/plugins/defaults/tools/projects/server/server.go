@@ -81,7 +81,7 @@ func (f *folders) forget() {
 	}
 }
 
-// Serves the projects to the screen and gives back the words of /projects for chats
+// Serves the projects to the screen and gives back the words of /projects for sessions
 func Register(registry *server.Registry, cfg *config.Config, host *projects.Projects, stores *sessions.Registry) *Verbs {
 	verbs := &Verbs{config: cfg, projects: host, sessions: stores}
 	registry.Register(&service{config: cfg, projects: host, verbs: verbs})
@@ -159,7 +159,7 @@ func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool,
 }
 
 // The projects as List answers them after a change, every folder looked at afresh, with the project made or changed, what the change did
-// besides and the folder the session moved to. A session gone since the change was made, such as deleted from another window, answers
+// besides and the folder the session moved to. A session gone since the change was made, such as deleted from another terminal, answers
 // the projects with no session, so a change made is never answered as refused
 func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool, session, id, message,
 	folder string) (*projectsv1.ChangeResponse, error) {
@@ -173,7 +173,7 @@ func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool
 	return &projectsv1.ChangeResponse{List: list, Project: id, Message: message, Folder: folder}, nil
 }
 
-// Settings of the profile a request names, else of the window it came from, else the one in use, once the session it names, when it names
+// Settings of the profile a request names, else of the terminal it came from, else the one in use, once the session it names, when it names
 // one, is found to be one of that profile's
 func (s *service) profile(ctx context.Context, name, session string) (*config.Config, error) {
 	cfg, err := server.Profile(ctx, s.config, name)

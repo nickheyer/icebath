@@ -37,7 +37,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 
 // Runs the words after /codex for the session they were typed in: alone or with status, how the Codex app stands; on and off, the
 // provider of the session runs on the Codex app or on its own request format, for the profile or with here for this session; signin and
-// signout, Codex's own sign-in. A person a chat limits to some of its commands changes nothing beyond this session
+// signout, Codex's own sign-in. A person a chat app limits to some of its commands changes nothing beyond this session
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -61,7 +61,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		here := len(rest) == 1
 		if !here && limited {
 			return "", errors.New("Turning the Codex app on or off for the whole profile is not offered in this chat. Type /codex " + verb +
-				" here for this session alone, or use a window of icebath.")
+				" here for this session alone, or use a terminal of icebath.")
 		}
 		name := c.provider(call.Config)
 		if name == "" {
@@ -74,7 +74,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return codexappserver.Use(ctx, c.codex, c.providers, call.Config, name, session, verb == "on")
 	case verb == "signin" && (len(rest) == 0 || len(rest) == 1 && strings.EqualFold(rest[0], "device")):
 		if limited {
-			return "", errors.New("Signing Codex in is not offered in this chat. Use /codexapp in a window of icebath on the computer it runs on.")
+			return "", errors.New("Signing Codex in is not offered in this chat. Use /codexapp in a terminal of icebath on the computer it runs on.")
 		}
 		signing, err := c.codex.SignIn(ctx, call.Config, len(rest) == 1)
 		if err != nil {
@@ -86,7 +86,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return "Open " + signing.URL + " in a browser on this computer to sign Codex in. Codex is signed in once you did.", nil
 	case verb == "signout" && len(rest) == 0:
 		if limited {
-			return "", errors.New("Signing Codex out is not offered in this chat. Use /codexapp in a window of icebath.")
+			return "", errors.New("Signing Codex out is not offered in this chat. Use /codexapp in a terminal of icebath.")
 		}
 		if err := c.codex.SignOut(ctx, call.Config); err != nil {
 			return "", err

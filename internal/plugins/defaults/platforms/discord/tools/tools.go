@@ -322,6 +322,15 @@ func change(method, path, done string) func(ctx context.Context, cfg *config.Con
 	}
 }
 
+// init panics on an action that ServerActionNames lacks.
+func init() {
+	for _, each := range actions {
+		if !slices.Contains(discordconfig.ServerActionNames, each.name) {
+			panic("discord: the action " + each.name + " is missing from discordconfig.ServerActionNames")
+		}
+	}
+}
+
 // Every action, in the order the tools list them
 var actions = []action{
 	{name: "list_guilds", about: "list servers the bot is in", run: guilds},
@@ -673,15 +682,15 @@ func (r *registrant) sight(cfg *config.Config) sight {
 	return everything
 }
 
-// The actions the profile lets the server tools take when it names any, and whether it names any
-func allowed(cfg *config.Config) ([]string, bool) {
+// allowed returns the actions the profile lets the server tools take, none for an empty list.
+func allowed(cfg *config.Config) []string {
 	var named []string
 	for _, each := range cfg.GetStringSlice(discordconfig.ServerActions) {
 		if each = strings.TrimSpace(each); each != "" {
 			named = append(named, each)
 		}
 	}
-	return named, len(named) > 0
+	return named
 }
 
 // The actions one of the tools offers in the profile: its own, less those that need the bot to see members when it does not, and
@@ -691,10 +700,10 @@ func (r *registrant) offers(cfg *config.Config, chat bool, seen sight) []action 
 	if level != discordconfig.ToolsChat && level != discordconfig.ToolsManage || !chat && level != discordconfig.ToolsManage {
 		return nil
 	}
-	only, restricted := allowed(cfg)
+	only := allowed(cfg)
 	var out []action
 	for _, each := range actions {
-		if each.chat == chat && (seen.Members || !each.members) && (!restricted || slices.Contains(only, each.name)) {
+		if each.chat == chat && (seen.Members || !each.members) && slices.Contains(only, each.name) {
 			out = append(out, each)
 		}
 	}
@@ -774,9 +783,12 @@ func (r *registrant) run(chat bool) tools.Handler {
 		if found == nil {
 			return failed("Unknown action: "+wanted, object{"available_actions": own})
 		}
-		if only, restricted := allowed(cfg); restricted && !slices.Contains(only, wanted) {
-			return failed(fmt.Sprintf("Action %q is not among the Allowed actions of the Discord settings. Allowed: %s", wanted,
-				strings.Join(only, ", ")), nil)
+		if only := allowed(cfg); !slices.Contains(only, wanted) {
+			said := fmt.Sprintf("Action %q is not among the Allowed actions of the Discord settings.", wanted)
+			if len(only) > 0 {
+				said += " Allowed: " + strings.Join(only, ", ")
+			}
+			return failed(said, nil)
 		}
 		var missing []string
 		for _, name := range found.needs {

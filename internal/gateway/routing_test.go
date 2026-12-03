@@ -19,6 +19,7 @@ import (
 	mediacacheconfig "github.com/nickheyer/icebath/v2/internal/mediacache/config"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
+	processes "github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -67,7 +68,10 @@ func (e *echo) Send(ctx context.Context, session string, said Said) error {
 	e.sent, e.last = append(e.sent, session+" "+said.Text), said
 	answer := cmp.Or(e.answer, "You said "+said.Text)
 	e.mu.Unlock()
-	return e.store.Append(ctx, session, sessions.Guard{}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: said.Text, PlatformId: said.ID},
+	if err := e.store.Own(ctx, session); err != nil {
+		return err
+	}
+	return e.store.Append(ctx, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: said.Text, PlatformId: said.ID},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: answer})
 }
 
@@ -110,7 +114,26 @@ func (e *echo) Leave(ctx context.Context, left, _, reason string) error {
 	e.mu.Lock()
 	e.left = append(e.left, left+" "+reason)
 	e.mu.Unlock()
-	return e.store.End(ctx, left, reason)
+	// As the agent lets a session go: its conversation ended, then the session given up
+	if err := e.store.End(ctx, left, reason); err != nil {
+		return err
+	}
+	return e.store.Disown(ctx, left)
+}
+
+// Takes the session up, as the agent's run does
+func (e *echo) Hold(ctx context.Context, session string) error {
+	return e.store.Own(ctx, session)
+}
+
+// Gives the session up, as the agent does once the command that asked has told its note
+func (e *echo) Release(ctx context.Context, session string) error {
+	return e.store.Disown(ctx, session)
+}
+
+// Gives the session up at once, as the agent does
+func (e *echo) Drop(ctx context.Context, session string) error {
+	return e.store.Disown(ctx, session)
 }
 
 // A connection that keeps what is posted through it
@@ -147,6 +170,12 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	host := sessions.New(cfg, nil)
+	self, err := processes.Join(dir, processes.Process{Purpose: processes.AsCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { self.Close() })
+	host.Running(self)
 	sqliteconfig.Register(cfg)
 	sqlitesessions.Register(&host.Registry, cfg)
 	gatewayconfig.Register(cfg)
@@ -294,7 +323,7 @@ func TestChatsStartOver(t *testing.T) {
 	if reason, _ := rested(cfg, noon.Add(-30*time.Hour), noon); reason != "" {
 		t.Fatalf("no hour is set, yet %q", reason)
 	}
-	if err := cfg.Set(gatewayconfig.DailyReset, 4); err != nil {
+	if err := cfg.Set(gatewayconfig.DailyResetOn, true); err != nil {
 		t.Fatal(err)
 	}
 	for last, want := range map[time.Duration]string{-time.Hour: "", -9 * time.Hour: sessions.EndDaily, -30 * time.Hour: sessions.EndDaily} {
@@ -314,14 +343,11 @@ func TestChatsFollowWhatBecameOfTheirSession(t *testing.T) {
 	direct := Chat{ID: "u1", Kind: Direct}
 	first := talk(t, g, link, wrote(direct, "u1", "hello"))
 	// A session left for good elsewhere gives way to a new one, one that only closed is gone on in, and one deleted is replaced
-	if err := store.End(g.ctx, first, sessions.EndClosed); err != nil {
+	if err := store.Disown(g.ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	if talk(t, g, link, wrote(direct, "u1", "still there?")) != first {
 		t.Fatal("a session that closed was left")
-	}
-	if err := store.Reopen(g.ctx, first); err != nil {
-		t.Fatal(err)
 	}
 	if err := store.End(g.ctx, first, sessions.EndNewSession); err != nil {
 		t.Fatal(err)
@@ -403,7 +429,10 @@ func TestSessionsAreHandedToAChatApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Append(g.ctx, desk.GetId(), sessions.Guard{}, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "start"},
+	if err := store.Own(g.ctx, desk.GetId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(g.ctx, desk.GetId(), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "start"},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "Half done."}); err != nil {
 		t.Fatal(err)
 	}
@@ -428,8 +457,8 @@ func TestSessionsAreHandedToAChatApp(t *testing.T) {
 		t.Fatalf("the home chat talks to %s", got)
 	}
 	session, err := store.Get(g.ctx, desk.GetId())
-	if err != nil || session.GetSource() != "testapp" || session.GetPeer().GetChatId() != "u1" {
-		t.Fatalf("the session handed over is %s of %+v, %v", session.GetSource(), session.GetPeer(), err)
+	if err != nil || session.GetSurface() != "testapp" || session.GetSource() != "tui" || session.GetPeer().GetChatId() != "u1" {
+		t.Fatalf("the session handed over is %s, made in %s, of %+v, %v", session.GetSurface(), session.GetSource(), session.GetPeer(), err)
 	}
 	if said, err := g.Handoff(g.ctx, cfg, desk.GetId(), "testapp"); err == nil {
 		t.Fatalf("a session of the app was handed to it again: %q", said)

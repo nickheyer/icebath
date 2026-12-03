@@ -149,7 +149,7 @@ func packAbout(record *extensionsv1.Pack) []string {
 func (s *extensions) askPack(reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Install a pack")
 	fields := []cards.Field{{ID: "source", Label: "Pack", Required: true, Path: cards.PathFile,
-		Placeholder: "~/packs/voice.yaml or https://…", Help: "A YAML file of this computer, or its https address."}}
+		Help: "A YAML file of this computer, or its https address."}}
 	return f.Ask("Where the pack is.", fields, "Read", func(values map[string]string) tea.Cmd {
 		return s.showPack(f, strings.TrimSpace(values["source"]), reload)
 	})
@@ -157,7 +157,7 @@ func (s *extensions) askPack(reload func() tea.Cmd) tea.Cmd {
 
 // Reads a pack and fetches what it names, then shows what installing it does
 func (s *extensions) showPack(f *tui.Flow, source string, reload func() tea.Cmd) tea.Cmd {
-	s.hub.Busy("Reading " + source + " and fetching what it names…")
+	s.hub.Busy("Reading " + source + " and fetching what it names...")
 	return tui.Call(s.hub, func() (*extensionsv1.PackReview, error) {
 		return s.service.ShowPack(s.kit.Env.Ctx, &extensionsv1.ShowPackRequest{Profile: s.profile, Source: source})
 	}, func(r *extensionsv1.PackReview) tea.Cmd {
@@ -187,7 +187,8 @@ func (s *extensions) packReview(f *tui.Flow, r *extensionsv1.PackReview, reload 
 		e := entry{label: setting.GetTitle() + " of " + setting.GetExtension()}
 		switch {
 		case setting.GetProblem() != "":
-			e.value, e.about = render.Bad("Not set", t), []string{strs.Full(setting.GetProblem())}
+			// A missing value has the problem's mark and no words. The row's detail gives the problem.
+			e.value, e.about = render.Bad(t.Glyphs.Fail, t), []string{strs.Full(setting.GetProblem())}
 		case setting.GetKept():
 			e.value, e.about = "Stays "+setting.GetFrom(), []string{"You set it already, so the pack leaves your value."}
 		default:
@@ -362,7 +363,7 @@ func (s *extensions) decidePack(f *tui.Flow, r *extensionsv1.PackReview, reload 
 // Installs a pack as the person answered for it, then shows what became of each part
 func (s *extensions) putPack(f *tui.Flow, r *extensionsv1.PackReview, request *extensionsv1.InstallPackRequest,
 	reload func() tea.Cmd) tea.Cmd {
-	s.hub.Busy("Installing the pack " + r.GetName() + "…")
+	s.hub.Busy("Installing the pack " + r.GetName() + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.InstallPackResponse, error) {
 		return s.service.InstallPack(s.kit.Env.Ctx, request)
 	}, func(response *extensionsv1.InstallPackResponse) tea.Cmd {
@@ -439,16 +440,15 @@ func (s *extensions) letGoPacks() tea.Cmd {
 func (s *extensions) exportPack() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Export your extensions")
 	fields := []cards.Field{
-		{ID: "name", Label: "Name", Placeholder: "my-icebath-pack"},
-		{ID: "on", Label: "Only those turned on", Kind: cards.FieldBool, Value: "false"},
-		{ID: "path", Label: "Write it to", Path: cards.PathFile, Placeholder: "shown here when empty",
-			Help: "A file of this computer the pack is written to, such as ~/packs/mine.yaml."},
+		{ID: "name", Label: "Name"},
+		{ID: "on", Label: "Only enabled", Kind: cards.FieldBool, Value: "false"},
+		{ID: "path", Label: "Write it to", Path: cards.PathFile},
 	}
 	return f.Ask("A pack of your extensions at the commits they are installed at, the settings you changed and your skills. Secrets "+
 		"never go in it.", fields, "Export", func(values map[string]string) tea.Cmd {
 		request := &extensionsv1.ExportPackRequest{Profile: s.profile, Name: strings.TrimSpace(values["name"]), On: values["on"] == "true",
 			Path: strings.TrimSpace(values["path"])}
-		s.hub.Busy("Exporting your extensions…")
+		s.hub.Busy("Exporting your extensions...")
 		return tui.Call(s.hub, func() (*extensionsv1.ExportPackResponse, error) {
 			return s.service.ExportPack(context.WithoutCancel(s.kit.Env.Ctx), request)
 		}, func(response *extensionsv1.ExportPackResponse) tea.Cmd {
@@ -471,13 +471,13 @@ func (s *extensions) exportPack() tea.Cmd {
 func (s *extensions) removePack(record *extensionsv1.Pack, reload func() tea.Cmd) tea.Cmd {
 	name := record.GetName()
 	f := s.kit.Flow(s.hub, "Remove the pack "+name)
-	choices := []tui.Choice{{ID: "keep", Title: "Keep what it installed", Detail: "The pack is forgotten, its extensions and skills stay",
+	choices := []tui.Choice{{ID: "keep", Title: "Keep its parts", Detail: "The pack is forgotten, its extensions and skills stay",
 		Verb: "Remove"}}
 	if only := slices.Concat(record.GetOnly(), record.GetOnlySkills()); len(only) > 0 {
-		choices = append(choices, tui.Choice{ID: "take", Title: "Remove what only it brought", Detail: strs.And(only), Verb: "Remove"})
+		choices = append(choices, tui.Choice{ID: "take", Title: "Remove its parts", Detail: strs.And(only), Verb: "Remove"})
 	}
 	return f.PickVerb("Remove the pack "+name+"?", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
-		s.hub.Busy("Removing the pack " + name + "…")
+		s.hub.Busy("Removing the pack " + name + "...")
 		return tui.Call(s.hub, func() (*extensionsv1.RemovePackResponse, error) {
 			return s.service.RemovePack(s.kit.Env.Ctx, &extensionsv1.RemovePackRequest{Profile: s.profile, Name: name, Take: choice.ID == "take"})
 		}, func(response *extensionsv1.RemovePackResponse) tea.Cmd {

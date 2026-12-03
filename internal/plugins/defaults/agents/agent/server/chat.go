@@ -13,18 +13,21 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a session keeps for itself is kept as its own settings over its profile's, under the keys of the settings of new chats: the model
-// with its provider, the reasoning effort, what enter does while the agent works, its speed, the mixture its replies go through, and the
-// account of a provider it is held to. Every way to change one of them, a row of This chat, a command or the question of an account that
-// ran out, ends in one of the functions below
+// What a session keeps for itself is kept as its own settings over its profile's, under the keys of the settings of new sessions: the
+// model with its provider, the reasoning effort, what enter does while the agent works, its speed, the mixture its replies go through, and
+// the account of a provider it is held to. Every way to change one of them, a row of This session, a command or the question of an account
+// that ran out, ends in one of the functions below
 
 // Settings the session keeps of its own now, by key
 func (r *run) own() map[string]any {
@@ -36,23 +39,70 @@ func (r *run) own() map[string]any {
 	return maps.Clone(r.overrides.Values)
 }
 
-// Keeps the values as the session's own settings, a nil value letting go of the key, and tells the windows
+// Keeps the values as the session's own settings, a nil value letting go of the key: merged key by key in the store, the run taking up
+// what the store keeps after, and the windows told. A key of the session's own let go of takes what new sessions of its profile take now,
+// kept for good as the session's base
 func (a *Agent) keepOwn(ctx context.Context, r *run, values map[string]any) error {
-	store, err := a.store()
+	stored, err := a.storeOwn(ctx, r, values)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
-	merged := r.overrides.Merge(values, nil)
-	r.mu.Unlock()
-	if err := store.Update(ctx, r.sessionID(), merged.Change()); err != nil {
-		return err
-	}
-	r.mu.Lock()
-	r.overrides = merged
+	r.overrides = stored
 	r.mu.Unlock()
 	a.changed(r)
 	return nil
+}
+
+// Puts values chosen for the session in place as they were held before, a nil value letting go of the key with nothing taken again from
+// the profile: for a pick a reply took up for itself alone, which leaves the session as it was before it once the reply ends
+func (a *Agent) restoreOwn(ctx context.Context, r *run, values map[string]any) error {
+	store, err := a.store()
+	if err != nil {
+		return err
+	}
+	stored, err := store.Configure(ctx, r.sessionID(), values, nil, false)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.overrides = stored
+	r.mu.Unlock()
+	a.changed(r)
+	return nil
+}
+
+// Writes the values as the session's own settings, a nil value letting go of the key, a key of the session's own let go of taking what new
+// sessions of its profile take now as its base; what the store keeps after, which the caller has the run take up
+func (a *Agent) storeOwn(ctx context.Context, r *run, values map[string]any) (*sessions.Overrides, error) {
+	store, err := a.store()
+	if err != nil {
+		return nil, err
+	}
+	stored, err := store.Configure(ctx, r.sessionID(), values, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	var dropped []string
+	for key, value := range values {
+		if value == nil {
+			dropped = append(dropped, key)
+		}
+	}
+	if !stored.Settled() {
+		return stored, nil
+	}
+	base, said := a.refixed(r.profileName(), stored, dropped)
+	if len(base) == 0 {
+		return stored, nil
+	}
+	if stored, err = store.Configure(ctx, r.sessionID(), base, nil, true); err != nil {
+		return nil, err
+	}
+	if said != "" {
+		a.tell(r, "✓ "+said)
+	}
+	return stored, nil
 }
 
 // The model in effect for the session itself as a row says it, what a run asks of the turn running aside: the model and the provider that
@@ -69,7 +119,7 @@ func (a *Agent) modelWords(r *run) string {
 }
 
 // Holds the session to a model: one of the provider named, a model shortcut, which says where it runs, or with no provider one of the
-// provider in effect; none takes the provider's default model. With clear the session takes the model of new chats again. The note the
+// provider in effect; none takes the provider's default model. With clear the session takes the model of new sessions again. The note the
 // control gives
 func (a *Agent) SetModel(ctx context.Context, id, name, model string, clear bool) (string, error) {
 	if !clear {
@@ -80,11 +130,11 @@ func (a *Agent) SetModel(ctx context.Context, id, name, model string, clear bool
 	if err != nil {
 		return "", err
 	}
-	// A pick for the next reply alone waiting goes with the chat's own model
+	// A pick for the next reply alone waiting goes with the session's own model
 	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.Provider: nil, agentconfig.Model: nil, agentconfig.ModelOnce: nil}); err != nil {
 		return "", err
 	}
-	return "Model is back to " + a.modelWords(r) + " in this chat, as in new chats.", nil
+	return "Model is back to " + a.modelWords(r) + " in this session, as in new sessions.", nil
 }
 
 // Settings that hold the session to the model, of the provider named or of the one in effect for the session itself, a shortcut running
@@ -93,7 +143,8 @@ func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (ma
 	settings := a.ownSettings(r)
 	model = strings.TrimSpace(model)
 	if name = strings.TrimSpace(name); name != "" {
-		instance, ok := a.provider(settings, name)
+		// The provider as a person typed it: its id, else the first provider of the kind it names
+		instance, ok := a.providers.Named(settings, name)
 		if !ok {
 			return nil, "", noProvider(settings.Profile(), name)
 		}
@@ -108,12 +159,22 @@ func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (ma
 	}
 	switch {
 	case shortcut && name == "":
-		// The shortcut runs where it says, whatever provider the session had
-		values[agentconfig.Model], values[agentconfig.Provider] = found.name, nil
+		// The shortcut runs where it says, whatever provider the session had, else on the provider in effect; the session keeps the model
+		// and provider it names now, so a later change of the shortcut reaches later picks alone
+		if found.provider == "" {
+			if current, _, _ := a.routeIn(r, settings); current.ID != "" {
+				found.provider = current.ID
+			}
+		}
+		values[agentconfig.Model] = cmp.Or(found.writtenModel, found.model)
+		values[agentconfig.Provider] = found.provider
+		if found.provider == "" {
+			values[agentconfig.Provider] = nil
+		}
 	case shortcut:
-		values[agentconfig.Model], values[agentconfig.Provider] = found.model, name
+		values[agentconfig.Model], values[agentconfig.Provider] = cmp.Or(found.writtenModel, found.model), name
 	default:
-		// The model is of the provider in effect, held with it so a change of the provider of new chats leaves the chat as it is
+		// The model is of the provider in effect, held with it so a change of the provider of new sessions leaves the session as it is
 		if current, _, _ := a.routeIn(r, settings); name == "" && current.ID != "" {
 			if instance, ok := a.providers.Instance(settings, current.ID); ok {
 				name = instance.ID
@@ -192,7 +253,7 @@ func (a *Agent) shownBusy(r *run) string {
 	return agentconfig.BusyTitle(settings.GetString(agentconfig.BusyInputMode))
 }
 
-// Sets how hard the session's model thinks, or with clear lets it take the effort of new chats again. The note the control gives
+// Sets how hard the session's model thinks, or with clear lets it take the effort of new sessions again. The note the control gives
 func (a *Agent) SetEffort(ctx context.Context, id, effort string, clear bool) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -209,12 +270,12 @@ func (a *Agent) SetEffort(ctx context.Context, id, effort string, clear bool) (s
 	}
 	now := a.shownEffort(r)
 	if clear {
-		return "Reasoning effort is back to " + now + " in this chat, as in new chats.", nil
+		return "Reasoning effort is back to " + now + " in this session, as in new sessions.", nil
 	}
-	return "Reasoning effort is now " + now + " in this chat.", nil
+	return "Reasoning effort is now " + now + " in this session.", nil
 }
 
-// Sets what a message sent while the session's agent works does, or with clear lets it take the choice of new chats again. The note the
+// Sets what a message sent while the session's agent works does, or with clear lets it take the choice of new sessions again. The note the
 // control gives
 func (a *Agent) SetBusy(ctx context.Context, id, mode string, clear bool) (string, error) {
 	r, err := a.run(id)
@@ -235,12 +296,12 @@ func (a *Agent) SetBusy(ctx context.Context, id, mode string, clear bool) (strin
 	}
 	now := a.shownBusy(r)
 	if clear {
-		return "Enter while busy is back to " + now + " in this chat, as in new chats.", nil
+		return "Enter while busy is back to " + now + " in this session, as in new sessions.", nil
 	}
-	return "Enter while busy is now " + now + " in this chat.", nil
+	return "Enter while busy is now " + now + " in this session.", nil
 }
 
-// Sets how fast the session's model is asked to answer, normal, fast or ultrafast, or with clear lets it take the speed of new chats again.
+// Sets how fast the session's model is asked to answer, normal, fast or ultrafast, or with clear lets it take the speed of new sessions again.
 // The note the control gives
 func (a *Agent) SetSpeed(ctx context.Context, id, speed string, clear bool) (string, error) {
 	r, err := a.run(id)
@@ -260,23 +321,23 @@ func (a *Agent) SetSpeed(ctx context.Context, id, speed string, clear bool) (str
 	a.respeed(r)
 	now, tier := a.speedOf(r)
 	if clear {
-		return "Speed is back to " + now + " in this chat, as in new chats.", nil
+		return "Speed is back to " + now + " in this session, as in new sessions.", nil
 	}
-	said := "Speed is now " + now + " in this chat."
+	said := "Speed is now " + now + " in this session."
 	switch length := strs.Span(a.settings(r).GetDuration(agentconfig.FastWindow)); now {
-	case agentconfig.SpeedAuto:
+	case provider.SpeedAuto:
 		said += " Requests go fast for " + length + " after each message you send, then at normal speed."
-	case agentconfig.SpeedCold:
-		said += " Requests go fast for " + length + " on the first reply of the chat alone."
+	case provider.SpeedCold:
+		said += " Requests go fast for " + length + " on the first reply of the session alone."
 	}
-	if _, route, err := a.current(r); err == nil && now != agentconfig.SpeedNormal && tier == "" {
+	if _, route, err := a.current(r); err == nil && now != provider.SpeedNormal && tier == "" {
 		said += " Its model " + route.Model + " does not have it, so requests go at normal speed until you switch to one that does."
 	}
 	return said, nil
 }
 
 // Sends the session's replies through the mixture of the name, or with none through no mixture, or with clear lets the session take the
-// mixture of new chats again. The note the control gives
+// mixture of new sessions again. The note the control gives
 func (a *Agent) SetMixture(ctx context.Context, id, name string, clear bool) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -296,6 +357,11 @@ func (a *Agent) SetMixture(ctx context.Context, id, name string, clear bool) (st
 			value = m.name
 		}
 	}
+	if m, ok := value.(string); ok && m != "" {
+		if err := a.retakeMixtures(ctx, r); err != nil {
+			return "", err
+		}
+	}
 	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.MixtureActive: value}); err != nil {
 		return "", err
 	}
@@ -303,19 +369,22 @@ func (a *Agent) SetMixture(ctx context.Context, id, name string, clear bool) (st
 	now := mixtureSet(a.settings(r))
 	switch {
 	case clear && now == "":
-		return "Replies in this chat come from its own model again, as in new chats.", nil
+		return "Replies in this session come from its own model again, as in new sessions.", nil
 	case clear:
-		return "Replies in this chat go through the mixture " + now + " again, as in new chats.", nil
+		return "Replies in this session go through the mixture " + now + " again, as in new sessions.", nil
 	case now == "":
-		return "Replies in this chat come from its own model.", nil
+		return "Replies in this session come from its own model.", nil
 	}
-	return "Replies in this chat now go through the mixture " + now + ". /moa off answers with the chat's own model again.", nil
+	return "Replies in this session now go through the mixture " + now + ". /moa off answers with the session's own model again.", nil
 }
 
 // What the session keeps for itself, with what is in effect for it; a session of another profile than the one asked about, the asking
-// window's for none, is not found
+// window's for none, is not found. A look that never takes the session
 func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResponse, error) {
-	r, err := a.open(ctx, profile, id)
+	if id == "" {
+		return a.newChat(ctx, profile)
+	}
+	r, err := a.look(ctx, profile, id)
 	if err != nil {
 		return nil, err
 	}
@@ -348,12 +417,53 @@ func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResp
 		return out, nil
 	}
 	out.Accounts = int32(len(instance.Accounts))
-	if held, ok := own[loginKey(instance.ID)].(string); ok {
+	if held, ok := own[accountKey(instance.ID)].(string); ok {
 		out.Account = held
-		out.AccountTitle = loginName(instance, held)
+		out.AccountTitle = accountTitle(instance, held)
 		if held == providerconfig.Rotation {
 			out.AccountTitle = "Take turns"
 		}
+		return out, nil
+	}
+	// With no choice of its own the session names the account it is on, which is no setting of its own: the seat of a session another
+	// process runs is made from its record, so that account is the one the record keeps
+	if on := r.seat.AccountOn(instance.ID); on != "" {
+		out.AccountTitle = accountTitle(instance, on)
+	}
+	return out, nil
+}
+
+// What a window that has no session yet shows of the session its first message makes: the settings of the profile as a new session fixes
+// them as it first runs, the provider and the model it takes with the account it is on there, how hard it thinks, how fast it answers and
+// the mixture its replies go through. Nothing is taken or renewed for it; a provider "First connected" adds to the profile meanwhile is
+// told in the next new session of the profile
+func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatResponse, error) {
+	settings, err := server.Profile(ctx, a.config, profile)
+	if err != nil {
+		return nil, err
+	}
+	values, said := a.sessionValues(settings)
+	if said != "" {
+		a.mu.Lock()
+		a.life.adopted[settings.Profile()] = said
+		a.mu.Unlock()
+	}
+	r := &run{profile: settings.Profile(), watchers: map[chan *agentv1.WatchResponse]struct{}{},
+		overrides: &sessions.Overrides{Base: values, Fixed: true}, seat: credentials.NewSeat("", nil, nil)}
+	settings = a.settings(r)
+	out := &agentv1.ChatResponse{Profile: r.profile, Effort: a.ownEffort(r), Busy: settings.GetString(agentconfig.BusyInputMode),
+		Mixture: mixtureSet(settings), SpeedFrom: a.speedFrom(r), ModelEffort: a.modelEffort(r)}
+	_, out.EffortFrom = a.effortOf(r, false)
+	instance, route, routeErr := a.routeBy(r, settings, a.looking())
+	out.Speed, out.Tier = speedOn(settings, instance, route, routeErr)
+	_, out.FastUntil = a.speedState(r)
+	out.Provider, out.ProviderTitle, out.Model = instance.ID, instance.Label(), route.Model
+	if instance.ID == "" {
+		return out, nil
+	}
+	out.Accounts = int32(len(instance.Accounts))
+	if route.Account != "" {
+		out.AccountTitle = accountTitle(instance, route.Account)
 	}
 	return out, nil
 }
@@ -364,14 +474,6 @@ func (a *Agent) providerTitle(settings *config.Config, name string) string {
 		return instance.Label()
 	}
 	return name
-}
-
-// Account the session is held to in words, for the note of its control
-func accountWords(instance provider.Instance, login string) string {
-	if login == providerconfig.Rotation {
-		return "Take turns"
-	}
-	return cmp.Or(loginName(instance, login), agentconfig.ProviderChoice)
 }
 
 // Error of a refusal as the app shows it, the words of the refusal alone
@@ -387,7 +489,7 @@ func (s *service) Chat(ctx context.Context, request *agentv1.ChatRequest) (*agen
 }
 
 func (s *service) SetModel(ctx context.Context, request *agentv1.SetModelRequest) (*agentv1.SetModelResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	ctx = pickedBy(ctx, request.GetConfirm(), request.GetUnattended())
@@ -406,7 +508,7 @@ func (s *service) SetModel(ctx context.Context, request *agentv1.SetModelRequest
 }
 
 func (s *service) SetEffort(ctx context.Context, request *agentv1.SetEffortRequest) (*agentv1.SetEffortResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	set := s.agent.SetEffort
@@ -421,7 +523,7 @@ func (s *service) SetEffort(ctx context.Context, request *agentv1.SetEffortReque
 }
 
 func (s *service) SetBusy(ctx context.Context, request *agentv1.SetBusyRequest) (*agentv1.SetBusyResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, err := s.agent.SetBusy(ctx, request.GetSessionId(), request.GetMode(), request.GetClear())
@@ -432,7 +534,7 @@ func (s *service) SetBusy(ctx context.Context, request *agentv1.SetBusyRequest) 
 }
 
 func (s *service) SetSpeed(ctx context.Context, request *agentv1.SetSpeedRequest) (*agentv1.SetSpeedResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	set := s.agent.SetSpeed
@@ -447,7 +549,7 @@ func (s *service) SetSpeed(ctx context.Context, request *agentv1.SetSpeedRequest
 }
 
 func (s *service) SetMixture(ctx context.Context, request *agentv1.SetMixtureRequest) (*agentv1.SetMixtureResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	said, err := s.agent.SetMixture(ctx, request.GetSessionId(), request.GetMixture(), request.GetClear())

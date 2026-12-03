@@ -1,4 +1,4 @@
-// How the chat shows text_to_speech: the words spoken beside its title, and the files it wrote under the service that spoke them
+// How a window shows text_to_speech: the words spoken beside its title, and the files it wrote under the service that spoke them
 package app
 
 import (

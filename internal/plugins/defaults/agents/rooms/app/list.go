@@ -24,7 +24,7 @@ type lobby struct {
 	d    *desk
 	hub  *cards.Hub
 	list *cards.List
-	// Session of the chat in front as the list opened, which words of /rooms run for
+	// Session of the window in front as the list opened, which words of /rooms run for
 	chat string
 	// Rooms as last read, the live ones first, and whether the disbanded ones whose logs are kept show
 	rooms     []*roomsv1.Room
@@ -102,7 +102,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 				// The spinner along the bottom tells of the first read
 				return ""
 			}
-			return tui.Waiting(l.loaded, l.err, "No rooms yet. "+d.kit.Env.Keys.Display("hub.add")+" makes one.")
+			return tui.Waiting(l.loaded, l.err, "No rooms yet. "+d.kit.Env.Keys.Reach("hub.add")+" makes one.")
 		},
 		// The list back on top is read at once when a read passed it by while it was covered
 		OnFocus: func(*cards.List) tea.Cmd {
@@ -136,7 +136,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 	l.list.ToggleDetail()
 	hub, cmd := d.kit.Show(Screen, l.list)
 	l.hub = hub
-	l.hub.Busy("Reading the rooms…")
+	l.hub.Busy("Reading the rooms...")
 	var then func() tea.Cmd
 	words := strings.TrimSpace(argument)
 	switch first, rest, _ := strings.Cut(words, " "); {
@@ -265,7 +265,7 @@ func (l *lobby) reload() tea.Cmd { return l.load(nil) }
 
 // Reads the rooms again as the person asked, saying so along the bottom until the newest read asked answers
 func (l *lobby) reread() tea.Cmd {
-	l.hub.Busy("Reading the rooms…")
+	l.hub.Busy("Reading the rooms...")
 	asked := 0
 	cmd := l.load(func() tea.Cmd {
 		if asked == l.asked {
@@ -493,7 +493,7 @@ func (l *lobby) find(words string) tea.Cmd {
 	case 1:
 		return l.enter(named[0])
 	case 0:
-		l.hub.Busy("Looking for the room " + words + "…")
+		l.hub.Busy("Looking for the room " + words + "...")
 		return tui.Call(l.hub, func() (*roomsv1.StateResponse, error) {
 			return l.d.service.State(l.d.kit.Env.Ctx, &roomsv1.StateRequest{Room: words, Disbanded: true})
 		}, func(read *roomsv1.StateResponse) tea.Cmd {
@@ -511,7 +511,7 @@ func (l *lobby) find(words string) tea.Cmd {
 func (l *lobby) command(words string) tea.Cmd {
 	first, _, _ := strings.Cut(words, " ")
 	title := "/rooms " + first
-	l.hub.Busy("Running " + title + "…")
+	l.hub.Busy("Running " + title + "...")
 	return tui.Call(l.hub, func() (*roomsv1.CommandResponse, error) {
 		return l.d.service.Command(l.d.kit.Env.Ctx, &roomsv1.CommandRequest{Words: words, Session: l.chat})
 	}, func(ran *roomsv1.CommandResponse) tea.Cmd {

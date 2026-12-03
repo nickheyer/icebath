@@ -28,7 +28,7 @@ const rewindPrompts = 500
 const rewindContext = "agent.rewind"
 
 var rewindKeys = []keys.Action{
-	{ID: "agent.rewind.fork", Context: rewindContext, Label: "branch", Doc: "Start a new session from before this message, ready to edit it", Default: []string{"f"}},
+	{ID: "agent.rewind.fork", Context: rewindContext, Label: "clone", Doc: "Clone the session from before this message, ready to change it", Default: []string{"f"}},
 }
 
 // Prompt picked to rewind to: the message and its number among the session's prompts
@@ -65,7 +65,7 @@ func (c *chat) unedit() {
 // Reads the session's prompts, newest first, and hands them on, the transcript saying it reads them meanwhile; says so when there is none
 func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd {
 	id, epoch, on := c.id, c.epoch, c.on()
-	read := c.await("Reading your earlier messages…")
+	read := c.await("Reading your earlier messages...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.sessions.Prompts(c.kit.Env.Ctx, &sessionsv1.PromptsRequest{Id: id, Limit: rewindPrompts, Profile: on})
 		return func() tea.Cmd {
@@ -90,13 +90,13 @@ func (c *chat) prompts(then func(prompts []*sessionsv1.Prompt) tea.Cmd) tea.Cmd 
 const noRewind = "This session has no message of yours to go back to."
 
 // What /rewind says when it is typed wrong: how it is typed and what each form does
-const rewindHelp = "Usage: /rewind " + rewindUsage + ". A number goes back to that message, counting your first as 1. fork starts a new session from before it."
+const rewindHelp = "Usage: /rewind " + rewindUsage + ". A number goes back to that message, counting your first as 1. clone clones the session from before it."
 
-// /rewind [n | fork n]
+// /rewind [n | clone n], fork standing for clone too
 func (c *chat) rewind(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/rewind " + argument)
 	words := strings.Fields(argument)
-	fork := len(words) > 0 && words[0] == "fork"
+	fork := len(words) > 0 && (words[0] == "clone" || words[0] == "fork")
 	if fork {
 		words = words[1:]
 	}
@@ -137,7 +137,7 @@ func (c *chat) rewind(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// What the chat says of a message that holds more than text, which can't be sent again
+// What the window says of a message that holds more than text, which can't be sent again
 func unsendable(number int) string {
 	return fmt.Sprintf("Message %d holds more than text, so it can't be sent again. Pick another message.", number)
 }
@@ -237,7 +237,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 	read := tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.sessions.Prompts(kit.Env.Ctx, &sessionsv1.PromptsRequest{Id: id, Limit: rewindPrompts, Profile: on})
 		return func() tea.Cmd {
-			// The chat went on to another session meanwhile, whose messages these are not
+			// The window went on to another session meanwhile, whose messages these are not
 			if epoch != c.epoch {
 				return kit.WM.DismissCard(hub)
 			}
@@ -273,13 +273,16 @@ func (c *chat) arm(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 
 // Sends the line in place of the prompt picked, which goes back with all after it; the line comes back to the prompt when that fails
 func (c *chat) resend(text string) tea.Cmd {
+	if c.readOnly() {
+		return nil
+	}
 	picked, id, epoch, on := c.editing, c.id, c.epoch, c.on()
 	c.unedit()
 	c.quiet = true
 	c.follow = true
 	// The text sent in the prompt's place tells the model when the person cut a spoken reply off before it, as every message does
 	interrupted := c.desk.voice.cut()
-	sent := c.await(fmt.Sprintf("Going back to message %d…", picked.number))
+	sent := c.await(fmt.Sprintf("Going back to message %d...", picked.number))
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.desk.agents.Edit(c.kit.Env.Ctx, &agentv1.EditRequest{SessionId: id, MessageId: picked.id, Text: text, Interrupted: interrupted,
 			Profile: on})
@@ -291,7 +294,7 @@ func (c *chat) resend(text string) tea.Cmd {
 			if err != nil {
 				c.quiet = false
 				c.editing = picked
-				said := "**The changed message was not sent.** " + strs.Sentence(tui.Reason(err))
+				said := failed("The changed message was not sent.", err)
 				// The text goes back only into an empty message box, and only then is it said to be there
 				if !c.composer.Empty() {
 					c.log.note(said)
@@ -306,35 +309,17 @@ func (c *chat) resend(text string) tea.Cmd {
 	})
 }
 
-// Starts a new session holding what came before the prompt, the prompt ready to edit and send in it
+// Clones the session from before the prompt into a new one that takes this window's place, the prompt ready to change and send in it;
+// before the first message there is nothing to copy, so a new session takes the window's place instead
 func (c *chat) forkAt(prompt *sessionsv1.Prompt, number int) tea.Cmd {
 	if prompt.GetMedia() {
 		c.say("/rewind", unsendable(number))
 		return nil
 	}
 	text := prompt.GetText()
-	send := c.kit.WM.Keys().Display("composer.send")
 	if prompt.GetThrough() == 0 {
-		c.reset()
-		c.log.note("Started a new session. Change the message and press " + send + " to send it.")
-		return tea.Batch(c.kit.WM.Focus(c), c.composer.SetValue(text))
+		next := c.desk.start(nil, c.on())
+		return tea.Batch(next.composer.SetValue(text), c.kit.WM.Replace(c, next))
 	}
-	id, epoch, on := c.id, c.epoch, c.on()
-	branching := c.await(fmt.Sprintf("Starting a new session from before message %d…", number))
-	return tui.Async(func() func() tea.Cmd {
-		response, err := c.desk.sessions.Branch(c.kit.Env.Ctx, &sessionsv1.BranchRequest{Id: id, Before: prompt.GetId(), Profile: on})
-		return func() tea.Cmd {
-			branching()
-			if epoch != c.epoch {
-				return nil
-			}
-			if err != nil {
-				c.say("/rewind", "The new session was not made. "+tui.Reason(err))
-				return nil
-			}
-			cmd := c.switchTo(response.GetSession())
-			c.log.note(fmt.Sprintf("Started a new session from before message %d. Change the message and press %s to send it.", number, send))
-			return tea.Batch(cmd, c.kit.WM.Focus(c), c.composer.SetValue(text))
-		}
-	})
+	return c.clone("", prompt.GetId(), text)
 }

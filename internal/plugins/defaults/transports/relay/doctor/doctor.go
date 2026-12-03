@@ -40,7 +40,8 @@ func (c checks) listen(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	finding := doctor.Finding{Status: doctor.Good, Text: "The relay takes requests", Detail: "http://" + standing.Address + "/v1"}
 	if !relayserver.Loopback(standing.Address) {
 		finding = doctor.Finding{Status: doctor.Warn, Text: "Other computers reach the relay, its keys sent without TLS", Key: "remote",
-			Detail: standing.Address, Fix: "Set Address under Relay to 127.0.0.1:8645, and reach it from elsewhere through a tunnel of TLS."}
+			Detail: standing.Address, Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + ", and reach it from elsewhere through a " +
+				"tunnel of TLS."}
 	}
 	return append(findings, finding), nil
 }

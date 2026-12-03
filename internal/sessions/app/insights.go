@@ -63,7 +63,7 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 		Where: map[string]string{insightsContext: "insights page"},
 		Actions: []keys.Action{
 			{ID: "insights.days", Context: insightsContext, Label: "days", Doc: "Show a longer or shorter stretch of days", Default: []string{"d"}},
-			{ID: "insights.place", Context: insightsContext, Label: "place", Doc: "Show the sessions of one place alone, such as a chat app",
+			{ID: "insights.place", Context: insightsContext, Label: "place", Doc: "Show the sessions of one place alone",
 				Default: []string{"s"}},
 			{ID: "insights.open", Context: insightsContext, Label: "longest", Doc: "Open the longest session of the stretch",
 				Default: []string{"o"}},
@@ -76,13 +76,13 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 			for _, word := range strings.Fields(rest) {
 				if n, err := strconv.Atoi(word); err == nil {
 					if n <= 0 {
-						return kit.WM.Toast("/insights takes a number of days above none, such as /insights 7.", wm.Warn, wm.DefaultToastTTL)
+						return kit.WM.Toast("/insights takes a number of days of 1 or more.", wm.Warn, wm.DefaultToastTTL)
 					}
 					days = n
 					continue
 				}
 				if place != everyPlace {
-					return kit.WM.Toast("/insights takes one place, such as /insights 7 telegram.", wm.Warn, wm.DefaultToastTTL)
+					return kit.WM.Toast("/insights takes one place after the days.", wm.Warn, wm.DefaultToastTTL)
 				}
 				place = word
 			}
@@ -152,8 +152,7 @@ func (p *insightsPage) open() tea.Cmd {
 				if longest == nil {
 					return nil
 				}
-				open, _ := p.kit.Slash("/resume " + profile.Join(longest.GetProfile(), longest.GetId()))
-				return tea.Batch(p.hub.Leave(), open)
+				return tea.Batch(p.hub.Leave(), p.kit.OpenSession(longest.GetProfile(), longest.GetId()))
 			},
 			"insights.export": func(*cards.Page) tea.Cmd { return p.export() },
 			"hub.refresh":     func(*cards.Page) tea.Cmd { return p.load() },
@@ -263,7 +262,7 @@ func (p *insightsPage) lines(w int) []string {
 	if !p.reading {
 		return p.drawn.lines
 	}
-	return append([]string{cards.Spinning("Reading the sessions of the last "+strs.Count(p.days, "day")+"…", p.started, t), ""},
+	return append([]string{cards.Spinning("Reading the sessions of the last "+strs.Count(p.days, "day")+"...", p.started, t), ""},
 		p.drawn.lines...)
 }
 
@@ -356,12 +355,12 @@ func costLines(found *sessionsv1.InsightsResponse, t theme.Theme) []string {
 	return lines
 }
 
-// Cost of a model's calls as its cell shows it, and whether the dollars hold only some of its calls: unknown when none could be priced,
+// Cost of a model's calls as its cell shows it, and whether the dollars hold only some of its calls: nothing when none could be priced,
 // included when a subscription covers them all
 func modelCost(m *sessionsv1.ModelInsight) (string, bool) {
 	switch {
 	case m.GetCalls() > 0 && m.GetUnpriced() >= m.GetCalls():
-		return "unknown", false
+		return "", false
 	case m.GetCalls() > 0 && m.GetIncluded() >= m.GetCalls() && m.GetCost() == 0:
 		return "included", false
 	case m.GetUnpriced() > 0:
@@ -387,7 +386,7 @@ func modelTable(models []*sessionsv1.ModelInsight, w int, t theme.Theme) []strin
 		if tasks := m.GetTasks(); len(tasks) > 0 {
 			model += " (" + strings.Join(tasks, ", ") + ")"
 		}
-		rows = append(rows, []string{model, cmp.Or(m.GetProvider(), "—"), strs.Number(float64(m.GetSessions())), strs.Number(float64(m.GetCalls())),
+		rows = append(rows, []string{model, m.GetProvider(), strs.Number(float64(m.GetSessions())), strs.Number(float64(m.GetCalls())),
 			render.Tokens(int(m.GetInput())), render.Tokens(int(m.GetOutput())), render.Tokens(int(m.GetCacheRead())),
 			render.Tokens(int(m.GetReasoning())), cost})
 	}

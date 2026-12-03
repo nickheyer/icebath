@@ -4,6 +4,7 @@ package speech
 
 import (
 	"cmp"
+	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -224,7 +225,6 @@ type Speech struct {
 	credentials *credentials.Registry
 	transports  *transport.Registry
 	tasks       *auxiliary.Registry
-	learned     *auxiliary.State
 	// Fires pre_transcription before each recording is transcribed
 	hooks *hooks.Hooks
 	// Tools whose guards refuse the files speech is asked to write or read, such as credential stores
@@ -236,7 +236,7 @@ type Speech struct {
 
 func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *provider.Registry, cr *credentials.Registry, t *transport.Registry,
 	ax *auxiliary.Auxiliary, hk *hooks.Hooks, tl *tools.Registry) *Speech {
-	s := &Speech{config: cfg, packages: pk, terminal: tm, providers: p, credentials: cr, transports: t, tasks: &ax.Registry, learned: auxiliary.NewState(),
+	s := &Speech{config: cfg, packages: pk, terminal: tm, providers: p, credentials: cr, transports: t, tasks: &ax.Registry,
 		hooks: hk, guard: tl}
 	s.Registry.host = s
 	speechconfig.Register(cfg, s.voiceOptions, s.streamerOptions, s.recognizerOptions, s.engineOptions, s.chatApps)
@@ -280,7 +280,7 @@ func (s *Speech) streamerOptions(values *config.Config) []config.Option {
 // Automatic, then the recognizers of the profile whose settings are read in the order of their rank, those of no rank after in the order
 // registered
 func (s *Speech) recognizerOptions(values *config.Config) []config.Option {
-	options := []config.Option{{Value: "", Title: "Automatic", About: "The first service that is ready, those on this computer first"}}
+	options := []config.Option{{Value: speechconfig.AutoRecognizer, Title: "Automatic", About: "The first service that is ready, those on this computer first"}}
 	recognizers := s.Recognizers(values)
 	slices.SortStableFunc(recognizers, func(a, b Recognizer) int {
 		switch {
@@ -320,7 +320,7 @@ func (s *Speech) Profile(name string) (*config.Config, error) {
 
 // Helper models of a profile routed by its own settings, for a job no session runs
 func (s *Speech) helpers(cfg *config.Config) *auxiliary.Client {
-	return &auxiliary.Client{Tasks: s.tasks, Config: cfg, Providers: s.providers, Transports: s.transports, Credentials: s.credentials, State: s.learned}
+	return &auxiliary.Client{Tasks: s.tasks, Config: cfg, Providers: s.providers, Transports: s.transports, Credentials: s.credentials}
 }
 
 // Job of a profile outside a session: its own helper models, no surface of a chat app, the paths it touches guarded as the tools guard them
@@ -356,24 +356,8 @@ type Job struct {
 	// What the reading the job is for looked up, nil for a job that looks everything up as it is asked and takes each credential as a call
 	// about to use it does
 	survey *survey
-}
-
-// Whether a setting has a value of its own, from the file or the environment, rather than its default
-func (j *Job) Set(key string) bool {
-	_, setting, ok := j.Config.Setting(key)
-	if !ok {
-		return j.Config.Stored(key) != nil
-	}
-	source, _ := j.Config.Source(setting)
-	return source != config.FromDefault
-}
-
-// Value of a setting when it has one of its own, else the fallback
-func (j *Job) Or(key string, fallback string) string {
-	if !j.Set(key) {
-		return fallback
-	}
-	return cmp.Or(strings.TrimSpace(j.Config.GetString(key)), fallback)
+	// Context of the request the job is for, nil for a job of no request
+	ctx context.Context
 }
 
 // Text setting of a service with its spaces trimmed, the fallback when it is empty

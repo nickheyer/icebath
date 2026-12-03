@@ -73,7 +73,10 @@ func (s *service) List(ctx context.Context, request *gatewayv1.ListRequest) (*ga
 			Section: gatewayconfig.Platform(status.Platform.Name)}
 		// What a connection that is gone last said of itself says nothing of an app that is turned off or lacks something
 		if status.Wanted {
-			app.Problem, app.Note = status.Problem, status.Note
+			app.Problem, app.Note, app.Needs = status.Problem, status.Note, status.Needs
+			if remedy := status.Remedy; remedy != nil {
+				app.Remedy = &gatewayv1.Remedy{Key: remedy.Key, State: remedy.State, Ask: remedy.Ask}
+			}
 			app.Account = strs.Filled(status.Identity.Name, status.Identity.ID)
 			if !status.Since.IsZero() {
 				app.Since = timestamppb.New(status.Since)

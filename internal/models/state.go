@@ -34,6 +34,8 @@ type state struct {
 	manifest      map[string]any
 	manifestAt    time.Time
 	manifestRetry map[string]time.Time
+	// Catalogs the per-kind entries of models.catalog.providers point at, by address, and when each was read
+	overrides map[string]heldManifest
 	// Refreshes running in the background, by what they refresh
 	refreshing map[string]bool
 
@@ -52,7 +54,13 @@ type state struct {
 func newState(dir string) *state {
 	return &state{dir: dir, dev: registry{warned: map[string]bool{}}, endpoints: map[endpointKey]endpointRows{}, servers: map[string]verdict{},
 		blackholed: map[string]time.Time{}, probes: map[probeKey]probeHit{}, defaulted: map[string]bool{}, windows: map[windowKey]windowHit{},
-		usage: map[usageKey]*usageSlot{}, manifestRetry: map[string]time.Time{}, refreshing: map[string]bool{}}
+		usage: map[usageKey]*usageSlot{}, manifestRetry: map[string]time.Time{}, overrides: map[string]heldManifest{}, refreshing: map[string]bool{}}
+}
+
+// A catalog as it was read, and when
+type heldManifest struct {
+	data map[string]any
+	at   time.Time
 }
 
 // Starts the refresh named unless one runs, freeing the name once it returns
@@ -88,9 +96,29 @@ func readJSON(path string) map[string]any {
 	if err != nil {
 		return nil
 	}
+	return decodeJSON(raw)
+}
+
+// JSON object the bytes hold, nil when they hold something else
+func decodeJSON(raw []byte) map[string]any {
 	var data map[string]any
 	if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\uFEFF")), &data) != nil {
 		return nil
 	}
 	return data
+}
+
+// Changes a cache file of entries under its lock, so two processes never write over each other: fresh gives the entries of the file
+// kept as they are, then the one given is set; a file that does not read as JSON is begun again
+func updateCache(path string, fresh func(entry map[string]any) bool, key string, value map[string]any) error {
+	return fsx.Update(path, 0o600, func(old []byte) ([]byte, error) {
+		data := map[string]any{}
+		for name, raw := range decodeJSON(old) {
+			if entry, ok := raw.(map[string]any); ok && fresh(entry) {
+				data[name] = entry
+			}
+		}
+		data[key] = value
+		return json.Marshal(data)
+	})
 }

@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		Order: 25,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Expand references", About: "Attach what @file, @folder, @diff, @staged, @git and @url name in a message.",
-				Help: "Plugins and extensions can bring more of them. Type @ in a chat to see every one.", Default: true,
+				Help: "Plugins and extensions can bring more of them. Type @ in a session to see every one.", Default: true,
 				Apply: config.NextMessage},
 			{Key: Max, Title: "Most per message", About: "References one message attaches at most, the rest left as written.",
 				Default: DefaultMax, Counts: "references", Least: config.Num(1), Apply: config.NextMessage, Advanced: true},
@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 			{Key: RefuseShare, Title: "Refuse at share", About: "Share of the model's window past which a message is not sent at all.",
 				Help: "Attach a few lines of a large file with @file:path:10-80 rather than all of it.", Default: DefaultRefuse,
 				Counts: config.Share, Least: config.Num(0), Most: config.Num(1), Apply: config.NextMessage, Advanced: true},
-			{Key: Outside, Title: "Paths outside the folder", About: "What a file outside the session's folder needs to be attached in this app.",
+			{Key: Outside, Title: "Outside paths", About: "What a file outside the session's folder needs to be attached in this app.",
 				Help: "Code editors follow it too. Runs nobody watches never attach such a file, and chat apps never do.", Default: OutsideAsk,
 				Apply: config.NextMessage, Options: config.Options(
 					config.Option{Value: OutsideAsk, Title: "Ask first", About: "Ask you before a file outside the folder is read"},

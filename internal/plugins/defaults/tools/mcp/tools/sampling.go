@@ -183,5 +183,5 @@ func (s *server) helpers(env *tools.Env) *auxiliary.Client {
 	}
 	m := s.pool.m
 	return &auxiliary.Client{Tasks: m.helpers.Tasks, Config: s.pool.cfg, Providers: m.helpers.Providers, Transports: m.helpers.Transports,
-		Credentials: m.helpers.Credentials, State: m.learned}
+		Credentials: m.helpers.Credentials}
 }

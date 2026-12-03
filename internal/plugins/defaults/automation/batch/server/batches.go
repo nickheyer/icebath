@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
@@ -69,10 +71,13 @@ type Batches struct {
 	group sync.WaitGroup
 	// Told of each row as it ends, nil until the measures hand their function over
 	told func(Outcome)
+	// wake rouses the look for batches to take up once a batch is made or goes on here
+	wake chan struct{}
 }
 
 func New(cfg *config.Config, host *runner.Runner, toolset *tools.Registry, shells *terminal.Terminal, kept *trajectories.Trajectories) *Batches {
-	return &Batches{config: cfg, host: host, tools: toolset, shells: shells, trajectories: kept, live: map[string]*running{}}
+	return &Batches{config: cfg, host: host, tools: toolset, shells: shells, trajectories: kept, live: map[string]*running{},
+		wake: make(chan struct{}, 1)}
 }
 
 func (b *Batches) Sources() []runner.Source {
@@ -114,24 +119,33 @@ func (b *Batches) Service() runner.Service {
 		Limit: stopLimit}
 }
 
-// How often the batches look for one this icebath takes up: one icebath stopped, or one the icebath that ran it ended under
+// How often the batches look again while one may need taking up
 const sweep = 30 * time.Second
 
-// Takes batches while icebath runs, and takes up those icebath stopped or cut short as it starts and every 30 seconds after; as it stops,
-// stops those going on, their rows done kept, and waits for them
+// Start takes up stopped or cut batches at start, then again every 30 seconds while one may need it. As it stops, it stops the
+// batches going on, their rows done kept, and waits for them.
 func (b *Batches) Start(ctx context.Context, _ *runner.Runner) error {
 	b.mu.Lock()
 	b.ctx = ctx
 	b.mu.Unlock()
-	ticker := time.NewTicker(sweep)
 	for b.takeUp(ctx); ctx.Err() == nil; {
+		// The look comes back only while a batch may need taking up, and otherwise waits to be woken
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if b.pending() {
+			timer = time.NewTimer(sweep)
+			tick = timer.C
+		}
 		select {
 		case <-ctx.Done():
-		case <-ticker.C:
+		case <-b.wake:
+		case <-tick:
 			b.takeUp(ctx)
 		}
+		if timer != nil {
+			timer.Stop()
+		}
 	}
-	ticker.Stop()
 	b.mu.Lock()
 	b.ctx = nil
 	live := make([]*running, 0, len(b.live))
@@ -174,6 +188,23 @@ func (b *Batches) takeUp(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// pending reports whether a batch may need taking up: one running in another icebath, one cut short that goes on by itself, or one
+// stopped to go on.
+func (b *Batches) pending() bool {
+	for _, name := range b.host.Starting() {
+		cfg := b.host.Settings(name)
+		for _, record := range records(cfg) {
+			switch {
+			case record.State == Running && b.going(name, record.Name) == nil,
+				record.State == Cut && b.takenUp(cfg, record),
+				record.State == Stopped && record.Resume:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Whether the batch the icebath that ran it ended under goes on by itself: the settings of the runner take up such runs, and it moved last
@@ -338,9 +369,6 @@ func Defaults(cfg *config.Config) Options {
 		Speed: strings.TrimSpace(cfg.GetString(batchconfig.Speed))}
 }
 
-// Reasoning efforts a batch may ask for
-var efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
-
 // The speed a batch asks of the provider by its word, normal, slow, fast or ultrafast, normal for none; false for any other word
 func speedWord(word string) (string, bool) {
 	tier, err := provider.Tier(word)
@@ -356,6 +384,11 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 	o := given
 	defaults := Defaults(cfg)
 	o.Name = strings.TrimSpace(o.Name)
+	folders, refused := filesconfig.JobFolders(o.Writable)
+	if refused != nil {
+		return Options{}, refused
+	}
+	o.Writable = folders
 	if o.Size <= 0 {
 		o.Size = defaults.Size
 	}
@@ -391,8 +424,8 @@ func (b *Batches) checked(cfg *config.Config, given Options) (Options, error) {
 		return o, errors.New("Retries can't be fewer than none.")
 	case o.Samples < 0:
 		return o, errors.New("Samples can't be fewer than none.")
-	case o.Effort != "" && !slices.Contains(efforts, o.Effort):
-		return o, fmt.Errorf("The reasoning effort must be one of %s.", strs.Or(efforts))
+	case o.Effort != "" && !slices.Contains(provider.Ladder, o.Effort):
+		return o, fmt.Errorf("The reasoning effort must be one of %s.", strs.Or(provider.Ladder))
 	case !known:
 		return o, fmt.Errorf("“%s” is no speed. The speed must be normal, slow, fast or ultrafast.", o.Speed)
 	}
@@ -524,6 +557,10 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 	r := &running{cfg: cfg, record: record, cancel: cancel, over: make(chan struct{}), rows: map[int]*Row{}, tools: newToolStats(),
 		images: map[string]*readying{}, warned: map[string]bool{}, told: b.told, log: logs.Lines(cfg, filepath.Join(record.Folder, logFile), true)}
 	b.live[k] = r
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
 	b.group.Add(1)
 	go func() {
 		defer b.group.Done()
@@ -1071,6 +1108,7 @@ func (b *Batches) attempt(ctx context.Context, r *running, number int, e entry, 
 	r.mu.Unlock()
 	// The batch keeps each row's trajectory itself, so the row's session is not saved among the trajectories of every session as well
 	settings := map[string]any{trajectoriesconfig.Save: false}
+	maps.Copy(settings, filesconfig.JobSettings(o.Writable))
 	if image := e.image(); image != "" {
 		key, err := b.image(ctx, r, image)
 		if err != nil {

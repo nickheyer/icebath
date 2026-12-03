@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Checks of what a chat attaches with the programs of this computer: images on the clipboard, and the pages of PDFs
+// Checks of what a session attaches with the programs of this computer: images on the clipboard, and the pages of PDFs
 type attaching struct {
 	// Where commands run, which gives the sudo password an install for the whole computer runs with
 	terminal *terminal.Terminal
@@ -30,7 +30,7 @@ func (a attaching) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether poppler, which renders the pages of a PDF a chat attaches as images, is installed: without it the pages go as their text, which
+// Whether poppler, which renders the pages of a PDF a session attaches as images, is installed: without it the pages go as their text, which
 // the repair ends by installing it
 func (a attaching) pdfs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	missing := pdfpages.Lacks(clipimage.Installed)
@@ -69,7 +69,7 @@ func (a attaching) clipboard(_ context.Context, cfg *config.Config) ([]doctor.Fi
 var proxies = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
 
 // Installs the package with the package manager of this computer, through sudo where the manager installs for the whole computer: with the
-// password Sudo of the settings keeps, else one given before, else one a person types at a window of icebath, each checked with sudo
+// password Sudo of the settings keeps, else one given before, else one a person types at a terminal of icebath, each checked with sudo
 // first, none where sudo asks none; answering what it did
 func (a attaching) installing(cfg *config.Config, installer proc.Installer) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {

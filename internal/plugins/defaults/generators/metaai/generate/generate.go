@@ -25,11 +25,11 @@ func Register(registry *generation.Registry, providers *provider.Registry, creds
 	registry.Register(services{providers, creds})
 }
 
-// Key and address of the profile's Meta provider or Meta key
-func (s services) route(cfg *config.Config) (provider.Route, bool) {
-	route, ok := s.creds.Kind(s.providers, cfg, metaaiprovider.Name)
+// Key and address of the profile's Meta provider, added the first time a Meta key is found for it
+func (s services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
+	route, ok := s.creds.Kind(ctx, s.providers, cfg, metaaiprovider.Name)
 	route.BaseURL = strings.TrimRight(strs.Filled(route.BaseURL, metaaiprovider.BaseURL), "/")
-	route.Provider, route.Spec = metaaiprovider.Name, metaaiprovider.Name
+	route.Spec = metaaiprovider.Name
 	return route, ok
 }
 
@@ -38,8 +38,7 @@ func (s services) Services(*config.Config) []generation.Service {
 		Name:  metaaiconfig.Name,
 		Title: "Meta AI",
 		Ready: func(cfg *config.Config) bool {
-			_, ok := s.creds.GlanceKind(s.providers, cfg, metaaiprovider.Name)
-			return ok
+			return s.creds.Offers(s.providers, cfg, metaaiprovider.Name)
 		},
 		Setup: generation.Setup{Badge: "paid", Prompt: "Meta Model API key", Link: "https://api.meta.ai", Providers: []string{metaaiprovider.Name}},
 		Images: &generation.Images{
@@ -63,7 +62,7 @@ func (s services) draw(ctx context.Context, job *generation.Job, request generat
 	if prompt == "" {
 		return generation.Call{Provider: metaaiconfig.Name, Aspect: aspect}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
 	}
-	route, ok := s.route(cfg)
+	route, ok := s.route(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: metaaiconfig.Name, Aspect: aspect}.Fail(metaaiprovider.MetaModelAPIKeyEnv+" not set. The user connects Meta in "+
 			"/providers, or picks another image service with /images.", "auth_required")

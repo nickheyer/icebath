@@ -31,7 +31,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case cloud != nil:
 		row.Value = cloud.Title + ", in the cloud"
 		for _, key := range cloud.Keys {
-			item := status.Row{Label: key.Env, Value: "Not set", Mark: status.Bad}
+			item := status.Row{Label: key.Env, Mark: status.Bad}
 			if value := cfg.Getenv(key.Env); value != "" {
 				item = status.Row{Label: key.Env, Secret: value}
 			}

@@ -14,11 +14,11 @@ var Shape = access.Shape{Env: "SIGNAL", Groups: true, Mentions: true, ID: "a pho
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: Account, Title: "Account", About: "The phone number of the Signal account that answers.",
-			Help: "With a plus sign and the country code, such as +15551234567. Register or link it with signal-cli first.", Default: "",
+			Help: "With a plus sign and the country code. Register or link it with signal-cli first.", Default: "",
 			Starts: []string{"+"}, Env: []string{"SIGNAL_ACCOUNT"}},
 		{Key: HTTPURL, Title: "Address", About: "The address that signal-cli serves at.",
-			Help:    "Start it with signal-cli daemon and the http option, which serves at 127.0.0.1:8080 unless told otherwise.",
-			Default: DefaultURL, Starts: []string{"http://", "https://"}, Env: []string{"SIGNAL_HTTP_URL"}},
+			Help: "Start it with signal-cli daemon and the http option.", Default: DefaultURL, Starts: []string{"http://", "https://"},
+			Env: []string{"SIGNAL_HTTP_URL"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "Signal", gatewayconfig.Has{Reactions: true, Quotes: true,
 		Tier: gatewayconfig.TierLow})...)

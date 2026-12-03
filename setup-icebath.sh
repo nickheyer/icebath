@@ -1,9 +1,5 @@
 #!/bin/sh
-# Builds icebath in this source checkout and publishes it: the command icebath on the PATH of your shells runs the program built here, and
-# the stamp in the checkout tells icebath, its updates and its uninstall that it is one. The publishing is scripts/install.sh of this
-# checkout with --checkout, so it puts the command and the PATH lines where an install of a release would.
-#   --build-only        build, publish nothing
-# Any other option goes on to scripts/install.sh, such as --no-modify-path or --bin DIR.
+# Builds icebath in this source checkout and publishes it
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd -P)
@@ -16,7 +12,7 @@ while [ "$count" -gt 0 ]; do
 	case $option in
 	--build-only) build_only=1 ;;
 	-h | --help)
-		sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*) set -- "$@" "$option" ;;

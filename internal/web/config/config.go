@@ -5,7 +5,6 @@ const (
 	Backend        = Key + ".backend"
 	SearchBackend  = Key + ".search_backend"
 	ExtractBackend = Key + ".extract_backend"
-	FreeFallback   = Key + ".keyless_fallback"
 	FreeRescue     = Key + ".keyless_rescue"
 	ProviderTier   = Key + ".provider_tier"
 	PrivateURLs    = Key + ".allow_private_urls"
@@ -18,7 +17,7 @@ const (
 	BlocklistSharedFiles = Blocklist + ".shared_files"
 )
 
-// Plans web.provider_tier pins a backend to
+// Plans web.provider_tier pins a backend to. Free and Auto are web.backend's own choices too, which no backend takes as its name
 const (
 	Free = "free"
 	Paid = "paid"

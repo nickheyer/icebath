@@ -89,9 +89,14 @@ func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 	}
 	done := make(chan struct{})
 	t.loading[key] = done
+	agreed := t.agreed[key]
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
+		// Only a source a session agreed to downloads; the rest load from this computer alone, counts estimating meanwhile
+		if agreed {
+			ctx = agreedTo(ctx)
+		}
 		// Files not on this computer wait for the wall as On battery says of downloads, counts estimating meanwhile; those kept load at once
 		what := "The tokenizer of " + s.Name()
 		held := power.Held(cfg, power.Downloads, what)
@@ -117,6 +122,9 @@ func (t *Tokenizers) finish(ctx context.Context, key string, done chan struct{},
 	case err == nil:
 		t.loaded[key] = m
 		delete(t.failed, key)
+	case errors.Is(err, errNotKept) && !agreedIn(ctx):
+		// Files missing whose download no session agreed to are looked for again after a while, or at once after a yes (Offer)
+		t.failed[key] = failure{err: err, at: time.Now()}
 	case errors.Is(err, errNotKept), ctx.Err() != nil:
 	default:
 		t.failed[key] = failure{err: err, at: time.Now()}
@@ -262,8 +270,19 @@ func toolConstants(encoding string) [6]int {
 // The environment of downloads for the profile of the settings
 func netEnv(cfg *config.Config) httpx.Env { return httpx.Env(cfg.Getenv) }
 
-// Whether the settings let a tokenizer be downloaded
-func fetchAllowed(cfg *config.Config) bool { return cfg.GetBool(tokenizersconfig.Fetch) }
+// Whether the load may download: Offer downloads is on, and a session agreed or a person named the tokenizer
+func fetchAllowed(ctx context.Context, cfg *config.Config) bool {
+	return cfg.GetBool(tokenizersconfig.Fetch) && agreedIn(ctx)
+}
+
+// Why a tokenizer not on this computer is not downloaded: the switch is off, else its download is not agreed yet, which leaves no
+// failure behind so a load after a yes tries at once
+func unfetched(cfg *config.Config, what string) error {
+	if !cfg.GetBool(tokenizersconfig.Fetch) {
+		return fmt.Errorf("%s is not on this computer, and Offer downloads is off under Tokenizers.", what)
+	}
+	return errNotKept
+}
 
 // An encoding of OpenAI's, its files fetched from OpenAI's address once, checked against their published sha256, kept in icebath's folder
 func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source, offline bool) (*Model, error) {
@@ -286,8 +305,8 @@ func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source,
 		if offline {
 			return nil, errNotKept
 		}
-		if !fetchAllowed(cfg) {
-			return nil, fmt.Errorf("The vocabulary of %s is not on this computer, and downloading tokenizers is off.", spec.Name)
+		if !fetchAllowed(ctx, cfg) {
+			return nil, unfetched(cfg, "The vocabulary of "+spec.Name)
 		}
 		if _, err := t.packages.Download(netEnv(cfg), missing).Run(ctx, nil); err != nil {
 			return nil, fmt.Errorf("The vocabulary of %s could not be downloaded: %w", spec.Name, err)
@@ -356,14 +375,14 @@ func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision
 	folder := filepath.Join(t.Folder(), "hub", filepath.FromSlash(strings.ToLower(repo)), sanitize(revision))
 	kept, err := readRecord(folder)
 	whole := err == nil && kept.whole(folder)
-	if whole && (offline || commitName.MatchString(revision) || time.Since(kept.Fetched) < refreshAfter || !fetchAllowed(cfg)) {
+	if whole && (offline || commitName.MatchString(revision) || time.Since(kept.Fetched) < refreshAfter || !fetchAllowed(ctx, cfg)) {
 		return folder, nil
 	}
 	if offline {
 		return "", errNotKept
 	}
-	if !fetchAllowed(cfg) {
-		return "", fmt.Errorf("The tokenizer of %s is not on this computer, and downloading tokenizers is off.", repo)
+	if !fetchAllowed(ctx, cfg) {
+		return "", unfetched(cfg, "The tokenizer of "+repo)
 	}
 	fetched, err := t.fetchHub(ctx, cfg, repo, revision, folder, kept, whole)
 	if err != nil && whole {

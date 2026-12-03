@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	vaultv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
@@ -27,9 +26,9 @@ func Register(host *cli.CLI) {
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	v := vaultCLI{service: vaultv1connect.NewVaultServiceClient(conn)}
-	root := &cobra.Command{Use: "vault", GroupID: cli.GroupSecrets, Short: "Manage the logins and cards the agent may fill in",
-		Long: "The autofill vault keeps logins, cards and addresses that the agent may fill into web pages for you. The vault is encrypted " +
-			"on this computer, and the agent never sees a password. The vault can also read logins from 1Password or Bitwarden. With no " +
+	root := &cobra.Command{Use: "vault", GroupID: cli.GroupSecrets, Short: "Manage the accounts and cards the agent may fill in",
+		Long: "The autofill vault keeps accounts, cards and addresses that the agent may fill into web pages for you. The vault is encrypted " +
+			"on this computer, and the agent never sees a password. The vault can also read accounts from 1Password or Bitwarden. With no " +
 			"subcommand, vault lists what it holds.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return v.list(cmd) }}
@@ -57,18 +56,11 @@ func shown(c *cli.Console, err error) error {
 	return err
 }
 
-func dash(value string) string {
-	if value == "" {
-		return "None"
-	}
-	return value
-}
-
 // Kind of an item as people read it
 func kindWord(kind string) string {
 	switch kind {
 	case "login":
-		return "login"
+		return "account"
 	case "payment":
 		return "payment card"
 	}
@@ -108,8 +100,8 @@ func (v vaultCLI) insist(c *cli.Console, prompt string, hidden bool) (string, er
 
 func (v vaultCLI) add() *cobra.Command {
 	var kind string
-	command := &cobra.Command{Use: "add", Short: "Save a login, card or address ahead of time",
-		Long: "Asks for a login, card or address and saves it in the vault. You do not have to, because the agent asks you on the page when it " +
+	command := &cobra.Command{Use: "add", Short: "Save an account, card or address ahead of time",
+		Long: "Asks for an account, card or address and saves it in the vault. You do not have to, because the agent asks you on the page when it " +
 			"needs one. The password is encrypted and the agent never sees it.",
 		Example: "  icebath vault add --kind login",
 		Args:    cobra.NoArgs,
@@ -120,7 +112,7 @@ func (v vaultCLI) add() *cobra.Command {
 				"email, and may type it itself.", cli.Dim)
 			kind = strings.ToLower(strings.TrimSpace(kind))
 			for !slices.Contains(vault.Kinds, kind) {
-				typed, err := v.ask(c, "Kind of item: login, payment or address [login]: ", false)
+				typed, err := v.ask(c, "Kind of item: login for an account, payment or address [login]: ", false)
 				if err != nil {
 					return err
 				}
@@ -128,7 +120,7 @@ func (v vaultCLI) add() *cobra.Command {
 					kind = "login"
 				}
 				if !slices.Contains(vault.Kinds, kind) {
-					c.Say(fmt.Sprintf("✗ “%s” is not login, payment or address.", kind), cli.Red)
+					c.Say(fmt.Sprintf("✗ “%s” is not login (an account), payment or address.", kind), cli.Red)
 					kind = ""
 				}
 			}
@@ -189,7 +181,7 @@ func (v vaultCLI) add() *cobra.Command {
 					values[field.Key] = strings.TrimSpace(value)
 				}
 			}
-			added, err := v.service.Add(cmd.Context(), &vaultv1.AddRequest{Profile: picked.Picked(cmd.Context()), Kind: kind, Label: label, Origin: origin, Values: values})
+			added, err := v.service.Add(cmd.Context(), &vaultv1.AddRequest{Kind: kind, Label: label, Origin: origin, Values: values})
 			if err != nil {
 				return shown(c, err)
 			}
@@ -201,18 +193,18 @@ func (v vaultCLI) add() *cobra.Command {
 			c.Say(line + ".")
 			return nil
 		}}
-	command.Flags().StringVar(&kind, "kind", "", "What to save: login, payment or address")
+	command.Flags().StringVar(&kind, "kind", "", "What to save: login for an account, payment or address")
 	return command
 }
 
 func (v vaultCLI) list(cmd *cobra.Command) error {
 	c := cli.NewConsole(cmd)
-	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{})
 	if err != nil {
 		return shown(c, err)
 	}
 	if len(listed.GetItems()) == 0 && len(listed.GetLocked()) == 0 {
-		c.Say("The vault is empty. Add a login, card or address with icebath vault add, or let the agent ask you on the page.", cli.Dim)
+		c.Say("The vault is empty. Add an account, card or address with icebath vault add, or let the agent ask you on the page.", cli.Dim)
 		return nil
 	}
 	if items := listed.GetItems(); len(items) > 0 {
@@ -221,13 +213,13 @@ func (v vaultCLI) list(cmd *cobra.Command) error {
 		for _, item := range items {
 			kind := kindWord(item.GetKind())
 			rows = append(rows, []string{c.Paint(item.GetHandle(), cli.Bold), item.GetSource(), strs.Capital(kind), item.GetLabel(),
-				dash(item.GetIdentifier()), dash(item.GetOrigin())})
+				item.GetIdentifier(), item.GetOrigin()})
 		}
 		c.Table([]string{"Handle", "Kept in", "Kind", "Name", "Signs in as", "Site"}, rows)
 		c.Say("Passwords are never shown. The agent names an item by its handle, and icebath fills in the password itself.", cli.Dim)
 	}
 	for _, name := range listed.GetLocked() {
-		c.Say(c.Paint(name, cli.Yellow) + " is on but locked. The agent asks you to unlock it when it needs a login.")
+		c.Say(c.Paint(name, cli.Yellow) + " is on but locked. The agent asks you to unlock it when it needs to sign in.")
 	}
 	return nil
 }
@@ -237,7 +229,7 @@ func (v vaultCLI) remove() *cobra.Command {
 		Long: "Removes the item with this handle, as vault list shows it. What it holds is gone for good.", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			removed, err := v.service.Remove(cmd.Context(), &vaultv1.RemoveRequest{Profile: picked.Picked(cmd.Context()), Handle: args[0]})
+			removed, err := v.service.Remove(cmd.Context(), &vaultv1.RemoveRequest{Handle: args[0]})
 			if err != nil {
 				return shown(c, err)
 			}
@@ -267,7 +259,7 @@ func (v vaultCLI) change() *cobra.Command {
 			if named, ok := fieldNames[field]; ok {
 				field = named
 			}
-			listed, err := v.service.Item(cmd.Context(), &vaultv1.ItemRequest{Profile: picked.Picked(cmd.Context()), Handle: handle})
+			listed, err := v.service.Item(cmd.Context(), &vaultv1.ItemRequest{Handle: handle})
 			if err != nil {
 				return shown(c, err)
 			}
@@ -288,7 +280,7 @@ func (v vaultCLI) change() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			changed, err := v.service.Change(cmd.Context(), &vaultv1.ChangeRequest{Profile: picked.Picked(cmd.Context()), Handle: handle, Field: field, Value: value})
+			changed, err := v.service.Change(cmd.Context(), &vaultv1.ChangeRequest{Handle: handle, Field: field, Value: value})
 			if err != nil {
 				return shown(c, err)
 			}
@@ -301,7 +293,7 @@ func (v vaultCLI) change() *cobra.Command {
 func managerWords(c *cli.Console, source *vaultv1.Source) string {
 	switch {
 	case source.GetState() == "on" && source.GetLocked():
-		return c.Paint("In use", cli.Green) + ", locked. The agent asks you to unlock it when it needs a login."
+		return c.Paint("In use", cli.Green) + ", locked. The agent asks you to unlock it when it needs to sign in."
 	case source.GetState() == "on":
 		return c.Paint("In use", cli.Green)
 	case source.GetState() == "off":
@@ -311,13 +303,13 @@ func managerWords(c *cli.Console, source *vaultv1.Source) string {
 }
 
 func (v vaultCLI) managers() *cobra.Command {
-	return &cobra.Command{Use: "managers", Aliases: []string{"sources"}, Short: "Show the password managers the vault reads logins from",
+	return &cobra.Command{Use: "managers", Aliases: []string{"sources"}, Short: "Show the password managers the vault reads accounts from",
 		Long: "Shows the password managers icebath knows, such as 1Password and Bitwarden, and whether each is in use. A password manager " +
 			"whose program is installed is in use until you turn it off.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+			listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{})
 			if err != nil {
 				return shown(c, err)
 			}
@@ -344,14 +336,14 @@ func names(sources []*vaultv1.Source) string {
 
 // Turns a password manager on or off, as its page does
 func (v vaultCLI) turn(on bool) *cobra.Command {
-	use, short := "on <manager>", "Let the agent use the logins of a password manager"
+	use, short := "on <manager>", "Let the agent use the accounts of a password manager"
 	if !on {
-		use, short = "off <manager>", "Stop the agent using the logins of a password manager"
+		use, short = "off <manager>", "Stop the agent using the accounts of a password manager"
 	}
 	return &cobra.Command{Use: use, Short: short, Example: "  icebath vault " + strings.Fields(use)[0] + " bitwarden", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			set, err := v.service.SetSource(cmd.Context(), &vaultv1.SetSourceRequest{Profile: picked.Picked(cmd.Context()), Name: args[0], On: on})
+			set, err := v.service.SetSource(cmd.Context(), &vaultv1.SetSourceRequest{Name: args[0], On: on})
 			if err != nil {
 				return shown(c, err)
 			}
@@ -385,7 +377,7 @@ func (v vaultCLI) unlock() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := v.service.Unlock(cmd.Context(), &vaultv1.UnlockRequest{Profile: picked.Picked(cmd.Context()), Name: args[0], MasterPassword: master}); err != nil {
+			if _, err := v.service.Unlock(cmd.Context(), &vaultv1.UnlockRequest{Name: args[0], MasterPassword: master}); err != nil {
 				return shown(c, err)
 			}
 			c.Say(c.Tick() + " " + v.title(cmd, args[0]) + " is unlocked until the server sits idle.")
@@ -395,7 +387,7 @@ func (v vaultCLI) unlock() *cobra.Command {
 
 // Name a password manager is shown by, the name given when the vault can't be read
 func (v vaultCLI) title(cmd *cobra.Command, name string) string {
-	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{Profile: picked.Picked(cmd.Context()), Bare: true})
+	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{Bare: true})
 	if err != nil {
 		return name
 	}
@@ -410,7 +402,7 @@ func (v vaultCLI) title(cmd *cobra.Command, name string) string {
 func (v vaultCLI) lock() *cobra.Command {
 	return &cobra.Command{Use: "lock [manager]", Short: "Lock a password manager, or every one",
 		Long: "Forgets the unlock of the password manager, or of every one when none is named, on the server that icebath connect set, so the " +
-			"agent asks you again when it needs a login. An icebath that runs its own server is locked in the app, with /vault.",
+			"agent asks you again when it needs to sign in. An icebath that runs its own server is locked in the app, with /vault.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
@@ -423,7 +415,7 @@ func (v vaultCLI) lock() *cobra.Command {
 			if len(args) > 0 {
 				name = args[0]
 			}
-			if _, err := v.service.Lock(cmd.Context(), &vaultv1.LockRequest{Profile: picked.Picked(cmd.Context()), Name: name}); err != nil {
+			if _, err := v.service.Lock(cmd.Context(), &vaultv1.LockRequest{Name: name}); err != nil {
 				return shown(c, err)
 			}
 			if name == "" {
@@ -437,7 +429,7 @@ func (v vaultCLI) lock() *cobra.Command {
 
 func (v vaultCLI) key(cmd *cobra.Command) error {
 	c := cli.NewConsole(cmd)
-	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{})
 	if err != nil {
 		return shown(c, err)
 	}
@@ -471,7 +463,7 @@ func (v vaultCLI) move() *cobra.Command {
 			if to != "keychain" && to != "file" {
 				return fmt.Errorf("--to takes keychain or file, not “%s”.", to)
 			}
-			key, err := v.service.MoveKey(cmd.Context(), &vaultv1.MoveKeyRequest{Profile: picked.Picked(cmd.Context()), To: to})
+			key, err := v.service.MoveKey(cmd.Context(), &vaultv1.MoveKeyRequest{To: to})
 			if err != nil {
 				return shown(c, err)
 			}

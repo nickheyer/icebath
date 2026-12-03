@@ -1,6 +1,3 @@
-"""The command line of icebath: the help of every command and of every command under it, and what each command says or asks when it is
-run as it is."""
-
 import re
 import time
 
@@ -8,18 +5,15 @@ from . import journey
 from ..app import PROMPT
 from ..world import LIVED
 
-# Commands run as they are, each once. One that asks something rather than tells is photographed asking and left again
 BARE = ("profile", "profiles", "providers", "models custom", "config", "config check", "config path", "config env-path", "sessions",
         "sessions list", "sandbox", "tools", "usage", "skills", "skills list", "extensions", "hooks", "mcp", "web", "approvals",
         "checkpoints", "secrets", "vault", "pm", "lsp", "prompt-size", "worktree", "voice", "bundles", "curator", "browser", "egress",
         "auth", "computer-use", "camofox", "completion bash", "apluginexample", "verify")
-# Lines of a help that open a list of the commands under it
 LISTS = re.compile(r"^[A-Z][\w ]*:\s*$")
 NOT_LISTS = re.compile(r"^(Usage|Flags|Examples|Global Flags)")
 
 
 def commands(lines):
-    """Names of the commands a help lists: the first word of every indented line under a heading that lists commands."""
     names, listing = [], False
     for line in lines:
         if LISTS.match(line):
@@ -38,8 +32,6 @@ def at_prompt(trip):
 
 
 def said(trip, line, name, title, wait=25):
-    """Runs a command line and photographs what it says. Output longer than the terminal is photographed again a page at a time, from
-    its top. A command that asks rather than tells is photographed asking, and left."""
     trip.clear()
     trip.did(f"$ {line}")
     trip.session.type(line)
@@ -54,7 +46,6 @@ def said(trip, line, name, title, wait=25):
                 break
             trip.session.press(key)
         if not at_prompt(trip):
-            # A program that would not leave is left behind with its terminal
             trip.app.close()
             trip.app.open()
         return []
@@ -62,7 +53,6 @@ def said(trip, line, name, title, wait=25):
     rows = [row.rstrip() for row in trip.session.text()]
     if any(line in row for row in rows[:3]):
         return rows
-    # The top of the output scrolled away: the whole of it is read off the terminal, and shown through a pager
     whole = trip.world.machine.run(["/bin/bash", "-lc", line]).stdout.splitlines()
     trip.clear()
     trip.did(f"$ {line} 2>&1 | less")
@@ -82,7 +72,6 @@ def said(trip, line, name, title, wait=25):
 
 
 def helped(trip, words, seen):
-    """Photographs the help of a command and of every command under it."""
     if words in seen or len(words) > 4:
         return
     seen.add(words)

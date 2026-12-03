@@ -41,6 +41,7 @@ type (
 			Default any      `yaml:"default"`
 			Options []choice `yaml:"options"`
 			Env     texts    `yaml:"env"`
+			Split   string   `yaml:"split"`
 		} `yaml:"settings"`
 		Skills   texts `yaml:"skills"`
 		Commands []struct {
@@ -168,6 +169,8 @@ func TestManifestFindings(t *testing.T) {
 		{"reserved setting", "name: clock\nsettings:\n  - {key: enabled, about: On.}\n", Refused, 3, "The setting enabled can't be used."},
 		{"unknown type", "name: clock\nsettings:\n  - {key: tint, type: colour, about: The tint.}\n", Warned, 3, "The setting tint is of the type colour, which icebath does not know"},
 		{"default of another kind", "name: clock\nsettings:\n  - {key: loud, type: toggle, default: very, about: Loud.}\n", Warned, 3, "The default of the setting loud is no true or false"},
+		{"split of no list", "name: clock\nsettings:\n  - {key: zone, type: text, split: lines, about: The zone.}\n", Warned, 3, "The setting zone says how it splits, which only a list does."},
+		{"unknown split", "name: clock\nsettings:\n  - {key: zones, type: list, split: tabs, about: The zones.}\n", Warned, 3, "The setting zones splits as tabs, which icebath does not know, so it splits into words. It takes words, names, lines or arguments."},
 		{"copy", "name: clock\nsettings:\n  - {key: zone, title: The zone its clock starts in on its first day, about: Where its time is.}\n", Warned, 3,
 			"The copy of the setting zone: its title is 45 characters long, over 28."},
 		{"copy words", "name: clock\nsettings:\n  - {key: zone, title: Zone, about: Where its time is.}\n", Warned, 3, "its about holds the word its."},

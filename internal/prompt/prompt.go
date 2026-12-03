@@ -117,7 +117,7 @@ type Env struct {
 	Kind string
 	// Where the session is shown, such as "tui" or "cli": the surface whose hints the prompt carries
 	Platform string
-	// When the conversation started
+	// When the session started
 	Started time.Time
 	// Tokens the model takes in at once, 0 when not known
 	ContextLength int

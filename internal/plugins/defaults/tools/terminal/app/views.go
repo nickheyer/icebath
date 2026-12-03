@@ -19,7 +19,7 @@ import (
 // Rows of output a call shows unfolded; one with more shows them folded under a head ending in its last line
 const outputOpen = 10
 
-// How the chat shows the terminal tools: a command as its line, then how it ended and what it printed, a background process as where it
+// How the window shows the terminal tools: a command as its line, then how it ended and what it printed, a background process as where it
 // runs; each call on a background process as what it did to which command
 type results struct{}
 
@@ -30,7 +30,7 @@ func (results) Views() []toolsapp.View {
 	}
 }
 
-// What the terminal tool hands back for a command, as far as the chat shows it
+// What the terminal tool hands back for a command, as far as the window shows it
 type outcome struct {
 	Output      string  `json:"output"`
 	ExitCode    *int    `json:"exit_code"`
@@ -58,7 +58,7 @@ func commandLine(call toolsapp.Call) string {
 	}
 	line, _, more := strings.Cut(strings.TrimSpace(args.Command), "\n")
 	if more {
-		line += " …"
+		line += " ..."
 	}
 	if args.Workdir != "" {
 		line += " · in " + fsx.Tilde(args.Workdir)

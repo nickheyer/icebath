@@ -36,10 +36,13 @@ type Request struct {
 	// else the folder sessions of its profile start in when nothing names one
 	Session   string
 	Directory string
-	// Session of the profile whose conversation a session made for the run starts with, as a fork of it; none when empty
+	// Session of the profile whose messages a session made for the run starts with, as a fork of it; none when empty
 	From string
-	// Most characters of that conversation carried over, the newest kept; all of it when zero
+	// Most characters of those messages carried over, the newest kept; all of it when zero
 	FromLimit int
+	// Session of the profile that started the run, such as one /bg was typed in: a session made for the run is spawned by it, held by the
+	// window that holds it; none when empty
+	Parent string
 	// What the agent is sent, and what the transcript and the session's title show in its place when not empty
 	Text, Display string
 	// Images the message hands the model, such as those a program sent with its request
@@ -47,7 +50,7 @@ type Request struct {
 	// What the agent is told for the run on top of what every session is told, such as how a program wants its answers: kept by a
 	// session made for the run, for the run's turn alone in one it names
 	Instructions string
-	// File of messages every model call of the session sends ahead of its conversation, a JSON list of role and content, such as examples
+	// File of messages every model call of the session sends ahead of its own messages, a JSON list of role and content, such as examples
 	// of the answers wanted: kept by a session made for the run, for the run's turn alone in one it names; none when empty
 	Prefill string
 	// Told each thing the session does while the run's message is answered, in order and as it happens, such as the text the reply
@@ -82,7 +85,7 @@ type Request struct {
 	// worker's, which is opened from where its work is shown; a session the run names is left as it is
 	Hidden bool
 	// The run goes only while the session has no reply running, refused with ErrBusy otherwise, such as a heartbeat that comes back to an
-	// idle chat
+	// idle session
 	WhenIdle bool
 	// Addresses the reply is delivered to, a comma list, none for a feature that delivers on its own; and those a failure is told to
 	Deliver, Failure string
@@ -412,8 +415,10 @@ func (r *Runner) open(ctx context.Context, request Request, id string, held func
 	if request.Source == "" {
 		return nil, errors.New("A run must say what started it.")
 	}
-	request.Profile = cmp.Or(request.Profile, r.config.Profile())
-	if request.Profile != r.config.Profile() && !r.config.Exists(request.Profile) {
+	if request.Profile == "" {
+		return nil, errors.New("A run must name the profile it runs on.")
+	}
+	if !r.config.Exists(request.Profile) {
 		return nil, fmt.Errorf("There is no profile named %s, so the run did not start.", request.Profile)
 	}
 	for _, session := range []string{request.Session, request.From} {
@@ -676,9 +681,11 @@ func (r *Runner) finish(run *Run, cfg *config.Config, reply Reply) {
 	}
 }
 
-// Stops a run of the profile going on in this icebath or another
+// Stops a run of the profile going on in this process or another
 func (r *Runner) Cancel(profile, id string) error {
-	profile = cmp.Or(profile, r.config.Profile())
+	if profile == "" {
+		return ErrUnknown
+	}
 	r.mu.Lock()
 	run, ok := r.live[id]
 	r.mu.Unlock()
@@ -696,7 +703,9 @@ func (r *Runner) Cancel(profile, id string) error {
 
 // Stops the runs of the profile of the source and origin going on in this icebath or another, such as a job's, how many there were
 func (r *Runner) CancelOf(profile, source, origin, why string) int {
-	profile = cmp.Or(profile, r.config.Profile())
+	if profile == "" {
+		return 0
+	}
 	r.mu.Lock()
 	var runs []*Run
 	for _, run := range r.live {
@@ -740,9 +749,11 @@ func (r *Runner) Promised(session string) string {
 	return ""
 }
 
-// Runs of the profile going on now in this icebath and every other, oldest first
+// Runs of the profile going on now in this process and every other, oldest first
 func (r *Runner) Live(profile string) []Record {
-	profile = cmp.Or(profile, r.config.Profile())
+	if profile == "" {
+		return nil
+	}
 	r.mu.Lock()
 	var own []*Run
 	for _, run := range r.live {

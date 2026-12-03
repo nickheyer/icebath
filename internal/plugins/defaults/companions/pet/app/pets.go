@@ -86,7 +86,7 @@ func (p *pets) open(then func() tea.Cmd) tea.Cmd {
 			"hub.use": func(_ *cards.List, i int) tea.Cmd { return p.use(p.rows[i]) },
 			"hub.add": func(*cards.List, int) tea.Cmd { return p.index() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the pets…")
+				p.hub.Busy("Reading the pets...")
 				return p.load(nil)
 			},
 			"hub.remove":   p.withPet(p.remove),
@@ -100,7 +100,7 @@ func (p *pets) open(then func() tea.Cmd) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the pets…")
+	p.hub.Busy("Reading the pets...")
 	return tea.Batch(cmd, p.load(then))
 }
 
@@ -126,9 +126,9 @@ func (p *pets) intro() []string {
 	case len(p.listed.GetPets()) == 0:
 		lines = append(lines, render.Dim("No pet is installed yet. Install one from the index, or hatch one of your own.", t))
 	case !p.listed.GetShown():
-		lines = append(lines, render.Dim("The pet is put away. Show one to have it beside the chats.", t))
+		lines = append(lines, render.Dim("The pet is put away. Show one to have it beside the windows.", t))
 	default:
-		lines = append(lines, "Beside the chats: "+render.Heading(titleOf(p.listed, p.listed.GetChosen()), t)+render.Dim(" · drawn with "+c.drawnWords(), t))
+		lines = append(lines, "Beside the windows: "+render.Heading(titleOf(p.listed, p.listed.GetChosen()), t)+render.Dim(" · drawn with "+c.drawnWords(), t))
 	}
 	for _, broken := range p.listed.GetBroken() {
 		lines = append(lines, render.Warm(broken.GetName()+" can't be used: "+strs.Full(broken.GetWhy()), t))
@@ -256,15 +256,15 @@ func (p *pets) use(row petRow) tea.Cmd {
 		return p.index()
 	case row.address:
 		return p.kit.Ask(p.hub, "Install a pet", cards.Field{ID: "from", Label: "Address or file",
-			Placeholder: "https://… or ~/Downloads/pet.zip", Help: "A zip of a pet, its pet.json with the sheet beside it, or a sheet of frames."},
+			Help: "A zip of a pet, its pet.json with the sheet beside it, or a sheet of frames."},
 			"Install", func(from string) tea.Cmd { return p.install(from) })
 	}
 	return p.kit.Open(hatchScreen, "")
 }
 
-// Shows the pet of the name beside the chats, installing it from the index first when it is not installed
+// Shows the pet of the name beside the windows, installing it from the index first when it is not installed
 func (p *pets) choose(name string) tea.Cmd {
-	p.hub.Busy("Bringing out " + name + "…")
+	p.hub.Busy("Bringing out " + name + "...")
 	return tui.Call(p.hub, func() (*petv1.PetResponse, error) {
 		return p.c.service.Choose(p.kit.Env.Ctx, &petv1.NameRequest{Name: name})
 	}, func(chosen *petv1.PetResponse) tea.Cmd {
@@ -279,7 +279,7 @@ func (p *pets) install(from string) tea.Cmd {
 		return p.hub.Fail(err.Error())
 	}
 	request.Choose = true
-	p.hub.Busy("Installing…")
+	p.hub.Busy("Installing...")
 	return tui.Call(p.hub, func() (*petv1.PetResponse, error) {
 		return p.c.service.Install(p.kit.Env.Ctx, request)
 	}, func(installed *petv1.PetResponse) tea.Cmd {
@@ -320,7 +320,7 @@ func installRequest(from string) (*petv1.InstallRequest, error) {
 
 // The pets of the index to pick one from, those installed marked, the one picked installed and shown
 func (p *pets) index() tea.Cmd {
-	p.hub.Busy("Reading the index of pets…")
+	p.hub.Busy("Reading the index of pets...")
 	return tui.Call(p.hub, func() (*petv1.IndexResponse, error) {
 		return p.c.service.Index(p.kit.Env.Ctx, &petv1.IndexRequest{})
 	}, func(index *petv1.IndexResponse) tea.Cmd {
@@ -355,7 +355,7 @@ func (p *pets) index() tea.Cmd {
 		if len(choices) == 0 {
 			return p.hub.Fail("The index lists no pets.")
 		}
-		intro := []string{"Pets of " + index.GetIndex() + ". The one you pick is installed and shown beside the chats."}
+		intro := []string{"Pets of " + index.GetIndex() + ". The one you pick is installed and shown beside the windows."}
 		return p.kit.PickFrom(p.hub, "Install a pet", intro, "Install", choices, "", func(choice tui.Choice) tea.Cmd {
 			return p.choose(choice.ID)
 		})
@@ -366,7 +366,7 @@ func (p *pets) index() tea.Cmd {
 func (p *pets) rename(it *petv1.Pet) tea.Cmd {
 	return p.kit.Ask(p.hub, "Rename "+it.GetTitle(), cards.Field{ID: "title", Label: "Title", Value: it.GetTitle(), Select: true},
 		"Rename", func(title string) tea.Cmd {
-			p.hub.Busy("Renaming…")
+			p.hub.Busy("Renaming...")
 			return tui.Call(p.hub, func() (*petv1.PetResponse, error) {
 				return p.c.service.Rename(p.kit.Env.Ctx, &petv1.RenameRequest{Name: it.GetName(), Title: title})
 			}, func(renamed *petv1.PetResponse) tea.Cmd {
@@ -386,7 +386,7 @@ func (p *pets) remove(it *petv1.Pet) tea.Cmd {
 		what = "It is your own, so it is gone for good unless a backup holds it."
 	}
 	p.list.Confirm(cards.Question{Text: "Remove " + it.GetTitle() + "? " + what, Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Removing…")
+		p.hub.Busy("Removing...")
 		return tui.Call(p.hub, func() (*petv1.RemoveResponse, error) {
 			return p.c.service.Remove(p.kit.Env.Ctx, &petv1.NameRequest{Name: it.GetName()})
 		}, func(*petv1.RemoveResponse) tea.Cmd {
@@ -407,7 +407,7 @@ func (p *pets) export(it *petv1.Pet, to string) tea.Cmd {
 		return p.kit.Ask(p.hub, "Export "+it.GetTitle(), cards.Field{ID: "file", Label: "File", Value: suggested, Select: true},
 			"Export", func(file string) tea.Cmd { return p.export(it, file) })
 	}
-	p.hub.Busy("Exporting…")
+	p.hub.Busy("Exporting...")
 	return tui.Call(p.hub, func() (string, error) {
 		return exportPet(p.kit, p.c, it.GetName(), to)
 	}, func(saved string) tea.Cmd {

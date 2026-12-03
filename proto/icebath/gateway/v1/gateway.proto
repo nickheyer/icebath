@@ -51,6 +51,20 @@ message App {
   string account = 9;
   // Key of the section its settings sit in
   string section = 10;
+  // Program the app connects only once it is installed, empty for none
+  string needs = 11;
+  // Switch of its settings the row offers to turn on so it connects, unset for none
+  Remedy remedy = 12;
+}
+
+// A switch of an app's settings that may let it connect, which the app's row turns on once the person agrees
+message Remedy {
+  // Key of the switch's setting
+  string key = 1;
+  // How the row says the app stands while the switch is offered
+  string state = 2;
+  // The question asked before the switch is turned on
+  string ask = 3;
 }
 
 message ListRequest {

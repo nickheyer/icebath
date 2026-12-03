@@ -39,7 +39,7 @@ func Register(host *extensions.Extensions, gw *gateway.Gateway) {
 	a := answers{gateway: gw}
 	allow := []config.Setting{{Key: word, Title: "Chats", About: "Chats of your chat apps it may act in, or an app for every chat of it.",
 		Help:    "Such as telegram for every chat of Telegram, or slack:C0123ABC for one channel of Slack by its id or name.",
-		Default: []string{}, Entry: &config.Entry{Noun: "chat"}}}
+		Default: []string{}, Split: config.SplitCommas, Entry: &config.Entry{Noun: "chat"}}}
 	host.Register(extensions.Parts{Serve: []extensions.Answer{
 		{Request: &protocolv1.PlatformAct{}, Name: "platform_act", Grant: "chats", Noun: "actions in your chats",
 			Trust: "Acts in the chats of your chat apps you allow it as the bot: posts, edits, deletes, marks and pins messages, starts threads " +

@@ -19,6 +19,8 @@ import (
 	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // How a count was had
@@ -142,6 +144,9 @@ type Tokenizers struct {
 	failed map[string]failure
 	// Models whose provider was found to count no tokens of its own, by kind, base address and model
 	uncounted map[string]bool
+	// Sources whose download a session agreed to, and those a session said no to, by session and source (Offer)
+	agreed   map[string]bool
+	declined map[string]bool
 }
 
 // Why a source failed and when
@@ -156,7 +161,7 @@ const retryAfter = 10 * time.Minute
 func New(cfg *config.Config, pk *packages.Packages, transports *transport.Registry) *Tokenizers {
 	tokenizersconfig.Register(cfg)
 	t := &Tokenizers{config: cfg, packages: pk, transports: transports, loaded: map[string]*Model{}, loading: map[string]chan struct{}{},
-		failed: map[string]failure{}, uncounted: map[string]bool{}}
+		failed: map[string]failure{}, uncounted: map[string]bool{}, agreed: map[string]bool{}, declined: map[string]bool{}}
 	t.Registry.host = t
 	return t
 }
@@ -263,7 +268,91 @@ func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route prov
 	return Count{Tokens: n, How: Provider, By: route.Provider}
 }
 
-// The loaded tokenizer of the route's model, loading it now, fetched when the settings allow; an error when none of the sources the
+// Ask puts a question through a session's approval gate under the key, nil once the person agreed.
+type Ask func(ctx context.Context, key, what, about string) error
+
+// Offer asks the session before the route's model's tokenizer is downloaded, and starts the download once agreed.
+// Counts are estimated until it loads. A source a session declined is not asked of it again.
+func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provider.Route, session string, ask Ask) {
+	if ask == nil || !cfg.GetBool(tokenizersconfig.Fetch) {
+		return
+	}
+	for _, s := range t.Registry.Tokenizers(ctx, cfg, route) {
+		if t.held(s) != nil {
+			return
+		}
+		key := s.key()
+		t.mu.Lock()
+		settled := t.agreed[key] || t.declined[session+"|"+key]
+		t.mu.Unlock()
+		if settled {
+			return
+		}
+		// A source kept on this computer loads with no download, and one that fails to load gives way to the next
+		_, err := t.wait(ctx, cfg, s, true)
+		switch {
+		case err == nil, errors.Is(err, errLoading), ctx.Err() != nil:
+			return
+		case !errors.Is(err, errNotKept):
+			continue
+		}
+		err = ask(ctx, "install:tokenizer:"+s.Name(), "Download the tokenizer of "+s.Name(), t.offered(s))
+		if ctx.Err() != nil {
+			return
+		}
+		t.mu.Lock()
+		if err != nil {
+			t.declined[session+"|"+key] = true
+		} else {
+			t.agreed[key] = true
+			delete(t.failed, key)
+		}
+		t.mu.Unlock()
+		if err == nil {
+			t.start(cfg, s)
+		}
+		return
+	}
+}
+
+// What the question of a source's download says of it: what it counts, where it comes from, and its size where known
+func (t *Tokenizers) offered(s Source) string {
+	if spec, ok := tiktoken.Lookup(s.Encoding); ok {
+		var size int64
+		for _, f := range spec.Files {
+			size += f.Size
+		}
+		about := "OpenAI's tiktoken encoding " + spec.Name + ", from OpenAI"
+		if size > 0 {
+			about += ", " + strs.Size(float64(size))
+		}
+		return about + ". It counts this model's tokens exactly."
+	}
+	return "The tokenizer files of " + s.Name() + ", from the model hub. They count this model's tokens exactly."
+}
+
+// agreedKey marks a context whose load may download, as a session agreed or a person named the tokenizer.
+type agreedKey struct{}
+
+// Context of a load that may download
+func agreedTo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, agreedKey{}, true)
+}
+
+// Whether the load of the context may download
+func agreedIn(ctx context.Context) bool {
+	agreed, _ := ctx.Value(agreedKey{}).(bool)
+	return agreed
+}
+
+// Whether a session agreed to the source's download
+func (t *Tokenizers) isAgreed(key string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.agreed[key]
+}
+
+// The loaded tokenizer of the route's model, loading it now, downloaded where a session agreed; an error when none of the sources the
 // providers name loads
 func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provider.Route) (*Model, error) {
 	sources := t.Registry.Tokenizers(ctx, cfg, route)
@@ -272,7 +361,11 @@ func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provid
 	}
 	var errs []error
 	for _, s := range sources {
-		m, err := t.wait(ctx, cfg, s, false)
+		loading := ctx
+		if t.isAgreed(s.key()) {
+			loading = agreedTo(ctx)
+		}
+		m, err := t.wait(loading, cfg, s, false)
 		if err == nil {
 			return m, nil
 		}
@@ -288,7 +381,8 @@ func (t *Tokenizers) Named(ctx context.Context, cfg *config.Config, name string)
 	if err != nil {
 		return nil, err
 	}
-	return t.wait(ctx, cfg, s, false)
+	// A tokenizer a person named is one they agreed to download
+	return t.wait(agreedTo(ctx), cfg, s, false)
 }
 
 // Counts for one route's model, as the context engines and the agent ask them: a contexts.Counter

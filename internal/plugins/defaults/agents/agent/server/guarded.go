@@ -21,7 +21,7 @@ type picking struct {
 	run bool
 	// Nobody can be asked: a run nobody watches
 	unattended bool
-	// How far the pick reaches: the chat's (empty), the profile's or the next reply's alone (reach.go). A pick for the profile is a setting
+	// How far the pick reaches: the session's (empty), the profile's or the next reply's alone (reach.go). A pick for the profile is a setting
 	// picked, so one confirmed counts as accepted for good
 	reach string
 }
@@ -51,12 +51,13 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 	model, _ := values[agentconfig.Model].(string)
 	named, _ := values[agentconfig.Provider].(string)
 	settings := a.ownSettings(r)
-	_, current, _ := a.routeIn(r, settings)
-	_, route, err := a.routeModel(settings, named, settings.GetString(agentconfig.Provider), model)
-	if err != nil {
-		// A pick that can't be routed is refused by the switch itself, in its own words
+	_, current, _ := a.routeBy(r, settings, a.viewing(r))
+	instance, route, err := a.routeModelBy(settings, named, settings.GetString(agentconfig.Provider), model, a.viewing(r))
+	if err != nil && (instance.ID == "" || route.Model == "") {
+		// A pick that names no provider or model of the profile is refused by the switch itself, in its own words
 		return "", nil
 	}
+	// A provider not ready now still has its route read without a credential, so the guards judge its kind, model, prices and tier
 	how, _ := ctx.Value(pickingKey{}).(picking)
 	pick := models.Pick{Route: route, From: current.Model}
 	if !how.run {
@@ -86,7 +87,7 @@ func (a *Agent) vetPick(ctx context.Context, r *run, values map[string]any) (str
 		return confirmed()
 	}
 	if !how.unattended {
-		subject := "Switch this chat to " + g.Picked()
+		subject := "Switch this session to " + g.Picked()
 		switch how.reach {
 		case reach.Global:
 			subject = "Make " + g.Picked() + " the model of the profile"
@@ -127,7 +128,7 @@ func warnedOf(warnings []models.Warning) string {
 	return strings.Join(said, ", ")
 }
 
-// Where the person of the session is asked about the pick, the window or the chat the session is shown in, what the pick does said as the
+// Where the person of the session is asked about the pick, the window or the chat app the session is shown in, what the pick does said as the
 // subject: their answer, and whether anyone could be asked
 func (a *Agent) affirmPick(ctx context.Context, r *run, g models.Guarded, subject string) (string, bool) {
 	c, ok := a.asked(ctx, r)
@@ -152,7 +153,7 @@ func (a *Agent) asked(ctx context.Context, r *run) (approvals.Context, bool) {
 	if err != nil {
 		return approvals.Context{}, false
 	}
-	return approvals.Context{Session: r.sessionID(), Config: a.settings(r), Source: session.GetSource(), Finite: r.finite.Load() || r.oneshot},
+	return approvals.Context{Session: r.sessionID(), Config: a.settings(r), Source: surfaceOf(session), Finite: r.finite.Load() || r.oneshot},
 		true
 }
 
@@ -162,32 +163,24 @@ type fallen struct {
 	note string
 }
 
-// What the guards say of every entry of the chain, by its route: one the settings never allow is skipped, and in a session nobody can be
-// asked in, one a run nobody watches may not use; any other is used, with what the guards warn of said beside it. Alpha guards no chain:
-// a person set it up through the picker, which asks
-func (a *Agent) chainGuards(r *run, settings *config.Config, chain []provider.Route, failed provider.Route) map[string]fallen {
-	out := map[string]fallen{}
-	if len(chain) == 0 {
-		return out
-	}
-	c, ok := a.asked(a.ctx, r)
-	answerable := ok && a.approvals.Answerable(c)
+// What the guards say of the entry of the chain the session would move to, read while the session is not held, as they may ask a provider
+// its prices: one the settings never allow is skipped, and in a session nobody can be asked in, one a run nobody watches may not use; any
+// other is used, with what the guards warn of said beside it. Alpha guards no chain: a person set it up through the picker, which asks
+func (a *Agent) fallbackGuard(r *run, settings *config.Config, next provider.Route, failed provider.Route) fallen {
 	host := a.models.Host()
-	for _, next := range chain {
-		g := host.Guards(a.ctx, settings, models.Pick{Route: next, From: failed.Model})
-		switch {
-		case len(g.Warnings) == 0:
-		case len(g.Never()) > 0:
-			host.Answered(g, models.AnsweredRefused)
-			out[routeKey(next)] = fallen{skip: true, note: "⚠ Skipped the fallback model " + next.Model + " on " + next.Provider + ": Model " +
-				"guards in /settings never allow it (" + warnedOf(g.Never()) + ")."}
-		case !answerable && len(g.Stopping()) > 0:
-			host.Answered(g, models.AnsweredRefused)
-			out[routeKey(next)] = fallen{skip: true, note: "⚠ Skipped the fallback model " + next.Model + " on " + next.Provider + ": nobody is " +
-				"here to confirm it (" + warnedOf(g.Stopping()) + ")."}
-		default:
-			out[routeKey(next)] = fallen{note: " Model guards warn of it: " + warnedOf(g.Warnings) + "."}
-		}
+	g := host.Guards(a.ctx, settings, models.Pick{Route: next, From: failed.Model})
+	if len(g.Warnings) == 0 {
+		return fallen{}
 	}
-	return out
+	shown := next.Model + " on " + a.providerTitle(settings, next.Provider)
+	if len(g.Never()) > 0 {
+		host.Answered(g, models.AnsweredRefused)
+		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": Model guards in /settings never allow it (" +
+			warnedOf(g.Never()) + ")."}
+	}
+	if c, ok := a.asked(a.ctx, r); (!ok || !a.approvals.Answerable(c)) && len(g.Stopping()) > 0 {
+		host.Answered(g, models.AnsweredRefused)
+		return fallen{skip: true, note: "⚠ Skipped the fallback model " + shown + ": nobody is here to confirm it (" + warnedOf(g.Stopping()) + ")."}
+	}
+	return fallen{note: " Model guards warn of it: " + warnedOf(g.Warnings) + "."}
 }

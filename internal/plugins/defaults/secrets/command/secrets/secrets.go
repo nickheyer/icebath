@@ -6,18 +6,13 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"time"
 
 	commandconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 )
 
-const (
-	// Longest a helper may run while its setting holds zero, what that setting's Zero says; tight on purpose, a helper is fast and asks nothing
-	helperTimeout = 3 * time.Second
-	// Most a helper may print
-	maxOutput = 1 << 20
-)
+// Most a helper may print
+const maxOutput = 1 << 20
 
 // One NAME=value line, anchored so a blob of several never matches
 var line = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
@@ -80,11 +75,7 @@ func (source) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	if runtime.GOOS == "windows" {
 		return secrets.Failed("Your own command needs /bin/sh, which Windows does not have, so icebath skipped it.", secrets.NotConfigured)
 	}
-	timeout := f.Config.GetDuration(commandconfig.Helper)
-	if timeout <= 0 {
-		timeout = helperTimeout
-	}
-	out, ok := helper(ctx, command, timeout, f.Env)
+	out, ok := helper(ctx, command, f.Config.GetDuration(commandconfig.Helper), f.Env)
 	if !ok {
 		return secrets.Failed("Your helper command failed, so it set no variables. The log says how it ended.", secrets.Internal)
 	}

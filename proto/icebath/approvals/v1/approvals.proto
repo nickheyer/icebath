@@ -154,7 +154,7 @@ message ModeResponse {
 message SkipRequest {
   string session = 1;
   bool on = 2;
-  // Profile the session is of, the window's when empty, else the one in use
+  // Profile the session is of, the terminal's when empty, else the one in use
   string profile = 3;
 }
 

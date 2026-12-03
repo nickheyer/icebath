@@ -64,7 +64,7 @@ func (j *jobs) lift(provider string) tea.Cmd {
 	}
 	j.list.Confirm(cards.Question{Text: "Lift the hold on " + provider + "? Its jobs run again at the next look, and fail again if its limit " +
 		"did not lift yet.", Verb: "Lift"}, func() tea.Cmd {
-		j.hub.Busy("Lifting…")
+		j.hub.Busy("Lifting...")
 		return tui.Call(j.hub, func() (*cronv1.LiftResponse, error) {
 			return j.service.Lift(j.kit.Env.Ctx, &cronv1.LiftRequest{Profile: j.profile, Provider: provider})
 		}, func(response *cronv1.LiftResponse) tea.Cmd {

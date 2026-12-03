@@ -87,24 +87,17 @@ func (s Setting) described() []string {
 			lines = append(lines, lead+strings.Join(values, ", ")+".")
 		}
 	}
-	if s.Zero != "" {
-		zero, _ := yaml.Marshal(s.Zeroed())
-		lines = append(lines, strings.TrimSpace(string(zero))+" means: "+s.Zero+".")
+	if s.Kind() == Duration {
+		lines = append(lines, "In "+s.UnitName()+", or a length in s, m or h.")
 	}
-	if bounds := s.Bounds(); bounds != "" {
-		lines = append(lines, bounds+".")
-	}
-	switch {
-	case s.Kind() == Duration:
-		lines = append(lines, "In "+s.UnitName()+", or a length such as 30s or 5m.")
-		if s.Null != "" {
-			lines = append(lines, "Left out means: "+strs.Filled(strs.Capital(s.Null), NotSet)+".")
-		}
-	case s.Kind() == Number && Counting(s.Counts) != "":
-		lines = append(lines, Counting(s.Counts))
+	if takes := s.Takes(); takes != "" && (s.Kind() != Duration || s.Min != nil || s.Max != nil) {
+		lines = append(lines, strs.Capital(takes)+".")
 	}
 	if len(s.Env) > 0 {
 		lines = append(lines, "The "+strs.Or(s.Env)+" environment variable overrides it.")
+		if _, records := s.Default.([]any); s.Kind() == List && !records {
+			lines = append(lines, "Written as one text, as a variable holds it, the list is a JSON list, or "+s.Split.said()+".")
+		}
 	}
 	return lines
 }

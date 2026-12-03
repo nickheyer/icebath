@@ -39,13 +39,15 @@ type Loop struct {
 	Times int32 `protobuf:"varint,8,opt,name=times,proto3" json:"times,omitempty"`
 	// What ends a loop once the judge finds it met
 	Until string `protobuf:"bytes,9,opt,name=until,proto3" json:"until,omitempty"`
-	// When it comes back next, unset when it waits for the chat to sit idle or is not on
+	// When it comes back next, unset when it waits for the session to sit idle or is not on
 	Next *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=next,proto3" json:"next,omitempty"`
 	Last *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last,proto3" json:"last,omitempty"`
 	// Why it paused or ended
 	Reason string `protobuf:"bytes,12,opt,name=reason,proto3" json:"reason,omitempty"`
 	// A wakeup of it runs now
-	Running       bool `protobuf:"varint,13,opt,name=running,proto3" json:"running,omitempty"`
+	Running bool `protobuf:"varint,13,opt,name=running,proto3" json:"running,omitempty"`
+	// Folders its wakeups change without asking, besides the session's folder
+	Writable      []string `protobuf:"bytes,14,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -171,6 +173,13 @@ func (x *Loop) GetRunning() bool {
 	return false
 }
 
+func (x *Loop) GetWritable() []string {
+	if x != nil {
+		return x.Writable
+	}
+	return nil
+}
+
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile of the sessions, the one in use when empty
@@ -270,7 +279,8 @@ type SetLoopRequest struct {
 	// Most wakeups, zero for no end
 	Times int32 `protobuf:"varint,5,opt,name=times,proto3" json:"times,omitempty"`
 	// What ends it once the judge finds it met, empty for none
-	Until         string `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	Until         string   `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	Writable      []string `protobuf:"bytes,7,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -347,13 +357,21 @@ func (x *SetLoopRequest) GetUntil() string {
 	return ""
 }
 
+func (x *SetLoopRequest) GetWritable() []string {
+	if x != nil {
+		return x.Writable
+	}
+	return nil
+}
+
 type SetHeartbeatRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// How long the chat sits idle before it comes back, as typed, such as 10m
-	Every         string `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
-	Prompt        string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// How long the session sits idle before it comes back, as typed, such as 10m
+	Every         string   `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
+	Prompt        string   `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	Writable      []string `protobuf:"bytes,5,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -414,6 +432,13 @@ func (x *SetHeartbeatRequest) GetPrompt() string {
 		return x.Prompt
 	}
 	return ""
+}
+
+func (x *SetHeartbeatRequest) GetWritable() []string {
+	if x != nil {
+		return x.Writable
+	}
+	return nil
 }
 
 // The loop or the heartbeat of a session
@@ -480,7 +505,7 @@ func (x *LoopRequest) GetKind() string {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the chat would be told of it
+	// What the session would be told of it
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -527,7 +552,7 @@ var File_icebath_plugins_loops_v1_loops_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/loops/v1/loops.proto\x12\x18icebath.plugins.loops.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe4\x02\n" +
+	"$icebath/plugins/loops/v1/loops.proto\x12\x18icebath.plugins.loops.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x80\x03\n" +
 	"\x04Loop\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
@@ -542,23 +567,26 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\x04next\x12.\n" +
 	"\x04last\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x04last\x12\x16\n" +
 	"\x06reason\x18\f \x01(\tR\x06reason\x12\x18\n" +
-	"\arunning\x18\r \x01(\bR\arunning\"'\n" +
+	"\arunning\x18\r \x01(\bR\arunning\x12\x1a\n" +
+	"\bwritable\x18\x0e \x03(\tR\bwritable\"'\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"D\n" +
 	"\fListResponse\x124\n" +
-	"\x05loops\x18\x01 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops\"\x9e\x01\n" +
+	"\x05loops\x18\x01 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops\"\xba\x01\n" +
 	"\x0eSetLoopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
 	"\x05every\x18\x03 \x01(\tR\x05every\x12\x16\n" +
 	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x12\x14\n" +
 	"\x05times\x18\x05 \x01(\x05R\x05times\x12\x14\n" +
-	"\x05until\x18\x06 \x01(\tR\x05until\"w\n" +
+	"\x05until\x18\x06 \x01(\tR\x05until\x12\x1a\n" +
+	"\bwritable\x18\a \x03(\tR\bwritable\"\x93\x01\n" +
 	"\x13SetHeartbeatRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
 	"\x05every\x18\x03 \x01(\tR\x05every\x12\x16\n" +
-	"\x06prompt\x18\x04 \x01(\tR\x06prompt\"U\n" +
+	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x12\x1a\n" +
+	"\bwritable\x18\x05 \x03(\tR\bwritable\"U\n" +
 	"\vLoopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x12\n" +

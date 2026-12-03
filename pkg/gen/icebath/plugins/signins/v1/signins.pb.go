@@ -24,7 +24,7 @@ const (
 
 type MethodsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose extensions bring them, the window's when empty
+	// Profile whose extensions bring them, the terminal's when empty
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

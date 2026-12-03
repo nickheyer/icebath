@@ -13,7 +13,7 @@ import (
 
 type checks struct{}
 
-// Whether others can change the op program that 1Password's keys and logins pass through
+// Whether others can change the op program that 1Password's keys and accounts pass through
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
@@ -22,7 +22,7 @@ func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "onepassword.program", Title: "The program of 1Password", Run: program}}
 }
 
-// The op programs the settings name, for the keys of the profile and for the logins of the vault, each checked for others who could change
+// The op programs the settings name, for the keys of the profile and for the accounts of the vault, each checked for others who could change
 // it: it is handed the service account token and prints every secret
 func program(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding

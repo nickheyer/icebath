@@ -17,7 +17,7 @@ const (
 	charsPerToken     = 4
 )
 
-// Start of a summary icebath left in the conversation when it compacted it itself
+// Start of a summary icebath left in the session's messages when it compacted them itself
 const summaryStart = "[CONTEXT COMPACTION"
 
 // Input built around the newest compaction checkpoint the provider handed back: the checkpoints, then the newest messages of the person and

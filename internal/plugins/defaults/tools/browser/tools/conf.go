@@ -12,9 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Wait of a dialog whose setting is zero, which the setting's zero speaks of
-const defaultDialogTimeout = 5 * time.Minute
-
 // How long the browser may take to start and answer, which its setting holds at five seconds at least
 func commandTimeout(cfg *config.Config) time.Duration {
 	return cfg.GetDuration(browserconfig.CommandTimeout)
@@ -51,9 +48,6 @@ func tabMarker(cfg *config.Config) bool       { return cfg.GetBool(browserconfig
 // What a page's dialog gets and how long it waits for the agent
 func dialogPolicy(cfg *config.Config) (string, time.Duration) {
 	timeout := cfg.GetDuration(browserconfig.DialogTimeout)
-	if timeout <= 0 {
-		timeout = defaultDialogTimeout
-	}
 	policy := strings.TrimSpace(cfg.GetString(browserconfig.DialogPolicy))
 	switch policy {
 	case browserconfig.AutoDismiss, browserconfig.AutoAccept:

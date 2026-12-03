@@ -724,6 +724,11 @@ func (h *Packages) generation(ctx context.Context, cfg *config.Config, name, roo
 	if !explicit && !h.LazyAllowed(cfg) {
 		return "", refuseLazy(ctx, name, "its own Python environment, which is missing or out of date", false)
 	}
+	if !explicit {
+		if err := agreeTo(ctx, name, name, name+": its own Python environment"); err != nil {
+			return "", err
+		}
+	}
 	release, err := fsx.Lock(ctx, filepath.Join(root, installLock), -1)
 	if err != nil {
 		return "", err

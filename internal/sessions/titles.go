@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/rivo/uniseg"
+
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -22,9 +24,10 @@ const (
 	MaxTitle = 100
 	// Characters of the opening message a title is made from
 	titleInput = 1000
-	// Longest instant title, and longest one the model writes
-	derivedChars = 48
-	modelChars   = 80
+	// derivedCells is the widest instant title in terminal cells, as a Han character takes two.
+	derivedCells = 48
+	// Widest title the model writes, in terminal cells
+	modelChars = 80
 	// More words than this is an answer, not a title
 	titleWords     = 12
 	titleMaxTokens = 512
@@ -36,6 +39,7 @@ const (
 	TitleTask       = "title_generation"
 	TitleEnabled    = "enabled"
 	TitleUpgrade    = "model_upgrade_enabled"
+	TitleRetitle    = "retitle"
 	TitlePreferFast = "prefer_fast_model"
 	TitleLanguage   = "language"
 )
@@ -60,8 +64,7 @@ var controlWrappers = []string{"command-message", "command-name", "command-args"
 	"task-notification", "system-reminder", "ide_opened_file", "ide_selection"}
 
 // Starts of user messages icebath writes itself, which are never titled
-var machinePrefixes = []string{SummaryPrefix, "[Runtime note:", "[System note:", "[SYSTEM]",
-	"[System: The active model for this chat has changed to "}
+var machinePrefixes = []string{SummaryPrefix, "[Runtime note:", "[System note:", "[SYSTEM]"}
 
 var (
 	goodExamples = []string{"Fix login button on mobile", "Postgres connection pool exhaustion", "Friendly greeting"}
@@ -81,9 +84,11 @@ func (Titles) Tasks() []auxiliary.Task {
 		Name: TitleTask, Title: "Session titles", About: "The model that names new sessions", Order: 10, Timeout: 30, Critical: true,
 		Settings: []config.Setting{
 			{Key: TitleEnabled, Title: "Name new sessions", About: "Give each new session a title made from its first message.", Default: true},
-			{Key: TitleUpgrade, Title: "Improve with the model", About: "Replace the quick first title with one that the model writes.", Default: true},
-			{Key: TitleLanguage, Title: "Language", About: "The language that session titles are written in.", Default: "", Zero: "Your message's language"},
-			{Key: TitlePreferFast, Title: "Prefer a fast model", About: "Use a quicker model of the session's provider when there is one.", Default: false,
+			{Key: TitleUpgrade, Title: "Model titles", About: "Replace the first title with one the model writes, in a call that costs a little.",
+				Default: false},
+			{Key: TitleRetitle, Title: "Retitle", About: "Title the session again from its second and third messages.", Default: false},
+			{Key: TitleLanguage, Title: "Language", About: "The language that session titles are written in.", Default: "", Empty: true},
+			{Key: TitlePreferFast, Title: "Fast model", About: "Use a quicker model of the session's provider when there is one.", Default: false,
 				Advanced: true},
 		},
 	}}
@@ -188,26 +193,52 @@ func titleSource(message, preview string) string {
 	return strs.Head(message, budget) + pasteLabel + strs.Head(preview, rest)
 }
 
-// Instant title: the first line worth titling, cut at a word near 48 characters. Empty when nothing can be titled
+// DeriveTitle returns the instant title, the first line fit to title a session, cut near 48 cells.
+// It is empty when nothing can be titled.
 func DeriveTitle(message, preview string) string {
 	if strings.TrimSpace(preview) == "" && attachmentOnly(message) {
 		return ""
 	}
 	line := ""
 	for _, candidate := range strings.Split(titleSource(message, preview), "\n") {
-		if candidate = strings.TrimSpace(candidate); candidate != "" {
-			line = strs.Line(candidate)
+		if candidate = strs.Line(candidate); titleWorthy(candidate) {
+			line = candidate
 			break
 		}
 	}
-	if utf8.RuneCountInString(line) <= derivedChars {
+	if uniseg.StringWidth(line) <= derivedCells {
 		return line
 	}
-	cut := strs.Head(line, derivedChars)
-	if at := strings.LastIndex(cut, " "); at >= 0 && utf8.RuneCountInString(cut[:at]) > derivedChars/2 {
+	// The cut falls between two graphemes, and steps back to a space only where one is past half the width
+	cut := fitCells(line, derivedCells-len("..."))
+	if at := strings.LastIndex(cut, " "); at >= 0 && uniseg.StringWidth(cut[:at]) > derivedCells/2 {
 		cut = cut[:at]
 	}
-	return strings.TrimRight(cut, " ,.;:—-") + "…"
+	return strings.TrimRight(cut, " ,.;:—-") + "..."
+}
+
+// titleWorthy reports whether a line is fit to title a session.
+// Such a line holds a letter or a digit, and it is not a code fence or a paste heading.
+func titleWorthy(line string) bool {
+	if line == "" || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") || line == strings.TrimSpace(pasteLabel) {
+		return false
+	}
+	return strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
+}
+
+// fitCells returns the start of text that fits in cells, cut between two graphemes.
+func fitCells(text string, cells int) string {
+	rest, state, width, end := text, -1, 0, 0
+	for rest != "" {
+		var cluster string
+		var w int
+		cluster, rest, w, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		if width+w > cells {
+			break
+		}
+		width, end = width+w, end+len(cluster)
+	}
+	return text[:end]
 }
 
 // System prompt of the title model, in the language asked for or the user's
@@ -217,7 +248,7 @@ func titlePrompt(language string) string {
 		rule = "- Write the title in " + language + "."
 	}
 	var b strings.Builder
-	b.WriteString("You name chat sessions. Given the user's opening message, write a title that lets them find this conversation again in a list.\n\n" +
+	b.WriteString("You name sessions. Given the user's opening message, write a title that lets them find this session again in a list.\n\n" +
 		"Rules:\n" +
 		"- 3 to 7 words, sentence case (capitalize only the first word and proper nouns).\n" +
 		"- Name what the user wants DONE, not that they asked a question.\n" +
@@ -289,10 +320,13 @@ func dropTitlePrefix(text string) string {
 	return text
 }
 
-// Model title tidied: whitespace collapsed, quotes, a Title: prefix and trailing punctuation dropped, cut at 80 characters
+// Model title tidied: whitespace collapsed, quotes, a Title: prefix and trailing punctuation dropped, cut at 80 cells between graphemes
 func cleanTitle(text string) string {
 	title := strings.TrimRight(dropTitlePrefix(strings.TrimSpace(strings.Trim(strs.Line(text), `"'`))), ".!,;:")
-	return strs.Fit(title, modelChars, "...")
+	if uniseg.StringWidth(title) <= modelChars {
+		return title
+	}
+	return strings.TrimRightFunc(fitCells(title, modelChars-len("...")), unicode.IsSpace) + "..."
 }
 
 func titleEdges(title string) string {

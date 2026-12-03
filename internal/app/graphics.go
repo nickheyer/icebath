@@ -1,18 +1,17 @@
 package app
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 )
 
-// File in icebath's own folder of what each terminal of this computer was last found to draw and the way images were drawn in it, as its
-// windows told it, which the doctor and the report of the installation read; this computer's alone, as backgroundsFile is
+// File in the settings folder of what each terminal of this computer was last found to draw and the way images were drawn in it, which the
+// doctor and the report of the installation read
 const graphicsFile = "terminal-graphics.json"
 
 // What a terminal was found to draw as a window of it last told, and when
@@ -39,39 +38,33 @@ func (g Graphics) Key() string {
 	return key
 }
 
-// The file of what the terminals draw, empty where icebath has no folder
-func graphicsPath() string {
-	root, _, err := profile.Home()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(root, graphicsFile)
+// The file of what the terminals draw, in the settings folder
+func graphicsPath(dir string) string {
+	return filepath.Join(dir, graphicsFile)
 }
 
-// What each terminal of this computer was last found to draw, by the name its record is kept under; none where no window told it or the
-// file does not read
-func Drawn() map[string]Graphics {
-	kept := map[string]Graphics{}
-	if path := graphicsPath(); path != "" {
-		if data, err := os.ReadFile(path); err == nil {
-			json.Unmarshal(data, &kept)
-		}
+// What each terminal of this computer was last found to draw, by the name its record is kept under, as the settings folder keeps it; none
+// where no terminal told it or the file does not read
+func Drawn(dir string) map[string]Graphics {
+	kept, _ := fsx.ReadJSON[map[string]Graphics](graphicsPath(dir))
+	if kept == nil {
+		kept = map[string]Graphics{}
 	}
 	return kept
 }
 
-// Keeps what the window's terminal was found to draw and the way images are drawn in it, for the doctor and the report of the installation
+// Keeps what the terminal was found to draw and the way images are drawn in it, for the doctor and the report of the installation, under
+// the lock of the file so no other terminal's record is lost
 func (a *App) rememberGraphics(report gfx.Report) {
-	path := graphicsPath()
-	if path == "" {
-		return
-	}
-	a.graphics.Lock()
-	defer a.graphics.Unlock()
-	kept := Drawn()
 	record := Graphics{Report: report, At: time.Now()}
-	kept[record.Key()] = record
-	if data, err := json.Marshal(kept); err == nil {
-		fsx.Write(path, data, 0o600)
+	err := fsx.UpdateJSON(graphicsPath(a.config.Dir()), 0o600, func(kept *map[string]Graphics) error {
+		if *kept == nil {
+			*kept = map[string]Graphics{}
+		}
+		(*kept)[record.Key()] = record
+		return nil
+	})
+	if err != nil {
+		log.Debug().Err(err).Msg("What the terminal draws was not kept for the doctor")
 	}
 }

@@ -176,7 +176,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		return nil, fmt.Errorf("The BlueBubbles server at %s can't be reached: %w. Check Server in /settings imessage.", s.base, err)
 	}
 	s.private = info.Private && (info.Helper == nil || *info.Helper)
-	path := strs.Filled(cfg.GetString(bluebubblesconfig.WebhookPath), "/bluebubbles-webhook")
+	path := strings.TrimSpace(cfg.GetString(bluebubblesconfig.WebhookPath))
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}

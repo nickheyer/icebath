@@ -1,4 +1,4 @@
-// How the chat shows the calls of the tools extensions register, whose results icebath knows nothing of: by the content types of MCP
+// How a window shows the calls of the tools extensions register, whose results icebath knows nothing of: by the content types of MCP
 package app
 
 import (

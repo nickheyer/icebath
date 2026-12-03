@@ -24,7 +24,7 @@ func Register(cfg *config.Config) {
 				Help: "After the last reply the discussion pauses, and Continue in the room gives it as many again.", Default: 10,
 				Counts: "replies", Least: config.Num(1), Most: config.Num(most), Advanced: true},
 			{Key: Profiles, Title: "Allowed profiles", About: "Profiles a new room may seat as members.",
-				Help: "A room made before keeps the members it has.", Default: []string{}, Zero: "Any profile", Options: profiles(cfg)},
+				Help: "A room made before keeps the members it has.", Default: []string{}, Empty: true, Options: profiles(cfg)},
 		},
 	}})
 }

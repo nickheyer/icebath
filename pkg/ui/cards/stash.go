@@ -29,7 +29,7 @@ const (
 	// Bytes of the text of the chips the stash keeps over its prompts as it is read, the newest prompts first, older chips going back to
 	// their labels alone
 	stashChipBytes = 4 << 20
-	// How long the stash of a session no chat bound since is kept on disk
+	// How long the stash of a session no window bound since is kept on disk
 	stashKept = 90 * 24 * time.Hour
 )
 
@@ -222,8 +222,8 @@ func StashPreview(text string, width int) string {
 	flat := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
 	flat = strings.NewReplacer("\n", " ⏎ ", "\t", " ").Replace(flat)
 	flat = strings.Join(strings.Fields(flat), " ")
-	if runes := []rune(flat); width > 1 && len(runes) > width {
-		return string(runes[:width-1]) + "…"
+	if runes := []rune(flat); width > 3 && len(runes) > width {
+		return string(runes[:width-3]) + "..."
 	}
 	return flat
 }
@@ -316,7 +316,7 @@ func (c *Composer) draftStashed() Stashed {
 }
 
 // Binds the stash to the file of the session under dir, either empty keeping it in memory alone. What was put aside while no file was
-// bound moves to the session; the session's own prompts are read off the UI loop and put under them, and the stashes of sessions no chat
+// bound moves to the session; the session's own prompts are read off the UI loop and put under them, and the stashes of sessions no window
 // bound for three months are let go of. A ghost session keeps its stash in memory
 func (c *Composer) StashIn(dir, session string) tea.Cmd {
 	path := ""

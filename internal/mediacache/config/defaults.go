@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Retention, Title: "File keeping", About: "How long the files people send are kept for the agent to read.",
 				Help:    "Images, recordings, videos, documents and screenshots that nothing touched for this long are deleted, once an hour.",
-				Default: 24 * time.Hour, Zero: "For good", Min: config.Bound(0), Advanced: true},
+				Default: 24 * time.Hour, Empty: true, Min: config.Bound(0), Advanced: true},
 		},
 	}})
 }

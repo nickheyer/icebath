@@ -37,8 +37,8 @@ func outside(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 	return []security.Finding{{Severity: security.Medium, Title: "Files outside a session's folder are attached without asking",
 		About: "Whatever writes a message in this app or a code editor, a pasted text among them, can have the agent read any file you can " +
 			"read by naming it with @file, such as keys and settings elsewhere in your home.",
-		Fix:     "Set Paths outside the folder to Ask first under References in /settings.",
-		Repairs: "Sets Paths outside the folder to Ask first.",
+		Fix:     "Set Outside paths to Ask first under References in /settings.",
+		Repairs: "Sets Outside paths to Ask first.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Change(referencesconfig.Outside, referencesconfig.OutsideAsk); err != nil {
 				return "", err

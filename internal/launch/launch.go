@@ -17,6 +17,25 @@ import (
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
 )
 
+type folderKey struct{}
+
+// Context of a launch that works in the folder, such as a worktree, without changing the process's working folder
+func WithFolder(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, folderKey{}, dir)
+}
+
+// Folder the launch works in: the one WithFolder set, else the process's working folder; empty when neither can be read
+func Folder(ctx context.Context) string {
+	if dir, ok := ctx.Value(folderKey{}).(string); ok && dir != "" {
+		return dir
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
 // A flag of the launch
 type Flag struct {
 	// Spellings, such as -w and --worktree

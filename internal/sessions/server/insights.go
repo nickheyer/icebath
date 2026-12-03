@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -67,7 +68,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 
 // What the answer says of a session insights name, of the profile named
 func sessionOf(profile string, s insights.Session) *sessionsv1.Session {
-	return &sessionsv1.Session{Id: s.ID, Title: s.Title, Profile: profile, Source: s.Source, CreatedSource: s.Created, Model: s.Model,
+	return &sessionsv1.Session{Id: s.ID, Title: s.Title, Profile: profile, Source: cmp.Or(s.Created, s.Source), Surface: s.Source, Model: s.Model,
 		Provider: s.Provider, Directory: s.Folder, Created: stamp(s.Started), Ended: stamp(s.Ended), Messages: s.Messages, ToolCalls: s.ToolCalls,
 		Usage: &sessionsv1.Usage{ApiCalls: s.Usage.Calls, Input: s.Usage.Input, Output: s.Usage.Output, CacheRead: s.Usage.CacheRead,
 			CacheWrite: s.Usage.CacheWrite, Reasoning: s.Usage.Reasoning, EstimatedCost: s.Usage.Cost, ActualCost: s.Usage.Actual,

@@ -148,11 +148,12 @@ func (r report) speeds(cfg *config.Config, instance provider.Instance, model str
 			continue
 		}
 		price, known := r.models.TierPrice(cfg, route, tier)
-		if !known || price.Input == "" || price.Output == "" {
+		in, out := models.PerMillion(price.Input), models.PerMillion(price.Output)
+		if !known || in == "" || out == "" {
 			said, mark = append(said, provider.TierWord(tier)+" at a price not known"), status.Warn
 			continue
 		}
-		said = append(said, provider.TierWord(tier)+" "+models.PerMillion(price.Input)+" in and "+models.PerMillion(price.Output)+" out")
+		said = append(said, provider.TierWord(tier)+" "+in+" in and "+out+" out")
 	}
 	if len(said) == 0 {
 		return status.Row{}, false
@@ -231,11 +232,11 @@ func accountRow(cfg *config.Config, account *providerv1.Account, instance provid
 
 // Row saying whether the provider lists its models when asked now, and how many
 func (r report) answers(ctx context.Context, ask status.Ask, instance provider.Instance) status.Row {
-	route, err := r.credentials.Look().Peek(instance, "")
+	viewed, err := r.credentials.View(instance, "", "", nil)
 	if err != nil {
 		return status.Row{Label: "Answers", Value: "No", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
 	}
-	catalog := r.models.Catalog(ctx, ask.Config, route, true)
+	catalog := r.models.Catalog(ctx, ask.Config, viewed.Route, true)
 	switch unlisted := catalog.Unlisted; {
 	case len(catalog.IDs) > 0 && !catalog.Fallback:
 		return status.Row{Label: "Answers", Value: "Yes, it lists " + strs.Count(len(catalog.IDs), "model"), Mark: status.Good}

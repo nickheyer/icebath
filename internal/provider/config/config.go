@@ -5,10 +5,15 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
 // Providers of a profile, each under its name
 const Key = "providers"
+
+// The item of a provider's Models that offers none of its models in the model list, the models after it kept for when it is listed
+// again; it starts with @, which no model id does
+const NoModels = "@none"
 
 // Names of the settings of one provider, below its name
 const (
@@ -17,19 +22,16 @@ const (
 	Title        = "title"
 	BaseURL      = "base_url"
 	DefaultModel = "default_model"
-	Models       = "models"
+	// The models of the provider the model list offers: every one when empty, those listed, or none while the list holds NoModels
+	Models = "models"
 	// Account in use
 	Account = "account"
 	// Accounts, each under its name, keeping its title and the fields of the kind
 	Accounts = "accounts"
 	// API key of an account
 	APIKeyField = "api_key"
-	// Tokens its models take in at once, over what icebath finds
-	ContextLength = "context_length"
 	// Provider of the models.dev registry whose details its models take, for an endpoint of one's own
 	CatalogProvider = "catalog_provider"
-	// Order the accounts of a rotation are taken in
-	Strategy = "strategy"
 	// What a provider held to one account does once that account reaches its limit
 	OnExhausted = "on_exhausted"
 	// Places its credential may not come from: environment variables and other programs, by name
@@ -57,16 +59,8 @@ const (
 	Args    = "args"
 )
 
-// Value of Account that rotates through the accounts marked for rotation
+// Value of Account that has the accounts marked to take turns take turns, each new session taking the one with the fewest sessions on it
 const Rotation = "@rotate"
-
-// Strategies of a rotation
-const (
-	FillFirst  = "fill_first"
-	RoundRobin = "round_robin"
-	LeastUsed  = "least_used"
-	Random     = "random"
-)
 
 // What a provider held to one account does at its limit
 const (
@@ -89,64 +83,39 @@ const (
 	SignIn        = "sign_in"
 	SignInKept    = "sign_in_kept"
 	SignInExpires = "sign_in_expires"
-	// What icebath last found of the account's limits
-	Status = "status"
-	// Requests made with the account, and when the last one went out in Unix milliseconds, which least_used and round_robin read
-	Requests = "requests"
-	Used     = "used"
 )
 
-var strategies = []config.Option{
-	{Value: FillFirst, Title: "Fill first", About: "Use one account until it runs out, then the next"},
-	{Value: RoundRobin, Title: "Round robin", About: "Take turns, one request each"},
-	{Value: LeastUsed, Title: "Least used", About: "Pick the account used least"},
-	{Value: Random, Title: "Random", About: "Pick any account in the rotation"},
-}
-
-// Strategies a rotation can take
-func Strategies() []config.Option {
-	return slices.Clone(strategies)
-}
-
-// Settings of a provider for the accounts it rotates through and the places its credential may not come from, each changed on the
+// Settings of a provider for what it does when an account runs out and the places its credential may not come from, each changed on the
 // provider's page
 func Rotations() []config.Setting {
 	return []config.Setting{
-		{Key: Strategy, Title: "Rotation", About: "Which account is used next when several take turns.", Default: FillFirst, Options: Strategies,
-			Custom: true},
 		{Key: OnExhausted, Title: "When an account runs out", About: "What happens when the account in use reaches its limit.", Default: Fail,
-			Custom: true, Options: config.Options(config.Option{Value: Fail, Title: "Stop", About: "Stop and say so"},
+			Custom: true, Options: config.Options(config.Option{Value: Fail, Title: "Stop"},
 				config.Option{Value: Rotate, Title: "Move on", About: "Go on with the other accounts"})},
-		{Key: Ignored, Title: "Left out", About: "Variables and programs that the provider takes no key or sign-in from.", Default: []string{},
-			Internal: true, Custom: true},
+		{Key: Ignored, Title: "Left out", About: "Variables and programs the provider takes no key or sign-in from.", Default: []string{},
+			Split: config.SplitLines, Internal: true, Custom: true},
 	}
 }
 
-// Fields every account keeps besides those of its kind: its taking turns, its place, what icebath found of its limits, and the program
-// whose sign-in it uses when it uses one, each changed on the account's page
+// Fields every account keeps besides those of its kind: its taking turns, its place, and the program whose sign-in it uses when it uses
+// one, each changed on the account's page
 func Kept(keyed bool) []config.Setting {
 	settings := []config.Setting{
 		{Key: InRotation, Title: "Takes turns", About: "Take turns with the other accounts of this provider that take turns.", Default: false, Custom: true},
-		{Key: Program, Title: "Program", About: "The program whose sign-in on this computer this account uses.", Default: "", Zero: "None",
+		{Key: Program, Title: "Program", About: "The program on this computer whose sign-in this account uses.", Default: "", Empty: true,
 			Internal: true, Custom: true},
 		{Key: Priority, Title: "Order", About: "The place among the accounts of this provider, lowest tried first.", Default: 0, Internal: true,
 			Custom: true},
-		{Key: Status, Title: "Limits", About: "What icebath last found out about the limits of this account.", Default: map[string]any{},
+		{Key: SignIn, Title: "Signed in with", About: "The extension this account was signed in with.", Default: "", Empty: true,
 			Internal: true, Custom: true},
-		{Key: Requests, Title: "Requests", About: "How many requests were made with this account.", Default: 0, Counts: "requests", Internal: true,
-			Custom: true},
-		{Key: Used, Title: "Last used", About: "When the last request with this account went out.", Help: "A time in Unix milliseconds.", Default: 0,
-			Internal: true, Custom: true},
-		{Key: SignIn, Title: "Signed in with", About: "The sign-in of an extension this account was signed in with.", Default: "", Zero: "None",
-			Internal: true, Custom: true},
-		{Key: SignInKept, Title: "Sign-in state", About: "What the sign-in of an extension keeps to renew this account.", Default: "",
+		{Key: SignInKept, Title: "Sign-in state", About: "What the extension keeps to renew this account.", Default: "",
 			Secret: true, Internal: true, Custom: true},
-		{Key: SignInExpires, Title: "Key expires", About: "When the key a sign-in of an extension gave stops working.",
-			Help: "A time in Unix milliseconds.", Default: 0, Zero: "Never", Counts: config.Plain, Internal: true, Custom: true},
+		{Key: SignInExpires, Title: "Key expires", About: "When the key from the extension stops working.",
+			Help: "A time in Unix milliseconds.", Default: 0, Empty: true, Least: config.Num(1), Counts: config.Plain, Internal: true, Custom: true},
 	}
 	if keyed {
 		settings = append(settings, config.Setting{Key: KeyEnv, Title: "Variable", About: "The environment variable that holds the API key.",
-			Help: "Read in place of an API key kept here, such as ANTHROPIC_API_KEY.", Default: "", Custom: true})
+			Help: "Read in place of an API key kept here.", Default: "", Custom: true})
 	}
 	return settings
 }
@@ -187,53 +156,53 @@ func Instance(kind, title, base, baseEnv, model string, own bool, accounts func(
 		{Key: Type, Title: "Kind", About: "The kind of provider this is.", Default: kind, Internal: true, Custom: true},
 		{Key: Title, Title: "Name", About: "The name this provider is shown by.", Default: title, Custom: true},
 		{Key: DefaultModel, Title: "Default model", About: "The model used when no other is picked.", Default: model, Picks: PickModel, Custom: true},
-		{Key: Models, Title: "Models", About: "The models of this provider that the model list offers.", Default: []string{}, Zero: "All",
-			Picks: PickModel, Custom: true},
+		{Key: Models, Title: "Models", About: "The models of this provider that the model list offers.",
+			Help: "Empty offers every model the provider lists.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true},
 		{Key: Account, Title: "Account used", About: "Which account requests are made with.", Default: "", Names: accounts, Picks: PickAccount,
 			Custom: true, Options: func() []config.Option {
-				return append([]config.Option{{Title: "Every account in order", About: "The first that works, then the next when one runs out"},
+				return append([]config.Option{{Title: "In order", About: "The first that works, then the next when one runs out"},
 					{Value: Rotation, Title: "Take turns", About: "The accounts that take turns, in the rotation order"}}, accounts()...)
 			}},
 		{Key: BaseURL, Title: "Address", About: "The address that requests to this provider are sent to.",
-			Help: "It starts with http:// or https://. The server's own documentation may call it the Base URL.", Default: base, Env: env,
-			Custom: own, Advanced: !own},
-		{Key: APIMode, Title: "Request format", About: "Which API the requests to this provider use.", Default: "", Options: Modes, Advanced: true},
-		{Key: ContextLength, Title: "Context window", About: "How much text the models of this provider can read at once.",
-			Help: "Set this only when icebath gets the size wrong.", Default: 0, Zero: "Automatic", Counts: "tokens", Least: config.Num(0), Advanced: true},
+			Help: "The server's own documentation may call it the Base URL.", Default: base, Env: env, Custom: own, Advanced: !own},
+		{Key: APIMode, Title: "Request format", About: "Which API the requests to this provider use.",
+			Help: "Empty picks one by the provider and the model.", Default: "", Empty: true, Options: Modes, Advanced: true},
 		{Key: RequestTimeout, Title: "Timeout", About: "How long one request may take before it is given up.", Default: time.Duration(0),
-			Zero: "As in Connections", Advanced: true},
-		{Key: StaleTimeout, Title: "Silence", About: "How long a reply may stay silent before the request is sent again.", Default: time.Duration(0),
-			Zero: "As in Connections", Advanced: true},
+			Empty: true, Follows: transportconfig.APITimeout, Min: config.Bound(time.Second), Advanced: true},
+		{Key: StaleTimeout, Title: "Silence", About: "How long a reply may stay silent before the request is sent again.",
+			Help: "Empty works one out from the request, as Connections says.", Default: time.Duration(0), Empty: true,
+			Min: config.Bound(time.Second), Advanced: true},
 		{Key: ModelTimeouts, Title: "Limits by model", About: "Time limits for single models of this provider.", Default: map[string]any{}, Advanced: true,
 			Custom: true, Entry: &config.Entry{Noun: "model", Name: "Model", Fields: []config.Setting{
-				{Key: ModelRequestTimeout, Title: "Timeout", About: "How long one request to this model may take.", Default: 0,
-					Zero: "As the provider", Counts: "seconds"},
-				{Key: ModelStaleTimeout, Title: "Silence", About: "How long a reply of this model may stay silent.", Default: 0,
-					Zero: "As the provider", Counts: "seconds"},
+				{Key: ModelRequestTimeout, Title: "Timeout", About: "How long one request to this model may take.", Help: "Empty takes the provider's.",
+					Default: 0, Empty: true,
+					Least: config.Num(1), Counts: "seconds"},
+				{Key: ModelStaleTimeout, Title: "Silence", About: "How long a reply of this model may stay silent.", Help: "Empty takes the provider's.",
+					Default: 0, Empty: true,
+					Least: config.Num(1), Counts: "seconds"},
 			}}},
 		{Key: CACert, Title: "CA certificate", About: "A PEM file of authorities that the server's certificate is checked against.",
 			Help: "Used besides the authorities this computer trusts.", Default: "", Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
 		{Key: VerifyTLS, Title: "Check certificate", About: "Check the TLS certificate of the server.",
 			Help: "Turn this off only for a server of your own whose certificate nothing vouches for.", Default: true, Advanced: true},
 		{Key: ExtraHeaders, Title: "Headers", About: "Headers sent with every request to this provider.",
-			Help: "A header set here goes over the built-in one of the same name, except those icebath sets itself, such as the key and the " +
-				"API version. Write ${NAME} for a secret kept in the vault.", Default: map[string]any{}, Advanced: true,
+			Help: "A header set here goes over the built-in one of the same name, except those icebath sets itself. Write ${NAME} for a " +
+				"secret kept in the vault.", Default: map[string]any{}, Advanced: true,
 			Entry: &config.Entry{Noun: "header", Name: "Header name", IgnoreCase: true, Fields: []config.Setting{
 				{Title: "Value", About: "The text the header carries.", Default: ""}}}},
 		{Key: ExtraQuery, Title: "Query", About: "Query parameters added to the address of every request to this provider.",
-			Help: "A gateway in front of the model may ask for them, such as a version or a route. Write ${NAME} for a secret kept in " +
+			Help: "A gateway in front of the model may ask for them. Write ${NAME} for a secret kept in " +
 				"the vault.", Default: map[string]any{}, Advanced: true,
 			Entry: &config.Entry{Noun: "parameter", Name: "Parameter name", Fields: []config.Setting{
 				{Title: "Value", About: "The text the parameter carries.", Default: ""}}}},
 		{Key: AffinityHeader, Title: "Affinity", About: "The header that tells the session ID to a server that keeps each session in one place.",
-			Default: "", Zero: "Not sent", Advanced: true},
+			Default: "", Empty: true, Advanced: true},
 	}
 }
 
 // APIs a provider's requests can take
 func Modes() []config.Option {
 	return []config.Option{
-		{Title: "Automatic", About: "Picked from the provider and the model"},
 		{Value: "chat_completions", Title: "OpenAI chat completions"},
 		{Value: "codex_responses", Title: "OpenAI responses"},
 		{Value: "anthropic_messages", Title: "Anthropic messages"},

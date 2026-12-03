@@ -77,8 +77,14 @@ type Link struct {
 	// The connection the sessions handed to the app and claimed by an icebath that ended were last put back to waiting for, by since
 	// when it stood (handoff.go)
 	reclaimed time.Time
+	// Sessions handed to the app whose icebath still let go of them when they were claimed, by when that was first found (handoff.go)
+	awaited map[string]time.Time
 	// What the connection waits on the person for, such as a code to type on their phone, empty for nothing
 	note string
+	// needs is the program the app waits for before it connects, or empty (Needs)
+	needs string
+	// remedy is the switch the app's row offers to turn on so it connects, or nil (Offers)
+	remedy *Remedy
 	// Listeners the adapter serves on, closed with the connection
 	servers []*http.Server
 	// Ids of the messages last seen, oldest first
@@ -103,6 +109,27 @@ type Link struct {
 	// answer chats through this one with, by profile (profiles.go)
 	parent *Link
 	lent   map[string]*Link
+	// woken wakes the link's catch-up loop when a chat falls behind (follow.go)
+	woken chan struct{}
+}
+
+// wakes returns the channel the link's catch-up loop wakes on, made on first use.
+func (l *Link) wakes() chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.woken == nil {
+		l.woken = make(chan struct{}, 1)
+	}
+	return l.woken
+}
+
+// late has the chat brought up to its session again once its wait is over, and wakes the catch-up loop to time it.
+func (l *Link) late(r *route) {
+	r.late()
+	select {
+	case l.wakes() <- struct{}{}:
+	default:
+	}
 }
 
 // Name of the profile the connection is of
@@ -299,6 +326,31 @@ func (l *Link) Tell(text string) {
 	}
 }
 
+// Needs marks the app as waiting for the program, which the chat apps page installs on a key press.
+// The app's state says it, and the next connection made clears it.
+func (l *Link) Needs(program string) {
+	l.mu.Lock()
+	l.needs = program
+	l.mu.Unlock()
+}
+
+// Remedy is a switch of an app's settings that may let it connect, which the app's row turns on.
+type Remedy struct {
+	// Key is the switch's setting.
+	Key string
+	// State is the row's state while the remedy is offered.
+	State string
+	// Ask is the question asked before the switch is turned on.
+	Ask string
+}
+
+// Offers puts the remedy on the app's row until the next connection made.
+func (l *Link) Offers(remedy Remedy) {
+	l.mu.Lock()
+	l.remedy = &remedy
+	l.mu.Unlock()
+}
+
 // Says the connection fell and does not come back on its own, such as a token the app took away: the host closes it and connects again
 // after a wait, no sooner than the time a Later names
 func (l *Link) Lost(err error) {
@@ -471,6 +523,10 @@ type Status struct {
 	Problem string
 	// What the connection waits on the person for, empty for nothing
 	Note string
+	// Needs is the program the app waits for before it connects, or empty
+	Needs string
+	// Remedy is the switch the app's row offers to turn on so it connects, or nil
+	Remedy *Remedy
 	// Since when it stands so, and when a failed one is tried again
 	Since, Next time.Time
 	// Account the connection is signed in as, as far as the app told
@@ -772,6 +828,8 @@ func (g *Gateway) connect(link *Link) {
 		return
 	}
 	link.conn, link.state, link.problem, link.since, link.tries, link.next = result.conn, Connected, "", time.Now(), 0, time.Time{}
+	// A connection made got past the program it needed and the switch it lacked
+	link.needs, link.remedy = "", nil
 	link.mu.Unlock()
 	g.counted(linkKey{link.Profile(), link.Platform.Name}, true)
 	link.Log().Info().Msg("A chat app is connected")
@@ -879,6 +937,7 @@ func (g *Gateway) Statuses(profile string) []Status {
 		if link, ok := g.linked(cfg.Profile(), platform.Name); ok {
 			link.mu.Lock()
 			status.State, status.Problem, status.Since, status.Next, status.Note = link.state, link.problem, link.since, link.next, link.note
+			status.Needs, status.Remedy = link.needs, link.remedy
 			status.Tries = link.tries
 			conn := link.conn
 			link.mu.Unlock()

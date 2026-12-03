@@ -52,7 +52,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := accessv1connect.NewAccessServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupSafety,
 		Order:   52,
 		Title:   "People",
 		Short:   "Who may write to your chat apps, and the strangers who wait to be let in",
@@ -150,7 +150,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"hub.add":    func(*cards.List, int) tea.Cmd { return p.add() },
 			"hub.remove": p.with(p.remove),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the people…")
+				p.hub.Busy("Reading the people...")
 				return p.load(nil)
 			},
 			"pairing.approve": p.with(p.approve),
@@ -161,7 +161,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the people…")
+	p.hub.Busy("Reading the people...")
 	var then func() tea.Cmd
 	switch argument = strings.TrimSpace(argument); argument {
 	case "":
@@ -508,7 +508,7 @@ func (p *page) approve(r row) tea.Cmd {
 	if r.pairing == nil {
 		return nil
 	}
-	return act(p, "Approving…", func() (*accessv1.PersonResponse, error) {
+	return act(p, "Approving...", func() (*accessv1.PersonResponse, error) {
 		return p.service.Approve(p.kit.Env.Ctx, &accessv1.ApproveRequest{Profile: p.profile, Platform: r.pairing.GetPlatform(),
 			Id: r.pairing.GetId()})
 	}, p.approved)
@@ -522,7 +522,7 @@ func (p *page) approved(response *accessv1.PersonResponse) (string, bool) {
 
 // Approves the request a typed code proves
 func (p *page) redeem(code string) tea.Cmd {
-	return act(p, "Approving…", func() (*accessv1.PersonResponse, error) {
+	return act(p, "Approving...", func() (*accessv1.PersonResponse, error) {
 		return p.service.Approve(p.kit.Env.Ctx, &accessv1.ApproveRequest{Profile: p.profile, Code: code})
 	}, p.approved)
 }
@@ -530,10 +530,9 @@ func (p *page) redeem(code string) tea.Cmd {
 // Asks for a pairing code and approves the request it proves
 func (p *page) code() tea.Cmd {
 	return p.hub.Push(cards.NewForm(p.kit.Env, cards.FormSpec{
-		Title: "Pairing code",
-		Intro: []string{"Type the code a stranger was given by a chat app and sent you."},
-		Fields: []cards.Field{{ID: "code", Label: "Code", Required: true, Placeholder: "ABCD2345",
-			Help: "Spaces, dashes and small letters are fine."}},
+		Title:  "Pairing code",
+		Intro:  []string{"Type the code a stranger was given by a chat app and sent you."},
+		Fields: []cards.Field{{ID: "code", Label: "Code", Required: true}},
 		Submit: "Approve",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			return p.redeem(strings.TrimSpace(values["code"]))
@@ -570,7 +569,7 @@ func (p *page) add() tea.Cmd {
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			request := &accessv1.PersonRequest{Profile: p.profile, Platform: values["platform"], User: strings.TrimSpace(values["user"]),
 				Name: strings.TrimSpace(values["name"])}
-			return act(p, "Adding…", func() (*accessv1.PersonResponse, error) { return p.service.Add(p.kit.Env.Ctx, request) }, p.approved)
+			return act(p, "Adding...", func() (*accessv1.PersonResponse, error) { return p.service.Add(p.kit.Env.Ctx, request) }, p.approved)
 		},
 	}))
 }
@@ -582,7 +581,7 @@ func (p *page) remove(r row) tea.Cmd {
 		name := cmp.Or(r.pairing.GetName(), r.pairing.GetUser())
 		p.list.Confirm(cards.Question{Text: "Deny " + name + "? The code stops working, and they may ask again later.", Verb: "Deny",
 			Deletes: true}, func() tea.Cmd {
-			return act(p, "Denying…", func() (*accessv1.DenyResponse, error) {
+			return act(p, "Denying...", func() (*accessv1.DenyResponse, error) {
 				return p.service.Deny(p.kit.Env.Ctx, &accessv1.DenyRequest{Profile: p.profile, Platform: r.pairing.GetPlatform(),
 					Id: r.pairing.GetId()})
 			}, func(*accessv1.DenyResponse) (string, bool) { return "Denied " + name + ".", false })
@@ -591,7 +590,7 @@ func (p *page) remove(r row) tea.Cmd {
 		name := cmp.Or(r.person.GetName(), r.person.GetUser())
 		p.list.Confirm(cards.Question{Text: "Unblock " + name + "? They are a stranger to " + p.title(r.person.GetPlatform()) + " again.",
 			Verb: "Unblock"}, func() tea.Cmd {
-			return act(p, "Unblocking…", func() (*accessv1.PersonResponse, error) {
+			return act(p, "Unblocking...", func() (*accessv1.PersonResponse, error) {
 				return p.service.Unblock(p.kit.Env.Ctx, &accessv1.PersonRequest{Profile: p.profile, Platform: r.person.GetPlatform(),
 					User: r.person.GetUser()})
 			}, func(*accessv1.PersonResponse) (string, bool) { return "Unblocked " + name + ".", false })
@@ -602,7 +601,7 @@ func (p *page) remove(r row) tea.Cmd {
 		name := cmp.Or(r.person.GetName(), r.person.GetUser())
 		p.list.Confirm(cards.Question{Text: "Revoke " + name + "? " + p.title(r.person.GetPlatform()) + " stops answering them.", Verb: "Revoke",
 			Deletes: true}, func() tea.Cmd {
-			return act(p, "Revoking…", func() (*accessv1.RevokeResponse, error) {
+			return act(p, "Revoking...", func() (*accessv1.RevokeResponse, error) {
 				return p.service.Revoke(p.kit.Env.Ctx, &accessv1.PersonRequest{Profile: p.profile, Platform: r.person.GetPlatform(),
 					User: r.person.GetUser()})
 			}, func(revoked *accessv1.RevokeResponse) (string, bool) {
@@ -625,7 +624,7 @@ func (p *page) block(r row) tea.Cmd {
 		name := cmp.Or(r.pairing.GetName(), r.pairing.GetUser())
 		p.list.Confirm(cards.Question{Text: "Block " + name + "? " + p.title(r.pairing.GetPlatform()) + " never answers them again.",
 			Verb: "Block", Deletes: true}, func() tea.Cmd {
-			return act(p, "Blocking…", func() (*accessv1.DenyResponse, error) {
+			return act(p, "Blocking...", func() (*accessv1.DenyResponse, error) {
 				return p.service.Deny(p.kit.Env.Ctx, &accessv1.DenyRequest{Profile: p.profile, Platform: r.pairing.GetPlatform(),
 					Id: r.pairing.GetId(), Block: true})
 			}, func(*accessv1.DenyResponse) (string, bool) { return "Blocked " + name + ".", false })
@@ -634,7 +633,7 @@ func (p *page) block(r row) tea.Cmd {
 		name := cmp.Or(r.person.GetName(), r.person.GetUser())
 		p.list.Confirm(cards.Question{Text: "Block " + name + "? " + p.title(r.person.GetPlatform()) + " never answers them again, whatever " +
 			"lets them in.", Verb: "Block", Deletes: true}, func() tea.Cmd {
-			return act(p, "Blocking…", func() (*accessv1.PersonResponse, error) {
+			return act(p, "Blocking...", func() (*accessv1.PersonResponse, error) {
 				return p.service.Block(p.kit.Env.Ctx, &accessv1.PersonRequest{Profile: p.profile, Platform: r.person.GetPlatform(),
 					User: r.person.GetUser(), Name: r.person.GetName()})
 			}, func(*accessv1.PersonResponse) (string, bool) { return "Blocked " + name + ".", false })
@@ -649,7 +648,7 @@ func (p *page) block(r row) tea.Cmd {
 func (p *page) clear() tea.Cmd {
 	p.list.Confirm(cards.Question{Text: "Clear every pairing code that waits? A stranger who writes again gets a new one.", Verb: "Clear",
 		Deletes: true}, func() tea.Cmd {
-		return act(p, "Clearing…", func() (*accessv1.ClearResponse, error) {
+		return act(p, "Clearing...", func() (*accessv1.ClearResponse, error) {
 			return p.service.Clear(p.kit.Env.Ctx, &accessv1.ClearRequest{Profile: p.profile})
 		}, func(cleared *accessv1.ClearResponse) (string, bool) {
 			return "Cleared " + strs.Count(int(cleared.GetCleared()), "code") + ".", false

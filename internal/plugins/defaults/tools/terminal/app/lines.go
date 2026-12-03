@@ -25,21 +25,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Most characters of a running line's output a chat holds, its end
+// Most characters of a running line's output a window holds, its end
 const held = 64 << 10
 
-// Rows of output a line shows in a chat, its last ones, the rest counted above them
+// Rows of output a line shows in a window, its last ones, the rest counted above them
 const shownRows = 40
 
-// Runs the lines a person types in a chat after a !, in their own shell in the chat's folder
+// Runs the lines a person types in a window after a !, in their own shell in the session's folder
 type lines struct{}
 
 func (lines) Views() []toolsapp.View { return nil }
 
 func (lines) Lines(conn *connect.Client) []toolsapp.Liner {
 	service := linesv1connect.NewLineServiceClient(conn)
-	// The person's usual shell, which the hint of every chat names, is looked for on the disk once, here as the app starts rather than on
-	// the UI loop as the first chat opens
+	// The person's usual shell, which the hint of every window names, is looked for on the disk once, here as the app starts rather than
+	// on the UI loop as the first window opens
 	go term.DefaultShell()
 	return []toolsapp.Liner{{
 		Mark: "!",
@@ -189,7 +189,7 @@ func ranOf(line *linesv1.Line) toolsapp.Ran {
 		Stopped: line.GetStopped(), Error: line.GetError(), Folder: line.GetFolder()}
 }
 
-// What a chat shows of a line: the line under the mark of the shell, then what it printed, its last rows while it printed more, and how
+// What a window shows of a line: the line under the mark of the shell, then what it printed, its last rows while it printed more, and how
 // it ended when it did not end well or printed nothing
 func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Shown {
 	head := render.Cool("! ", t) + ran.Line
@@ -204,7 +204,7 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 			break
 		}
 		line = strings.ReplaceAll(line, "\t", "    ")
-		// A line of no more bytes than the width takes no more cells, so it is one row as it is: a chat draws a running line on every frame
+		// A line of no more bytes than the width takes no more cells, so it is one row as it is: a window draws a running line on every frame
 		// it prints in, and only the lines too long are wrapped
 		if len(line) <= limit {
 			rows = append(rows, line)
@@ -226,7 +226,7 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 	case ran.Error != "":
 		rows = append(rows, render.Bad(ran.Error, t))
 	case !ran.Done:
-		rows = append(rows, render.Dim("Running… "+stop+" stops it.", t))
+		rows = append(rows, render.Dim("Running... "+stop+" stops it.", t))
 	case ran.Stopped:
 		rows = append(rows, render.Warm("You stopped it.", t))
 	case ran.Code != 0:

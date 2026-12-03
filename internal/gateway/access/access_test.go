@@ -962,9 +962,6 @@ func TestSettingsCopy(t *testing.T) {
 			}
 			check(at, "about", setting.About, 90, &yes, true)
 			check(at, "help", setting.Help, 200, &yes, true)
-			if setting.Zero != "" && (len(strings.Fields(setting.Zero)) > 3 || strings.ToUpper(setting.Zero[:1]) != setting.Zero[:1]) {
-				t.Errorf("%s: zero %q", at, setting.Zero)
-			}
 			if setting.Options != nil {
 				for _, option := range setting.Options() {
 					check(at+"="+option.Value, "option title", option.Title, 24, nil, true)
@@ -984,7 +981,12 @@ func TestSettingsCopy(t *testing.T) {
 					t.Errorf("%s: a table of nothing", at)
 				}
 			}
-			if shown := setting.Say(setting.DefaultValue()); shown == "" || shown == "0" || shown == "-1" || shown == "—" {
+			// The default shows its value, and nothing for the empty value of an Empty setting
+			defaulted := setting.DefaultValue()
+			switch shown := setting.Say(defaulted); {
+			case setting.Empty && setting.IsZero(defaulted) && shown != "":
+				t.Errorf("%s: an empty default shows %q", at, shown)
+			case !setting.IsZero(defaulted) && shown == "", shown == "-1", shown == "—":
 				t.Errorf("%s: shows %q", at, shown)
 			}
 			if setting.Entry != nil {

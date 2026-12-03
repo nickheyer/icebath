@@ -42,6 +42,10 @@ func TestTheCatalogAddressIsLoggedAsWritten(t *testing.T) {
 	at := gone.Addr().String()
 	gone.Close()
 	t.Setenv("ICEBATH_TEST_CATALOG", "http://"+at)
+	// The online list is off until a person turns it on
+	if err := cfg.Set(modelsconfig.CatalogEnabled, true); err != nil {
+		t.Fatal(err)
+	}
 	if err := cfg.Set(modelsconfig.CatalogProviders, map[string]any{"acme": map[string]any{"url": "${ICEBATH_TEST_CATALOG}/acme.json"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +53,7 @@ func TestTheCatalogAddressIsLoggedAsWritten(t *testing.T) {
 	was := log.Logger
 	log.Logger = zerolog.New(&logged)
 	t.Cleanup(func() { log.Logger = was })
-	if block := m.override(cfg, "acme"); block != nil {
+	if block := m.override(cfg, "acme", false); block != nil {
 		t.Fatalf("a catalog that does not answer gave %v", block)
 	}
 	if text := logged.String(); !strings.Contains(text, "${ICEBATH_TEST_CATALOG}/acme.json") || strings.Contains(text, at) {

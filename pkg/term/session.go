@@ -74,6 +74,13 @@ func (s *Session) Command() Command { return s.cmd }
 // Process id of the program
 func (s *Session) Pid() int { return s.proc.Pid() }
 
+// Busy reports whether the shell on the terminal is doing anything but waiting at its prompt.
+// A child program, the alternate screen, or a command marked as running makes it busy.
+// It reads the process table, so it is called off the UI loop.
+func (s *Session) Busy() bool {
+	return s.Emu.AltScreen() || s.Emu.Running() || len(Descendants(s.Pid())) > 0
+}
+
 // Working directory of the program, what it announced over OSC 7, else what the kernel reports
 func (s *Session) Cwd() string {
 	if dir := s.Emu.Cwd(); dir != "" {

@@ -82,6 +82,8 @@ type room struct {
 	held int
 	// A reply came while the window was not in hand
 	unseen bool
+	// What the bar was last told of the window, which it is asked again for only once that changed
+	barred string
 	// When the spinners of the window began to turn, and their frame as last drawn
 	since time.Time
 	spun  int
@@ -273,7 +275,19 @@ func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.
 			r.sheet.show()
 		}
 	}
+	r.restate()
 	return tea.Batch(cmds...)
+}
+
+// Has the bar ask again what the windows of the rooms show on it once what this one shows changed: its signal, what waits in it, its name
+// and whether it is in hand
+func (r *room) restate() {
+	now := strconv.Itoa(int(r.signal())) + " " + strconv.Itoa(r.waiting()) + " " + strconv.FormatBool(r.d.kit.Focused() == wm.Card(r)) + " " +
+		r.Title() + " " + r.asking()
+	if now != r.barred {
+		r.barred = now
+		r.d.kit.Restatus()
+	}
 }
 
 // Keeps the events read after those read so far, oldest first, and hands back those it kept
@@ -400,11 +414,13 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	case wm.ClosedMsg:
 		r.closed = true
 		r.d.rooms = slices.DeleteFunc(r.d.rooms, func(open *room) bool { return open == r })
+		r.d.kit.Restatus()
 		return r, nil
 	case wm.FocusMsg:
 		if msg.Focused {
 			r.unseen = false
 		}
+		r.restate()
 		return r, r.composer.SetFocus(msg.Focused)
 	case wm.ActionMsg:
 		return r, r.action(msg.ID)
@@ -454,6 +470,12 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return r, nil
 }
 
+// CopySelection copies the message box's selected text, which the interrupt key does first.
+func (r *room) CopySelection() (tea.Cmd, bool) { return r.composer.CopySelection() }
+
+// SelectAll selects the whole message box.
+func (r *room) SelectAll() { r.composer.SelectAll() }
+
 // Keymap contexts of the window: the suggestions while they show, the keys of the room, then those of a message box and of text
 func (r *room) Contexts() []string {
 	// The panel of the messages put aside takes its keys ahead of the room's while it is open
@@ -466,8 +488,8 @@ func (r *room) Contexts() []string {
 	return []string{roomContext, keys.Session, keys.Text}
 }
 
-// Actions of the keys of a chat the window has a use for: the message box, the suggestions, the text and the scrolling of the log, never
-// what only a chat with the agent does, such as folding the output of tools
+// Actions of the keys of a session window the room has a use for: the message box, the suggestions, the text and the scrolling of the log,
+// never what only a session with the agent does, such as folding the output of tools
 func (r *room) Answers(id string) bool {
 	switch {
 	case id == "session.stop", strings.HasPrefix(id, "session.scroll."), strings.HasPrefix(id, "complete."):
@@ -524,7 +546,7 @@ func (r *room) Hints() []wm.Hint {
 func (r *room) Status() string {
 	parts := glance(r.found)
 	if r.sending > 0 {
-		parts = append(parts, "sending…")
+		parts = append(parts, "sending...")
 	}
 	if n := len(r.attached); n > 0 {
 		parts = append(parts, strs.Count(n, "file")+" attached")
@@ -863,7 +885,7 @@ func (r *room) empty() string {
 	case r.gone != "":
 		return r.gone
 	case !r.loaded:
-		return "Reading the room…"
+		return "Reading the room..."
 	}
 	return "No messages yet. Say something to start the discussion."
 }
@@ -889,7 +911,7 @@ func (r *room) paint(w int) []string {
 	if more {
 		hint := "Earlier messages show as you scroll up."
 		if r.older {
-			hint = "Reading earlier messages…"
+			hint = "Reading earlier messages..."
 		}
 		lines, owners = append(lines, render.Dim(hint, t)), append(owners, 0)
 	}
@@ -924,14 +946,14 @@ func (r *room) band(w int) []string {
 	t := r.d.kit.Env.Theme
 	km := r.d.kit.Env.Keys
 	keyed := func(text, action, does string) string {
-		if key := km.Display(action); key != "" {
+		if key := km.Reach(action); key != "" {
 			return text + render.Dim(" · "+key+" "+does, t)
 		}
 		return text
 	}
 	var lines, own []string
 	if len(r.attaching) > 0 {
-		own = append(own, cards.Spinning("Attaching "+strs.And(r.attaching)+"…", r.since, t))
+		own = append(own, cards.Spinning("Attaching "+strs.And(r.attaching)+"...", r.since, t))
 	}
 	if len(r.attached) > 0 {
 		names := make([]string, len(r.attached))
@@ -945,7 +967,7 @@ func (r *room) band(w int) []string {
 	case r.gone != "":
 		lines = append(lines, render.Bad(r.gone, t))
 	case !r.loaded:
-		lines = append(lines, cards.Spinning("Reading the room…", r.since, t))
+		lines = append(lines, cards.Spinning("Reading the room...", r.since, t))
 	case r.err != nil && r.found == nil:
 		lines = append(lines, render.Warm("The room could not be read. "+strs.Full(tui.Reason(r.err))+" It is read again every second.", t))
 	case r.err != nil:

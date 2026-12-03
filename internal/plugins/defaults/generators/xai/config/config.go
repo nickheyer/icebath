@@ -19,3 +19,9 @@ const (
 )
 
 const Name = "xai"
+
+// Default models of images and of videos made from text.
+const (
+	DefaultImageModel = "grok-imagine-image"
+	DefaultVideoModel = "grok-imagine-video"
+)

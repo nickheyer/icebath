@@ -5,13 +5,14 @@ package footer
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/dlclark/regexp2/v2"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Failed edits the footer lists at most, the rest counted
@@ -20,10 +21,11 @@ const listed = 10
 // Characters of an error the footer shows of each failed edit
 const previewChars = 180
 
-// What a file was on disk: when it was last changed, in nanoseconds, and its size
+// What a file was on disk: its version (fsx.Version), which its time, size, file and time of change make. A file changed again within the
+// same tick of its clock may keep it, which leaves its failure in the footer: the person is told of an edit that may have been made good,
+// never left unaware of one that was not
 type Stat struct {
-	Changed int64
-	Size    int64
+	Version string
 }
 
 // The first failure of an edit of one file in a turn
@@ -103,11 +105,11 @@ func same(a, b *Stat) bool {
 
 // What the file at the path is on disk now, nil when it is not there
 func StatOf(path string) *Stat {
-	info, err := os.Stat(path)
-	if err != nil {
+	version := fsx.Version(path)
+	if version == "" {
 		return nil
 	}
-	return &Stat{Changed: info.ModTime().UnixNano(), Size: info.Size()}
+	return &Stat{Version: version}
 }
 
 // One file however a call wrote it: the path with ~ for the home folder, made whole against the folder the call worked in, cleaned, and

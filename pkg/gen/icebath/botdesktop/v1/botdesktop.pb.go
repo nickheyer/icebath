@@ -266,7 +266,7 @@ type ThumbnailReply struct {
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Why the picture was withheld, human_has_control while a person holds the screen
 	Suppressed string `protobuf:"bytes,2,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
-	// The picture as JPEG, which the window shows whichever computer it runs on
+	// The picture as JPEG, which the terminal shows whichever computer it runs on
 	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

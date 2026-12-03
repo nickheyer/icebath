@@ -26,7 +26,7 @@ service SpotifyService {
 }
 
 message StatusRequest {
-  // Profile whose account it is, the window's when empty
+  // Profile whose account it is, the terminal's when empty
   string profile = 1;
 }
 

@@ -18,7 +18,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
@@ -26,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Runs the terminal app, opening the session in the context in place of a new chat
+// Runs the terminal app, opening the session in the context in place of a new session
 type App func(ctx context.Context, conn *connect.Client) error
 
 type commands struct {
@@ -69,7 +68,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "sessions",
 		GroupID: cli.GroupSessions,
 		Short:   "List, rename, export and clean up your sessions",
-		Long: "A session is one conversation with the agent, kept with its history. Use these commands to find, rename, export, archive and " +
+		Long: "A session is your work with the agent, kept with its history. Use these commands to find, rename, export, archive and " +
 			"delete sessions, and to keep the session store healthy.",
 		Args: cobra.NoArgs,
 	}
@@ -90,7 +89,7 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 	search := &cobra.Command{Use: "search <words...>", Short: "Search the messages of your sessions",
 		Long: "Searches what you and the agent wrote in every stored session and prints each match: its session, when it was written, who " +
 			"wrote it and the words around it. With -p, only the sessions of that profile are searched. Go on in a session a match is in " +
-			"with icebath chat -r and its id.",
+			"from the Sessions screen of the terminal app, or with icebath -r and its id.",
 		Example: "  icebath sessions search login bug\n  icebath sessions search --limit 5 \"rate limit\"",
 		Args:    cobra.MinimumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
@@ -98,8 +97,7 @@ func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 			if oldest {
 				order = "oldest"
 			}
-			response, err := r.service.Search(r.ctx(), &sessionsv1.SearchRequest{Query: strings.Join(args, " "), Limit: int32(limit), Sort: order,
-				ExcludeSources: []string{"tool"}, Profile: picked.Picked(r.ctx())})
+			response, err := r.service.Search(r.ctx(), &sessionsv1.SearchRequest{Query: strings.Join(args, " "), Limit: int32(limit), Sort: order})
 			if err != nil {
 				return err
 			}
@@ -165,7 +163,7 @@ func named(s *sessionsv1.Session) string {
 
 // Session an id or the unique start of one names
 func (r *run) resolve(raw string) (*sessionsv1.Session, error) {
-	response, err := r.service.Resolve(r.ctx(), &sessionsv1.ResolveRequest{Profile: picked.Picked(r.ctx()), Ref: strings.TrimSpace(raw)})
+	response, err := r.service.Resolve(r.ctx(), &sessionsv1.ResolveRequest{Ref: strings.TrimSpace(raw)})
 	if connect.CodeOf(err) == connect.CodeNotFound {
 		return nil, notFound(raw)
 	}
@@ -203,7 +201,7 @@ func (r *run) confirm(question, declined, unattended string) (bool, error) {
 func ago(t time.Time) string {
 	switch d := time.Since(t); {
 	case t.IsZero():
-		return "Unknown"
+		return ""
 	case d < time.Minute:
 		return "Just now"
 	case d >= 24*time.Hour && d < 48*time.Hour:
@@ -245,18 +243,18 @@ func updated(s *sessionsv1.Session) time.Time {
 	return s.GetUpdated().AsTime()
 }
 
-// Source as listings show it: where it was made when that differs from where it lives
+// Source as listings show it: where it is now, and where it was made when that differs
 func source(s *sessionsv1.Session) string {
-	if s.GetCreatedSource() != "" && s.GetCreatedSource() != s.GetSource() {
-		return s.GetSource() + ", started in " + s.GetCreatedSource()
+	if s.GetSurface() != "" && s.GetSurface() != s.GetSource() {
+		return s.GetSurface() + ", started in " + s.GetSource()
 	}
-	return cmp.Or(s.GetSource(), "Unknown")
+	return s.GetSource()
 }
 
 func workspace(s *sessionsv1.Session) string {
 	key := strings.TrimRight(cmp.Or(s.GetGitRoot(), s.GetDirectory()), `/\`)
 	if key == "" {
-		return "None"
+		return ""
 	}
 	return cmp.Or(filepath.Base(key), key)
 }
@@ -268,10 +266,7 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Long: "Lists the most recent sessions with their title, where they came from, their folder and when they were last used.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
-			filter := &sessionsv1.Filter{Limit: int32(limit), Source: sourceFlag, Workspace: workspaceFlag, ByStart: true, Profile: picked.Picked(r.ctx())}
-			if sourceFlag == "" {
-				filter.ExcludeSources = []string{"tool"}
-			}
+			filter := &sessionsv1.Filter{Limit: int32(limit), Source: sourceFlag, Workspace: workspaceFlag, ByStart: true}
 			response, err := r.service.List(r.ctx(), &sessionsv1.ListRequest{Filter: filter})
 			if err != nil {
 				return err
@@ -290,10 +285,8 @@ func addList(parent *cobra.Command, at func(*cobra.Command) *run) {
 				hasWS = hasWS || s.GetGitRoot() != "" || s.GetDirectory() != ""
 				hasTitles = hasTitles || s.GetTitle() != ""
 			}
-			title := func(s *sessionsv1.Session) string { return cmp.Or(s.GetTitle(), "Untitled") }
-			preview := func(s *sessionsv1.Session, n int) string {
-				return strs.Clip(cmp.Or(s.GetPreview(), "No messages yet"), n)
-			}
+			title := func(s *sessionsv1.Session) string { return s.GetTitle() }
+			preview := func(s *sessionsv1.Session, n int) string { return strs.Clip(s.GetPreview(), n) }
 			var headers []string
 			var table [][]string
 			switch {
@@ -400,7 +393,7 @@ func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Long: "Shows statistics of the session store, such as how many sessions and messages it holds and how much space it takes.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
-			stats, err := r.service.Stats(r.ctx(), &sessionsv1.StatsRequest{Profile: picked.Picked(r.ctx())})
+			stats, err := r.service.Stats(r.ctx(), &sessionsv1.StatsRequest{})
 			if err != nil {
 				return fmt.Errorf("icebath can't open your saved sessions. Run icebath sessions repair to fix them, which makes a backup first.\n%s",
 					strs.Sentence(tui.Reason(err)))
@@ -466,8 +459,7 @@ func addPins(parent *cobra.Command, at func(*cobra.Command) *run) {
 	pinned := &cobra.Command{Use: "pinned", Short: "List your pinned sessions", Long: "Lists every pinned session.", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
-			response, err := r.service.List(r.ctx(), &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{OnlyPinned: true, IncludeArchived: true, IncludeEmpty: true,
-				Profile: picked.Picked(r.ctx())}})
+			response, err := r.service.List(r.ctx(), &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{OnlyPinned: true, IncludeArchived: true, IncludeEmpty: true}})
 			if err != nil {
 				return err
 			}
@@ -506,8 +498,7 @@ func addPins(parent *cobra.Command, at func(*cobra.Command) *run) {
 			}
 			var table [][]string
 			for _, s := range rows {
-				table = append(table, []string{cmp.Or(s.GetTitle(), strs.Clip(s.GetPreview(), 40), "Untitled"), ago(updated(s)), cmp.Or(s.GetSource(), "Unknown"),
-					s.GetId()})
+				table = append(table, []string{cmp.Or(s.GetTitle(), strs.Clip(s.GetPreview(), 40)), ago(updated(s)), s.GetSource(), s.GetId()})
 			}
 			cli.NewConsole(cmd).Table([]string{"Title", "Last used", "Source", "ID"}, table)
 			return nil
@@ -521,10 +512,10 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var yes bool
 	command := &cobra.Command{Use: "discard <session>", Short: "Unblock a session that icebath stopped mid-reply",
 		Long: "When icebath stops in the middle of a reply, the message that was lost blocks the session until you discard it. discard does " +
-			"that from the command line, as /discard does in a chat. The lost message is not sent again.",
+			"that from the command line, as /discard does in a session. The lost message is not sent again.",
 		Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 			r := at(cmd)
-			lost, err := r.service.Lost(r.ctx(), &sessionsv1.LostRequest{Session: args[0], Profile: picked.Picked(r.ctx())})
+			lost, err := r.service.Lost(r.ctx(), &sessionsv1.LostRequest{Session: args[0]})
 			if err != nil {
 				return errors.New(strs.Sentence(tui.Reason(err)))
 			}
@@ -561,8 +552,7 @@ func addDiscard(parent *cobra.Command, at func(*cobra.Command) *run) {
 					return err
 				}
 			}
-			response, err := r.service.Discard(r.ctx(), &sessionsv1.DiscardRequest{Session: lost.GetSessionId(), Admissions: chosen,
-				Profile: picked.Picked(r.ctx())})
+			response, err := r.service.Discard(r.ctx(), &sessionsv1.DiscardRequest{Session: lost.GetSessionId(), Admissions: chosen})
 			if err != nil {
 				return errors.New(strs.Sentence(tui.Reason(err)))
 			}
@@ -588,7 +578,7 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 			if len(args) == 1 {
 				target = args[0]
 			}
-			report, err := r.service.RepairPrompts(r.ctx(), &sessionsv1.RepairPromptsRequest{SessionId: target, Profile: picked.Picked(r.ctx())})
+			report, err := r.service.RepairPrompts(r.ctx(), &sessionsv1.RepairPromptsRequest{SessionId: target})
 			if err != nil {
 				if connect.CodeOf(err) == connect.CodeNotFound {
 					return notFound(target)
@@ -642,8 +632,7 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 					return err
 				}
 			}
-			applied, err := r.service.RepairPrompts(r.ctx(), &sessionsv1.RepairPromptsRequest{SessionId: report.GetSessionId(), Apply: true,
-				Profile: picked.Picked(r.ctx())})
+			applied, err := r.service.RepairPrompts(r.ctx(), &sessionsv1.RepairPromptsRequest{SessionId: report.GetSessionId(), Apply: true})
 			if err != nil {
 				return err
 			}
@@ -668,7 +657,7 @@ func addRefreshPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 			"prompt cache. refresh-prompts works while a server runs and across restarts.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
-			response, err := r.service.RefreshPrompts(r.ctx(), &sessionsv1.RefreshPromptsRequest{SessionId: session, Profile: picked.Picked(r.ctx())})
+			response, err := r.service.RefreshPrompts(r.ctx(), &sessionsv1.RefreshPromptsRequest{SessionId: session})
 			if err != nil {
 				return errors.New(strs.Sentence(tui.Reason(err)))
 			}

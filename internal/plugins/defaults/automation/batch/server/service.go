@@ -69,7 +69,8 @@ func protoOptions(o Options) *batchv1.Options {
 	return &batchv1.Options{Name: o.Name, Dataset: o.Dataset, BatchSize: int32(o.Size), Workers: int32(o.Workers),
 		Distribution: o.Distribution, Toolsets: o.Toolsets, Restricted: o.Restricted, MaxTurns: int32(o.Turns), Provider: o.Provider,
 		Model: o.Model, Effort: o.Effort, Instructions: o.Instructions, Prefill: o.Prefill, MaxSamples: int32(o.Samples),
-		RowTimeout: int32(o.Timeout), Retries: int32(o.Retries), RequireReasoning: o.Reasoning, Compress: o.Compress, Speed: o.Speed}
+		RowTimeout: int32(o.Timeout), Retries: int32(o.Retries), RequireReasoning: o.Reasoning, Compress: o.Compress, Speed: o.Speed,
+		Writable: o.Writable}
 }
 
 // The options a screen sent
@@ -78,7 +79,7 @@ func optionsOf(o *batchv1.Options) Options {
 		Distribution: o.GetDistribution(), Toolsets: o.GetToolsets(), Restricted: o.GetRestricted(), Turns: int(o.GetMaxTurns()),
 		Provider: o.GetProvider(), Model: o.GetModel(), Effort: o.GetEffort(), Instructions: o.GetInstructions(), Prefill: o.GetPrefill(),
 		Samples: int(o.GetMaxSamples()), Timeout: int(o.GetRowTimeout()), Retries: int(o.GetRetries()),
-		Reasoning: o.GetRequireReasoning(), Compress: o.GetCompress(), Speed: o.GetSpeed()}
+		Reasoning: o.GetRequireReasoning(), Compress: o.GetCompress(), Speed: o.GetSpeed(), Writable: o.GetWritable()}
 }
 
 func protoUsage(u Usage) *batchv1.Usage {

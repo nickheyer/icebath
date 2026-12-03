@@ -108,7 +108,7 @@ func TestCallsCountedForWhomTheyAreMade(t *testing.T) {
 	a := &Auxiliary{spent: tallies{kept: map[tallyKey]*tally{}}}
 	a.spent.kept[tallyKey{profile: "default", task: "extensions", of: "acme"}] = &tally{calls: 2, unpriced: 2, usage: provider.Usage{Output: 5}}
 	a.spent.kept[tallyKey{profile: "default", task: "extensions"}] = &tally{calls: 1, unpriced: 1, usage: provider.Usage{Output: 1}}
-	if err := a.Rename("default", "work"); err != nil {
+	if _, err := a.Move("default", "work"); err != nil {
 		t.Fatal(err)
 	}
 	summed := a.Tallied()["work"]

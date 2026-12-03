@@ -26,15 +26,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/footer"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -81,9 +82,7 @@ type Agent struct {
 	swept map[string]bool
 	// Context engines that keep each session within its model's window
 	contexts *contexts.Contexts
-	// What helper model calls learned, shared by every session
-	learned *auxiliary.State
-	// Process this server serves sessions as, and the turns running now
+	// The turns running now, one at a time for each session, and the windows that reach the server
 	life *agentLife
 	// Git worktrees subagents work in apart from their parent's checkout
 	worktrees *worktrees.Worktrees
@@ -96,8 +95,8 @@ type Agent struct {
 	async *delegations
 	// Kept spawn trees as their list shows them, by the file each was read from (subagents.go)
 	listings treeListings
-	// Retries sessions armed for the login they are held to to reset
-	waits loginWaits
+	// Retries sessions armed for the account they are on to reset
+	waits accountWaits
 	// Lifecycle hook points the turns fire, which plugins and the user's shell hooks set callbacks on
 	hooks *hooks.Hooks
 	// Chat apps of the profiles, which say who wrote the message a turn of a chat answers; nil until they are handed over
@@ -112,7 +111,7 @@ type Agent struct {
 	// turn
 	ended    map[string]bool
 	commands map[string]*observing
-	// What the person sent sessions closed before the agent read it, by session, which waits in the queue once the session is held again
+	// What the person sent sessions let go of before the agent read it, by session, which waits in the queue once the session is run again
 	left map[string][]queued
 	// What hears of what the agent does on its own in its sessions as it happens, such as what measures the agent (told.go)
 	hearing hearing
@@ -122,6 +121,10 @@ type Agent struct {
 	seeing seeing
 	// Why the replies of a profile may not start while icebath is paused; nil until the emergency stop is handed over (pause.go)
 	pausing atomic.Pointer[func(profile string) string]
+	// Streams of the sessions this process runs, told when that list or a field of it changes (ongoing.go)
+	ongoing ongoing
+	// Starts the following of the titles of the sessions this process runs, once (titles.go)
+	titling sync.Once
 
 	mu      sync.Mutex
 	runs    map[string]*run
@@ -136,9 +139,25 @@ type run struct {
 
 	mu       sync.Mutex
 	watchers map[chan *agentv1.WatchResponse]struct{}
-	queue    []queued
-	// Why what waits in the queue is held out of line, empty while it goes in its turn; and the provider whose login ran out that it waits on,
-	// empty for a hold of another reason
+	// Window that holds the session, empty for the server itself or nobody, the surface that has the session now, and its title as its
+	// windows were last told it; r.mu held
+	holder, surface, title string
+	// Account of its provider the session is on, which its requests keep while the choice allows
+	seat *credentials.Seat
+	// Taken around each change of the transcript and the event that tells it, and by a window reading the transcript as it starts to watch,
+	// so the window misses nothing and is told nothing twice; never taken with mu held
+	writing sync.Mutex
+	// Admission writes of the session, made in order outside its locks (lifecycle.go)
+	ledger ledger
+	// Id of the last message the windows were shown, which places a notice among them
+	shown int64
+	// Checkpoints put back in the session's folder up to this time were told its agent (restored.go)
+	restored time.Time
+	// Tells the streams of the sessions this process runs that one of them changed
+	stir  func()
+	queue []queued
+	// Why what waits in the queue is held out of line, empty while it goes in its turn; and the provider whose account ran out that it waits
+	// on, empty for a hold of another reason
 	held, heldOn string
 	// Last number given in the order of what the queue and the steering hold
 	seq   int
@@ -154,7 +173,7 @@ type run struct {
 	text      strings.Builder
 	reasoning strings.Builder
 	// Model calls the turn running made so far and the most it may make, zero for no limit; the model its last call asked for and the
-	// one the provider said served it, empty where it named none (turn.go), which a chat shows
+	// one the provider said served it, empty where it named none (turn.go), which a window shows
 	step, steps   int
 	asked, served string
 	// Questions the clarify tool waits on the user for, and where their outcome goes once settled
@@ -170,9 +189,6 @@ type run struct {
 	effort   string
 	// Notices of the session, kept so a watcher that comes later, the first one of a new session included, still sees them
 	notices []notice
-	// Events that change the transcript the windows show, published so far: a window that read the transcript outside the lock knows by
-	// it whether what it read still stands
-	written uint64
 	// Size of its context as last worked out, with what it was worked out from (phases.go)
 	sized sizing
 	// System prompt of the session, built on its first turn and kept until what it was made for changes
@@ -181,10 +197,19 @@ type run struct {
 	kept map[string]string
 	// The user sent a message while the reply ran, for a long running tool to hand its work to the background
 	yield atomic.Bool
-	// Windows watching the session, admissions of its queued messages and when it is closed
+	// Windows watching the session, admissions of its queued messages and when it is let go of
 	life runLife
+	// A command asked that this process let go of the session once the command's note is told, such as a handoff to a chat app another
+	// icebath is connected to, which takes it up
+	released atomic.Bool
+	// The run was let go of only because nothing kept it here, so a message queued on it after that, numbered past idledSeq, goes on in the
+	// session's next run; r.mu held
+	idled    bool
+	idledSeq int
 	// The session answers one query of a one-shot run, so it waits for its background work before it ends
 	oneshot bool
+	// delegated marks a subagent session, which the per-profile limit leaves out.
+	delegated bool
 	// The client of the last message waits for its turn alone, as a query run of the command line does: nobody answers the turn's prompts and
 	// nothing is left to tell the session after it
 	finite atomic.Bool
@@ -222,15 +247,17 @@ type run struct {
 	stale time.Duration
 	// Subagents the session's one-shot run started so far
 	spawned int
-	// Provider, login and reset the session's windows were last told ran out, so a login is told of once until it resets
+	// Provider, account and reset the session's windows were last told ran out, so an account is told of once until it resets
 	exhausted string
+	// What the windows were last told of an account that ran out, told again to a window that opens while the session waits on it
+	limit *agentv1.AccountExhausted
 	// What the session's model request did last and when, for its liveness; the line its windows show in place while the request waits
 	doing   string
 	touched time.Time
 	wait    string
 	// Newest line on the profile's Bot Desktop since the last message, told with the next one
 	screen string
-	// Route and effort of the turn the person spoke, nil outside one; whether the session was told the voice chat model could not be used
+	// Route and effort of the turn the person spoke, nil outside one; whether the session was told the voice mode model could not be used
 	voice       *voiceTurn
 	warnedVoice bool
 	// The person cut a spoken reply off, which the next message queued tells the model
@@ -242,6 +269,8 @@ type run struct {
 	goalWatch bool
 	// The last turn used up every model call it may make and was asked to sum up its work, which the run that sent its message hears
 	usedUp bool
+	// The last turn failed, which the list of the sessions this process runs shows until the next one ends well
+	failed bool
 	// Changes of the session's standing goal, one at a time; taken before mu, never while mu is held
 	goalMu sync.Mutex
 	// Mixture of agents the reply running goes through, nil for none
@@ -297,9 +326,16 @@ func (r *run) sessionID() string {
 	return ""
 }
 
-// Notice and the count of messages the session held when it was given, which places it among them on a replay
+// Window that holds the session, empty for the server itself or nobody
+func (r *run) heldBy() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.holder
+}
+
+// Notice and the id of the last message shown when it was given, which places it among them on a replay
 type notice struct {
-	after int
+	after int64
 	text  string
 }
 
@@ -317,10 +353,10 @@ const queuedNote = "Your message is queued. It is sent when the current reply fi
 // Told a person whose message stops the reply running to go next
 const stoppingNote = "Stopping the current reply. Your message is sent next."
 
-// Mark a note of the chat starts a refusal with
+// Mark a note of the session starts a refusal with
 const refusedMark = "✗ "
 
-// Why a command was refused, as a note of the chat says it: the mark of a refusal before the words a service gave, without the code they
+// Why a command was refused, as a note of the session says it: the mark of a refusal before the words a service gave, without the code they
 // carry
 func refused(err error) string {
 	return refusedMark + tui.Reason(err)
@@ -335,7 +371,7 @@ func (a *Agent) Close() error {
 	a.mu.Lock()
 	a.cancel()
 	a.mu.Unlock()
-	// Retries armed for logins stay in their file, armed again when icebath next starts
+	// Retries armed for accounts stay in their file, taken over by the process that next runs their sessions
 	a.waits.mu.Lock()
 	for id, timer := range a.waits.timers {
 		timer.Stop()
@@ -352,7 +388,7 @@ func (a *Agent) Send(ctx context.Context, id, text string) error {
 }
 
 // A message the person sent: a command run, else queued, steering or stopping the reply as the settings say. Spoken in voice mode its turn
-// runs on the voice chat model; sent after the person cut a spoken reply off, the next message queued tells the model so
+// runs on the voice mode model; sent after the person cut a spoken reply off, the next message queued tells the model so
 func (a *Agent) Message(ctx context.Context, id, text string, voice, interrupted bool) error {
 	return a.message(ctx, id, text, voice, interrupted, nil, "")
 }
@@ -366,7 +402,7 @@ func (a *Agent) message(ctx context.Context, id, text string, voice, interrupted
 // A message a person sent and how it came, as a window, a chat app or a code editor hands it to the session
 type writing struct {
 	text string
-	// Spoken in voice mode, so its turn runs on the voice chat model; sent after the person cut a spoken reply off, which the next message
+	// Spoken in voice mode, so its turn runs on the voice mode model; sent after the person cut a spoken reply off, which the next message
 	// queued tells the model
 	voice, interrupted bool
 	// Commands the window answers itself, so a mistyped one is answered with the nearest of those too; nil for none
@@ -396,9 +432,9 @@ type writing struct {
 	chipped string
 }
 
-// Has the surface a person wrote on take the session up as its own when it was another's, as a chat app does with a session it goes on in:
-// the turns from then on carry that surface's hints, tools and approvals, until a person writes from another. The terminal app's own
-// sessions keep no source, as it makes them; no surface changes nothing, as a run never takes a session up
+// Has the surface a person wrote on take the session up as its own when another had it, as a chat app does with a session it goes on in:
+// the turns from then on carry that surface's hints, tools and approvals, until a person writes from another. Where the session was made
+// never changes; no surface changes nothing, as a run never takes a session up
 func (a *Agent) takeUp(ctx context.Context, r *run, surface string) error {
 	if surface = strings.ToLower(strings.TrimSpace(surface)); surface == "" {
 		return nil
@@ -408,13 +444,33 @@ func (a *Agent) takeUp(ctx context.Context, r *run, surface string) error {
 		return err
 	}
 	session, err := store.Get(ctx, r.sessionID())
-	if err != nil || platformOf(session) == surface {
+	if err != nil {
 		return err
 	}
-	if surface == "tui" {
-		surface = ""
+	if platformOf(session) != surface {
+		if err := store.Update(ctx, r.sessionID(), sessions.Change{Surface: &surface}); err != nil {
+			return err
+		}
 	}
-	return store.Update(ctx, r.sessionID(), sessions.Change{Source: &surface})
+	a.surfaced(r, surface)
+	return nil
+}
+
+// Has the run follow the surface that has its session now, as the record says it. A session a chat app, an editor or a run has is the
+// server's own, so the window that held it writes it no more
+func (a *Agent) surfaced(r *run, surface string) {
+	r.mu.Lock()
+	changed := r.surface != surface
+	if changed {
+		r.surface = surface
+		if !leftBehind(surface) {
+			r.holder = ""
+		}
+	}
+	r.mu.Unlock()
+	if changed {
+		a.stir()
+	}
 }
 
 // Message a person sent, with the images it hands the model and what the app it came from knows of it. One with images is never taken
@@ -451,18 +507,14 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		switch verdict.Action {
 		case hooks.Block, hooks.Handled:
 			if note := verdict.Said(command.Name); note != "" {
-				r.mu.Lock()
-				a.notify(r, echo(line)+"\n\n"+note)
-				r.mu.Unlock()
+				a.tell(r, echo(line)+"\n\n"+note)
 			}
 			return nil
 		case hooks.Rewrite:
 			if command, argument, ok = a.slash.Command(settings, strings.TrimSpace("/"+verdict.Command+" "+verdict.Args)); !ok {
 				// What the folder of the session can't be read for leaves the commands of its project out of what was meant
 				folder, _ := a.sessionDir(ctx, r)
-				r.mu.Lock()
-				a.notify(r, echo(line)+"\n\n"+a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
-				r.mu.Unlock()
+				a.tell(r, echo(line)+"\n\n"+a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
 				return nil
 			}
 		}
@@ -474,15 +526,21 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		if err != nil {
 			return err
 		}
+		// A skill's command may install a program the skill lacks, so the session's approvals ask you first
+		consent := &tools.Env{Cwd: session.GetDirectory(), Config: settings, Platform: platformOf(session)}
+		a.approvals.Bind(consent, approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()})
+		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
 		note, err := command.Run(ctx, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(), Platform: platformOf(session),
 			Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks})
 		if err != nil {
 			note = refused(err)
 		}
 		if note != "" {
-			r.mu.Lock()
-			a.notify(r, echo(line)+"\n\n"+note)
-			r.mu.Unlock()
+			a.tell(r, echo(line)+"\n\n"+note)
+		}
+		// A command that hands the session to another icebath has it let go of here once its note is told, the windows going on viewing it
+		if r.released.Swap(false) {
+			a.close(r, "")
 		}
 		return nil
 	}
@@ -497,28 +555,35 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		a.notify(r, echo(line)+"\n\n"+unknown)
 		return nil
 	}
+	// A message the terminal app sends to a session with no model goes back unsent, so the window opens the Model step with it kept
+	if message.surface == "tui" {
+		if why := a.modelless(r, settings); why != "" {
+			return connect.NewError(connect.CodeFailedPrecondition, why).WithDetail(&connect.ErrorDetail{Type: agentconfig.NeedsModel})
+		}
+	}
+	// A turn cut short when icebath stopped holds the session until it is picked up or dropped; the store is read before the run's lock
+	block := a.blocked(ctx, r)
 	r.mu.Lock()
 	// A cut spoken reply waits for the next message queued, past a steer or a refusal
 	r.cut = r.cut || message.interrupted
-	if err := a.blocked(ctx, r); err != nil {
-		a.notify(r, echo(line)+"\n\n"+refused(err))
+	if block != nil {
+		a.notify(r, echo(line)+"\n\n"+refused(block))
 		r.mu.Unlock()
 		return nil
 	}
-	// A message sent while the reply runs steers it, is queued or stops it to go now, as the session's settings say; the queue of the chat
+	// A message sent while the reply runs steers it, is queued or stops it to go now, as the session's settings say; the queue of the session
 	// shows where it is until the agent reads it
 	mode := agentconfig.BusyQueue
 	if r.busy {
 		busied := a.config.In(r.profile).With(r.overrides.Layer())
 		mode = busied.GetString(agentconfig.BusyInputMode)
-		// One written in a chat app does what Chat message while busy says, where it says anything and the session was given no Enter while
-		// busy of its own, such as by /busy in the chat
+		// A chat app's message follows Chat message while busy, unless /busy set the session's own
 		own := false
 		if r.overrides != nil {
 			_, own = r.overrides.Values[agentconfig.BusyInputMode]
 		}
-		if chat := busied.GetString(agentconfig.BusyChatMode); message.picks && chat != "" && !own {
-			mode = chat
+		if message.picks && !own {
+			mode = busied.GetString(agentconfig.BusyChatMode)
 		}
 		// The second of two messages sent in a row is no reason to drop the reply the first began, and a message that can wait never
 		// stops or steers the reply that runs
@@ -560,10 +625,12 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	return nil
 }
 
+// Stops the reply running in the session. One no process runs has none; one another live process runs is refused, as only that
+// process can stop it
 func (a *Agent) Stop(id string) error {
-	r, err := a.run(id)
-	if err != nil {
-		return err
+	r := a.here(id)
+	if r == nil {
+		return a.elsewhere(id)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -571,29 +638,92 @@ func (a *Agent) Stop(id string) error {
 	return nil
 }
 
-func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agentv1.WatchResponse) error) error {
-	r, err := a.run(id)
+// Run of the session of the id this process has now, nil for none; nothing is taken
+func (a *Agent) here(id string) *run {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.runs[id]
+}
+
+// Refusal of a change of a session this process does not run when another live process runs it, nil when none does
+func (a *Agent) elsewhere(id string) error {
+	store, err := a.store()
 	if err != nil {
 		return err
 	}
-	return a.watch(ctx, r, id, client, deliver)
+	session, err := store.Get(a.ctx, id)
+	if err != nil {
+		return err
+	}
+	owner := session.GetOwner()
+	if owner == nil || owner.GetHere() {
+		return nil
+	}
+	return &sessions.Elsewhere{Session: id, Owner: running.Process{Key: owner.GetProcess(), PID: int(owner.GetPid()), Purpose: owner.GetPurpose(),
+		Host: owner.GetHost()}}
 }
 
-// Reads of the transcript a window that starts watching makes outside the run's lock before it reads it under the lock
-const replayReads = 3
+// Watches the session for a caller in this process, such as a code editor's window: the run's stream when this process runs it, the
+// store's otherwise
+func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agentv1.WatchResponse) error) error {
+	store, err := a.store()
+	if err != nil {
+		return err
+	}
+	session, err := store.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	return a.watchSession(ctx, session, client, deliver)
+}
 
-// Tells the window of the session of the id how it stands, then of what it does from then on, until the window or icebath goes
-func (a *Agent) watch(ctx context.Context, r *run, id, client string, deliver func(*agentv1.WatchResponse) error) error {
-	// The state each window reads says whether the session runs on the profile that window works on, the one in use for a watcher that names
-	// none
-	window := a.config.Profile()
+// Tells the window of the session how it stands, then what it does from then on, until the window or icebath goes. A session this process
+// runs is joined, never taken; any other is shown as the store keeps it, its committed messages followed as they are written, and joined
+// once this process takes it up
+func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, deliver func(*agentv1.WatchResponse) error) error {
+	// A window that names a session a compression continued, such as one a saved layout brings back, is moved to the newest session first
+	if session.GetEndReason() == sessions.EndCompression {
+		if store, err := a.store(); err == nil {
+			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
+				if read, err := store.Get(ctx, tip); err == nil {
+					if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
+						return err
+					}
+					session = read
+				}
+			}
+		}
+	}
+	if r := a.here(session.GetId()); r != nil {
+		if err := a.watch(ctx, r, client, 0, deliver); !errors.Is(err, errUnwatched) {
+			return err
+		}
+	}
+	return a.view(ctx, session, client, deliver)
+}
+
+// A run was let go of before the window that asked to watch it was taken among its watchers, having been told nothing
+var errUnwatched = errors.New("the session was let go of before the window could watch it")
+
+// Tells the window of the session the run is of how it stands, then of what it does from then on, until the window or icebath goes. The
+// messages up to and with the id after were shown already, so they are not told again
+func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, deliver func(*agentv1.WatchResponse) error) error {
+	// The state each window reads says whether the session runs on the profile that window works on, none for a watcher that names none,
+	// and whether that window may write it
+	window := ""
 	if settings, err := server.Profile(ctx, a.config, ""); err == nil {
 		window = settings.Profile()
 	}
+	own := server.Own(ctx)
 	send := func(event *agentv1.WatchResponse) error {
 		if state := event.GetState(); state != nil {
 			event = proto.Clone(event).(*agentv1.WatchResponse)
-			event.GetState().ProfileInUse = state.GetProfile() == window
+			state = event.GetState()
+			state.ProfileInUse = state.GetProfile() == window
+			r.mu.Lock()
+			state.Holder = r.holder
+			state.Mine = a.mayWrite(r, client, own)
+			r.mu.Unlock()
 		}
 		return deliver(event)
 	}
@@ -608,12 +738,26 @@ func (a *Agent) watch(ctx context.Context, r *run, id, client string, deliver fu
 	events := make(chan *agentv1.WatchResponse, 1024)
 	state := a.state(r)
 	var pending []*agentv1.WatchResponse
-	err = a.replayed(ctx, r, store, func() string { return id }, func(messages []*sessionsv1.Message) {
-		pending = a.opening(r, state, messages)
+	// A run let go of before the window was taken among its watchers tells it nothing more, so the window watches the session anew
+	gone := false
+	err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
+		if gone = !a.holds(r); gone {
+			return
+		}
+		shown := messages[:0:0]
+		for _, message := range messages {
+			if message.GetId() > after {
+				shown = append(shown, message)
+			}
+		}
+		pending = a.opening(r, state, shown)
 		r.watchers[events] = struct{}{}
 	})
 	if err != nil {
 		return err
+	}
+	if gone {
+		return errUnwatched
 	}
 	defer func() {
 		r.mu.Lock()
@@ -643,44 +787,29 @@ func (a *Agent) watch(ctx context.Context, r *run, id, client string, deliver fu
 }
 
 // Reads the transcript of the session for a window that starts watching it, and runs take with it under the run's lock, where the window
-// is taken among the watchers, so the events it is sent go on from what it was shown, nothing of it lost or told twice. The transcript is
-// read outside the lock and taken when no event that changes it was published while it was read, which makes it what a read under the
-// lock would have given; the transcript of a session that changes it through every read is read under the lock. Id names the session to
-// read as each read begins
+// is taken among the watchers. No change of the transcript is written or told meanwhile, so the events the window is sent go on from what
+// it was shown, nothing of it lost or told twice. Id names the session to read
 func (a *Agent) replayed(ctx context.Context, r *run, store sessions.Store, id func() string, take func(messages []*sessionsv1.Message)) error {
-	for range replayReads {
-		r.mu.Lock()
-		written := r.written
-		r.mu.Unlock()
-		messages, err := store.Messages(ctx, id(), sessions.Display)
-		if err != nil {
-			return err
-		}
-		r.mu.Lock()
-		if r.written == written {
-			take(messages)
-			r.mu.Unlock()
-			return nil
-		}
-		r.mu.Unlock()
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	messages, err := store.Messages(ctx, id(), sessions.Display)
 	if err != nil {
 		return err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	take(messages)
 	return nil
 }
 
-// What a window that starts watching the session is shown first: the state given, the transcript with the notices among its messages, and
-// how the reply, the queue, the prompts and the questions stand; r.mu held
+// What a window that starts watching the session is shown first: the state given, the title, the transcript with the notices among its
+// messages, and how the reply, the queue, the prompts and the questions stand; r.mu held
 func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessionsv1.Message) []*agentv1.WatchResponse {
-	pending := []*agentv1.WatchResponse{state}
+	// The title is told even while the session has none, as a window takes its title from the Title events alone
+	pending := []*agentv1.WatchResponse{state, {Event: &agentv1.WatchResponse_Title{Title: r.title}}}
 	noted := 0
-	for i, message := range messages {
-		for ; noted < len(r.notices) && r.notices[noted].after <= i; noted++ {
+	for _, message := range messages {
+		for ; noted < len(r.notices) && r.notices[noted].after < message.GetId(); noted++ {
 			pending = append(pending, noticeEvent(r.notices[noted].text))
 		}
 		pending = append(pending, messageEvent(message))
@@ -703,6 +832,10 @@ func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessio
 	if r.questions != nil {
 		pending = append(pending, questionsEvent(r.questions))
 	}
+	// An account the session waits on is asked about in a window opened after it ran out, as in one that watched then
+	if r.heldOn != "" && r.limit != nil {
+		pending = append(pending, &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Exhausted{Exhausted: r.limit}})
+	}
 	return pending
 }
 
@@ -710,7 +843,12 @@ func (a *Agent) store() (sessions.Store, error) {
 	return a.sessions.Of(a.config)
 }
 
+// Run of the session of the id, taken for this process when no process runs it: what this process's own work in the session goes
+// through. A session another live process runs is refused
 func (a *Agent) run(id string) (*run, error) {
+	if r := a.here(id); r != nil {
+		return r, nil
+	}
 	store, err := a.store()
 	if err != nil {
 		return nil, err
@@ -720,61 +858,6 @@ func (a *Agent) run(id string) (*run, error) {
 		return nil, err
 	}
 	return a.runOf(store, session)
-}
-
-// Run of the session the record just read is of, which the server holds from now on: the one it holds already, else the session brought
-// back to life and held
-func (a *Agent) runOf(store sessions.Store, session *sessionsv1.Session) (*run, error) {
-	id := session.GetId()
-	a.mu.Lock()
-	r := a.runs[id]
-	a.mu.Unlock()
-	if r != nil {
-		return r, nil
-	}
-	if err := a.revive(a.ctx, store, session); err != nil {
-		return nil, err
-	}
-	a.mu.Lock()
-	r = a.runs[id]
-	made := r == nil
-	if made {
-		// A session held again ends again, as its hooks know it
-		delete(a.ended, id)
-		r = &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]struct{}{}, life: runLife{active: time.Now()},
-			oneshot: session.GetSource() == oneshotSource, client: storedClient(session), overrides: sessions.OverridesOf(session),
-			skills: storedSkills(session)}
-		r.session.Store(&id)
-		a.runs[id] = r
-	}
-	a.mu.Unlock()
-	if made {
-		a.approvals.Watch(id, func() {
-			event := approvalsEvent(a.approvals.Pending(id))
-			r.mu.Lock()
-			defer r.mu.Unlock()
-			r.publish(event)
-		})
-	}
-	// A goal parked on something that runs on its own is watched again, so the agent goes on once it is over
-	if made {
-		if g := goalOf(session); g != nil && g.Status == agentconfig.GoalActive && g.parked() {
-			a.watchGoal(r)
-		}
-	}
-	if made && a.approvals.Restore(id, session.GetYolo()) {
-		r.mu.Lock()
-		a.notify(r, "⚠ "+approvals.SkipKept())
-		r.mu.Unlock()
-	}
-	// What the person sent the session before it was last closed waits in its queue again; a model picked for one reply whose reply a
-	// restart cut gives way to what the chat held before
-	if made {
-		a.restoreLeft(r)
-		a.uncut(a.ctx, r)
-	}
-	a.evict()
-	return r, nil
 }
 
 // Profile the session runs on
@@ -808,20 +891,28 @@ func (a *Agent) ownSettings(r *run) *config.Config {
 	return a.settingsWith(r, nil)
 }
 
+// Starts the run's next turn, r.mu held. A run let go of starts none: the test and the letting go are both made under a.mu, so a turn
+// never starts on a run dropped a moment before. What was queued on such a run goes on to the session's next run (carryQueue)
 func (a *Agent) start(r *run) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.ctx.Err() != nil {
+		a.mu.Unlock()
 		return connect.NewError(connect.CodeUnavailable, "icebath is shutting down.")
+	}
+	if !a.runsHere(r) {
+		a.mu.Unlock()
+		a.carryQueue(r)
+		return nil
 	}
 	r.busy, r.began = true, time.Now()
 	r.publish(busyEvent(true))
 	a.working.Add(1)
+	a.mu.Unlock()
 	go a.work(r)
 	return nil
 }
 
-// Runs work the sessions leave behind, such as a title or a lease given back, in the background where Close waits for it; false, the
+// Runs work the sessions leave behind, such as a title or an admission settled, in the background where Close waits for it; false, the
 // work not started, once the agent is closing
 func (a *Agent) aside(work func()) bool {
 	a.mu.Lock()
@@ -837,22 +928,23 @@ func (a *Agent) aside(work func()) bool {
 	return true
 }
 
-// Sessions this process holds now
+// Sessions this process runs now
 func (a *Agent) held() []*run {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Collect(maps.Values(a.runs))
 }
 
-// Whether the run is of a session this process still holds, neither closed nor dropped, and icebath is not closing. A run is looked for
-// among all those held, as one that goes on in the session a compression continued it in is held under the new id a moment before it
-// takes that id
+// Whether the run is of a session this process still runs, not let go of, and icebath is not closing. A run is looked for among all those
+// run, as one that goes on in the session a compression continued it in is run under the new id a moment before it takes that id
 func (a *Agent) holds(r *run) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.ctx.Err() != nil {
-		return false
-	}
+	return a.ctx.Err() == nil && a.runsHere(r)
+}
+
+// Whether the run is among those this process runs, under any id, a.mu held
+func (a *Agent) runsHere(r *run) bool {
 	for _, held := range a.runs {
 		if held == r {
 			return true
@@ -879,7 +971,7 @@ func (a *Agent) work(r *run) {
 			}
 			r.mu.Lock()
 		}
-		// A session closed while its turn ran keeps what the person sent it for when it is held again
+		// A session let go of while its turn ran keeps what the person sent it for when it is run again
 		dropped := !a.holds(r)
 		if !r.ready() || dropped {
 			if dropped && a.ctx.Err() == nil {
@@ -965,6 +1057,12 @@ func (a *Agent) work(r *run) {
 			a.notify(r, told.Error())
 			failed = true
 		}
+		if was := r.failed; was != failed {
+			r.failed = failed
+			if r.stir != nil {
+				r.stir()
+			}
+		}
 		if text.ticket != nil {
 			end := turnEnd{reply: r.final, err: cmp.Or(told, err), stopped: ctx.Err() != nil, exhausted: r.usedUp,
 				answered: r.spent.calls - r.turnCalls}
@@ -977,16 +1075,16 @@ func (a *Agent) work(r *run) {
 			text.ticket.end(end)
 		}
 		// Guidance the reply ended before its agent read, however it ended, is the next message in its place among what the person sent, so
-		// nothing they typed waits for a step no reply takes; it is queued before a login that ran out holds the queue, so it is held too
+		// nothing they typed waits for a step no reply takes; it is queued before an account that ran out holds the queue, so it is held too
 		ran = true
 		if r.child == nil {
 			a.unsteered(r)
 		}
 		r.mu.Unlock()
-		// A turn that failed on the login the session is held to says once that it ran out, and what can be done; what waits is held until
-		// the login can be used again, so it does not fail on it in turn. A turn on a model a run named failed on a login of its own
+		// A turn that failed on the account the session is on says once that it ran out, and what can be done; what waits is held until the
+		// account can be used again, so it does not fail on it in turn. A turn on a model a run named failed on an account of its own
 		if failed && (text.wants == nil || !text.wants.routed) {
-			a.exhaustedLogin(r)
+			a.exhaustedAccount(r)
 		}
 		if stopped {
 			a.loopStopped(r, severed, cause)
@@ -995,133 +1093,61 @@ func (a *Agent) work(r *run) {
 	}
 }
 
-func (a *Agent) route(r *run) (provider.Instance, provider.Route, error) {
-	return a.routeIn(r, a.settings(r))
-}
-
-// Route of the session on the settings given: a subagent's fixed one, else the model and provider they name
-func (a *Agent) routeIn(r *run, settings *config.Config) (provider.Instance, provider.Route, error) {
-	return a.routeBy(r, settings, a.credentials.Route)
-}
-
-// How the account of a route of a provider is read: Route for a request about to go out, which renews a sign-in that is due while it waits;
-// Glance for a view of which provider and model a session runs on, which renews behind
-type routing func(instance provider.Instance, model string) (provider.Route, error)
-
-// Route of the session on the settings given, its account read as the routing reads it: a subagent's fixed one, else the model and
-// provider they name
-func (a *Agent) routeBy(r *run, settings *config.Config, read routing) (provider.Instance, provider.Route, error) {
-	r.mu.Lock()
-	name, model, c := r.provider, r.model, r.child
-	r.mu.Unlock()
-	if c != nil && c.place.fixed != nil {
-		route := *c.place.fixed
-		route.Model = cmp.Or(model, route.Model)
-		return standIn(route), route, nil
-	}
-	// The client's ICEBATH_INFERENCE_PROVIDER, or the profile's for a session with none, picks the provider when nothing else does
-	requested, _ := r.shell().Lookup(settings, "ICEBATH_INFERENCE_PROVIDER")
-	if requested = strings.ToLower(strings.TrimSpace(requested)); requested == "auto" {
-		requested = ""
-	}
-	return a.routeModelBy(settings, name, cmp.Or(settings.GetString(agentconfig.Provider), requested), cmp.Or(model, settings.GetString(agentconfig.Model)),
-		read)
-}
-
-// Provider a route of none of the profile's stands for, such as an endpoint of its own: its kind, its address as read and as written, and
-// its request format
-func standIn(route provider.Route) provider.Instance {
-	return provider.Instance{ID: route.Provider, Spec: provider.Spec{Name: route.Spec, BaseURL: route.BaseURL, Mode: route.Mode}, Address: route.Address,
-		Known: true}
-}
-
-// Instance of the provider the name picks, the first connected for none, and the route of the model on it with its account's credential
-func (a *Agent) routeFor(settings *config.Config, name, model string) (provider.Instance, provider.Route, error) {
-	return a.routeForBy(settings, name, model, a.credentials.Route)
-}
-
-// Instance of the provider the name picks, the first connected for none, and the route of the model on it with its account's credential,
-// read as the routing reads it
-func (a *Agent) routeForBy(settings *config.Config, name, model string, read routing) (provider.Instance, provider.Route, error) {
-	instance, err := a.instance(settings, name)
-	if err != nil {
-		return instance, provider.Route{}, err
-	}
-	route, err := read(instance, model)
-	if err == nil && route.Model == "" {
-		// A kind with no default model lands on the one its catalog names, as one never picked
-		if fallback := a.models.Host().DefaultModel(settings, route); fallback != "" {
-			route, err = read(instance, fallback)
-		}
-	}
-	return instance, route, err
-}
-
-// Provider of the profile with the name, or the first of the kind it names; one of the kind as its plugin sets it up when the profile has
-// none of it, such as for a session that leaves the profile's config files out, its credentials coming from the environment
-func (a *Agent) provider(settings *config.Config, name string) (provider.Instance, bool) {
-	if instance, ok := a.providers.Instance(settings, name); ok {
-		return instance, true
-	}
-	spec, ok := a.providers.Spec(name)
-	if !ok {
-		return provider.Instance{}, false
-	}
-	view := settings.View(providerconfig.Key).View(spec.Name)
-	if spec.Resolve != nil {
-		spec = spec.Resolve(spec, view)
-	}
-	return provider.Instance{ID: spec.Name, Spec: spec, Known: true, Settings: view}, true
-}
-
-// Provider of the profile with the name, or for no name the one icebath detects in its order: a kind taken first, a key set in the
-// environment over a signed in account, an account signed in, any with a credential, a kind taken last
-func (a *Agent) instance(settings *config.Config, name string) (provider.Instance, error) {
-	if name != "" {
-		instance, ok := a.provider(settings, name)
-		if !ok {
-			return instance, noProvider(settings.Profile(), name)
-		}
-		return instance, nil
-	}
-	return a.credentials.Auto(settings, a.providers, a.transports.Factories())
-}
-
-// The state of the session its windows show, its record read once for its cost, its goal, its folder and its context
+// The state of the session its windows show, its record read once for its cost, its goal, its folder, its context, its owner and where
+// its conversation began
 func (a *Agent) state(r *run) *agentv1.WatchResponse {
 	var session *sessionsv1.Session
+	started := (*timestamppb.Timestamp)(nil)
 	if store, err := a.store(); err == nil {
 		if read, err := store.Get(a.ctx, r.sessionID()); err == nil {
 			session = read
+			started = a.conversationStart(store, read)
 		}
 	}
-	// The state shows the provider and the model of the route, which no account of the provider changes, so the account is glanced at: a
-	// sign-in due or a limit that may have lifted is seen to behind, and the state told after it shows what came of that
-	route, effort := a.ownBy(r, a.credentials.Glance)
 	used, window, estimated, compressions := a.dialOf(r, session)
 	cost := costOf(session)
 	settings := a.settings(r)
 	busy := settings.GetString(agentconfig.BusyInputMode)
-	title := a.providerTitle(settings, route.Provider)
-	// The model is shown as the settings it was read from write it
-	model := route.Model
-	if instance, ok := a.providers.Instance(settings, route.Provider); ok {
-		model = a.shownRoute(r, instance, route)
+	var route provider.Route
+	var effort, model, account, speed, routeFrom string
+	var fastUntil *timestamppb.Timestamp
+	if recordedElsewhere(session) {
+		// A session another process runs is shown on the route that process keeps on its record, none of it worked out from the settings
+		// here: the provider and its account by their titles, the model, the effort and the speed its requests ask for, and why it runs there
+		route = provider.Route{Provider: session.GetProvider(), Model: session.GetModel(), Account: session.GetAccount()}
+		model, effort, speed, routeFrom = route.Model, session.GetEffort(), session.GetSpeed(), session.GetRouteFrom()
+		if instance, ok := a.providers.Instance(settings, route.Provider); ok && route.Account != "" {
+			account = accountTitle(instance, route.Account)
+		}
+	} else {
+		// The state shows the provider and the model of the route, which no account of the provider changes, so the account is read as it
+		// is kept and nothing is renewed for it
+		route, effort = a.ownBy(r, a.viewing(r))
+		// The model is shown as the settings it was read from write it, and the account by its title
+		model = route.Model
+		if instance, ok := a.providers.Instance(settings, route.Provider); ok {
+			model = a.shownRoute(r, instance, route)
+			if held := cmp.Or(route.Account, r.seat.AccountOn(instance.ID)); held != "" {
+				account = accountTitle(instance, held)
+			}
+		}
+		speed, fastUntil = a.speedState(r)
+		routeFrom = r.ownStands()
 	}
+	title := a.providerTitle(settings, route.Provider)
 	goal := shownGoal(session)
 	mixture := a.mixtureOf(r)
 	folder, project := a.locatedIn(session)
 	_, from := a.effortOf(r, false)
 	images := a.takesImages(r, settings, route)
-	speed, fastUntil := a.speedState(r)
 	modelFrom, nextModel := a.modelReach(r)
 	hit := cacheHit(session)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	latency, rate := r.spent.pace()
-	// Whether it runs on the profile of the window is told each window as it reads the state
+	// Whether it runs on the profile of the window, and whether that window may write it, is told each window as it reads the state
 	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_State{State: &agentv1.State{
-		Started:          session.GetCreated(),
+		Started:          started,
 		CacheHit:         hit,
 		Latency:          latency,
 		TokensPerSecond:  rate,
@@ -1148,7 +1174,55 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		Project:          project,
 		EffortFrom:       from,
 		Images:           images,
+		Account:          account,
+		Owner:            session.GetOwner(),
+		Holder:           r.holder,
+		Relation:         session.GetRelation(),
+		ParentId:         session.GetParentId(),
+		ConversationId:   session.GetConversationId(),
+		RouteFrom:        routeFrom,
 	}}}
+}
+
+// Whether another live process runs the session and keeps the route it runs on on its record, which a view of it here shows as it is
+func recordedElsewhere(session *sessionsv1.Session) bool {
+	owner := session.GetOwner()
+	return owner != nil && !owner.GetHere() && (session.GetProvider() != "" || session.GetModel() != "")
+}
+
+// Why the route the session reports as its own runs where it does, as ownBy picks that route: while a run, a mixture or the voice mode
+// model has the turn, the fallback it stood on before, if any; else why its next call runs off its own settings
+func (r *run) ownStands() string {
+	r.mu.Lock()
+	v, mix, w := r.voice, r.mix, r.wants
+	r.mu.Unlock()
+	var set *failover
+	switch {
+	case w != nil && w.routed:
+		set = w.prior
+	case mix != nil:
+		set = mix.prior
+	case v != nil && v.bound:
+		set = v.prior
+	default:
+		return r.stands()
+	}
+	if set != nil && set.active.Model != "" {
+		return StandsFallback
+	}
+	return ""
+}
+
+// When the conversation the session is part of began: when the first session of its compression chain was made
+func (a *Agent) conversationStart(store sessions.Store, session *sessionsv1.Session) *timestamppb.Timestamp {
+	first := session.GetConversationId()
+	if first == "" || first == session.GetId() {
+		return session.GetCreated()
+	}
+	if read, err := store.Get(a.ctx, first); err == nil {
+		return read.GetCreated()
+	}
+	return session.GetCreated()
 }
 
 // Dollars the model calls of the session the record is of cost so far as the store counts them, the provider's figure over the estimate;
@@ -1207,7 +1281,7 @@ func (a *Agent) changed(r *run) {
 	r.publish(state)
 }
 
-// Effort the session's model calls ask for: the voice chat effort through a turn the person spoke, else the session's own; what the route
+// Effort the session's model calls ask for: the voice mode effort through a turn the person spoke, else the session's own; what the route
 // turned down of reasoning left out
 func (a *Agent) effort(r *run) string {
 	// A subagent's own effort, else what a run asks of the turn, the session's own, the effort of the model the call takes, the profile's
@@ -1231,17 +1305,23 @@ func (a *Agent) ownEffort(r *run) string {
 	return effort
 }
 
+// Stores the message at the end of the session and shows it to the windows, after every change of the transcript asked before it
 func (a *Agent) append(store sessions.Store, r *run, message *sessionsv1.Message) error {
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.charged(message)
-	if err := store.Append(a.ctx, r.sessionID(), sessions.Guard{Turn: a.holder(r)}, message); err != nil {
+	r.mu.Unlock()
+	if err := store.Append(a.ctx, r.sessionID(), message); err != nil {
 		if err := a.divert(r, err, message); err != nil {
 			return err
 		}
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.text.Reset()
 	r.reasoning.Reset()
+	r.shown = max(r.shown, message.GetId())
 	r.publish(messageEvent(message))
 	return nil
 }
@@ -1265,11 +1345,8 @@ func (r *run) restart() {
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Delta{Delta: &agentv1.Delta{Restart: true}}})
 }
 
+// Tells the watchers of the session the event, those too far behind let go of; r.mu held
 func (r *run) publish(event *agentv1.WatchResponse) {
-	switch event.GetEvent().(type) {
-	case *agentv1.WatchResponse_Message, *agentv1.WatchResponse_Rewind, *agentv1.WatchResponse_Changed, *agentv1.WatchResponse_Continued:
-		r.written++
-	}
 	for events := range r.watchers {
 		select {
 		case events <- event:
@@ -1278,29 +1355,34 @@ func (r *run) publish(event *agentv1.WatchResponse) {
 			close(events)
 		}
 	}
-}
-
-// Keeps the notice for later watchers and shows it to those watching now, r.mu held. The messages shown are counted under the lock, as an
-// append stores and publishes a message under it, so the count is of the messages published before the notice, where a replay places it
-func (a *Agent) notify(r *run, text string) {
-	after := 0
-	if store, err := a.store(); err == nil {
-		if shown, err := sessions.ShownCount(a.ctx, store, r.sessionID()); err == nil {
-			after = shown
+	// What the list of the sessions this process runs shows moved
+	switch event.GetEvent().(type) {
+	case *agentv1.WatchResponse_Busy, *agentv1.WatchResponse_State, *agentv1.WatchResponse_Approvals, *agentv1.WatchResponse_Questions,
+		*agentv1.WatchResponse_Activity, *agentv1.WatchResponse_Continued, *agentv1.WatchResponse_Title, *agentv1.WatchResponse_Queue,
+		*agentv1.WatchResponse_Exhausted:
+		if r.stir != nil {
+			r.stir()
 		}
 	}
-	r.notices = append(r.notices, notice{after: after, text: text})
+}
+
+// Keeps the notice for later watchers and shows it to those watching now, r.mu held. It is placed after the last message the windows were
+// shown, as an append stores and shows a message before the notices given after it
+func (a *Agent) notify(r *run, text string) {
+	r.notices = append(r.notices, notice{after: r.shown, text: text})
 	if len(r.notices) > keptNotices {
 		r.notices = r.notices[len(r.notices)-keptNotices:]
 	}
 	r.publish(noticeEvent(text))
 }
 
-// Drops the notices given after the first keep messages, for a session cut back to them, r.mu held
-func (r *run) forget(keep int) {
+// Places the notices given after the message the session was cut back to right after it, for a session cut back to the message of the id
+// given and those before it, r.mu held
+func (r *run) forget(kept int64) {
 	for i := range r.notices {
-		r.notices[i].after = min(r.notices[i].after, keep)
+		r.notices[i].after = min(r.notices[i].after, kept)
 	}
+	r.shown = min(r.shown, kept)
 }
 
 func messageEvent(message *sessionsv1.Message) *agentv1.WatchResponse {
@@ -1339,14 +1421,23 @@ func busyEvent(busy bool) *agentv1.WatchResponse {
 // Adds a message the session gets from outside a turn, such as one a background process sends as it ends: shown to the user by its title
 // and answered in a turn of its own, after the one running
 func (a *Agent) deliver(r *run, notice tools.Notice) error {
+	return a.deliverOwed(r, notice, "")
+}
+
+// Adds the result of the background delegation of the id as deliver adds a notice, refused when this process let the session go, so the
+// ledger keeps it for whichever process runs the session next; any notice for an empty id
+func (a *Agent) deliverOwed(r *run, notice tools.Notice, owed string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if owed != "" && !a.holds(r) {
+		return connect.NewError(connect.CodeFailedPrecondition, "This process no longer runs the session.")
+	}
 	if notice.Title != "" {
 		a.notify(r, notice.Title)
 	}
 	if notice.Text == "" {
 		return nil
 	}
-	r.push(queued{text: notice.Text, notice: true})
+	r.push(queued{text: notice.Text, notice: true, owed: owed})
 	return a.kick(r)
 }

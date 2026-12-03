@@ -302,13 +302,14 @@ type folderRead struct {
 	err      error
 }
 
-// Record and manifest of the extension's folder, read again only when a file a reading looks at changed since the last one
+// Record and manifest of the extension's folder, read again only when a file a reading looks at changed since the last one, and on each
+// get while one changed a moment ago
 func (f *folders) get(dir string) folderRead {
-	stamp := folderStamp(dir)
+	stamp, settled := folderStamp(dir)
 	f.mu.Lock()
 	kept, ok := f.held[dir]
 	f.mu.Unlock()
-	if ok && kept.stamp == stamp {
+	if ok && settled && kept.stamp == stamp {
 		return kept
 	}
 	files := &watched{FS: os.DirFS(dir)}
@@ -317,8 +318,9 @@ func (f *folders) get(dir string) folderRead {
 		json.Unmarshal(data, &got.record)
 	}
 	got.manifest, got.err = readManifest(files, dir)
-	// A reading that met a file it could not read, or files that changed while it read them, is not kept, so the next one reads again
-	if files.failed || folderStamp(dir) != stamp {
+	// A reading that met a file it could not read, or files that changed while it read them or a moment before, is not kept, so the next
+	// one reads again
+	if after, _ := folderStamp(dir); files.failed || !settled || after != stamp {
 		return got
 	}
 	f.mu.Lock()
@@ -348,24 +350,23 @@ func (f *folders) forget(dir string) {
 	delete(f.held, dir)
 }
 
-// How the files a reading of an extension's folder looks at stand: the size, time and mode of each, or that it is not there. The folder's own
-// time moves when a file is added to it or goes from it, a folder of styles' time when a style is
-func folderStamp(dir string) string {
+// How the files a reading of an extension's folder looks at stand: the version of each, or that it is not there, and whether every one is
+// settled. The folder's own version moves when a file is added to it or goes from it, a folder of styles' when a style is; the reading
+// takes only the names of what those folders hold, and the contents of the files named here
+func folderStamp(dir string) (string, bool) {
 	var b strings.Builder
+	all := true
 	mark := func(name string) bool {
-		info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
-		if err != nil {
-			b.WriteString(name + " -\n")
-			return false
-		}
-		b.WriteString(name + " " + fileStamp(info) + "\n")
-		return true
+		version, settled := fsx.Settled(filepath.Join(dir, filepath.FromSlash(name)))
+		all = all && settled
+		b.WriteString(name + " " + cmp.Or(version, "-") + "\n")
+		return version != ""
 	}
 	for _, name := range []string{".", recordFile, "skills", "styles"} {
 		mark(name)
 	}
 	if mark(ManifestFile) {
-		return b.String()
+		return b.String(), all
 	}
 	for _, name := range []string{portableFile, ".claude-plugin/" + portableFile, "mcp.json", ".mcp.json"} {
 		mark(name)
@@ -376,12 +377,7 @@ func folderStamp(dir string) string {
 			mark(file)
 		}
 	}
-	return b.String()
-}
-
-// How a file stands as the readings kept compare it: its size, time and mode
-func fileStamp(info fs.FileInfo) string {
-	return fmt.Sprintf("%d %d %d", info.Size(), info.ModTime().UnixNano(), info.Mode())
+	return b.String(), all
 }
 
 // Files of a folder that note whether any of them could not be read for a reason other than not being there, such as one it was not allowed
@@ -436,18 +432,19 @@ type fileMade[T any] struct {
 }
 
 // What parse made of the file at the path as it stands, made again only when the file changed since, with how the file stands; false when
-// the file can't be read, nil info when it is not there. What parse answers is kept when the file stood still while it was read
+// the file can't be read, nil info when it is not there. What parse answers is kept when the file was settled and stood still while it was
+// read
 func (b *byFile[T]) read(path string, parse func(data []byte) T) (T, fs.FileInfo, bool) {
 	var none T
+	stamp, settled := fsx.Settled(path)
 	info, err := os.Stat(path)
 	if err != nil {
 		return none, nil, false
 	}
-	stamp := fileStamp(info)
 	b.mu.Lock()
 	kept, ok := b.held[path]
 	b.mu.Unlock()
-	if ok && kept.stamp == stamp {
+	if ok && settled && kept.stamp == stamp {
 		return kept.made, info, true
 	}
 	data, err := os.ReadFile(path)
@@ -455,7 +452,7 @@ func (b *byFile[T]) read(path string, parse func(data []byte) T) (T, fs.FileInfo
 		return none, info, false
 	}
 	made := parse(data)
-	if after, err := os.Stat(path); err == nil && fileStamp(after) == stamp {
+	if settled && fsx.Version(path) == stamp {
 		b.mu.Lock()
 		if b.held == nil {
 			b.held = map[string]fileMade[T]{}

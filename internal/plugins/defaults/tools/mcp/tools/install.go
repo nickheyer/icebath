@@ -119,7 +119,7 @@ func (m *Manager) Save(cfg *config.Config, name string, settings map[string]any)
 	if !config.Named(name) {
 		return nil, fmt.Errorf("“%s” cannot name an MCP server. Use lower case letters, digits, dashes and underscores.", name)
 	}
-	own := m.config.In(cfg.Profile())
+	own := cfg.In(cfg.Profile())
 	_, servers, _ := own.Setting(mcpconfig.Servers)
 	listed := table(table(own.Listed(servers))[name])
 	settings = normal(settings, listed)
@@ -219,7 +219,7 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 	p.drop(name)
 	p.forgetProvider(name)
 	m.vanished(cfg, name)
-	if err := m.config.In(cfg.Profile()).Set(mcpconfig.Servers+"."+name, nil); err != nil {
+	if err := cfg.In(cfg.Profile()).Set(mcpconfig.Servers+"."+name, nil); err != nil {
 		return true, err
 	}
 	return true, p.store(name).Remove(false)
@@ -252,7 +252,7 @@ func (m *Manager) SetValue(cfg *config.Config, name, value string) error {
 	if value == "" {
 		kept = nil
 	}
-	return m.config.In(cfg.Profile()).Set(mcpconfig.Values+"."+name, kept)
+	return cfg.In(cfg.Profile()).Set(mcpconfig.Values+"."+name, kept)
 }
 
 // Names of the values of the table the profile keeps for its servers to read that hold one, sorted, never their text

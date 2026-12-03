@@ -231,7 +231,7 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 					if p.chosen(k) == "" {
 						return nil
 					}
-					return p.write(k.title+" now uses the first service that is ready.", map[string]any{k.choice: nil})
+					return p.write(k.title+" now uses the first service that is ready.", map[string]any{k.choice: speechconfig.AutoRecognizer})
 				case row.service != nil && p.usable(k, row.service):
 					return p.use(k, row.service)
 				case row.service != nil:
@@ -308,7 +308,7 @@ func (p *page) serviceDetail(k kind, row serviceRow, cut bool) []string {
 	case row.auto:
 		return []string{"The first service that is ready, those on this computer first."}
 	case row.add:
-		return []string{"A command of your own that " + k.program + ", such as a whisper program."}
+		return []string{"A command of your own that " + k.program + "."}
 	case row.advanced:
 		return []string{"Settings of " + strings.ToLower(k.title) + " that few people change."}
 	}
@@ -387,7 +387,7 @@ func (p *page) serviceSteps(k kind, name string) []step {
 		steps = append(steps, step{title: cmp.Or(c.GetTitle(), "Model"), value: value, verb: "change", run: func() tea.Cmd { return p.pickValue(k, s, c) }})
 	}
 	if keys := setup.GetKeys(); len(keys) > 0 {
-		value := render.Warm("Not set", t)
+		value := ""
 		if len(setup.GetSet()) > 0 {
 			value = "Set"
 		}
@@ -565,7 +565,7 @@ func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cm
 	keep := func(value string) tea.Cmd {
 		return p.write(title+" of "+s.GetTitle()+" is now "+value+".", map[string]any{c.GetSetting(): value})
 	}
-	p.hub.Busy("Reading the choices of " + strings.ToLower(title) + "…")
+	p.hub.Busy("Reading the choices of " + strings.ToLower(title) + "...")
 	asked := p.hub.Top()
 	return tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.Values(p.kit.Env.Ctx, &speechv1.ValuesRequest{Profile: p.profile, Kind: k.kind, Service: s.GetName(), Setting: c.GetSetting()})
@@ -616,7 +616,7 @@ func (p *page) askKey(s *speechv1.Service, variable, link string) tea.Cmd {
 
 // Keeps a key in the profile's keys file, then reads the page again
 func (p *page) putKey(title, variable, text string) tea.Cmd {
-	p.hub.Busy("Keeping the key…")
+	p.hub.Busy("Keeping the key...")
 	return tui.Call(p.hub, func() (*configv1.PutResponse, error) {
 		return p.settings.Put(p.kit.Env.Ctx, &configv1.PutRequest{Key: variable, Value: text, Profile: p.profile})
 	}, func(*configv1.PutResponse) tea.Cmd {

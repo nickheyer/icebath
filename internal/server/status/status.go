@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"net"
+	"net/http"
 	"time"
 
 	"github.com/spf13/cast"
@@ -38,14 +39,21 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	switch {
 	case at != "":
 		row.Value = "Serving at " + at + " for " + strs.Rounded(time.Since(since))
-	case answers(ctx, address):
-		row.Value = "Another icebath serves at " + address
-		row.Notes = []string{"This process is a window and runs on its own server; the server at " + address + " runs the chat apps and the " +
-			"schedules of the profiles it holds."}
 	default:
-		row.Value, row.Mark = "Not running", status.Off
-		row.Notes = []string{"Nothing answers at " + address + ". Windows run on their own server, and the chat apps and schedules of a " +
-			"profile run while one is open. Start icebath server to keep them running."}
+		switch answers(ctx, r.config, address) {
+		case ours:
+			row.Value = "Running at " + address
+			row.Notes = []string{"The server runs the chat apps and schedules of every profile no open terminal is on."}
+		case theirs:
+			row.Value, row.Mark = "The server of another settings folder runs at "+address, status.Warn
+			row.Notes = []string{"It serves other profiles. Set another address in /server to run both."}
+		case stranger:
+			row.Value, row.Mark = "Another program uses "+address, status.Warn
+			row.Notes = []string{"The server can't start there. Change the address in /server."}
+		default:
+			row.Value, row.Mark = "Not running", status.Off
+			row.Notes = []string{"Chat apps and schedules of a profile run only while a terminal is on it."}
+		}
 	}
 	// Whether this icebath is well, as the health check of a container asks it at /healthz: it serves and every service it wants up is
 	// up and ready
@@ -147,19 +155,41 @@ func orphaned() []status.Row {
 	return nil
 }
 
-// Whether something takes a connection at the address, such as icebath server started in another terminal
-func answers(ctx context.Context, address string) bool {
+// What answers at the address: nothing, an icebath server of this settings folder, an icebath server of another folder, or another program
+type answer int
+
+const (
+	nobody answer = iota
+	ours
+	theirs
+	stranger
+)
+
+// What answers at the address, asked on its route of health, which names the settings folder the server serves
+func answers(ctx context.Context, cfg *config.Config, address string) answer {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return false
+		return nobody
 	}
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	conn, err := httpx.Dialing(&net.Dialer{Timeout: answerWait})(ctx, "tcp", net.JoinHostPort(host, port))
+	ctx, cancel := context.WithTimeout(ctx, answerWait)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+server.LivePath, nil)
 	if err != nil {
-		return false
+		return nobody
 	}
-	conn.Close()
-	return true
+	response, err := (&http.Client{Transport: &http.Transport{DialContext: httpx.Dialing(&net.Dialer{Timeout: answerWait})}}).Do(request)
+	if err != nil {
+		return nobody
+	}
+	response.Body.Close()
+	switch folder := response.Header.Get(server.FolderHeader); {
+	case folder == "":
+		return stranger
+	case folder == server.Folder(cfg.Dir()):
+		return ours
+	}
+	return theirs
 }

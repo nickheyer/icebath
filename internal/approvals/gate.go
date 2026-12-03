@@ -325,8 +325,8 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	}
 	p := Prompt{Command: display(q.target), Description: display(q.description), Keys: q.keys, Choices: choices(lasting, lasting), SmartDenied: smartDenied,
 		Edits: q.edits}
-	// Where nobody watches the session the channel alone asks, in place of the chat whatever Also in the chat says, and a prompt it does not
-	// take, or that it can't ask, is denied, as no chat can take it instead
+	// An unattended session asks only the channel, ignoring Session too.
+	// A prompt the channel refuses or cannot ask is denied.
 	if u := q.unwatched; u != nil {
 		through := a.send(ctx, c, p, kindAsked(s.noun))
 		through.fallback = false
@@ -348,11 +348,11 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	asked := false
 	if s.transportDenied != "" && c.Answer == nil {
 		kind := kindAsked(s.noun)
-		// Beside the chat the prompt waits in the windows of the session and goes through the transport at once, the first answer taken; a
+		// Beside the session the prompt waits in the windows of the session and goes through the transport at once, the first answer taken; a
 		// transport that is not there leaves it to the windows
 		if chosen, transport, written, _ := a.picked(c, kind); chosen && cfg.GetBool(approvalsconfig.TransportBeside) {
 			if transport == nil {
-				log.Warn().Str("transport", written).Msg("Selected approval transport is unavailable, so the prompt is asked in the chat alone")
+				log.Warn().Str("transport", written).Msg("Selected approval transport is unavailable, so the prompt is asked in the session alone")
 				a.tellTransported(written, "unavailable")
 				out = a.answered(ctx, c, p)
 			} else {

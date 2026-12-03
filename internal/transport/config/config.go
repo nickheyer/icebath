@@ -6,7 +6,7 @@ const Key = "transports"
 const (
 	// Seconds one request may take before it is given up
 	APITimeout = Key + ".api_timeout"
-	// Seconds a request that isn't streamed may go without an answer; empty picks it from the model and the request's size
+	// CallStaleTimeout limits silence on a request that is not streamed. At 0 the model and request set it.
 	CallStaleTimeout = Key + ".api_call_stale_timeout"
 	// Seconds a stream may stay silent before it is dropped and asked again, and the same for a server on this network
 	StreamStaleTimeout = Key + ".stream_stale_timeout"

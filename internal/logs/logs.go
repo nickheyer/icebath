@@ -9,8 +9,9 @@ package logs
 
 import (
 	"context"
-	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,7 +21,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
@@ -50,29 +53,98 @@ type Logs struct {
 	// The process serves every profile, as icebath server does, said as it starts, before anything of it can fail
 	serving atomic.Bool
 
+	// Writer the records go through once the logs opened, nil before; read without the lock, as the settings tell of a change holding
+	// their own lock while Open holds this one and reads them
+	live atomic.Pointer[router]
+	// Profiles whose values came into the process before the logs opened, nil once they opened: their secrets are learned as they open
+	earlyMu sync.Mutex
+	early   map[string]bool
+
 	mu sync.Mutex
-	// Writer the records go through once open, nil before Open, and what sends them back where they went
+	// Writer the records go through once open, nil before Open and after Close, and what sends them back where they went
 	router *router
 	back   func()
 	// The log files every feature keeps for the profile of the settings, and the values the profile keeps that are secrets; nil until
 	// main.go hands them over
 	named func(cfg *config.Config) []Named
 	known func(cfg *config.Config) []string
-	// This process among those running, held until Close
-	stamp *stamp
+	// When the logs opened, which the line saying the process stopped counts from
+	started time.Time
 	// Ends the upkeep, and closes once it ended
 	stop context.CancelFunc
 	done chan struct{}
 	// What hears each warning and error as it is written, nil until main.go hands it over; read without the lock, as records are written
 	// while it is held
 	watch atomic.Pointer[func(level zerolog.Level, profile string, fields map[string]string)]
+	// What tells the person of each process found ended without stopping, nil for the log alone
+	tell func(text string)
+	// Whether a program icebath started may still run and write a log of its own, nil until main.go hands it over
+	outliving func() bool
 }
+
+// How often the files every feature keeps are looked at while a program icebath started may still run and write one of them
+const sweepEvery = time.Minute
+
+// Has the files every feature keeps looked at for their size only while a program icebath started may still run and write one of them,
+// as running says; until it is handed over they are looked at every minute
+func (l *Logs) Outliving(running func() bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.outliving = running
+}
+
+// Whether the files every feature keeps are to be looked at for their size now
+func (l *Logs) outside() bool {
+	l.mu.Lock()
+	running := l.outliving
+	l.mu.Unlock()
+	return running == nil || running()
+}
+
+// Has each process of the settings folder found ended without stopping told to the person as well, once, by the process that finds it
+func (l *Logs) Telling(tell func(text string)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tell = tell
+}
+
+// The logs open in this process, for what ends it from outside them, such as a second stop signal
+var opened atomic.Pointer[Logs]
 
 func New(cfg *config.Config) *Logs {
 	logsconfig.Register(cfg)
 	// What is written before the settings are read is masked as every record is from then on
-	logx.Out.Mask(redact.Logged)
-	return &Logs{config: cfg}
+	logx.Out.Mask(patterns)
+	l := &Logs{config: cfg, early: map[string]bool{}}
+	// Told from the start, so a profile whose values came in before the logs open has its secrets learned as they open: by the settings,
+	// and by what gets a secret at run time, such as a request that carries a key a sign-in returned
+	cfg.Fresh(l.freshened)
+	redact.Hearing(l.freshened)
+	return l
+}
+
+// What the settings call as something a profile reads changes, empty for every profile: the writer counts it once the logs are open; before,
+// the profile is kept to be learned as they open. Takes no lock of the settings and none Open holds
+func (l *Logs) freshened(profile string) {
+	l.earlyMu.Lock()
+	if l.early != nil {
+		if profile != "" {
+			l.early[profile] = true
+		}
+		l.earlyMu.Unlock()
+		return
+	}
+	l.earlyMu.Unlock()
+	if r := l.live.Load(); r != nil {
+		r.freshened(profile)
+	}
+}
+
+// Profiles whose values came into the process before the logs opened
+func (l *Logs) beforeOpen() []string {
+	l.earlyMu.Lock()
+	defer l.earlyMu.Unlock()
+	return slices.Collect(maps.Keys(l.early))
 }
 
 // Has the logs list, and keep within their size, the log files every feature keeps for a profile, as the report of the install names them
@@ -83,11 +155,15 @@ func (l *Logs) Naming(named func(cfg *config.Config) []Named) {
 }
 
 // Has every record of a profile written with the values the profile keeps as secrets masked wherever they stand, besides the secrets the
-// patterns know
+// patterns know. From here a record of a profile waits while something the profile reads changed since its secrets were learned
 func (l *Logs) Knowing(known func(cfg *config.Config) []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.known = known
+	// The profiles written for before are learned now
+	if l.router != nil {
+		l.router.know(known)
+	}
 }
 
 // Has every warning and error the log writes handed to watch as it is written: its level, the profile it is of, empty for none, and the
@@ -151,12 +227,30 @@ func (l *Logs) Open() {
 	serving := l.serving.Load()
 	r := newRouter(l, serving)
 	l.router = r
-	l.back = r.take()
+	// Changes are counted by the writer from here, before any record is routed, so a record holding a value read after a change waits for
+	// the secrets learned again
+	l.live.Store(r)
+	opened.Store(l)
+	// Every line of a log a feature keeps is masked by the values learned too
+	redact.Learned(r.lines)
+	l.earlyMu.Lock()
+	early := l.early
+	l.early = nil
+	l.earlyMu.Unlock()
+	// The profiles whose values came in before, and the one the process works on, whose variables are this process's own, are learned
+	// before any record of them, or of no profile, is written
+	for profile := range early {
+		r.track(profile)
+	}
 	settings := r.settings.Load()
+	r.track(settings.profile)
+	// Made before the records are taken, so the logs folder is there for the mark of the records that wait
 	if err := logx.Crashes(l.Path(Crashes), settings.size, settings.keep); err != nil {
 		log.Warn().Err(err).Msg("What icebath says as it crashes can't be kept in crash.log")
 	}
-	l.stamp = l.begin(serving)
+	l.back = r.take()
+	l.started = time.Now()
+	l.begin(serving)
 	ctx, stop := context.WithCancel(context.Background())
 	l.stop, l.done = stop, make(chan struct{})
 	go l.upkeep(ctx, r)
@@ -179,43 +273,150 @@ func (l *Logs) Alone() (back func()) {
 // whose start failed, wrote records no file took: the terminal shows of them what the settings say it shows of the log of this process
 func (l *Logs) Close() error {
 	l.mu.Lock()
-	r, back, stop, done, stamp := l.router, l.back, l.stop, l.done, l.stamp
-	l.router, l.back, l.stamp = nil, nil, nil
+	r, stop, done, started, known := l.router, l.stop, l.done, l.started, l.known
+	l.router, l.back = nil, nil
 	l.mu.Unlock()
 	if r == nil {
 		logx.Show(showing(l.config.GetString(logsconfig.Level), l.config.GetString(logsconfig.Terminal), l.serving.Load()))
 		console := logx.Console()
+		learned := map[string][]string{}
 		for _, record := range logx.Out.Held() {
-			masked, top := logx.Rewrite(record, redact.Logged)
+			masked, top := logx.Rewrite(record, patterns)
+			if values := l.secretsFor(known, top["profile"], learned); len(values) > 0 {
+				masked, _ = logx.Rewrite(masked, masksOf(values).apply)
+			}
 			console.WriteLevel(levelOf(zerolog.NoLevel, top), masked)
 		}
 		return nil
 	}
-	stamp.end()
+	l.end(started)
 	stop()
 	<-done
-	back()
-	return errors.Join(r.close(), stamp.release())
+	// Records still waiting for the secrets of their profile are written once those are learned
+	r.settleAll()
+	// From here records go to the terminal alone, masked by the patterns and by every value learned of every profile, with everything that
+	// reads as a secret masked too while a change is not learned, as nothing writes what waits any more
+	logx.Out.Route(logx.Rewritten(logx.Console(), func(text string) string { return r.outward("", patterns(text)) }))
+	// Those that came to the router before it let go of the records
+	r.settleAll()
+	return r.close()
 }
 
-// Every while, as long as the logs are open: the settings read again each second, and each minute the secrets of the profiles written for
-// lately read again and the files every feature keeps that grew past their size turned over
+// Values that mask a record written before the logs opened: those of the profile it names when this computer has it, else those of the
+// profile this process works on and of every profile whose values came in, read through their settings alone; none before main.go handed
+// the way to them over. Each profile is read once through learned
+func (l *Logs) secretsFor(known func(cfg *config.Config) []string, field string, learned map[string][]string) []string {
+	if known == nil {
+		return nil
+	}
+	profiles := []string{field}
+	if field == "" || !l.config.Exists(field) {
+		profiles = append(l.beforeOpen(), l.config.Profile())
+	}
+	var values []string
+	for _, profile := range profiles {
+		if !config.Named(profile) {
+			continue
+		}
+		read, ok := learned[profile]
+		if !ok {
+			read = secretsOf(known, l.config.In(profile), nil)
+			learned[profile] = read
+		}
+		values = append(values, read...)
+	}
+	return secretsOf(nil, nil, values)
+}
+
+// The text masked as a record of the profile is, of no profile for none, without waiting: by the patterns, every value the vault filled
+// and the secrets learned of it, or, while something it reads changed since they were, with everything that reads as a secret masked too.
+// Safe holding any lock, as what tells a person something may hold one of the settings
+func (l *Logs) Masked(profile, text string) string {
+	text = patterns(text)
+	if r := l.live.Load(); r != nil {
+		return r.outward(profile, text)
+	}
+	return text
+}
+
+// The text masked as Masked does once the secrets of every profile that is behind are learned, as it leaves the process, such as a notice
+// a window takes. Only for a caller that holds no lock of the settings
+func (l *Logs) Hide(profile, text string) string {
+	if r := l.live.Load(); r != nil {
+		r.catchUp()
+	}
+	return l.Masked(profile, text)
+}
+
+// Writes every record that waits for the secrets of its profile at once, as the process ends without closing its logs, such as when its
+// cleanup hangs or a second stop signal ends it: masked by the secrets learned within spillWait, the rest with everything that reads as a
+// secret masked too, each saying so; never one unmasked and never one left out. Safe on any goroutine
+func (l *Logs) Spill() {
+	r := l.live.Load()
+	if r == nil {
+		return
+	}
+	learned := make(chan struct{})
+	go func() {
+		defer close(learned)
+		r.catchUp()
+	}()
+	select {
+	case <-learned:
+	case <-time.After(spillWait):
+	}
+	r.flushReady()
+	r.spill()
+}
+
+// Spill of the logs open in this process, for what ends it from outside them, such as a second stop signal
+func Spill() {
+	if l := opened.Load(); l != nil {
+		l.Spill()
+	}
+}
+
+// Keeps the logs as long as they are open, woken only by what is due: the settings read again as anything they come from changes; the
+// secrets of a profile learned as its values come in or it is first written for, and again as anything it reads changes, and what waited
+// for them written; and every minute, while a program icebath started may still run and write a log of its own, the files every feature
+// keeps that grew past their size turned over. The files of icebath turn over as a record that takes them past their size is written
 func (l *Logs) upkeep(ctx context.Context, r *router) {
 	defer close(l.done)
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+	unfollow := l.config.Follow(r.stir)
+	defer unfollow()
+	// The router read the settings as it was made, before they were followed: they are read once more now, so a change between the two is
+	// taken up
+	r.changed.Store(true)
 	sweep := sweeper{}
-	for i := 0; ; i++ {
-		if i%60 == 0 {
-			r.learn()
-			l.sweep(r, sweep)
+	l.sweep(r, sweep)
+	// A program icebath starts is written in the records of the processes, so their folder changing says when to sweep again
+	watch := fsx.NewWatch(running.Folder(l.config.Dir()))
+	defer watch.Close()
+	next := time.Now().Add(sweepEvery)
+	for {
+		r.keep()
+		var timer *time.Timer
+		var due <-chan time.Time
+		if l.outside() || !watch.Works() {
+			timer = time.NewTimer(time.Until(next))
+			due = timer.C
 		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-tick.C:
+		case <-r.wake:
+		case <-watch.Changed():
+		case <-due:
+			if l.outside() {
+				l.sweep(r, sweep)
+			}
+			next = time.Now().Add(sweepEvery)
 		}
-		r.read()
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return
+		}
 	}
 }
 
@@ -237,11 +438,11 @@ func (l *Logs) Stop(profile string) error {
 }
 
 // Writes the records of the profile to the files of its folder again once it moved to its new name
-func (l *Logs) Rename(old, renamed string) error {
+func (l *Logs) Move(old, renamed string) ([]string, error) {
 	if r := l.open(); r != nil {
 		r.moved(old, renamed)
 	}
-	return nil
+	return nil, nil
 }
 
 // The writer of the records, nil while the logs are not open

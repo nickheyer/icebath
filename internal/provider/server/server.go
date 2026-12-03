@@ -58,6 +58,8 @@ func Register(host *server.Server, cfg *config.Config, p *provider.Provider, t *
 	m *models.Models) providerv1connect.ProviderServiceHandler {
 	s := &service{config: cfg, providers: p, transports: t, credentials: c, models: m}
 	s.guard()
+	// What icebath learned of accounts follows them as they are renamed or removed
+	p.Follow(c)
 	host.Register(s)
 	return s
 }
@@ -86,9 +88,9 @@ func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*p
 	for _, instance := range s.providers.Instances(cfg) {
 		message := s.message(cfg, instance, wired, look)
 		if instance.Spec.AccountUsage != nil && message.GetReady() {
-			if route, err := look.Peek(instance, ""); err == nil {
-				asked = append(asked, route)
-				if reading := s.models.CachedUsage(cfg, route); !models.StaleUsage(reading) {
+			if viewed, err := look.View(instance, "", "", nil); err == nil {
+				asked = append(asked, viewed.Route)
+				if reading := s.models.CachedUsage(cfg, viewed.Route); !models.StaleUsage(reading) {
 					message.AccountUsage = reading.Message()
 				}
 			}
@@ -106,9 +108,9 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 	look *credentials.Look) *providerv1.Provider {
 	spec := instance.Spec
 	_, usable := wired[spec.Mode]
-	using, credential, unready := look.Ready(instance, wired)
-	credential = sourced(using, credential)
-	standard := s.models.DefaultModel(cfg, provider.Route{Provider: instance.ID, Spec: spec.Name})
+	viewed, unready := look.View(instance, "", "", wired)
+	using, credential := viewed.Account, sourced(viewed.Account, viewed.Credential)
+	standard := s.models.DefaultModel(cfg, instance)
 	message := &providerv1.Provider{
 		Name:         instance.ID,
 		Spec:         spec.Name,
@@ -117,7 +119,7 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 		SignupUrl:    spec.SignupURL,
 		BaseUrl:      shownAddress(instance, credential),
 		ApiMode:      string(spec.Mode),
-		DefaultModel: cmp.Or(instance.Model.Put(spec.DefaultModel), standard),
+		DefaultModel: instance.Model.Put(standard),
 		Models:       instance.Listed,
 		Aliases:      spec.Aliases,
 		Local:        spec.Local,
@@ -128,9 +130,8 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 		Usable:       instance.Known && usable && cmp.Or(credential.BaseURL, spec.BaseURL) != "",
 		Account:      instance.Account,
 		Known:        instance.Known,
-		Hidden:       !instance.Offered(cfg),
+		Hidden:       !instance.Offered(),
 		Usage:        spec.AccountUsage != nil,
-		Strategy:     instance.Settings.WrittenString(providerconfig.Strategy),
 		OnExhausted:  instance.Settings.WrittenString(providerconfig.OnExhausted),
 		Pinned:       instance.Pinned,
 		Rotate:       instance.Rotate,
@@ -172,11 +173,11 @@ func shownAddress(instance provider.Instance, credential credentials.Credential)
 
 // Account that requests to the provider go out with now, empty for the credential outside its accounts and while it is not ready
 func (s *service) inUse(instance provider.Instance, look *credentials.Look) string {
-	using, _, err := look.Ready(instance, s.transports.Factories())
+	viewed, err := look.View(instance, "", "", s.transports.Factories())
 	if err != nil {
 		return ""
 	}
-	return using.Name
+	return viewed.Account.Name
 }
 
 func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (*providerv1.SpecsResponse, error) {
@@ -313,10 +314,11 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := s.credentials.Ready(instance, s.transports.Factories()); err != nil {
+	if _, err := s.credentials.View(instance, "", "", s.transports.Factories()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
-	route, err := s.credentials.Route(instance, "")
+	// Reading the list asks the provider, so it goes out as a request does, its sign-in renewed when due
+	route, err := s.credentials.Route(ctx, instance, "", nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -383,7 +385,7 @@ func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (
 			if instance.Spec.AccountUsage == nil {
 				continue
 			}
-			if _, err := s.credentials.Peek(instance, ""); err == nil {
+			if _, err := s.credentials.View(instance, "", "", nil); err == nil {
 				name = instance.ID
 				break
 			}
@@ -399,7 +401,7 @@ func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (
 	if instance.Spec.AccountUsage == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, instance.Label()+" can't say how much its accounts may still use.")
 	}
-	route, err := s.credentials.Route(instance, "")
+	route, err := s.credentials.Route(ctx, instance, "", nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -510,7 +512,29 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 			return nil, connect.NewError(connect.CodeFailedPrecondition, missing)
 		}
 	}
+	// A key is kept only once the provider takes it: its list of models is asked for with the new account
+	if fields[providerconfig.APIKeyField] != nil || fields[providerconfig.KeyEnv] != nil {
+		if refused := s.keyRefused(ctx, cfg, instance, name); refused != "" {
+			if err := settings.Replace(before); err != nil {
+				return nil, err
+			}
+			return nil, connect.NewError(connect.CodePermissionDenied, refused)
+		}
+	}
 	return &providerv1.ConnectResponse{Account: s.account(instance, name, s.inUse(instance, look), look)}, nil
+}
+
+// keyRefused asks the provider for its list of models with the account's key, and says why when it refused the key or could not be reached.
+// A provider with no list to ask for, or one that answered in any other way, takes the key.
+func (s *service) keyRefused(ctx context.Context, cfg *config.Config, instance provider.Instance, account string) string {
+	route, err := s.credentials.Route(ctx, instance, "", credentials.NewSeat("", map[string]string{instance.ID: account}, nil))
+	if err != nil {
+		return strs.Full(err.Error())
+	}
+	if catalog := s.models.Catalog(ctx, cfg, route, true); catalog.Unlisted != nil && catalog.Unlisted.Refused() {
+		return catalog.Unlisted.Reason(instance.Label())
+	}
+	return ""
 }
 
 // Account of the provider that signs in as the identity, which a sign-in as the same one connects again rather than adding a second;
@@ -568,8 +592,11 @@ func (s *service) SetTurns(ctx context.Context, request *providerv1.SetTurnsRequ
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	title := instance.AccountTitle(request.GetAccount())
-	if request.GetOn() {
-		return &providerv1.SetTurnsResponse{Said: title + " now takes turns with the other accounts of " + instance.Label() + " that take turns."}, nil
+	switch {
+	case request.GetOn() && instance.Rotate:
+		return &providerv1.SetTurnsResponse{Said: title + " now takes turns."}, nil
+	case request.GetOn():
+		return &providerv1.SetTurnsResponse{Said: title + " takes turns once " + instance.Label() + " uses Take turns."}, nil
 	}
 	return &providerv1.SetTurnsResponse{Said: title + " no longer takes turns."}, nil
 }

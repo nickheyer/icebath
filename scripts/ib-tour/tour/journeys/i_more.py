@@ -1,8 +1,6 @@
-"""What is left of a day with icebath: profiles, leaving the app and coming back to it, and a provider that does not answer."""
-
 import time
 
-from . import journey
+from . import LEADER, journey
 from ..world import LIVED
 
 
@@ -19,8 +17,8 @@ def profiles(trip):
     trip.slash("/profiles")
     trip.shot("profiles", "The profiles of this computer")
     trip.app.clear()
-    trip.press("alt+n")
-    trip.shot("new chat", "A new chat asks which profile it is on")
+    trip.press(LEADER, "n")
+    trip.shot("new session", "A new session on the profile of the terminal")
     trip.app.clear()
     trip.did("ctrl+q")
     trip.app.quit()
@@ -58,7 +56,7 @@ def leaving(trip):
     trip.shot("quit", "/quit leaves icebath")
 
 
-@journey("a provider that does not answer", "chat", base=LIVED, started=False)
+@journey("a provider that does not answer", "sessions", base=LIVED, started=False)
 def unreachable(trip):
     trip.run("icebath config set providers.custom.base_url http://127.0.0.1:9/v1")
     trip.clear()
@@ -67,7 +65,7 @@ def unreachable(trip):
     trip.ask("Hello, are you there?", until=r"try 1 of|could not|can't reach", timeout=60)
     time.sleep(1)
     trip.shot("retrying", "The provider does not answer, and icebath tries again")
-    trip.wait(r"could not get a reply|unreachable|did not answer", 90)
+    trip.wait(r"still failed|could not get a reply|unreachable|did not answer", 480)
     trip.shot("gave up", "What icebath says once the provider stays silent")
     trip.press("esc")
     time.sleep(1)

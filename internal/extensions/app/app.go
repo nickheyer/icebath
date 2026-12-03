@@ -37,7 +37,7 @@ var actions = []keys.Action{
 	{ID: "extensions.restart", Context: extensionsContext, Label: "restart", Doc: "Start the extension's code again", Default: []string{"r"}},
 }
 
-// The screens of the extensions, and the widgets the chat in view shows around its transcript: one shelf of widgets and styles for each
+// The screens of the extensions, and the widgets the window in view shows around its transcript: one shelf of widgets and styles for each
 // connection, which both sides of that connection share
 type screens struct {
 	mu      sync.Mutex

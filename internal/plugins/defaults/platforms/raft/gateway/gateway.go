@@ -122,9 +122,9 @@ type channel struct {
 
 func connect(_ context.Context, link *gateway.Link, kept *Activity, sandboxes *terminal.Terminal) (gateway.Connection, error) {
 	cfg := link.Config
-	c := &channel{link: link, profile: profileOf(cfg), session: strs.Filled(strings.TrimSpace(cfg.GetString(raftconfig.Session)), raftconfig.DefaultSession),
-		path: strs.Filled(strings.TrimSpace(cfg.GetString(raftconfig.Path)), raftconfig.DefaultPath), token: strings.TrimSpace(cfg.GetString(raftconfig.BridgeToken)),
-		limit: int64(max(cfg.GetInt(raftconfig.MaxBody), 256)), queue: &queue{limit: queueLimit}, sandboxes: sandboxes, done: make(chan struct{})}
+	c := &channel{link: link, profile: profileOf(cfg), session: strings.TrimSpace(cfg.GetString(raftconfig.Session)),
+		path: strings.TrimSpace(cfg.GetString(raftconfig.Path)), token: strings.TrimSpace(cfg.GetString(raftconfig.BridgeToken)),
+		limit: int64(cfg.GetInt(raftconfig.MaxBody)), queue: &queue{limit: queueLimit}, sandboxes: sandboxes, done: make(chan struct{})}
 	if c.profile == "" {
 		return nil, errors.New("Raft has no profile to take part as. Enter the profile of the raft program in the settings of Raft.")
 	}
@@ -137,8 +137,8 @@ func connect(_ context.Context, link *gateway.Link, kept *Activity, sandboxes *t
 	if c.token == "" {
 		c.token = strs.Random(64)
 	}
-	host := strs.Filled(strings.TrimSpace(cfg.GetString(raftconfig.Host)), raftconfig.DefaultHost)
-	written := net.JoinHostPort(strs.Filled(link.Written(raftconfig.Host), raftconfig.DefaultHost), link.Written(raftconfig.Port))
+	host := strings.TrimSpace(cfg.GetString(raftconfig.Host))
+	written := net.JoinHostPort(link.Written(raftconfig.Host), link.Written(raftconfig.Port))
 	bound, err := link.Serve(net.JoinHostPort(host, strconv.Itoa(cfg.GetInt(raftconfig.Port))), written, c)
 	if err != nil {
 		return nil, err

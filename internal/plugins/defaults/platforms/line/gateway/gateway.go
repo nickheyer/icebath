@@ -143,8 +143,8 @@ type slow struct {
 // Checks the token and takes LINE's posts on the address the settings name
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	a := &account{link: link, base: strings.TrimRight(strs.Filled(cfg.GetString(lineconfig.BaseURL), lineconfig.DefaultBaseURL), "/"),
-		data:  strings.TrimRight(strs.Filled(cfg.GetString(lineconfig.DataURL), lineconfig.DefaultDataURL), "/"),
+	a := &account{link: link, base: strings.TrimRight(cfg.GetString(lineconfig.BaseURL), "/"),
+		data:  strings.TrimRight(cfg.GetString(lineconfig.DataURL), "/"),
 		token: strings.TrimSpace(cfg.GetString(lineconfig.AccessToken)), secret: strings.TrimSpace(cfg.GetString(lineconfig.Secret)),
 		public: strings.TrimRight(strings.TrimSpace(cfg.GetString(lineconfig.PublicURL)), "/"), client: link.Client(0),
 		wait: cfg.GetDuration(lineconfig.SlowReply), pending: cfg.GetString(lineconfig.PendingText),
@@ -165,7 +165,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	a.id, a.name = info.ID, info.Name
 	// What an earlier connection kept to serve is served by nobody now
 	os.RemoveAll(a.keeping())
-	path := strs.Filled(cfg.GetString(lineconfig.WebhookPath), "/line/webhook")
+	path := cfg.GetString(lineconfig.WebhookPath)
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, a.posted)
 	// What watches the tunnel or the proxy in front of the address asks here whether LINE's posts are taken
@@ -682,7 +682,7 @@ func (a *account) button(ctx context.Context, chat string) {
 	a.slow[id] = &slow{at: time.Now()}
 	a.waiting[chat] = id
 	a.mu.Unlock()
-	label := strs.Filled(a.label, "Get answer")
+	label := a.label
 	message := map[string]any{"type": "template", "altText": strs.Clip(a.pending, 400), "template": map[string]any{"type": "buttons",
 		"text": strs.Clip(a.pending, 160), "actions": []map[string]any{{"type": "postback", "label": strs.Clip(label, 20), "data": carried(id),
 			"displayText": strs.Clip(label, 300)}}}}

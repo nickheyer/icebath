@@ -118,11 +118,11 @@ func (p *page) managerPage(name string) tea.Cmd {
 			case r.act == unlockRow:
 				return []string{"Type the master password of " + now.GetDisplayName() + ", kept for this run of icebath only."}
 			case r.act == lockRow:
-				return []string{"Forget the unlock, so the agent asks you again when it needs a login."}
+				return []string{"Forget the unlock, so the agent asks you again when it needs to sign in."}
 			case r.act == turnRow && now.GetState() == "on":
-				return []string{"Stop the agent from filling in the logins of " + now.GetDisplayName() + "."}
+				return []string{"Stop the agent from filling in the accounts of " + now.GetDisplayName() + "."}
 			case r.act == turnRow:
-				return []string{"Let the agent fill in the logins of " + now.GetDisplayName() + "."}
+				return []string{"Let the agent fill in the accounts of " + now.GetDisplayName() + "."}
 			case r.setting != nil:
 				return p.options.Detail(r.setting, view.Cut(i, 2))
 			}
@@ -157,13 +157,13 @@ func (p *page) managerPage(name string) tea.Cmd {
 				case r.act == unlockRow:
 					return p.unlock(now)
 				case r.act == lockRow:
-					return p.change("Locking "+now.GetDisplayName()+"…", func() (string, error) {
+					return p.change("Locking "+now.GetDisplayName()+"...", func() (string, error) {
 						_, err := p.service.Lock(p.kit.Env.Ctx, &vaultv1.LockRequest{Profile: p.profile, Name: name})
-						return now.GetDisplayName() + " is locked. The agent asks you to unlock it when it needs a login.", err
+						return now.GetDisplayName() + " is locked. The agent asks you to unlock it when it needs to sign in.", err
 					})
 				case r.act == turnRow:
 					on := now.GetState() != "on"
-					return p.change("Saving…", func() (string, error) {
+					return p.change("Saving...", func() (string, error) {
 						set, err := p.service.SetSource(p.kit.Env.Ctx, &vaultv1.SetSourceRequest{Profile: p.profile, Name: name, On: on})
 						if on {
 							return set.GetDisplayName() + " is now In use.", err
@@ -220,11 +220,11 @@ func (p *page) managerState(name string) []string {
 	case source.GetState() == "missing":
 		return []string{render.Warm("Not installed. icebath looks for its program on your PATH, or where its options below say.", t)}
 	case source.GetState() == "off":
-		return []string{"Off. The agent does not fill in its logins."}
+		return []string{"Off. The agent does not fill in its accounts."}
 	case source.GetReady():
 		return []string{render.Good("In use.", t) + " It needs no unlock."}
 	case source.GetLocked():
-		return []string{render.Good("In use.", t) + " Locked: the agent asks you to unlock it when it needs a login."}
+		return []string{render.Good("In use.", t) + " Locked: the agent asks you to unlock it when it needs to sign in."}
 	}
 	return []string{render.Good("In use.", t) + " Unlocked for this run of icebath, until it sits idle."}
 }
@@ -235,7 +235,7 @@ func (p *page) unlock(source *vaultv1.Source) tea.Cmd {
 	field := cards.Field{Label: "Password", Kind: cards.FieldSecret,
 		Help: "The master password of " + title + ". icebath keeps it for this run only, until it sits idle."}
 	return p.kit.Ask(p.hub, "Unlock "+title, field, "Unlock", func(master string) tea.Cmd {
-		return p.change("Unlocking "+title+"…", func() (string, error) {
+		return p.change("Unlocking "+title+"...", func() (string, error) {
 			_, err := p.service.Unlock(p.kit.Env.Ctx, &vaultv1.UnlockRequest{Profile: p.profile, Name: name, MasterPassword: master})
 			return title + " is unlocked until icebath sits idle.", err
 		})

@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -83,7 +82,7 @@ func pointInTime(flag, raw string, now time.Time) (time.Time, error) {
 
 func shown(t *timestamppb.Timestamp) string {
 	if t == nil {
-		return "Unknown"
+		return ""
 	}
 	return t.AsTime().Local().Format("2006-01-02 15:04")
 }
@@ -92,7 +91,7 @@ func shown(t *timestamppb.Timestamp) string {
 func (f *filters) build(defaultAge string) (*sessionsv1.Filter, error) {
 	now := time.Now()
 	out := &sessionsv1.Filter{Source: f.source, Title: f.title, EndReason: f.endReason, Directory: full(f.cwd), Model: f.model, Provider: f.provider,
-		UserId: f.user, ChatId: f.chat, ChatType: f.chatType, Branch: f.branch, Profile: picked.Picked(f.cmd.Context())}
+		UserId: f.user, ChatId: f.chat, ChatType: f.chatType, Branch: f.branch}
 	older := f.olderThan
 	if older == "" && !f.any() {
 		older = defaultAge

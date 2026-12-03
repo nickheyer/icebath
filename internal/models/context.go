@@ -17,7 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -161,6 +160,15 @@ type windowHit struct {
 	at     time.Time
 }
 
+// The context window a person set for the route's model, else for every model of its provider, the one place a window is set by hand;
+// false for none
+func (m *Models) WindowSet(cfg *config.Config, route provider.Route) (int, bool) {
+	if n, ok := m.overrideInt(cfg, m.explicit(cfg, route), modelsconfig.OverrideContext); ok {
+		return n, true
+	}
+	return m.overrideInt(cfg, m.every(cfg, route), modelsconfig.OverrideContext)
+}
+
 // Tokens the route's model takes in at once: what the profile says of it, what the route's kind or endpoint states, what was found before,
 // what the models.dev registry and public directories list, what a server of this machine reports, the family's window, else the default.
 // What was found is used for five minutes, or until a window is kept or forgotten
@@ -185,13 +193,8 @@ func (m *Models) contextLength(ctx context.Context, cfg *config.Config, route pr
 	model, base, key, address := route.Model, strings.TrimRight(strings.TrimSpace(route.BaseURL), "/"), route.APIKey, route.Address
 	spec := m.Spec(route)
 	// A window set for the model itself wins over the one set for every model of its provider
-	if n, ok := m.overrideInt(cfg, m.explicit(cfg, route), modelsconfig.OverrideContext); ok {
+	if n, ok := m.WindowSet(cfg, route); ok {
 		return n
-	}
-	if instance, ok := m.providers.Instance(cfg, route.Provider); ok {
-		if n := instance.Settings.GetInt(providerconfig.ContextLength); n > 0 {
-			return n
-		}
 	}
 	if parsed, err := url.Parse(base); base != "" && (err != nil || parsed.Port() != "" && !digits(parsed.Port())) {
 		base = ""
@@ -298,8 +301,8 @@ func (m *Models) endpointWindow(ctx context.Context, cfg *config.Config, route p
 		}
 		return n
 	}
-	log.Info().Msgf("Could not detect context length for model %q at %s — defaulting to %s tokens (probe-down). Set the provider's "+
-		"context_length to override.", model, address.Put(base), strs.Thousands(DefaultContext))
+	log.Info().Msgf("Could not detect context length for model %q at %s — defaulting to %s tokens (probe-down). Set its Context window "+
+		"in the model limits of /providers to override.", model, address.Put(base), strs.Thousands(DefaultContext))
 	if f, ok := familyOf(model); ok {
 		log.Info().Msgf("Using hardcoded context length %s for model %q (custom endpoint, catalog match on %q)",
 			strs.Thousands(f.window), model, f.key)
@@ -327,8 +330,8 @@ func (m *Models) defaulted(cfg *config.Config, model, base string, address provi
 	s.defaulted[model+"\x00"+base] = true
 	s.mu.Unlock()
 	if !seen {
-		log.Warn().Msgf("Could not determine context length for model %q (base_url=%s) — falling back to %s tokens. Set the provider's "+
-			"context_length to override.", model, cmp.Or(address.Put(base), "default"), strs.Thousands(DefaultContext))
+		log.Warn().Msgf("Could not determine context length for model %q (base_url=%s) — falling back to %s tokens. Set its Context window "+
+			"in the model limits of /providers to override.", model, cmp.Or(address.Put(base), "default"), strs.Thousands(DefaultContext))
 	}
 }
 

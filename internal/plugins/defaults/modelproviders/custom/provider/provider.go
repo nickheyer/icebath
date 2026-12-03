@@ -30,7 +30,7 @@ func (specs) Specs() []provider.Spec {
 			{Key: providerconfig.CatalogProvider, Title: "Model details from", About: "The provider whose details, such as limits and prices, these models take.",
 				Help: "A kind of provider, or a provider's name in the models.dev registry.", Default: "", Advanced: true},
 			{Key: customconfig.OllamaNumCtx, Title: "Ollama context size", About: "The context size an Ollama server is asked for on every request.",
-				Default: 0, Zero: "The server's own", Counts: "tokens", Advanced: true},
+				Help: "Empty leaves it to the server.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
 		},
 		Billing: []provider.Billing{
 			{Label: "Groq", URL: "https://console.groq.com/settings/billing", Hosts: []string{"api.groq.com"}},

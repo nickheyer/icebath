@@ -22,12 +22,9 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          arceeconfig.ModelsURL,
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
-		AuthType:           provider.AuthTypeAPIKey,
 		KeyEnv:             []string{arceeconfig.APIKeyEnv},
 		Aliases:            []string{"arcee-ai", "arceeai"},
 		DefaultModel:       arceeconfig.DefaultModel,
-		ModelListing:       true,
-		HealthCheck:        true,
 		VisionToolMessages: true,
 		StaticModels:       []string{"trinity-large-thinking", "trinity-large-preview", "trinity-mini"},
 	}}

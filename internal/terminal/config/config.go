@@ -1,5 +1,10 @@
 package config
 
+import "github.com/nickheyer/icebath/v2/internal/config"
+
+// HalfMemory is the fact an empty Cap follows: half this computer's memory in MB, within bounds.
+var HalfMemory = config.Fact("memory_half_mb", halfMemory)
+
 const (
 	Key = "terminal"
 	// Backend the agent's commands run on
@@ -10,15 +15,13 @@ const (
 	Timeout = Key + ".timeout"
 	// Seconds an unused environment is kept before it is cleaned up
 	Lifetime = Key + ".lifetime_seconds"
-	// What a call gets when the backend can't be reached
-	Degraded = Key + ".degraded_mode"
 	// Names of variables commands may see although they look like credentials
 	EnvPassthrough = Key + ".env_passthrough"
 	// Names of variables of the client's shell a session's commands take, besides its toolchain
 	ClientEnvPassthrough = Key + ".client_env_passthrough"
 	// Seconds a one-shot session waits for its background processes that notify on completion before it ends
 	OneshotWait = Key + ".oneshot_completion_wait_seconds"
-	// Megabytes of memory a background command's systemd scope may use, 0 for the machine's own bound
+	// Megabytes a background command's systemd scope may use, HalfMemory while empty
 	LocalMemoryMax = Key + ".local_memory_max_mb"
 	// Files under the profile folder copied into remote sandboxes
 	CredentialFiles = Key + ".credential_files"
@@ -43,14 +46,6 @@ const (
 	SudoPassword = Key + ".sudo_password"
 	// How much the user is told of background processes, and whether the agent is
 	Notifications = Key + ".notifications"
-)
-
-// Values of Cwd that name no folder, the session's being used
-var Placeholders = []string{"", ".", "auto", "cwd"}
-
-const (
-	DegradedWarn = "warn"
-	DegradedFail = "fail"
 )
 
 const (

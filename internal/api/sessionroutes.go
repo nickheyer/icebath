@@ -53,15 +53,15 @@ func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 		provider, model = strs.Filled(held.Provider, provider), strs.Filled(held.Model, model)
 	}
 	var parent any
-	if from := strs.Filled(session.GetParentId(), session.GetBranchedFrom(), session.GetDelegatedFrom()); from != "" {
+	if from := session.GetParentId(); from != "" {
 		parent = from
 	}
 	var title any
 	if session.GetTitle() != "" {
 		title = session.GetTitle()
 	}
-	return map[string]any{"id": session.GetId(), "source": session.GetSource(), "user_id": session.GetPeer().GetUserId(),
-		"model": model, "provider": provider, "title": title, "profile": session.GetProfile(),
+	return map[string]any{"id": session.GetId(), "source": session.GetSource(), "surface": sessions.Surface(session),
+		"user_id": session.GetPeer().GetUserId(), "model": model, "provider": provider, "title": title, "profile": session.GetProfile(),
 		"directory": session.GetDirectory(), "started_at": stamp(session.GetCreated()), "ended_at": stamp(session.GetEnded()),
 		"end_reason": session.GetEndReason(), "message_count": session.GetMessages(), "tool_call_count": session.GetToolCalls(),
 		"input_tokens": used.GetInput(), "output_tokens": used.GetOutput(), "cache_read_tokens": used.GetCacheRead(),
@@ -70,7 +70,7 @@ func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 		"last_active": stamp(session.GetUpdated()), "preview": session.GetPreview(), "pinned": session.GetPinned(),
 		"archived": session.GetArchived(), "hidden": session.GetHidden(), "has_system_prompt": sessionPrompt(session) != "",
 		"has_model_config": held != (Hold{}), "reasoning_effort": held.Effort, "service_tier": held.Speed,
-		"is_internal_child": session.GetDelegatedFrom() != "", "status": session.GetStatus()}
+		"is_internal_child": session.GetSource() == sessions.SourceSubagent, "relation": session.GetRelation(), "status": session.GetStatus()}
 }
 
 // Answers with one session
@@ -110,7 +110,7 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.C
 		UserId:  strings.TrimSpace(query.Get("user_id")),
 		Profile: cfg.Profile(), IncludeChildren: Flag(query.Get("include_children"), false), Title: title, IncludePinned: true,
 		IncludeHidden: Flag(query.Get("include_hidden"), false), IncludeArchived: Flag(query.Get("include_archived"), false),
-		Search: strings.TrimSpace(query.Get("search")), IncludeEmpty: true, IncludeOpen: true}
+		Search: strings.TrimSpace(query.Get("search")), IncludeEmpty: true, IncludeOwned: true}
 	listed, more, err := store.List(r.Context(), filter)
 	if err != nil {
 		return err
@@ -461,7 +461,7 @@ func (a *API) forkSession(w http.ResponseWriter, r *http.Request, cfg *config.Co
 		}
 	}
 	branch, err := store.Branch(r.Context(), &sessionsv1.BranchRequest{Id: session.GetId(), Title: strings.TrimSpace(body.Title),
-		Before: body.Before, Profile: cfg.Profile()})
+		Before: body.Before, Profile: cfg.Profile(), Source: Source})
 	if err != nil {
 		return err
 	}

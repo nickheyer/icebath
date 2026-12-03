@@ -12,10 +12,10 @@ func Register(cfg *config.Config) {
 	storage := func(key, noun string) []config.Setting {
 		return []config.Setting{
 			{Key: key + StorageEnabled, Title: "Storage", About: "Keep the " + noun + " xAI makes in xAI storage for a link you can reuse.",
-				Help: "xAI may bill for stored files.", Default: true},
-			{Key: key + StoragePublic, Title: "Public", About: "Give the " + noun + " kept in xAI storage a public link.", Default: true},
+				Help: "xAI may bill for stored files.", Default: false},
+			{Key: key + StoragePublic, Title: "Public", About: "Give the " + noun + " kept in xAI storage a public link.", Default: false},
 			{Key: key + StorageExpires, Title: "Expiry", About: "How long xAI keeps stored " + noun + ".", Default: time.Duration(0),
-				Zero: "Until you delete", Min: config.Bound(0), Max: config.Bound(30 * 24 * time.Hour)},
+				Empty: true, Min: config.Bound(time.Second), Max: config.Bound(30 * 24 * time.Hour)},
 		}
 	}
 	cfg.Register(config.Sections{{
@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 		About:  "Grok images and edits, with an xAI account",
 		Order:  50,
 		Settings: append([]config.Setting{
-			{Key: ImageModel, Title: "Model", About: "The xAI model that makes images.", Default: "", Zero: "xAI's default", Env: []string{"XAI_IMAGE_MODEL"},
+			{Key: ImageModel, Title: "Model", About: "The xAI model that makes images.", Default: DefaultImageModel, Env: []string{"XAI_IMAGE_MODEL"},
 				Picks: generationconfig.ImageModelOf(Name)},
 			{Key: Resolution, Title: "Resolution", About: "Which size xAI makes images at.", Default: "1k",
 				Options: config.Options(config.Option{Value: "1k", Title: "1K", About: "About one megapixel"}, config.Option{Value: "2k", Title: "2K",
@@ -40,7 +40,7 @@ func Register(cfg *config.Config) {
 		Order:  20,
 		Settings: append([]config.Setting{
 			{Key: VideoModel, Title: "Model", About: "The xAI model that makes videos from text.",
-				Help: "A video made from a still always uses Grok Imagine Video 1.5.", Default: "", Zero: "Grok Imagine Video",
+				Help: "A video made from a still always uses Grok Imagine Video 1.5.", Default: DefaultVideoModel,
 				Picks: generationconfig.VideoModelOf(Name)},
 		}, storage(VideoKey, "videos")...),
 	}})

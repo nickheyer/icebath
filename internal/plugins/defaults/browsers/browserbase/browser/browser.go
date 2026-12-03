@@ -2,7 +2,6 @@
 package browser
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,16 +39,13 @@ func Register(registry *browser.Registry) {
 // Key, project and API address of the profile, false without the key and the project
 func account(cfg *config.Config) (key, project, base string, ok bool) {
 	key, project = strings.TrimSpace(cfg.GetString(bbconfig.APIKey)), strings.TrimSpace(cfg.GetString(bbconfig.ProjectID))
-	base = strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(bbconfig.BaseURL)), "https://api.browserbase.com"), "/")
+	base = strings.TrimRight(strings.TrimSpace(cfg.GetString(bbconfig.BaseURL)), "/")
 	return key, project, base, key != "" && project != ""
 }
 
 // API address of the profile as the settings write it, every ${NAME} kept: what an error or the log says in place of the address it comes
-// to. The usual address when the setting comes to none
+// to
 func shownBase(cfg *config.Config) string {
-	if strings.TrimSpace(cfg.GetString(bbconfig.BaseURL)) == "" {
-		return "https://api.browserbase.com"
-	}
 	return strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Written(bbconfig.BaseURL))), "/")
 }
 

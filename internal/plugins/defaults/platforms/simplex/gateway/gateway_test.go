@@ -133,7 +133,8 @@ func TestSimpleX(t *testing.T) {
 	program := &fake{events: make(chan map[string]any, 8)}
 	server := httptest.NewServer(program)
 	t.Cleanup(server.Close)
-	cfg := gatewaytest.Config(t, simplexconfig.Register, map[string]any{simplexconfig.SocketURL: "ws" + strings.TrimPrefix(server.URL, "http")})
+	cfg := gatewaytest.Config(t, simplexconfig.Register, map[string]any{simplexconfig.SocketURL: "ws" + strings.TrimPrefix(server.URL, "http"),
+		simplexconfig.AutoAccept: true})
 	platform := gatewaytest.Platform(t, Register)
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -320,8 +321,12 @@ func TestSimpleX(t *testing.T) {
 		!strings.HasSuffix(shown.Path, "-wave.png") || shown.Source.Path != shown.Path || filepath.Dir(shown.Path) != filepath.Join(link.Folder(), "outbox") {
 		t.Errorf("the picture went as %+v", shown)
 	}
-	if spoken := composed[1]; spoken.Content.Type != "voice" || spoken.Content.Duration != 4 || spoken.Path != voice {
+	// The program reads a file after the message went, so it is handed the file under a name of its own in the outbox, its name and bytes
+	if spoken := composed[1]; spoken.Content.Type != "voice" || spoken.Content.Duration != 4 || spoken.Source.Path != spoken.Path ||
+		filepath.Base(spoken.Path) != "note.ogg" || filepath.Dir(filepath.Dir(spoken.Path)) != filepath.Join(link.Folder(), "outbox") {
 		t.Errorf("the voice message went as %+v", spoken)
+	} else if data, err := os.ReadFile(spoken.Path); err != nil || string(data) != "ogg" {
+		t.Errorf("the voice message handed over holds %q, %v", data, err)
 	}
 	if linked := composed[2]; linked.Content.Type != "text" || linked.Content.Text != "https://example.com/a.pdf" {
 		t.Errorf("the file with an address went as %+v", linked)

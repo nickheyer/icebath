@@ -8,10 +8,12 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -171,4 +173,96 @@ func Keep(cfg *config.Config, source Source, body io.Reader, limit int64) (Kept,
 		return Kept{}, err
 	}
 	return kept, nil
+}
+
+// Bytes a copy of a file sent on leaves free on its disk at least
+const copyRoom = 256 << 20
+
+// Copies the file at the path into the cache of the files being sent on, in a folder of this process named after what the file holds as
+// the caches name files, under the name given, open to the owner alone: the copy a sender reads in place of the file, so what it sends is
+// what was read here. The same bytes under the same name land on the same copy. A file of more bytes than the limit is refused with a
+// TooLargeError, and one the disk has no room to copy with a NoRoomError, nothing copied. The path is one whose links were resolved: a
+// link found there now, or another file put in its place as it is opened, is refused, so the bytes copied are those of the file judged
+func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
+	there, err := os.Lstat(path)
+	if err != nil {
+		return Kept{}, err
+	}
+	source, err := os.Open(path)
+	if err != nil {
+		return Kept{}, err
+	}
+	defer source.Close()
+	info, err := source.Stat()
+	switch {
+	case err != nil:
+		return Kept{}, err
+	case !there.Mode().IsRegular() || !info.Mode().IsRegular():
+		return Kept{}, errors.New("it is no regular file")
+	case !os.SameFile(there, info):
+		return Kept{}, errors.New("another file took its place as it was read")
+	case limit > 0 && info.Size() > limit:
+		return Kept{}, &TooLargeError{Limit: limit}
+	}
+	dir, err := Folder(cfg, Sending+"/"+strconv.Itoa(os.Getpid()))
+	if err != nil {
+		return Kept{}, err
+	}
+	if free, _, ok := fsx.Disk(dir); ok && info.Size() > free-copyRoom {
+		return Kept{}, &NoRoomError{Free: free}
+	}
+	part, err := os.CreateTemp(dir, ".part-*")
+	if err != nil {
+		return Kept{}, err
+	}
+	defer os.Remove(part.Name())
+	sum := sha256.New()
+	var body io.Reader = source
+	if limit > 0 {
+		body = io.LimitReader(source, limit+1)
+	}
+	size, err := io.Copy(io.MultiWriter(part, sum), body)
+	if closing := part.Close(); err == nil {
+		err = closing
+	}
+	switch {
+	case err != nil:
+		return Kept{}, err
+	case limit > 0 && size > limit:
+		return Kept{}, &TooLargeError{Limit: limit}
+	}
+	name = filepath.Base(name)
+	if name == "." || name == string(filepath.Separator) || strings.TrimSpace(name) == "" {
+		name = "file"
+	}
+	folder := filepath.Join(dir, hex.EncodeToString(sum.Sum(nil))[:16])
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return Kept{}, err
+	}
+	if err := os.Chmod(part.Name(), 0o600); err != nil {
+		return Kept{}, err
+	}
+	kept := Kept{Path: filepath.Join(folder, name), Kind: Document, Name: name, Size: size}
+	if err := os.Rename(part.Name(), kept.Path); err != nil {
+		return Kept{}, err
+	}
+	return kept, nil
+}
+
+// Lets go of a copy Copy made, and of the folder it was in once that holds nothing; a path outside the cache of files being sent is left
+// alone
+func Uncopy(cfg *config.Config, path string) {
+	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
+	if !strings.HasPrefix(filepath.Clean(path), root+string(filepath.Separator)) {
+		return
+	}
+	os.Remove(path)
+	// A folder that still holds a copy is left, which Remove refuses on its own
+	os.Remove(filepath.Dir(path))
+}
+
+// Whether the path is a copy Copy made in the cache of files being sent of the profile, and is still there
+func Copied(cfg *config.Config, path string) bool {
+	root := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Sending))
+	return strings.HasPrefix(filepath.Clean(path), root+string(filepath.Separator)) && fsx.IsFile(path)
 }

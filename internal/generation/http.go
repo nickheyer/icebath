@@ -183,9 +183,9 @@ const Retry = 30 * time.Second
 // that is down is not asked again on every call. One read of a key runs at a time, and every caller asking for it meanwhile takes its
 // answer; a read that failed as its caller's context ended is kept by nobody. Catalogs whose time is up are dropped as each read ends
 type Catalogs[T any] struct {
-	Fresh, Retry time.Duration
-	mu           sync.Mutex
-	kept         map[string]*catalog[T]
+	Retry time.Duration
+	mu    sync.Mutex
+	kept  map[string]*catalog[T]
 }
 
 // One key's catalog: the answer of its last read, whether that read worked and when it ended, and the read running now, nil for none
@@ -194,6 +194,7 @@ type catalog[T any] struct {
 	worked  bool
 	held    bool
 	at      time.Time
+	fresh   time.Duration
 	reading chan struct{}
 }
 
@@ -201,15 +202,13 @@ type catalog[T any] struct {
 func (c *Catalogs[T]) live(entry *catalog[T], now time.Time) bool {
 	life := c.Retry
 	if entry.worked {
-		life = c.Fresh
+		life = entry.fresh
 	}
 	return entry.held && now.Sub(entry.at) < life
 }
 
-// Catalog of the key: the one kept while its time is not up, else the one read answers, the read reporting whether it worked. A caller
-// that finds another reading the key waits for that read; one whose context ends first answers what read answers under that context,
-// keeping nothing
-func (c *Catalogs[T]) Get(ctx context.Context, key string, read func(ctx context.Context) (T, bool)) T {
+// Get returns the key's catalog, kept for fresh after a read that worked. A caller waits for a read already running.
+func (c *Catalogs[T]) Get(ctx context.Context, key string, fresh time.Duration, read func(ctx context.Context) (T, bool)) T {
 	for {
 		c.mu.Lock()
 		if c.kept == nil {
@@ -235,7 +234,7 @@ func (c *Catalogs[T]) Get(ctx context.Context, key string, read func(ctx context
 				return value
 			}
 		}
-		entry.reading = make(chan struct{})
+		entry.reading, entry.fresh = make(chan struct{}), fresh
 		c.mu.Unlock()
 		return c.read(ctx, entry, read)
 	}

@@ -101,10 +101,10 @@ type event struct {
 // Opens the stream of the topic, which says whether the server lets the profile read it, and keeps reading it
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	t := &topic{link: link, server: strings.TrimRight(strs.Filled(cfg.GetString(ntfyconfig.Server), ntfyconfig.DefaultServer), "/"),
+	t := &topic{link: link, server: strings.TrimRight(cfg.GetString(ntfyconfig.Server), "/"),
 		name: strings.TrimSpace(cfg.GetString(ntfyconfig.Topic)), token: strings.TrimSpace(cfg.GetString(ntfyconfig.Token)),
 		client: link.Client(0), markdown: cfg.GetBool(ntfyconfig.Markdown), done: make(chan struct{})}
-	t.publish = strs.Filled(cfg.GetString(ntfyconfig.Publish), t.name)
+	t.publish = strings.TrimSpace(cfg.GetString(ntfyconfig.Publish))
 	reading, stop := context.WithCancel(link.Context())
 	t.stop = stop
 	stream, err := t.open(reading)

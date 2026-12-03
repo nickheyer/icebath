@@ -959,8 +959,9 @@ func (b *bot) affirm(r *room) {
 			phrases = append(phrases, phrase)
 		}
 	}
+	// A profile that cleared every phrase has the bot say nothing
 	if len(phrases) == 0 {
-		phrases = discordconfig.Acknowledgements
+		return
 	}
 	pcm := b.phrase(b.link.Context(), phrases[rand.IntN(len(phrases))])
 	// The word may take a while to make: one ready only after the work ended, or once the reply is being said, is said no more

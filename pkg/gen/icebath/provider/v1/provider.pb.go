@@ -107,8 +107,6 @@ type Account struct {
 	KeyEnv string `protobuf:"bytes,15,opt,name=key_env,json=keyEnv,proto3" json:"key_env,omitempty"`
 	// When its sign-in expires, unset when it doesn't or that isn't known
 	Expires *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=expires,proto3" json:"expires,omitempty"`
-	// Requests made with it, counted for the least used rotation
-	Requests int64 `protobuf:"varint,17,opt,name=requests,proto3" json:"requests,omitempty"`
 	// Whether its sign-in can be renewed
 	Renewable bool `protobuf:"varint,18,opt,name=renewable,proto3" json:"renewable,omitempty"`
 	// Why it has no credential to use, in sentences a person reads: nothing kept at all, the variable it reads unset, the sign-in of the
@@ -267,13 +265,6 @@ func (x *Account) GetExpires() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *Account) GetRequests() int64 {
-	if x != nil {
-		return x.Requests
-	}
-	return 0
-}
-
 func (x *Account) GetRenewable() bool {
 	if x != nil {
 		return x.Renewable
@@ -342,15 +333,13 @@ type Provider struct {
 	Accounts []*Account `protobuf:"bytes,20,rep,name=accounts,proto3" json:"accounts,omitempty"`
 	// Whether a plugin registers its kind
 	Known bool `protobuf:"varint,21,opt,name=known,proto3" json:"known,omitempty"`
-	// Left out of the model list: its place in models.catalog.excluded_providers
+	// Left out of the model list: its models setting holds @none
 	Hidden bool `protobuf:"varint,22,opt,name=hidden,proto3" json:"hidden,omitempty"`
 	// Whether its kind can say what its accounts may still spend
 	Usage bool `protobuf:"varint,23,opt,name=usage,proto3" json:"usage,omitempty"`
 	// What it last said the account in use may still spend, while that is fresh; unset until it has been asked, which a listing does in the
 	// background
 	AccountUsage *AccountUsage `protobuf:"bytes,24,opt,name=account_usage,json=accountUsage,proto3" json:"account_usage,omitempty"`
-	// Order the accounts of its rotation are used in: fill_first, round_robin, least_used or random
-	Strategy string `protobuf:"bytes,25,opt,name=strategy,proto3" json:"strategy,omitempty"`
 	// What it does held to one account that reached its limit: fail or rotate
 	OnExhausted string `protobuf:"bytes,26,opt,name=on_exhausted,json=onExhausted,proto3" json:"on_exhausted,omitempty"`
 	// Held to the account named in account
@@ -584,13 +573,6 @@ func (x *Provider) GetAccountUsage() *AccountUsage {
 		return x.AccountUsage
 	}
 	return nil
-}
-
-func (x *Provider) GetStrategy() string {
-	if x != nil {
-		return x.Strategy
-	}
-	return ""
 }
 
 func (x *Provider) GetOnExhausted() string {
@@ -4453,7 +4435,7 @@ var File_icebath_provider_v1_provider_proto protoreflect.FileDescriptor
 
 const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\n" +
-	"\"icebath/provider/v1/provider.proto\x12\x13icebath.provider.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb5\x05\n" +
+	"\"icebath/provider/v1/provider.proto\x12\x13icebath.provider.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x99\x05\n" +
 	"\aAccount\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x18\n" +
@@ -4471,13 +4453,12 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\x06rotate\x18\r \x01(\bR\x06rotate\x12\x1a\n" +
 	"\bpriority\x18\x0e \x01(\x05R\bpriority\x12\x17\n" +
 	"\akey_env\x18\x0f \x01(\tR\x06keyEnv\x124\n" +
-	"\aexpires\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1a\n" +
-	"\brequests\x18\x11 \x01(\x03R\brequests\x12\x1c\n" +
+	"\aexpires\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1c\n" +
 	"\trenewable\x18\x12 \x01(\bR\trenewable\x12\x18\n" +
 	"\amissing\x18\x13 \x01(\tR\amissing\x12\x14\n" +
 	"\x05state\x18\x14 \x01(\tR\x05state\x12\x1a\n" +
 	"\bstanding\x18\x15 \x01(\tR\bstanding\x12\x18\n" +
-	"\aprogram\x18\x16 \x01(\tR\aprogram\"\xfe\t\n" +
+	"\aprogram\x18\x16 \x01(\tR\aprogram\"\xe2\t\n" +
 	"\bProvider\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04spec\x18\x02 \x01(\tR\x04spec\x12!\n" +
@@ -4506,8 +4487,7 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\x05known\x18\x15 \x01(\bR\x05known\x12\x16\n" +
 	"\x06hidden\x18\x16 \x01(\bR\x06hidden\x12\x14\n" +
 	"\x05usage\x18\x17 \x01(\bR\x05usage\x12F\n" +
-	"\raccount_usage\x18\x18 \x01(\v2!.icebath.provider.v1.AccountUsageR\faccountUsage\x12\x1a\n" +
-	"\bstrategy\x18\x19 \x01(\tR\bstrategy\x12!\n" +
+	"\raccount_usage\x18\x18 \x01(\v2!.icebath.provider.v1.AccountUsageR\faccountUsage\x12!\n" +
 	"\fon_exhausted\x18\x1a \x01(\tR\vonExhausted\x12\x16\n" +
 	"\x06pinned\x18\x1b \x01(\bR\x06pinned\x12\x16\n" +
 	"\x06rotate\x18\x1c \x01(\bR\x06rotate\x12\x18\n" +

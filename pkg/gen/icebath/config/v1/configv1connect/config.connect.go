@@ -48,6 +48,8 @@ const (
 	ConfigServiceWriteProcedure = "/icebath.config.v1.ConfigService/Write"
 	// ConfigServiceSeedProcedure is the procedure name of the ConfigService's Seed RPC.
 	ConfigServiceSeedProcedure = "/icebath.config.v1.ConfigService/Seed"
+	// ConfigServiceWatchProcedure is the procedure name of the ConfigService's Watch RPC.
+	ConfigServiceWatchProcedure = "/icebath.config.v1.ConfigService/Watch"
 )
 
 var (
@@ -135,6 +137,13 @@ var (
 			Procedure:  ConfigServiceSeedProcedure,
 		}
 	})
+	configServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_config_v1_config_proto.Services().ByName("ConfigService").Methods().ByName("Watch"),
+			Procedure:  ConfigServiceWatchProcedure,
+		}
+	})
 )
 
 // ConfigServiceClient is a client for the icebath.config.v1.ConfigService service.
@@ -159,12 +168,35 @@ type ConfigServiceClient interface {
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
 	// Makes a config file of the profile that is not there yet: every setting of its scope commented out at its default, with what it does
 	Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error)
+	// Values of the keys as they are read for use, sent each time one of them changes, whoever changed it: another window, another
+	// terminal or a hand edit of a settings file. Nothing is sent when the stream opens
+	Watch(context.Context, *v1.WatchRequest) (ConfigServiceWatchClientStream, error)
 }
 
 // NewConfigServiceClient constructs a client for the icebath.config.v1.ConfigService service.
 // Multiple service clients may share a single connect.Client.
 func NewConfigServiceClient(client *connect.Client) ConfigServiceClient {
 	return &configServiceClient{client: client}
+}
+
+// ConfigServiceWatchClientStream is the client stream for the ConfigService's Watch RPC.
+type ConfigServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ConfigServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
+	var res v1.WatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ConfigServiceWatchClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // ConfigServiceHandler is an implementation of the icebath.config.v1.ConfigService service.
@@ -189,6 +221,9 @@ type ConfigServiceHandler interface {
 	Write(context.Context, *v1.WriteRequest) (*v1.WriteResponse, error)
 	// Makes a config file of the profile that is not there yet: every setting of its scope commented out at its default, with what it does
 	Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error)
+	// Values of the keys as they are read for use, sent each time one of them changes, whoever changed it: another window, another
+	// terminal or a hand edit of a settings file. Nothing is sent when the stream opens
+	Watch(context.Context, *v1.WatchRequest, ConfigServiceWatchServerStream) error
 }
 
 // RegisterConfigServiceHandler registers svc as the icebath.config.v1.ConfigService implementation
@@ -208,7 +243,23 @@ func RegisterConfigServiceHandler(server *connect.Server, svc ConfigServiceHandl
 		connect.Method{Spec: configServiceReadSpec(), Handler: adapter.read},
 		connect.Method{Spec: configServiceWriteSpec(), Handler: adapter.write},
 		connect.Method{Spec: configServiceSeedSpec(), Handler: adapter.seed},
+		connect.Method{Spec: configServiceWatchSpec(), Handler: adapter.watch},
 	)
+}
+
+// ConfigServiceWatchServerStream is the server stream for the ConfigService's Watch RPC.
+type ConfigServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ConfigServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ConfigServiceWatchServerStream) Send(res *v1.WatchResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedConfigServiceHandler returns CodeUnimplemented from all methods.
@@ -260,6 +311,10 @@ func (UnimplementedConfigServiceHandler) Write(context.Context, *v1.WriteRequest
 
 func (UnimplementedConfigServiceHandler) Seed(context.Context, *v1.SeedRequest) (*v1.SeedResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Seed is not implemented")
+}
+
+func (UnimplementedConfigServiceHandler) Watch(context.Context, *v1.WatchRequest, ConfigServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.config.v1.ConfigService.Watch is not implemented")
 }
 
 type configServiceClient struct {
@@ -360,6 +415,14 @@ func (c *configServiceClient) Seed(ctx context.Context, req *v1.SeedRequest) (*v
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *configServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (ConfigServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, configServiceWatchSpec(), req)
+	if err != nil {
+		return ConfigServiceWatchClientStream{}, err
+	}
+	return ConfigServiceWatchClientStream{stream: stream}, nil
 }
 
 type configServiceHandler struct{ svc ConfigServiceHandler }
@@ -506,4 +569,12 @@ func (h configServiceHandler) seed(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h configServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, ConfigServiceWatchServerStream{stream: stream})
 }

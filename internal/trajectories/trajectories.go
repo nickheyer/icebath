@@ -95,7 +95,6 @@ type Trajectories struct {
 	providers   *provider.Registry
 	transports  *transport.Registry
 	credentials *credentials.Registry
-	learned     *auxiliary.State
 	// Tokenizers of the models, which count the tokens of each turn
 	tokenizers *tokenizers.Tokenizers
 
@@ -116,7 +115,7 @@ type Trajectories struct {
 func New(cfg *config.Config, ax *auxiliary.Auxiliary, providers *provider.Registry, transports *transport.Registry,
 	accounts *credentials.Registry, tk *tokenizers.Tokenizers) *Trajectories {
 	t := &Trajectories{config: cfg, tasks: &ax.Registry, providers: providers, transports: transports, credentials: accounts,
-		learned: auxiliary.NewState(), tokenizers: tk, live: map[string]*job{}}
+		tokenizers: tk, live: map[string]*job{}}
 	t.Registry.host = t
 	trajectoriesconfig.Register(cfg)
 	return t

@@ -36,7 +36,7 @@ const (
 )
 
 // Another app or process holds the wake word microphone
-var ErrOwned = errors.New("Another icebath window already listens for the wake word.")
+var ErrOwned = errors.New("Another icebath terminal already listens for the wake word.")
 
 // Microphone a wake_word.input_device setting names: a whole number a device number, blank or a boolean the default
 func inputSelector(text string) any {

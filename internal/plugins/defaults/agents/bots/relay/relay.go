@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source of the runs that answer the deliveries into Bot Chats, and of the Bot Chats themselves
+// Source of the runs that answer the deliveries into Bot Sessions, and of the Bot Sessions themselves
 const Source = "bots"
 
 // Timings of the relay
@@ -30,7 +30,7 @@ const (
 	followPoll = time.Second
 	// Between two renewals of the claim on a delivery followed here, a third of the time a claim holds
 	renewEvery = mail.Lease / 3
-	// Between two looks at whether the prompt of every Bot Chat holds the teammate rules of its bot as they stand
+	// Between two looks at whether the prompt of every Bot Session holds the teammate rules of its bot as they stand
 	rulesEvery = 30 * time.Second
 	// Between two prunes of what is kept of the deliveries that ended
 	upkeepEvery = time.Hour
@@ -49,8 +49,8 @@ const mostTries = 2
 // Times the icebath that answered a delivery may go away under it before its reply began, after which it is given up as not delivered
 const mostCuts = 3
 
-// What has the deliveries into Bot Chats answered: each one, once it is first in its line, is claimed by one icebath, answered as a run of
-// the runner host in the Bot Chat it goes into, or carried to the icebath of a peer, followed to its end and settled, its answer going back
+// What has the deliveries into Bot Sessions answered: each one, once it is first in its line, is claimed by one icebath, answered as a run of
+// the runner host in the Bot Session it goes into, or carried to the icebath of a peer, followed to its end and settled, its answer going back
 // to the bot that sent it as a delivery of its own. Deliveries no icebath follows any more, as theirs went away, are taken up by the next
 // that looks
 type Relay struct {
@@ -60,7 +60,7 @@ type Relay struct {
 	host   *runner.Runner
 	peers  *peers.Peers
 	stores *sessions.Registry
-	// What builds the prompts of sessions, asked to build that of a Bot Chat again once its teammate rules changed
+	// What builds the prompts of sessions, asked to build that of a Bot Session again once its teammate rules changed
 	prompts *prompt.Registry
 	// Id of this run of icebath among the claims on deliveries
 	process string
@@ -69,10 +69,10 @@ type Relay struct {
 	following map[string]*follow
 	// Profiles whose folder moves, held from new claims until the time
 	held map[string]time.Time
-	// One Bot Chat is made at a time in this icebath
+	// One Bot Session is made at a time in this icebath
 	making sync.Mutex
 	wake   chan struct{}
-	// The roster changed since the prompts of the Bot Chats were last looked at
+	// The roster changed since the prompts of the Bot Sessions were last looked at
 	stale atomic.Bool
 }
 
@@ -116,7 +116,7 @@ func (r *Relay) Wake() {
 	}
 }
 
-// Says the roster changed, such as a profile made a bot: the prompts of the Bot Chats are looked at now rather than within half a minute,
+// Says the roster changed, such as a profile made a bot: the prompts of the Bot Sessions are looked at now rather than within half a minute,
 // and what the peers told of their bots is asked of them again
 func (r *Relay) Changed() {
 	r.stale.Store(true)
@@ -124,7 +124,7 @@ func (r *Relay) Changed() {
 	r.Wake()
 }
 
-// The loop: what is due taken up every few seconds and at once when woken, the prompts of the Bot Chats kept in step with their teammate
+// The loop: what is due taken up every few seconds and at once when woken, the prompts of the Bot Sessions kept in step with their teammate
 // rules every half a minute, what ended pruned every hour
 func (r *Relay) loop(ctx context.Context) {
 	var ruled, kept time.Time
@@ -311,7 +311,7 @@ func (r *Relay) release() {
 	}
 }
 
-// How the loop guard of the Bot Chat of the profile is set
+// How the loop guard of the Bot Session of the profile is set
 func (r *Relay) guard(name string) mail.Guard {
 	if name == "" {
 		return mail.Guard{}
@@ -321,7 +321,7 @@ func (r *Relay) guard(name string) mail.Guard {
 		Window: cfg.GetDuration(botsconfig.LoopWindow), Pause: cfg.GetDuration(botsconfig.LoopPause)}
 }
 
-// Longest a message of a bot into the Bot Chat of the profile waits behind what goes on there, zero for no limit
+// Longest a message of a bot into the Bot Session of the profile waits behind what goes on there, zero for no limit
 func (r *Relay) queueWait(name string) time.Duration {
 	if name == "" {
 		return 0

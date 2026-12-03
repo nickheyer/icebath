@@ -100,7 +100,7 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
 }
 
-// Settings of the profile a request names, else of the window it came from, else the one in use, whose worktree settings and records the
+// Settings of the profile a request names, else of the terminal it came from, else the one in use, whose worktree settings and records the
 // request works on
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)
@@ -378,8 +378,8 @@ func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest
 	return response, nil
 }
 
-// Settings of the profile named, else of the window's, the store and the folder of the session of the id, which must be of that profile so
-// a window never moves the sessions of another
+// Settings of the profile named, else of the terminal's, the store and the folder of the session of the id, which must be of that profile
+// so a terminal never moves the sessions of another
 func (s *service) session(ctx context.Context, profile, id string) (*config.Config, sessions.Store, string, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -411,7 +411,7 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 			return nil, err
 		}
 		s.worktrees.Record(cfg, made)
-		response.Lines = append(response.Lines, "New sessions of this window start in the worktree.")
+		response.Lines = append(response.Lines, "New sessions of this terminal start in the worktree.")
 		return response, nil
 	}
 	cfg, _, _, err := s.session(ctx, request.GetProfile(), request.GetSessionId())

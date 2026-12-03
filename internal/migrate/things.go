@@ -280,7 +280,7 @@ func (t Thing) Sum() string {
 func (t Thing) Shown() string {
 	hidden := func(value string) string {
 		if value == "" {
-			return "none"
+			return ""
 		}
 		return redact.Short(value)
 	}

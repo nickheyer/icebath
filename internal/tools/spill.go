@@ -46,7 +46,7 @@ const (
 	spillAgeFloor = 24 * time.Hour
 )
 
-// Size of a result kept in the chat whatever its size, as read_file has to avoid saving what it reads back from a saved result
+// Size of a result kept in the session whatever its size, as read_file has to avoid saving what it reads back from a saved result
 const Unlimited = math.MaxInt
 
 // What a file name of a saved result can't hold
@@ -55,7 +55,7 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 // Tools whose results are never saved to files
 var pinned = map[string]bool{"read_file": true}
 
-// How much of its tool results a turn keeps in the chat before the rest is saved to files: one result, all the results of a reply, the
+// How much of its tool results a turn keeps in the session before the rest is saved to files: one result, all the results of a reply, the
 // preview a saved one keeps, and one result of an MCP tool
 type Budget struct {
 	Result  int
@@ -67,9 +67,6 @@ type Budget struct {
 // Budget for a window of that many tokens, the defaults capped to shares of it and floored; the defaults when the window is not known
 func BudgetFor(cfg *config.Config, window int) Budget {
 	mcp := cfg.GetInt(toolsconfig.BudgetMCPResult)
-	if mcp <= 0 {
-		mcp = 50000
-	}
 	if window <= 0 {
 		return Budget{Result: defaultResultChars, Turn: defaultTurnChars, Preview: defaultPreviewChars, MCP: mcp}
 	}
@@ -82,7 +79,7 @@ func BudgetFor(cfg *config.Config, window int) Budget {
 	}
 }
 
-// Largest result of the tool the chat keeps: none for the pinned tools, the MCP size for an MCP tool, the tool's own when smaller
+// Largest result of the tool the session keeps: none for the pinned tools, the MCP size for an MCP tool, the tool's own when smaller
 func (b Budget) Threshold(def Def) int {
 	switch {
 	case pinned[def.Name]:
@@ -251,7 +248,7 @@ func Expired(path string) string {
 		"taken effect."
 }
 
-// Result in the chat: the text when it fits the threshold, else a block pointing at the file it was saved in with its start; its start
+// Result in the session: the text when it fits the threshold, else a block pointing at the file it was saved in with its start; its start
 // alone with a note when it could not be saved
 func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	if threshold == Unlimited || utf8.RuneCountInString(content) <= threshold {

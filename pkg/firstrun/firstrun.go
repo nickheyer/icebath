@@ -32,7 +32,7 @@ func Way(word string) bool {
 
 // What a feature found of its step on this computer and profile, read without sending anything anywhere
 type Found struct {
-	// The step is set up here already, such as a model of new chats that a key reaches
+	// The step is set up here already, such as a model of new sessions that a key reaches
 	Done bool
 	// The feature is on and lacks something to work, such as a web search with no key
 	Lacks bool

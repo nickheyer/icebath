@@ -93,7 +93,7 @@ func (v *Verbs) catalog() []verb {
 }
 
 // Runs the words that follow /rooms: what they answered, or ok false with what the verb takes when they are not understood. Typed in a
-// chat, the answer is cut to what a chat shows
+// session or a chat app, the answer is cut to what one message of a chat app takes
 func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool, error) {
 	said, ok, err := v.answered(ctx, from, words)
 	if !from.Chat {

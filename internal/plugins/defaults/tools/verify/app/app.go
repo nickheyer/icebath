@@ -51,7 +51,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			name, _ := profile.Split(argument)
 			p := &page{kit: kit, service: service, folder: kit.Env.WorkDir(), steps: slices.Clone(verifytools.Steps),
 				limit: seconds(recipes.PhaseTimeout), wait: seconds(recipes.ReadyTimeout)}
-			// A run beside a chat is evidence for its session, on the profile the session runs on unless another is named
+			// A run beside a window is evidence for its session, on the profile the session runs on unless another is named
 			if shown, ok := kit.Focused().(tui.Sessioned); ok && (name == "" || name == shown.Profile()) {
 				p.session, name = shown.Session(), shown.Profile()
 			}
@@ -68,7 +68,7 @@ type page struct {
 	kit     *tui.Kit
 	service verifyv1connect.VerifyServiceClient
 	profile string
-	// Session of the chat the page was opened beside, which its runs are evidence for; empty for none
+	// Session of the window the page was opened beside, which its runs are evidence for; empty for none
 	session string
 	folder  string
 	hub     *cards.Hub
@@ -220,16 +220,15 @@ func (p *page) changePort() tea.Cmd {
 		value = strconv.Itoa(p.port)
 	}
 	f := p.kit.Flow(p.hub, "Port")
-	field := cards.Field{ID: "port", Label: "Port", Value: value, Placeholder: "Found", Select: true,
-		Help: "Leave it empty for the port the recipe names.", Check: func(text string) string {
-			if text = strings.TrimSpace(text); text == "" {
-				return ""
-			}
-			if n, err := strconv.Atoi(text); err != nil || n < 1 || n > 65535 {
-				return "A port is a number from 1 to 65535."
-			}
+	field := cards.Field{ID: "port", Label: "Port", Value: value, Select: true, Check: func(text string) string {
+		if text = strings.TrimSpace(text); text == "" {
 			return ""
-		}}
+		}
+		if n, err := strconv.Atoi(text); err != nil || n < 1 || n > 65535 {
+			return "A port is a number from 1 to 65535."
+		}
+		return ""
+	}}
 	return f.Ask("", []cards.Field{field}, "Keep", func(values map[string]string) tea.Cmd {
 		p.port, _ = strconv.Atoi(strings.TrimSpace(values["port"]))
 		p.list.Refresh()
@@ -240,10 +239,10 @@ func (p *page) changePort() tea.Cmd {
 // Asks a time limit, in seconds or with its unit such as 10m
 func (p *page) changeTime(title, help string, into *time.Duration) tea.Cmd {
 	f := p.kit.Flow(p.hub, title)
-	field := cards.Field{ID: "time", Label: title, Value: typed(*into), Select: true, Help: help + " Such as 90s or 10m.",
+	field := cards.Field{ID: "time", Label: title, Value: typed(*into), Select: true, Help: help + " A number with s, m or h.",
 		Check: func(text string) string {
 			if _, ok := length(text); !ok {
-				return "Write a length of time, such as 90s or 10m."
+				return "Write a number with s, m or h."
 			}
 			return ""
 		}}

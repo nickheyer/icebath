@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	curatorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1/curatorv1connect"
@@ -80,7 +79,7 @@ func kind(run *curatorv1.Run) string {
 // Prints how the curator of the profile stands, then its last runs with what each did
 func status(cmd *cobra.Command, service curatorv1connect.CuratorServiceClient) error {
 	c := cli.NewConsole(cmd)
-	state, err := service.State(cmd.Context(), &curatorv1.StateRequest{Profile: picked.Picked(cmd.Context())})
+	state, err := service.State(cmd.Context(), &curatorv1.StateRequest{})
 	if err != nil {
 		return err
 	}
@@ -93,7 +92,7 @@ func status(cmd *cobra.Command, service curatorv1connect.CuratorServiceClient) e
 	case state.GetPaused():
 		standing = "Paused, so it runs only when you start it, until you resume it"
 	}
-	last, next := "Never", "Once you have been away a while"
+	last, next := "", "Once you have been away a while"
 	if at := state.GetLastRun(); at != nil {
 		last = render.When(at.AsTime())
 	}
@@ -172,7 +171,7 @@ func run(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			stream, err := service.Run(cmd.Context(), &curatorv1.RunRequest{Profile: picked.Picked(cmd.Context()), Preview: preview})
+			stream, err := service.Run(cmd.Context(), &curatorv1.RunRequest{Preview: preview})
 			if err != nil {
 				return err
 			}
@@ -235,7 +234,7 @@ func stop(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 		Long:  "Stops the run of the curator going on now, in this icebath or another, keeping what it did so far in its runs.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.Stop(cmd.Context(), &curatorv1.StopRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Stop(cmd.Context(), &curatorv1.StopRequest{})
 			if err != nil {
 				return err
 			}
@@ -256,7 +255,7 @@ func pause(service curatorv1connect.CuratorServiceClient, paused bool) *cobra.Co
 		Long:  short + ". A run you start with icebath curator run goes ahead either way.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.Pause(cmd.Context(), &curatorv1.PauseRequest{Profile: picked.Picked(cmd.Context()), Paused: paused})
+			response, err := service.Pause(cmd.Context(), &curatorv1.PauseRequest{Paused: paused})
 			if err != nil {
 				return err
 			}
@@ -283,7 +282,7 @@ func list(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			state, err := service.State(cmd.Context(), &curatorv1.StateRequest{Profile: picked.Picked(cmd.Context())})
+			state, err := service.State(cmd.Context(), &curatorv1.StateRequest{})
 			if err != nil {
 				return err
 			}
@@ -302,7 +301,7 @@ func list(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 						marks = append(marks, mark.word)
 					}
 				}
-				last := "Never"
+				last := ""
 				if at := s.GetLastActive(); at != nil {
 					last = render.When(at.AsTime())
 				}
@@ -322,7 +321,9 @@ func hold(service curatorv1connect.CuratorServiceClient, verb, short string) *co
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			profile, name := picked.Picked(cmd.Context()), args[0]
+			// The server answers on the profile of the window the command comes from
+			const profile = ""
+			name := args[0]
 			skill := &curatorv1.SkillRequest{Profile: profile, Name: name}
 			var response *curatorv1.ChangeResponse
 			var err error
@@ -360,7 +361,7 @@ func undo(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 			if !confirmed(c, force, "Put back every change of the run "+args[0]+"?") {
 				return cli.Exit(1)
 			}
-			response, err := service.Undo(cmd.Context(), &curatorv1.UndoRequest{Profile: picked.Picked(cmd.Context()), Id: args[0]})
+			response, err := service.Undo(cmd.Context(), &curatorv1.UndoRequest{Id: args[0]})
 			if err != nil {
 				return err
 			}
@@ -392,7 +393,7 @@ func clean(service curatorv1connect.CuratorServiceClient, purge bool) *cobra.Com
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			request := &curatorv1.PruneRequest{Profile: picked.Picked(cmd.Context()), Days: int32(days), DryRun: true}
+			request := &curatorv1.PruneRequest{Days: int32(days), DryRun: true}
 			call := service.Prune
 			if purge {
 				call = service.Purge
@@ -441,7 +442,7 @@ func changes(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			request := &curatorv1.ChangesRequest{Profile: picked.Picked(cmd.Context()), Limit: int32(limit)}
+			request := &curatorv1.ChangesRequest{Limit: int32(limit)}
 			if len(args) > 0 {
 				request.Skill = args[0]
 			}
@@ -490,7 +491,7 @@ func revert(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 			if !confirmed(c, force, "Take back the change "+args[0]+"?") {
 				return cli.Exit(1)
 			}
-			response, err := service.Revert(cmd.Context(), &curatorv1.RevertRequest{Profile: picked.Picked(cmd.Context()), Id: args[0]})
+			response, err := service.Revert(cmd.Context(), &curatorv1.RevertRequest{Id: args[0]})
 			if err != nil {
 				return err
 			}

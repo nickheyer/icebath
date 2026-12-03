@@ -237,13 +237,15 @@ func (a *Agent) Personality(id, name string) (string, error) {
 		return "", errors.New("There is no personality named `" + strings.ToLower(name) + "`. You can choose `none`, " + strings.Join(names, ", ") + ".")
 	}
 	var stored any
-	title := "None"
 	if personality.Name != "" {
-		stored, title = personality.Name, strs.Capital(personality.Name)
+		stored = personality.Name
 	}
-	// The personality of new chats, as its row under Agent sets it, which every session of the profile takes from its next message
+	// The personality of new sessions, as its row under Agent sets it, which every session of the profile takes from its next message
 	if err := a.config.In(r.profileName()).Change(agentconfig.Personality, stored); err != nil {
 		return "", err
 	}
-	return "Personality is now " + title + ". Takes effect from your next message.", nil
+	if personality.Name == "" {
+		return "The agent speaks with no personality from your next message.", nil
+	}
+	return "Personality is now " + strs.Capital(personality.Name) + ". Takes effect from your next message.", nil
 }

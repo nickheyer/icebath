@@ -74,7 +74,9 @@ type Item struct {
 	// Setting up puts it right
 	Repairs bool `protobuf:"varint,7,opt,name=repairs,proto3" json:"repairs,omitempty"`
 	// Name of the row, the same from one look to the next
-	Key           string `protobuf:"bytes,8,opt,name=key,proto3" json:"key,omitempty"`
+	Key string `protobuf:"bytes,8,opt,name=key,proto3" json:"key,omitempty"`
+	// Every file setting up writes for the row, the user PATH of Windows named by its registry value
+	Files         []string `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +167,13 @@ func (x *Item) GetKey() string {
 	return ""
 }
 
+func (x *Item) GetFiles() []string {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
@@ -172,7 +181,7 @@ type ReportResponse struct {
 	Running string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
 	// What the first start after an install does now, empty when nothing
 	Settling string `protobuf:"bytes,3,opt,name=settling,proto3" json:"settling,omitempty"`
-	// The window that asked runs on the computer the report is of
+	// The terminal that asked runs on the computer the report is of
 	Here          bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -237,7 +246,9 @@ func (x *ReportResponse) GetHere() bool {
 }
 
 type SetUpRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The files the person saw named and agreed to, the only ones setting up writes
+	Files         []string `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -270,6 +281,13 @@ func (x *SetUpRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SetUpRequest.ProtoReflect.Descriptor instead.
 func (*SetUpRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_shellpath_v1_shellpath_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *SetUpRequest) GetFiles() []string {
+	if x != nil {
+		return x.Files
+	}
+	return nil
 }
 
 // One thing setting up did or could not do
@@ -384,7 +402,7 @@ var File_icebath_shellpath_v1_shellpath_proto protoreflect.FileDescriptor
 const file_icebath_shellpath_v1_shellpath_proto_rawDesc = "" +
 	"\n" +
 	"$icebath/shellpath/v1/shellpath.proto\x12\x14icebath.shellpath.v1\"\x0f\n" +
-	"\rReportRequest\"\xb4\x01\n" +
+	"\rReportRequest\"\xca\x01\n" +
 	"\x04Item\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -393,13 +411,15 @@ const file_icebath_shellpath_v1_shellpath_proto_rawDesc = "" +
 	"\x06detail\x18\x05 \x01(\tR\x06detail\x12\x10\n" +
 	"\x03fix\x18\x06 \x01(\tR\x03fix\x12\x18\n" +
 	"\arepairs\x18\a \x01(\bR\arepairs\x12\x10\n" +
-	"\x03key\x18\b \x01(\tR\x03key\"\x8c\x01\n" +
+	"\x03key\x18\b \x01(\tR\x03key\x12\x14\n" +
+	"\x05files\x18\t \x03(\tR\x05files\"\x8c\x01\n" +
 	"\x0eReportResponse\x120\n" +
 	"\x05items\x18\x01 \x03(\v2\x1a.icebath.shellpath.v1.ItemR\x05items\x12\x18\n" +
 	"\arunning\x18\x02 \x01(\tR\arunning\x12\x1a\n" +
 	"\bsettling\x18\x03 \x01(\tR\bsettling\x12\x12\n" +
-	"\x04here\x18\x04 \x01(\bR\x04here\"\x0e\n" +
-	"\fSetUpRequest\"0\n" +
+	"\x04here\x18\x04 \x01(\bR\x04here\"$\n" +
+	"\fSetUpRequest\x12\x14\n" +
+	"\x05files\x18\x01 \x03(\tR\x05files\"0\n" +
 	"\x04Line\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\"[\n" +

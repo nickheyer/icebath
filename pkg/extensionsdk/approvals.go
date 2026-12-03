@@ -15,9 +15,9 @@ import (
 )
 
 // Way approval prompts reach a person and their answers come back, such as a push notification, a pager or a company's approval system,
-// which a person picks as the channel of approvals in /approvals: in place of the chat, or beside it with the first answer taken, and alone
+// which a person picks as the channel of approvals in /approvals: in place of the session, or beside it with the first answer taken, and alone
 // where nobody watches, such as a scheduled job whose setting is Ask the channel. A prompt
-// comes with everything the chat shows of it, and Present answers it with one of its choices and who answered. icebath takes an answer
+// comes with everything the session shows of it, and Present answers it with one of its choices and who answered. icebath takes an answer
 // only for the prompt it was asked for, among its choices and before its deadline; it hands the channel only the kinds of approval the
 // person lets through it, and an answer that lasts past that one time only where the person allows it. It can't tell whether a person or
 // the extension itself gave an answer, so the manifest grants the kind approvals, which the person agrees to as the extension installs:
@@ -82,7 +82,7 @@ type ApprovalTransport struct {
 	Settled func(ctx context.Context, prompt ApprovalPrompt, settlement ApprovalSettlement) error
 }
 
-// A prompt to show a person, with everything the chat shows of it
+// A prompt to show a person, with everything the session shows of it
 type ApprovalPrompt struct {
 	ID string
 	// Heading of a prompt that is no approval of a command, empty for the usual one; what would run or change; what it was flagged as

@@ -201,6 +201,12 @@ type Agent interface {
 	// read, and what the session keeps of one it read is replaced by a line saying it was taken back. Reworded names lines the session
 	// was shown of the message as part of other messages, each with what takes its place there
 	Retract(ctx context.Context, session, id string, reworded map[string]string) error
+	// Takes the session up in this process, refused with *sessions.Elsewhere while another icebath runs it
+	Hold(ctx context.Context, session string) error
+	// Lets go of the session this process runs once the command running in it has told its note, so another icebath may take it up
+	Release(ctx context.Context, session string) error
+	// Lets go of the session this process runs now, so it is usable wherever a person opens it; nothing for a session not run here
+	Drop(ctx context.Context, session string) error
 }
 
 // What turns speech into text and text into speech for the chats, as the host sees it. The registrant that has speech says so by having
@@ -231,6 +237,8 @@ type Tuning struct {
 	// The provider and the model that answer there, either empty for the one new sessions use. A model the person picks in the chat
 	// afterwards holds until the rules name another
 	Provider, Model string
+	// Writable lists the folders the session changes without asking, besides its own folder.
+	Writable []string
 }
 
 // What a person wrote, as the agent is sent it
@@ -555,9 +563,13 @@ type Gateway struct {
 	// One call at a time is written to the logs of tool calls of the profiles, each kept open by its path once written to (trail.go)
 	logging sync.Mutex
 	trails  map[string]*logx.File
-	// What the bytes of files said of sending them to a chat, by the file as it was, and what guards that (files.go)
-	looked  map[sentFile]string
+	// What the bytes of files said of sending them to a chat, by the path and settled version of the file, and what guards that (files.go)
+	looked  map[string]string
 	looking sync.Mutex
+	// Copies of files of this computer being sent on, by path, with how many sends of this process hold each, and what guards that
+	// (files.go)
+	copiesHeld map[string]int
+	copying    sync.Mutex
 	// The service of the chat apps runs, without which no connection is made; read and set holding mu
 	up     bool
 	ctx    context.Context

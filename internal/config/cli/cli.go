@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
@@ -91,7 +90,8 @@ func managed(cmd *cobra.Command, service configv1connect.ConfigServiceClient, pr
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	service := configv1connect.NewConfigServiceClient(conn)
-	var profile string
+	// The commands name no profile: the server answers each on the profile of the window it comes from, the one -p picked
+	const profile = ""
 	show := func(cmd *cobra.Command, _ []string) error { return showConfig(cmd, service, profile) }
 	root := &cobra.Command{
 		Use:     "config",
@@ -108,8 +108,6 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			return show(cmd, args)
 		},
 	}
-	// -p picks the profile whose settings the commands act on, the server's profile in use when it picked none
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { profile = picked.Picked(cmd.Context()) }
 	var asJSON, raw, shared bool
 	get := &cobra.Command{
 		Use:   "get [key]",
@@ -202,11 +200,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				if warning := response.GetWarning(); warning != "" {
 					fmt.Fprintln(cmd.OutOrStdout(), warning)
 				}
-				if response.GetEnv() {
-					fmt.Fprintf(cmd.OutOrStdout(), "✓ Saved %s in %s.\n", response.GetKey(), response.GetDestination())
-					return nil
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "✓ %s is now %s, saved in %s.\n", response.GetKey(), response.GetShown(), response.GetDestination())
+				fmt.Fprintf(cmd.OutOrStdout(), "✓ Saved in %s.\n", response.GetDestination())
 				return nil
 			},
 		},
@@ -303,12 +297,11 @@ func checkConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient
 			c.Failure(named(variable))
 		}
 	}
-	heading("Keys that are set")
-	for _, variable := range set {
-		c.Success(named(variable))
-	}
-	if len(set) == 0 {
-		c.Info("None. `icebath config set <NAME> <value>` saves one.")
+	if len(set) > 0 {
+		heading("Keys that are set")
+		for _, variable := range set {
+			c.Success(named(variable))
+		}
 	}
 	if len(open) > 0 {
 		heading(strs.Count(len(open), "key") + " that can be set and are not")

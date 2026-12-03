@@ -61,7 +61,7 @@ var (
 	summaryElement = regexp.MustCompile(`^  #(\d+) (.*?) '(.*)' @ `)
 )
 
-// A capture as the chat shows it: the window, its size, the elements listed of all there are and whether the screen was unchanged
+// A capture as the session shows it: the window captured, its size, the elements listed of all there are and whether the screen was unchanged
 type Screen struct {
 	Mode      string    `json:"mode"`
 	App       string    `json:"app"`

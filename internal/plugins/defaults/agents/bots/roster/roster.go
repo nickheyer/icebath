@@ -60,7 +60,7 @@ type Bot struct {
 	Description string
 	// The bot of the profile the peer stands for, which the peer's name alone addresses
 	Own bool
-	// Its Bot Chat is told who its teammates are and may message them
+	// Its Bot Session is told who its teammates are and may message them
 	Teammate bool
 }
 

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -22,12 +23,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tables recovery copies, parents first; leases, beats and admissions are runtime state a new process starts without
+// Tables recovery copies, parents first; admissions and the changes of the store are runtime state a new database starts without
 var canonical = []string{"system_prompts", "sessions", "messages", "session_model_usage", "gateway_routing", "gateway_hygiene_state",
 	"state_meta"}
 
 // Tables inspection reports on, the runtime ones too
-var inventory = append(slices.Clone(canonical), "session_admissions", "session_turn_leases", "compression_locks", "backend_heartbeats")
+var inventory = append(slices.Clone(canonical), "session_admissions", "changes")
 
 // Range queries a partial salvage of one table may make
 const salvageQueries = 10000
@@ -55,19 +56,28 @@ type copyReport struct {
 }
 
 type part struct {
-	Size  int64 `json:"size"`
-	MTime int64 `json:"mtime_ns"`
+	Size    int64  `json:"size"`
+	MTime   int64  `json:"mtime_ns"`
+	Version string `json:"version"`
 }
 
-func bundleFingerprint(path string) map[string]part {
+// The files of the database at the path as they stand, by their part, each with its version (fsx.Settled), and whether every one was
+// settled: one changed a moment ago may change again without its version moving
+func bundleFingerprint(path string) (map[string]part, bool) {
 	out := map[string]part{}
+	settled := true
 	for _, sidecar := range []string{"", "-wal", "-shm", "-journal"} {
-		if info, err := os.Stat(path + sidecar); err == nil {
-			out["main"+sidecar] = part{Size: info.Size(), MTime: info.ModTime().UnixNano()}
+		version, still := fsx.Settled(path + sidecar)
+		if info, err := os.Stat(path + sidecar); err == nil && version != "" {
+			out["main"+sidecar] = part{Size: info.Size(), MTime: info.ModTime().UnixNano(), Version: version}
+			settled = settled && still
 		}
 	}
-	return out
+	return out, settled
 }
+
+// Longest a rescue waits for the files of the damaged database to settle before it copies them
+const settleWait = 10 * time.Second
 
 func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
 	source, output := r.GetPath(), r.GetOutput()
@@ -124,7 +134,8 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 		return fmt.Errorf("%s is not a folder, so a rescue can't work in it. Name another folder in Scratch.", root)
 	}
 	var bundle int64
-	for _, p := range bundleFingerprint(source) {
+	parts, _ := bundleFingerprint(source)
+	for _, p := range parts {
 		bundle += p.Size
 	}
 	allowance := int64(0)
@@ -145,12 +156,25 @@ func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, prog
 		return err
 	}
 	defer os.RemoveAll(work)
-	before := bundleFingerprint(source)
+	// The copy starts from files settled a while, as a change during it within the tick of a change just before would keep their versions
+	before, settled := bundleFingerprint(source)
+	for deadline := time.Now().Add(settleWait); !settled && time.Now().Before(deadline); before, settled = bundleFingerprint(source) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	if !settled {
+		return errors.New("The damaged database keeps changing, so icebath can't copy it whole. Quit every icebath that uses it and try again, " +
+			"or rescue from a copy of the database that nothing changes.")
+	}
 	snapshot := filepath.Join(work, "source.db")
 	if _, err := copyBundle(source, snapshot); err != nil {
 		return err
 	}
-	unchanged := fmt.Sprint(before) == fmt.Sprint(bundleFingerprint(source))
+	after, _ := bundleFingerprint(source)
+	unchanged := fmt.Sprint(before) == fmt.Sprint(after)
 	if !unchanged {
 		return errors.New("The damaged database changed while icebath copied it. Quit every icebath that uses it and try again, or rescue from a " +
 			"copy of the database that nothing changes.")
@@ -351,7 +375,7 @@ func (s *store) copyCanonical(ctx context.Context, source, output string, chunk 
 	if err := secure(output, true); err != nil {
 		return nil, err
 	}
-	if err := registerBigrams(); err != nil {
+	if err := registerFunctions(); err != nil {
 		return nil, err
 	}
 	out, err := sql.Open("sqlite", "file:"+output+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(0)")
@@ -515,7 +539,7 @@ func (s *store) salvage(ctx context.Context, in *sql.DB, table, query, where str
 // Puts the recovered rows in order: rows of sessions that are gone given a stand-in session or dropped, links to missing rows cut, bad
 // times and settings mended, the search indexes rebuilt
 func finalize(ctx context.Context, output string, partial bool) (map[string]int64, error) {
-	if err := registerBigrams(); err != nil {
+	if err := registerFunctions(); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", "file:"+output+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(0)")
@@ -578,6 +602,8 @@ func finalize(ctx context.Context, output string, partial bool) (map[string]int6
 			AND m.timestamp BETWEEN 0 AND 4200000000), strftime('%s', 'now')) WHERE started_at NOT BETWEEN 0 AND 4200000000`,
 		"ended_out_of_range":    `UPDATE sessions SET ended_at = NULL WHERE ended_at IS NOT NULL AND ended_at NOT BETWEEN 0 AND 4200000000`,
 		"activity_out_of_range": `UPDATE sessions SET last_activity_at = NULL WHERE last_activity_at IS NOT NULL AND last_activity_at NOT BETWEEN 0 AND 4200000000`,
+		"owners":                `UPDATE sessions SET owner = '', owner_since = NULL WHERE owner <> ''`,
+		"conversations":         `UPDATE sessions SET conversation_id = id WHERE conversation_id = '' OR conversation_id NOT IN (SELECT id FROM sessions)`,
 	} {
 		if err := run(key, query); err != nil {
 			return nil, err

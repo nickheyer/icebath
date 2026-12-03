@@ -67,7 +67,7 @@ func Register(cfg *config.Config) {
 				{Key: PromptMessage, Title: "Message", About: "What a press of the prompt sends.", Default: "", Need: true},
 			}}},
 		config.Setting{Key: PromptsTitle, Title: "Prompts heading", About: "The line Slack shows above the suggested prompts.",
-			Help: "Such as Try one of these. Without one Slack shows a heading of its own.", Default: "", Zero: "Slack's own",
+			Help: "Without one Slack shows a heading of its own.", Default: "", Empty: true,
 			Advanced: true},
 		config.Setting{Key: IgnoreOthers, Title: "Messages to others",
 			About:   "Leave a message that opens by calling another person to that person.",
@@ -79,11 +79,11 @@ func Register(cfg *config.Config) {
 				"counts as a bot's.", Default: []string{}, Entry: &config.Entry{Noun: "person"}, Env: []string{"SLACK_API_HUMAN_USERS"},
 			Advanced: true},
 		config.Setting{Key: Triggers, Title: "Reaction triggers", About: "Emoji that hand the message they are set on to the agent.",
-			Help:    "Write the name of each, such as eyes, or all for every emoji. With all, only reactions on the app's own messages count.",
+			Help:    "Write the name of each, or all for every emoji. With all, only reactions on the app's own messages count.",
 			Default: []string{}, Entry: &config.Entry{Noun: "emoji"}, Env: []string{"SLACK_REACTION_TRIGGERS"}, Advanced: true},
 		config.Setting{Key: TriggerTarget, Title: "Reaction target", About: "The channel that a message a reaction hands over goes to.",
 			Help: "A channel id, with a colon and a thread after it to go into that thread. Without one, it goes into the thread of the " +
-				"message.", Default: "", Zero: "Same thread", Env: []string{"SLACK_REACTION_TRIGGER_TARGET"}, Advanced: true},
+				"message.", Default: "", Empty: true, Env: []string{"SLACK_REACTION_TRIGGER_TARGET"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,

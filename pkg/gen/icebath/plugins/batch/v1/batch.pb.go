@@ -58,7 +58,9 @@ type Options struct {
 	// The trajectories are compressed to the token budget once the batch ends
 	Compress bool `protobuf:"varint,18,opt,name=compress,proto3" json:"compress,omitempty"`
 	// How fast the provider serves the rows: normal, slow, fast or ultrafast; empty for Speed of the batch settings
-	Speed         string `protobuf:"bytes,19,opt,name=speed,proto3" json:"speed,omitempty"`
+	Speed string `protobuf:"bytes,19,opt,name=speed,proto3" json:"speed,omitempty"`
+	// Folders its rows change without asking, besides each row's folder
+	Writable      []string `protobuf:"bytes,20,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -224,6 +226,13 @@ func (x *Options) GetSpeed() string {
 		return x.Speed
 	}
 	return ""
+}
+
+func (x *Options) GetWritable() []string {
+	if x != nil {
+		return x.Writable
+	}
+	return nil
 }
 
 // Tokens and money a batch or a row took
@@ -1471,7 +1480,7 @@ var File_icebath_plugins_batch_v1_batch_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_batch_v1_batch_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/batch/v1/batch.proto\x12\x18icebath.plugins.batch.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb0\x04\n" +
+	"$icebath/plugins/batch/v1/batch.proto\x12\x18icebath.plugins.batch.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcc\x04\n" +
 	"\aOptions\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\adataset\x18\x02 \x01(\tR\adataset\x12\x1d\n" +
@@ -1497,7 +1506,8 @@ const file_icebath_plugins_batch_v1_batch_proto_rawDesc = "" +
 	"\aretries\x18\x10 \x01(\x05R\aretries\x12+\n" +
 	"\x11require_reasoning\x18\x11 \x01(\bR\x10requireReasoning\x12\x1a\n" +
 	"\bcompress\x18\x12 \x01(\bR\bcompress\x12\x14\n" +
-	"\x05speed\x18\x13 \x01(\tR\x05speed\"\xc4\x01\n" +
+	"\x05speed\x18\x13 \x01(\tR\x05speed\x12\x1a\n" +
+	"\bwritable\x18\x14 \x03(\tR\bwritable\"\xc4\x01\n" +
 	"\x05Usage\x12\x14\n" +
 	"\x05input\x18\x01 \x01(\x03R\x05input\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\x03R\x06output\x12\x1d\n" +

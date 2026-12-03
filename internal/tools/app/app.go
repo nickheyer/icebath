@@ -143,7 +143,6 @@ func (c *catalog) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search tools",
 		Intro: func() []string {
 			lines := []string{"Turn tools on or off and limit what they return."}
 			for _, problem := range c.unlisted() {
@@ -226,7 +225,7 @@ func (c *catalog) load() tea.Cmd { return c.read(false, nil) }
 // Reads the tools and their groups again, then runs then. A read the person asked for shows a spinner under the rows it reads again
 func (c *catalog) read(busy bool, then func() tea.Cmd) tea.Cmd {
 	if busy {
-		c.hub.Busy("Reading the tools…")
+		c.hub.Busy("Reading the tools...")
 	}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := c.service.List(c.kit.Env.Ctx, &toolsv1.ListRequest{Profile: c.profile})
@@ -499,7 +498,7 @@ func (c *catalog) flip(tool *toolsv1.Tool) tea.Cmd {
 	if tool.GetDisabled() {
 		to = "on"
 	}
-	c.hub.Busy("Turning " + cmp.Or(tool.GetTitle(), tool.GetName()) + " " + to + "…")
+	c.hub.Busy("Turning " + cmp.Or(tool.GetTitle(), tool.GetName()) + " " + to + "...")
 	return tui.Call(c.hub, func() (*toolsv1.TurnResponse, error) {
 		return c.service.Turn(c.kit.Env.Ctx, &toolsv1.TurnRequest{Profile: c.profile, Words: []string{tool.GetName()}, On: tool.GetDisabled()})
 	}, func(r *toolsv1.TurnResponse) tea.Cmd {

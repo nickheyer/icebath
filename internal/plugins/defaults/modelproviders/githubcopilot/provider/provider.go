@@ -44,13 +44,10 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:                 provider.ModelsURL(base),
 		Mode:                      provider.ModeChatCompletions,
 		Auth:                      provider.AuthAPIKey,
-		AuthType:                  provider.AuthTypeAPIKey,
 		KeyEnv:                    []string{githubcopilotconfig.CopilotTokenEnv, githubcopilotconfig.GHTokenEnv, githubcopilotconfig.GitHubTokenEnv},
 		Aliases:                   []string{"github-copilot", "github-models", "github-model", "github"},
 		DefaultModel:              githubcopilotconfig.CopilotDefaultModel,
 		Aggregator:                true,
-		ModelListing:              true,
-		HealthCheck:               true,
 		VisionToolMessages:        true,
 		ModelsDevID:               "github-copilot",
 		Hostnames:                 []string{"githubcopilot.com", "models.github.ai"},
@@ -66,13 +63,6 @@ func (specs) Specs() []provider.Spec {
 			"claude-sonnet-4.6", "claude-sonnet-5", "claude-sonnet-4", "claude-sonnet-4.5", "claude-haiku-4.5",
 			"gemini-3.1-pro-preview", "gemini-3-pro-preview", "gemini-3-flash-preview", "gemini-2.5-pro",
 		},
-		PickerAfter:                      "nvidia",
-		PickerGroup:                      pickerGroup(),
-		CatalogAliases:                   true,
-		Overlay:                          &provider.IcebathOverlay{ExtraEnvVars: []string{githubcopilotconfig.CopilotTokenEnv, githubcopilotconfig.GHTokenEnv}},
-		OverlayAliases:                   []string{"github"},
-		RegistryAuthType:                 provider.AuthTypeAPIKey,
-		RegistryAfter:                    "lmstudio",
 		ResponsesDropReplayItemIDs:       true,
 		ResponsesOmitPromptCacheKey:      true,
 		ResponsesIssuer:                  "github_responses",
@@ -88,11 +78,8 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:             provider.ModelsURL(acpBase),
 		Mode:                  provider.ModeACP,
 		Auth:                  provider.AuthOAuth,
-		AuthType:              provider.AuthTypeExternalProcess,
 		Aliases:               []string{"github-copilot-acp", "copilot-acp-agent"},
 		DefaultModel:          githubcopilotconfig.ACPDefaultModel,
-		ModelListing:          true,
-		HealthCheck:           true,
 		VisionToolMessages:    true,
 		ProcessCommand:        "copilot",
 		ProcessArgs:           []string{"--acp", "--stdio"},
@@ -100,14 +87,7 @@ func (specs) Specs() []provider.Spec {
 		ProcessArgsEnvVar:     "ICEBATH_COPILOT_ACP_ARGS",
 		AccountCard: map[string]string{"name": "GitHub Copilot (ACP)", "flow": "external", "cli_command": "copilot login",
 			"install": "npm install -g @github/copilot", "docs_url": "https://docs.github.com/en/copilot"},
-		StaticModels:   []string{"copilot-acp"},
-		PickerAfter:    "copilot",
-		PickerGroup:    pickerGroup(),
-		CatalogAliases: true,
-		Overlay: &provider.IcebathOverlay{Transport: "codex_responses", AuthType: provider.AuthTypeExternalProcess,
-			BaseURLOverride: githubcopilotconfig.ACPMarkerURL, BaseURLEnvVar: githubcopilotconfig.ACPBaseURLEnv},
-		OverlayAliases: []string{"github-copilot-acp"},
-		RegistryAfter:  "copilot",
+		StaticModels: []string{"copilot-acp"},
 	}}
 }
 
@@ -120,8 +100,4 @@ func mode(model string) provider.APIMode {
 		return provider.ModeCodexResponses
 	}
 	return provider.ModeChatCompletions
-}
-
-func pickerGroup() []string {
-	return []string{"copilot", "GitHub Copilot", "GitHub token API or copilot --acp process"}
 }

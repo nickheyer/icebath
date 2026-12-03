@@ -266,20 +266,25 @@ func (s *Store) Remove(keepMetadata bool) error {
 	return errors.Join(errs...)
 }
 
-// When and how large the token and client files were, to tell when another process changed them
-type Stamp [2]struct {
-	mod  time.Time
-	size int64
+// Versions of the token and client files, to tell when another process changed them, and whether both were settled (fsx.Settled): one
+// changed a moment ago may change again without its version moving
+type Stamp struct {
+	versions [2]string
+	settled  bool
 }
 
 func (s *Store) Stamp() Stamp {
-	var stamp Stamp
+	stamp := Stamp{settled: true}
 	for i, path := range []string{s.TokensPath(), s.clientPath()} {
-		if info, err := os.Stat(path); err == nil {
-			stamp[i].mod, stamp[i].size = info.ModTime(), info.Size()
-		}
+		version, settled := fsx.Settled(path)
+		stamp.versions[i], stamp.settled = version, stamp.settled && settled
 	}
 	return stamp
+}
+
+// Whether what was read under the stamp still stands under the stamp taken now: the files were settled then and have the same versions
+func (s Stamp) Holds(now Stamp) bool {
+	return s.settled && s.versions == now.versions
 }
 
 // Bytes of every state file, to put them back when a trial sign in is undone

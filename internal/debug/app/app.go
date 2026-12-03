@@ -53,7 +53,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Debug report",
 		Short:   "Share a report of this install to ask for help, its secrets masked",
 		Slash:   []string{"debug"},
-		Usage:   "[lines] | pending | delete <address>… [@profile]",
+		Usage:   "[lines] | pending | delete <address>... [@profile]",
 		Actions: debugKeys,
 		Where:   map[string]string{reportContext: "the debug report", pastesContext: "the shared reports"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -130,7 +130,7 @@ func (r *report) open() tea.Cmd {
 // Collects the report again as it will leave, what was shared of the last one forgotten
 func (r *report) collect() tea.Cmd {
 	r.reading, r.shared = true, nil
-	r.hub.Busy("Collecting the report and masking its secrets…")
+	r.hub.Busy("Collecting the report and masking its secrets...")
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		collected, err := r.service.Collect(r.kit.Env.Ctx, &debugv1.CollectRequest{Profile: r.profile, Lines: int32(r.lines)})
 		return func() tea.Cmd {
@@ -148,7 +148,7 @@ func (r *report) collect() tea.Cmd {
 
 // Uploads exactly the report collected
 func (r *report) share() tea.Cmd {
-	r.hub.Busy("Uploading the report…")
+	r.hub.Busy("Uploading the report...")
 	token := r.collected.GetToken()
 	return tui.Call(r.hub, func() (*debugv1.ShareResponse, error) {
 		return r.service.Share(r.kit.Env.Ctx, &debugv1.ShareRequest{Profile: r.profile, Token: token})

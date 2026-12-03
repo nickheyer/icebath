@@ -256,7 +256,7 @@ func scaledPrice(price provider.Price, share string) (provider.Price, bool) {
 }
 
 func unknownCost(source string, notes ...string) Cost {
-	return Cost{Status: "unknown", Source: source, Label: "n/a", Notes: notes}
+	return Cost{Status: "unknown", Source: source, Notes: notes}
 }
 
 // The price at the share of it the provider of the route bills at, as the settings of the provider say for a kind whose prices depend on
@@ -431,11 +431,11 @@ func Tokens(n int64) string {
 	return strs.Thousands(n)
 }
 
-// Price for a million tokens as dollars, free for nothing and enough places to show a tiny one; ? when it is not a number
+// PerMillion returns a price for a million tokens as dollars, empty when the price is no number.
 func PerMillion(price string) string {
 	value, err := strconv.ParseFloat(strings.TrimSpace(price), 64)
 	if err != nil {
-		return "unknown"
+		return ""
 	}
 	if value == 0 {
 		return "free"

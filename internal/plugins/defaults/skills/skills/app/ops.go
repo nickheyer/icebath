@@ -126,7 +126,7 @@ func (s *screen) drawnPage(title, key string, draw func(w int, t theme.Theme) []
 // Trusts a folder with its own skills, or stops trusting it, the note saying what happened once the skills are read again and show it;
 // after then puts what was made in hand
 func (s *screen) trust(path string, untrust bool, after func()) tea.Cmd {
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	request := &skillsv1.TrustRequest{Scope: s.scope(), Path: path, Untrust: untrust}
 	return tui.Call(s.hub, func() (*skillsv1.TrustResponse, error) {
 		return s.service.Trust(s.kit.Env.Ctx, request)

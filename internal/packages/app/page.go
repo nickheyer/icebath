@@ -60,7 +60,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search programs",
 		Intro: func() []string {
 			return []string{"Programs icebath downloads for its features, kept apart from the ones you install. Every profile of this computer runs the " +
 				"same copy of each, at the version pinned for all of them."}

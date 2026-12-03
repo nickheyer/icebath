@@ -6,13 +6,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Action of the chat that attaches the image on the clipboard to the message, as /paste does
+// Action of the window that attaches the image on the clipboard to the message, as /paste does
 const imageAction = "session.image"
 
-// Actions of the chat's own in the key map that attach to the message being written: the image on the clipboard
+// Actions of the window's own in the key map that attach to the message being written: the image on the clipboard
 var pasteKeys = []keys.Action{
-	{ID: imageAction, Context: keys.Session, Label: "paste image", Doc: "Attach the image on the clipboard to the message, as /paste does",
-		Default: []string{"alt+v"}},
+	{ID: imageAction, Context: keys.Session, Label: "paste image", Doc: "Attach the image on the clipboard to the message, as /paste does"},
 }
 
 // /paste: attaches the image on the clipboard to the message being written, as its label at the cursor

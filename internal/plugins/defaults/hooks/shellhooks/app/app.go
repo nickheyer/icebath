@@ -169,7 +169,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"hub.remove": func(l *cards.List, i int) tea.Cmd { return p.remove(l, p.rows[i]) },
 			"hub.add":    func(*cards.List, int) tea.Cmd { return p.addHook() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the hooks…")
+				p.hub.Busy("Reading the hooks...")
 				return tea.Batch(p.read(func() tea.Cmd {
 					p.hub.Quiet()
 					return nil
@@ -534,7 +534,7 @@ func (p *page) webhookFacts(webhook *hooksv1.Webhook) []string {
 	}
 	lines := []string{said + "."}
 	if why := webhook.GetUnsigned(); why != "" {
-		lines = append(lines, render.Warm("Its posts are not signed, because "+why+".", t))
+		lines = []string{render.Warm("It posts nothing, because "+why+". Set it in the profile's .env.", t)}
 	}
 	return append(lines, p.unfiredLines(webhook.GetUnfired())...)
 }
@@ -622,7 +622,7 @@ func (p *page) withHook(do func(l *cards.List, hook *hooksv1.Hook) tea.Cmd, fold
 
 // Sends one change of a hook, shows the hooks it answers and says what was done; then runs once it was kept
 func (p *page) change(send func(ctx context.Context) (*hooksv1.ChangeResponse, error), then func(response *hooksv1.ChangeResponse) tea.Cmd) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
 		return send(p.kit.Env.Ctx)
 	}, func(response *hooksv1.ChangeResponse) tea.Cmd {
@@ -669,7 +669,7 @@ func (p *page) removeHook(l *cards.List, hook *hooksv1.Hook) tea.Cmd {
 func (p *page) removeWebhook(l *cards.List, webhook *hooksv1.Webhook) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Remove the webhook to " + webhook.GetUrl() + "? The address is no longer told what the agent does.",
 		Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
 			return p.service.RemoveWebhook(p.kit.Env.Ctx, &hooksv1.RemoveWebhookRequest{Profile: p.profile, Key: webhook.GetKey()})
 		}, func(response *hooksv1.ChangeResponse) tea.Cmd {
@@ -683,7 +683,7 @@ func (p *page) removeWebhook(l *cards.List, webhook *hooksv1.Webhook) tea.Cmd {
 
 // Lets every hook that waits for it run, after the question
 func (p *page) acceptAll() tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*hooksv1.AcceptResponse, error) {
 		return p.service.Accept(p.kit.Env.Ctx, &hooksv1.AcceptRequest{Profile: p.profile})
 	}, func(response *hooksv1.AcceptResponse) tea.Cmd {

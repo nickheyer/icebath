@@ -228,7 +228,7 @@ func (s *Security) Register(registrant Registrant) {
 	s.Registry.Register(registrant)
 }
 
-// Has the audit tell the person on a profile what it found as a server started, such as in the chat in front of a window on it
+// Has the audit tell the person on a profile what it found as a server started, such as in the session in front of a window on it
 func (s *Security) Telling(tell func(profile, text string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

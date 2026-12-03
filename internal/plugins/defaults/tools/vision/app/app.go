@@ -1,4 +1,4 @@
-// How the chat shows vision_analyze and video_analyze: the image or video looked at beside the title, and under it the picture of the
+// How a window shows vision_analyze and video_analyze: the image or video looked at beside the title, and under it the picture of the
 // image with what was seen in it
 package app
 
@@ -80,7 +80,7 @@ func (v views) image(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 		Scale    string `json:"scale_note"`
 	}
 	if !call.Decode(&r) {
-		// A result too long for the chat that went to a file, which the guard leaves to a view whose call carries a picture
+		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a picture
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	if r.Scale != "" {

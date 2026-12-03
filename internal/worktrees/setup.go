@@ -244,10 +244,7 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 		return nil
 	}
 	copyIncludes(repo, path)
-	reason := fmt.Sprintf("icebath pid=%d", request.Owner)
-	if request.Launch {
-		reason = w.pidLock(request.Owner)
-	}
+	reason := w.pidLock(request.Owner, request.Launch)
 	if _, err := run(context.Background(), repo, nil, 10*time.Second, "worktree", "lock", "--reason", reason, path); err != nil {
 		log.Debug().Err(err).Msg("git worktree lock failed (non-fatal)")
 	} else {

@@ -110,12 +110,12 @@ func (s security) closed() bool {
 	return !(s.any || s.local() || len(s.trusted) > 0 || loopback(s.bind()))
 }
 
-// Whether the agent takes the requests of whoever sent one
+// trusts reports whether the agent takes the sender's requests.
 func (s security) trusts(who string) bool {
 	switch {
 	case s.closed():
 		return false
-	case s.any || s.local() || len(s.trusted) == 0:
+	case s.any:
 		return true
 	}
 	return s.trusted[who]

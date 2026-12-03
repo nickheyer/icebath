@@ -2735,7 +2735,7 @@ func (x *UserAnswer) GetValues() []string {
 	return nil
 }
 
-// A question to the agent of a session of the profile about its conversation as it stands, answered without touching the conversation or
+// A question to the agent of a session of the profile about the session as it stands, answered without touching the session or
 // what waits to be sent to it: over the session's own last request with the question after it, which keeps the provider's prompt cache,
 // tools refused, else by the helper model of side questions over a transcript of it. Its tokens are counted to the session as a side
 // question of the extension. For a manifest whose requests name side_questions; asked as an Ask, answered with SideAnswer
@@ -4296,9 +4296,9 @@ func (x *SessionFolder) GetSession() string {
 	return ""
 }
 
-// Moves a session of the profile to work in another folder, under the rules of a person's /cd from a chat: a folder that is there, that the
-// profile's guard of the tools lets be read, inside the one the session works in or of a project, for a session whose folder no one else
-// names, such as one a code editor shows. Its commands follow. For a manifest whose requests name cd; asked as an Ask, answered with
+// Moves a session of the profile to work in another folder, under the rules of a person's /cd from a chat app: a folder that is there, that
+// the profile's guard of the tools lets be read, inside the one the session works in or of a project, for a session whose folder no one
+// else names, such as one a code editor shows. Its commands follow. For a manifest whose requests name cd; asked as an Ask, answered with
 // SessionWhere
 type SessionCd struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`

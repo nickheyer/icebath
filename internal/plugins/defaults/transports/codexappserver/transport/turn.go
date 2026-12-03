@@ -47,27 +47,32 @@ var tiers = map[string]string{"priority": "fast", "flex": "flex"}
 // Names Codex takes for a tool of its thread
 var toolName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
+// serving marks the server busy, and returns its end, which wakes the sweep.
+func (t *thread) serving() func() {
+	t.mu.Lock()
+	t.streaming = true
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		t.streaming, t.used = false, time.Now()
+		t.mu.Unlock()
+		t.c.poke()
+	}
+}
+
 // One request of a session's turn on its Codex app: the thread taken up, the work started or gone on with, and what Codex did told as it
 // comes, until Codex answers, calls tools of icebath's, fails or is stopped
 func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request, fn provider.StreamFunc) (
 	*provider.Response, error) {
 	t.running.Lock()
 	defer t.running.Unlock()
-	t.mu.Lock()
-	t.streaming = true
-	t.mu.Unlock()
-	defer func() {
-		t.mu.Lock()
-		t.streaming = false
-		t.used = time.Now()
-		t.mu.Unlock()
-	}()
+	defer t.serving()()
 	how, err := t.c.reaching(cfg, route)
 	if err != nil {
 		return nil, own(route, provider.ErrInvalidRequest, err.Error())
 	}
 	model := request.Model
-	if spec, ok := t.c.providers.Spec(route.Spec); ok {
+	if spec, ok := t.c.providers.RouteSpec(route); ok {
 		model = spec.NativeModel(model)
 	}
 	folder := request.Session.Folder
@@ -340,7 +345,7 @@ func (t *thread) nearlyFull(cfg *config.Config) bool {
 	share := cast.ToFloat64(cfg.Get(contextsconfig.Threshold))
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return share > 0 && t.window > 0 && t.lastInput > 0 && float64(t.lastInput)/float64(t.window) >= share
+	return t.window > 0 && t.lastInput > 0 && float64(t.lastInput)/float64(t.window) >= share
 }
 
 // Starts a turn of the texts and pictures, with the model, effort, reasoning summary and speed the request asks for
@@ -929,6 +934,8 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 	}
 	t.running.Lock()
 	defer t.running.Unlock()
+	// The sweep leaves an app server alone while it compacts
+	defer t.serving()()
 	held := c.kept(ctx, cfg, session)
 	t.mu.Lock()
 	loaded := t.loaded && t.id != ""

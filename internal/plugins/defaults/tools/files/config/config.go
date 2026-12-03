@@ -1,6 +1,45 @@
 package config
 
-import toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+)
+
+// JobFolders checks the Writable folders a job keeps, each a full path, ~ written out.
+func JobFolders(folders []string) ([]string, error) {
+	var out []string
+	for _, folder := range folders {
+		folder = fsx.ExpandHome(strings.TrimSpace(folder))
+		if folder == "" {
+			continue
+		}
+		if !filepath.IsAbs(folder) {
+			return nil, errors.New("Writable folders: a full path starting with / or ~")
+		}
+		out = append(out, filepath.Clean(folder))
+	}
+	return out, nil
+}
+
+// JobSettings returns the session settings for a job's Writable folders, or nil when the job lists none.
+// A folder that is not a full path goes in too, so the file tools fence the run to its session's folder.
+func JobSettings(folders []string) map[string]any {
+	var written []string
+	for _, folder := range folders {
+		if folder = fsx.ExpandHome(strings.TrimSpace(folder)); folder != "" {
+			written = append(written, folder)
+		}
+	}
+	if len(written) == 0 {
+		return nil
+	}
+	return map[string]any{WriteSafeRoot: strings.Join(written, string(os.PathListSeparator))}
+}
 
 const (
 	Key = toolsconfig.Key + ".files"
@@ -10,7 +49,7 @@ const (
 	ProtectInstructions = Key + ".protected_instruction_files"
 	// More file name patterns of files that steer agents
 	ExtraInstructions = Key + ".protected_instruction_extra_patterns"
-	// Folders the file tools may write in, empty for any
+	// WriteSafeRoot lists the folders written without asking besides the session's folder.
 	WriteSafeRoot = Key + ".write_safe_root"
 	// Files of this machine read, written and searched directly rather than through shell commands
 	NativeRead = Key + ".native_read"

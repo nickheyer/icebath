@@ -11,7 +11,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
@@ -85,9 +84,9 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 			var response *secretsv1.SourcesResponse
 			var err error
 			if reload {
-				response, err = service.Reload(cmd.Context(), &secretsv1.ReloadRequest{Profile: picked.Picked(cmd.Context())})
+				response, err = service.Reload(cmd.Context(), &secretsv1.ReloadRequest{})
 			} else {
-				response, err = service.Sources(cmd.Context(), &secretsv1.SourcesRequest{Profile: picked.Picked(cmd.Context())})
+				response, err = service.Sources(cmd.Context(), &secretsv1.SourcesRequest{})
 			}
 			if err != nil {
 				return err
@@ -145,7 +144,7 @@ func turn(service secretsv1connect.SecretServiceClient, on bool) *cobra.Command 
 	return &cobra.Command{Use: use, Short: short, Long: long, Example: "  icebath secrets " + strings.Fields(use)[0] + " onepassword", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			done, err := service.Switch(cmd.Context(), &secretsv1.SwitchRequest{Profile: picked.Picked(cmd.Context()), Name: args[0], On: on})
+			done, err := service.Switch(cmd.Context(), &secretsv1.SwitchRequest{Name: args[0], On: on})
 			if err != nil {
 				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 			}
@@ -163,14 +162,14 @@ func order(service secretsv1connect.SecretServiceClient) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			if len(args) > 0 {
-				done, err := service.Reorder(cmd.Context(), &secretsv1.ReorderRequest{Profile: picked.Picked(cmd.Context()), Names: args})
+				done, err := service.Reorder(cmd.Context(), &secretsv1.ReorderRequest{Names: args})
 				if err != nil {
 					return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
 				}
 				c.Say(c.Tick() + " " + done.GetNote())
 				return nil
 			}
-			response, err := service.Sources(cmd.Context(), &secretsv1.SourcesRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Sources(cmd.Context(), &secretsv1.SourcesRequest{})
 			if err != nil {
 				return err
 			}

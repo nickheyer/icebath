@@ -1,6 +1,7 @@
 package worktrees
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -21,13 +23,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Lock of a tree icebath made: by the process using it, or kept for the session working in it, with the folder of the icebath whose
-// sessions say whether it is still worked in
-var icebathLock = regexp.MustCompile(`(?s)^icebath (?:pid=(\d+)|session=\S+)(?: db=(.+))?$`)
+// Lock of a tree icebath made: by the process using it, named by its record where it has one, or kept for the session working in it.
+// A db= folder is the icebath whose sessions say whether the tree is still worked in; an at= folder only holds the record of the process
+var icebathLock = regexp.MustCompile(`(?s)^icebath (?:pid=(\d+)(?: process=(\S+))?|session=\S+)(?: (db|at)=(.+))?$`)
 
-// Lock reason of a tree the process uses
-func (w *Worktrees) pidLock(pid int) string {
-	return fmt.Sprintf("icebath pid=%d db=%s", pid, w.config.Dir())
+// Lock reason of a tree the process of the pid uses; a launch's tree names the folder whose sessions keep it after the process ends
+func (w *Worktrees) pidLock(pid int, launch bool) string {
+	reason, kind := fmt.Sprintf("icebath pid=%d", pid), "at"
+	if launch {
+		kind = "db"
+	}
+	if key := w.processOf(pid); key != "" {
+		return fmt.Sprintf("%s process=%s %s=%s", reason, key, kind, w.config.Dir())
+	}
+	if launch {
+		return fmt.Sprintf("%s db=%s", reason, w.config.Dir())
+	}
+	return reason
+}
+
+// Key of the record of the icebath process of the pid on this computer, among the processes of the settings folder; empty for none
+func (w *Worktrees) processOf(pid int) string {
+	if self := w.sessions.Self(); self != nil && pid == os.Getpid() {
+		return self.Key()
+	}
+	host, _ := os.Hostname()
+	for _, process := range running.List(w.config.Dir()) {
+		if process.PID == pid && process.Host == host {
+			return process.Key
+		}
+	}
+	return ""
 }
 
 // Lock reason of a tree kept for the session working in it
@@ -97,7 +123,7 @@ func lockReason(ctx context.Context, repo, tree string, timeout time.Duration) (
 }
 
 // How the tree's lock stands: live while the process that made it runs or a resumable session works in it, dead once neither does or
-// for a lock icebath did not make, empty for a tree not locked
+// for a lock icebath did not make, empty for a tree not locked. A process named by its record runs while it holds the record's lock
 func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout time.Duration) string {
 	found, reason, err := lockReason(ctx, repo, tree, timeout)
 	switch {
@@ -112,15 +138,20 @@ func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout ti
 	if m == nil {
 		return "live"
 	}
-	pid, db := m[1], m[2]
-	if pid != "" {
+	pid, key, kind, folder := m[1], m[2], m[3], m[4]
+	switch {
+	case key != "":
+		if running.Live(folder, key) {
+			return "live"
+		}
+	case pid != "":
 		n, err := strconv.Atoi(pid)
 		if err != nil || n == os.Getpid() || n > 1<<31-1 || terminal.Running(n) {
 			return "live"
 		}
 	}
-	if db != "" {
-		if db != w.config.Dir() || w.retained(ctx, tree, false) {
+	if kind == "db" {
+		if folder != w.config.Dir() || w.retained(ctx, tree, false) {
 			return "live"
 		}
 		return "dead"
@@ -146,7 +177,7 @@ func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Sess
 	seen := map[string]bool{}
 	for _, folder := range folders {
 		listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Directory: folder, IncludeArchived: true, IncludeHidden: true,
-			IncludeChildren: true, IncludeEmpty: true, IncludeOpen: true, IncludePinned: true})
+			IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
 		if err != nil {
 			return nil, err
 		}
@@ -184,9 +215,9 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 	return false
 }
 
-// Why the tree is still worked in: a session there in the middle of a turn, one a messaging chat, a schedule or an agent keeps going, the
-// store unreadable, or what a feature that works in trees says; empty when nothing serves it. A session of the app or the command line
-// left idle as the app ends is no reason
+// Why the tree is still worked in: a session there that another process runs, one in the middle of a turn, one a messaging chat, a
+// schedule or an agent keeps going, the store unreadable, or what a feature that works in trees says; empty when nothing serves it. A
+// session of the app or the command line this process leaves idle as it ends is no reason
 func (w *Worktrees) served(tree string) string {
 	ctx := context.Background()
 	found, err := w.inside(ctx, tree)
@@ -195,10 +226,14 @@ func (w *Worktrees) served(tree string) string {
 		return "unreadable"
 	}
 	for _, session := range found {
+		if owner := session.GetOwner(); owner != nil && !owner.GetHere() {
+			return "session"
+		}
 		if session.GetEnded() != nil {
 			continue
 		}
-		if source := strings.ToLower(session.GetSource()); session.GetActivity() != "" || source != "" && source != "tui" && source != "cli" {
+		surface := strings.ToLower(cmp.Or(session.GetSurface(), session.GetSource()))
+		if session.GetActivity() != "" || surface != "" && surface != "tui" && surface != "cli" {
 			return "session"
 		}
 	}

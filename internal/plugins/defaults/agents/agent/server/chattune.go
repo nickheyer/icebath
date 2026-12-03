@@ -8,6 +8,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
 // Has the session of a chat follow what the rules of its chat say from now on. The instructions are kept as the session's own setting
@@ -30,15 +32,24 @@ func (c Chats) Tune(ctx context.Context, session string, tuning gateway.Tuning) 
 	own := r.own()
 	told, _ := own[agentconfig.ChatInstructions].(string)
 	routed, _ := own[agentconfig.ChatModel].(string)
+	allowed, _ := own[filesconfig.WriteSafeRoot].(string)
+	folders, err := filesconfig.JobFolders(tuning.Writable)
+	if err != nil {
+		return err
+	}
+	writable, _ := filesconfig.JobSettings(folders)[filesconfig.WriteSafeRoot].(string)
 	r.mu.Lock()
 	loaded := slices.Clone(r.skills)
 	r.mu.Unlock()
-	if told == instructions && routed == held && slices.Equal(loaded, names) {
+	if told == instructions && routed == held && slices.Equal(loaded, names) && allowed == writable {
 		return nil
 	}
-	values := map[string]any{agentconfig.ChatInstructions: nil, agentconfig.ChatModel: nil}
+	values := map[string]any{agentconfig.ChatInstructions: nil, agentconfig.ChatModel: nil, filesconfig.WriteSafeRoot: nil}
 	if instructions != "" {
 		values[agentconfig.ChatInstructions] = instructions
+	}
+	if writable != "" {
+		values[filesconfig.WriteSafeRoot] = writable
 	}
 	if routed != "" {
 		values[agentconfig.ChatModel] = routed
@@ -61,15 +72,15 @@ func (c Chats) Tune(ctx context.Context, session string, tuning gateway.Tuning) 
 	if err != nil {
 		return err
 	}
-	r.mu.Lock()
-	merged := r.overrides.Merge(values, nil)
-	r.mu.Unlock()
-	change := merged.Change()
-	change.ModelConfig[skillsKey] = nil
-	if len(names) > 0 {
-		change.ModelConfig[skillsKey] = names
+	merged, err := a.storeOwn(ctx, r, values)
+	if err != nil {
+		return err
 	}
-	if err := store.Update(ctx, session, change); err != nil {
+	var skills any
+	if len(names) > 0 {
+		skills = names
+	}
+	if err := store.Update(ctx, session, sessions.Change{ModelConfig: map[string]any{skillsKey: skills}}); err != nil {
 		return err
 	}
 	r.mu.Lock()

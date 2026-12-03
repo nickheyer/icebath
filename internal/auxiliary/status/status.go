@@ -44,18 +44,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case "", auxiliaryconfig.Auto:
 			value += ", on the provider it picks"
 		case auxiliaryconfig.Main:
-			value += ", on the main provider"
-		case auxiliaryconfig.Custom:
-			value += " at " + strs.Filled(cfg.GetString(task.Key(auxiliaryconfig.BaseURL)), "an address not set")
+			value += ", on the session's provider"
 		default:
-			value += " on " + name
+			value += " on " + r.auxiliary.ProviderTitle(cfg, name)
 		}
 		job := status.Row{Label: task.Title, Value: value}
 		if task.From != "" {
 			job.Notes = append(job.Notes, "Brought by "+task.From+".")
-		}
-		if key := cfg.GetString(task.Key(auxiliaryconfig.APIKey)); key != "" {
-			job.Rows = append(job.Rows, status.Row{Label: "Key", Secret: key})
 		}
 		// The speed the job asks its provider for, where it names one: normal, slow, fast or ultrafast, a model without the tier at normal
 		if speed != "" {

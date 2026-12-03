@@ -25,9 +25,9 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: CardTemplate, Title: "Card template",
 			About: "The template of the card that a reply is shown in while it is written.",
 			Help: "Make an AI card template with a text field named content in the DingTalk card builder and put its id here. Replies " +
-				"are posted whole without one.", Default: "", Zero: "None", Env: []string{"DINGTALK_CARD_TEMPLATE_ID"}},
+				"are posted whole without one.", Default: "", Empty: true, Env: []string{"DINGTALK_CARD_TEMPLATE_ID"}},
 		config.Setting{Key: RobotCode, Title: "Robot code", About: "The code of the robot, where it differs from the client id.",
-			Default: "", Zero: "The client id", Env: []string{"DINGTALK_ROBOT_CODE"}, Advanced: true},
+			Default: "", Empty: true, Follows: ClientID, Env: []string{"DINGTALK_ROBOT_CODE"}, Advanced: true},
 		config.Setting{Key: APIURL, Title: "Address", About: "The address of DingTalk's open platform.", Default: DefaultAPIURL,
 			Starts: []string{"http://", "https://"}, Env: []string{"DINGTALK_API_URL"}, Advanced: true},
 		config.Setting{Key: OAPIURL, Title: "Upload address", About: "The address that files are uploaded to.", Default: DefaultOAPIURL,

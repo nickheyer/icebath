@@ -16,10 +16,11 @@ import (
 )
 
 // @file: of a document the reader of the read_file tool reads, such as a PDF, a Word or an Excel file or an EPUB: its text as that reader
-// makes it, a PDF with a range its pages; false for a file that is no document, which is attached as any other file
-func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref references.Reference, path string, size int64) (string, bool,
-	error) {
-	f, err := os.Open(path)
+// makes it, a PDF with a range its pages; false for a file that is no document, which is attached as any other file. Its bytes are read
+// from source, the copy a chat's check made or the file itself (unsent), and it is named by its path
+func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref references.Reference, path, source string, size int64) (string,
+	bool, error) {
+	f, err := os.Open(source)
 	if err != nil {
 		return "", false, nil
 	}
@@ -33,7 +34,7 @@ func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref refe
 		return b.onDisk(ask, ref, path, size, "document", "too large to convert to text.", "Use read_file, which reads documents, on the "+
 			"parts you need."), true, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(source)
 	if err != nil {
 		return "", true, fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
 	}

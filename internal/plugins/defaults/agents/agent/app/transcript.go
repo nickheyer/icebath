@@ -1,12 +1,43 @@
 package app
 
 import (
+	"cmp"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
+
+// The state as the server sent it, with the facts it could not read this time kept at their last known value: the start of the
+// conversation, which never moves later, its cost, its project and folder, its context window, and its profile, provider and model
+func steady(old, now *agentv1.State) *agentv1.State {
+	if old == nil || now == nil {
+		return now
+	}
+	kept := proto.Clone(now).(*agentv1.State)
+	if was := old.GetStarted(); was != nil && (kept.GetStarted() == nil || was.AsTime().Before(kept.GetStarted().AsTime())) {
+		kept.Started = was
+	}
+	if kept.GetCost() == 0 {
+		kept.Cost = old.GetCost()
+	}
+	if kept.GetProject() == "" && kept.GetDirectory() == "" {
+		kept.Project, kept.Directory = old.GetProject(), old.GetDirectory()
+	}
+	if kept.GetContextMax() == 0 {
+		kept.ContextMax = old.GetContextMax()
+	}
+	if kept.GetModel() == "" {
+		kept.Model, kept.Provider, kept.ProviderTitle = old.GetModel(), old.GetProvider(), old.GetProviderTitle()
+	}
+	if kept.GetProfile() == "" {
+		kept.Profile = old.GetProfile()
+	}
+	return kept
+}
 
 // One thing the transcript holds, a message of the session or a notice of the server, with where it stands among the others
 type entry struct {
@@ -46,6 +77,8 @@ type transcript struct {
 	questions *agentv1.Questions
 	state     *agentv1.State
 	busy      bool
+	// Seconds a call took and tokens written a second in the last finished reply, 0 while none is known
+	latency, rate float64
 	// How far each running tool call got, by call id, until its result comes
 	progress map[string]*agentv1.Progress
 	// What the session does besides the reply, such as compacting its context; empty when nothing
@@ -60,7 +93,7 @@ type transcript struct {
 	ids map[int64][]int
 	// Entry the last reply starts at, its user message
 	replyFrom int
-	// What changed since the chat last drew the transcript: the entries whose rows changed, whether entries or asides came after those
+	// What changed since the window last drew the transcript: the entries whose rows changed, whether entries or asides came after those
 	// drawn, whether every entry moved as a replay or a rewind moves them, and whether a rewind took messages away for good or a message
 	// came to say something else, whose markdown goes the next time every entry is drawn
 	changed map[int]bool
@@ -104,7 +137,12 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 	case *agentv1.WatchResponse_Approvals:
 		t.approvals = event.Approvals.GetPending()
 	case *agentv1.WatchResponse_State:
-		t.state = event.State
+		t.state = steady(t.state, event.State)
+		// The pace of the last finished reply, kept through the next reply and while it can't be read
+		if !t.busy {
+			t.latency = cmp.Or(t.state.GetLatency(), t.latency)
+			t.rate = cmp.Or(t.state.GetTokensPerSecond(), t.rate)
+		}
 	case *agentv1.WatchResponse_Notice:
 		t.add(entry{notice: event.Notice})
 	case *agentv1.WatchResponse_Busy:
@@ -166,7 +204,7 @@ func (t *transcript) running() bool {
 	return t.busy && len(t.approvals) == 0 && t.questions == nil
 }
 
-// The session's stream went away, so no reply runs that this chat knows of
+// The session's stream went away, so no reply runs that this window knows of
 func (t *transcript) idle() {
 	if !t.busy {
 		return
@@ -322,7 +360,7 @@ func (t *transcript) replies() []string {
 	return replies
 }
 
-// Whether the session holds any of the conversation: a message the user sent, a reply or a tool's result
+// Whether the session holds any messages: a message the user sent, a reply or a tool's result
 func (t *transcript) conversed() bool {
 	for _, e := range t.entries {
 		switch e.message.GetRole() {

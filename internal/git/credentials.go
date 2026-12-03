@@ -33,7 +33,7 @@ func httpsOrigin(raw string) (string, bool) {
 	return "https://" + parsed.Host, true
 }
 
-// Token of the gh command's own login in the environment base, the tokens it exports hidden from it; empty when gh is not on its search
+// Token of the account the gh command signed in to, in the environment base, the tokens it exports hidden from it; empty when gh is not on its search
 // path or has none
 func ghToken(ctx context.Context, base map[string]string) string {
 	env := Env(ctx, base)
@@ -84,7 +84,7 @@ func fill(ctx context.Context, base map[string]string, origin string) (basicAuth
 
 // Runs a network verb of git in the environment base, such as a clone in the profile's, anonymously first, then with each credential the
 // user has for the address's host while the remote keeps asking for one: a GitHub token of the environment lookup reads, the gh command's
-// login, then what the credential helpers keep. A non zero exit is a Result, as Run's is
+// account, then what the credential helpers keep. A non zero exit is a Result, as Run's is
 func Fetch(ctx context.Context, dir string, timeout time.Duration, address string, base map[string]string, lookup func(name string) string,
 	args ...string) (*Result, error) {
 	env := Env(ctx, base)
@@ -137,7 +137,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 		refusedEnv = refusedEnv || c.source == envToken
 	}
 	if refusedEnv {
-		result.Stderr += "\nhint: GitHub refused the GITHUB_TOKEN or GH_TOKEN of the profile. Replace it, or remove it to use the login of gh."
+		result.Stderr += "\nhint: GitHub refused the GITHUB_TOKEN or GH_TOKEN of the profile. Replace it, or remove it to use the account gh is signed in to."
 	}
 	return result, nil
 }

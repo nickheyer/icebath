@@ -8,8 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/spf13/cast"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
@@ -31,7 +29,7 @@ func Register(registry *doctor.Registry, agent *server.Agent, providers *provide
 
 // Finding of a model its provider no longer serves, nil for one it does
 func (c checks) delisted(route provider.Route, what string) *doctor.Finding {
-	spec, ok := c.providers.Spec(route.Spec)
+	spec, ok := c.providers.RouteSpec(route)
 	if !ok || !slices.Contains(spec.Delisted, strings.ToLower(route.Model)) {
 		return nil
 	}
@@ -71,20 +69,24 @@ func recovery(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	return []doctor.Finding{{Status: doctor.Good, Text: "A provider that fails after every retry and fallback is waited out", Detail: detail}}, nil
 }
 
-// Whether the model new chats answer with can be reached: its provider is known and has a credential
+// Whether the model new sessions answer with can be reached: its provider is known and has a credential
 func (c checks) model(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	route, err := c.agent.MainRoute(cfg)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "New chats have no model that can answer", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "New sessions have no model that can answer", Detail: doctor.Said(err),
 			Fix: "Choose a model with /model, or set up its provider in /providers.", Key: "unrouted"}}, nil
 	}
 	if gone := c.delisted(route, "The model in use"); gone != nil {
 		return []doctor.Finding{*gone}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "New chats answer with " + route.Model, Detail: route.Provider}}, nil
+	shown := route.Provider
+	if instance, ok := c.providers.Instance(cfg, route.Provider); ok {
+		shown = instance.Label()
+	}
+	return []doctor.Finding{{Status: doctor.Good, Text: "New sessions answer with " + route.Model, Detail: shown}}, nil
 }
 
-// Whether the model new chats answer with replies to a word, and how soon
+// Whether the model new sessions answer with replies to a word, and how soon
 func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	route, err := c.agent.MainRoute(cfg)
 	if err != nil {
@@ -126,21 +128,20 @@ func (c checks) fallbacks(_ context.Context, cfg *config.Config) ([]doctor.Findi
 	return out, nil
 }
 
-// Takes the entry out of the fallback chain, the others kept as the settings write them
+// Takes the entry out of the fallback chain, the others kept as the settings write them. An item that reads as the entry among others,
+// such as a variable that holds several models, is put in its place as the others it reads as
 func drop(cfg *config.Config, entry string) error {
-	read := cfg.GetStringSlice(agentconfig.Fallbacks)
-	written := cast.ToStringSlice(cfg.Written(agentconfig.Fallbacks))
-	if len(written) != len(read) {
-		written = read
-	}
-	var kept []string
-	for i, item := range read {
-		if item != entry {
-			kept = append(kept, written[i])
+	kept := []any{}
+	for _, item := range cfg.Items(agentconfig.Fallbacks) {
+		if !slices.Contains(item.Used, entry) {
+			kept = append(kept, item.Raw)
+			continue
 		}
-	}
-	if kept == nil {
-		kept = []string{}
+		for _, used := range item.Used {
+			if used != entry {
+				kept = append(kept, used)
+			}
+		}
 	}
 	return cfg.Set(agentconfig.Fallbacks, kept)
 }

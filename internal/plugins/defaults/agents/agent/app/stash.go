@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Usage of /stash, which the chat answers a mistake with
+// Usage of /stash, which the window answers a mistake with
 const stashUsage = "[list|pop [n]|drop [n]|clear]"
 
-// Folder the messages each session's chat put aside are kept in: icebath's own, as the ids of sessions are unique across its profiles and
+// Folder the messages each session's window put aside are kept in: icebath's own, as the ids of sessions are unique across its profiles and
 // what is put aside is of this computer's windows; empty when icebath has no folder here
 func stashFolder() string {
 	root, _, err := profile.Home()
@@ -23,8 +23,12 @@ func stashFolder() string {
 	return filepath.Join(root, "stash")
 }
 
-// Binds the prompt's stash to the chat's session, kept in the session's file, in memory alone while the chat has none
+// Binds the prompt's stash to the session's file while this window may write the session, so only the terminal that runs a session keeps
+// its file; in memory while the window has no session, or another terminal or the server runs it
 func (c *chat) stashIn() tea.Cmd {
+	if c.id == "" || c.log.state == nil || !c.log.state.GetMine() {
+		return c.composer.StashIn("", "")
+	}
 	return c.composer.StashIn(c.desk.stashes, c.id)
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -16,7 +17,7 @@ const backgroundSource = "background"
 
 // Starts the prompt through the runner host in a session of its own on the same profile, model and folder, which works on it without
 // anyone watching: it waits for a place under the profile's limit of runs, shows in Runs while it goes and can be stopped there. When it
-// ends its answer, or why it did not finish, is noted in this chat with the session to open for the rest
+// ends its answer, or why it did not finish, is noted in this session with the session to open for the rest
 func (a *Agent) Background(ctx context.Context, id, prompt string) (string, error) {
 	if prompt = strings.TrimSpace(prompt); prompt == "" {
 		return "", connect.NewError(connect.CodeInvalidArgument, "Type what the background agent should do after /bg, such as /bg run the tests and fix what fails.")
@@ -36,13 +37,17 @@ func (a *Agent) Background(ctx context.Context, id, prompt string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	_, route, err := a.current(r)
-	if err != nil {
-		return "", err
+	// The task runs on the session's own model, effort and speed, never on a fallback or a model picked for one reply
+	route, effort := a.own(r)
+	speed := a.ownSettings(r).GetString(agentconfig.ServiceTier)
+	if route.Model == "" && route.Provider == "" {
+		if _, _, err := a.route(r); err != nil {
+			return "", err
+		}
 	}
 	shown := steerPreview(prompt)
-	request := runs.Request{Profile: r.profileName(), Source: backgroundSource, Origin: id, Title: "Background: " + steerPreview(prompt),
-		Directory: session.GetDirectory(), Text: prompt, Model: route.Model, Provider: route.Provider, Effort: a.effort(r), Unattended: true}
+	request := runs.Request{Profile: r.profileName(), Source: backgroundSource, Origin: id, Parent: id, Title: "Background: " + steerPreview(prompt),
+		Directory: session.GetDirectory(), Text: prompt, Model: route.Model, Provider: route.Provider, Effort: effort, Speed: speed, Unattended: true}
 	// The task counts among those the session runs from before it is handed on, as it may end before the hand-over returns
 	a.backgrounding(r, 1)
 	_, err = a.runner.Dispatch(ctx, request, func(run *runs.Run) {
@@ -64,7 +69,7 @@ func (a *Agent) backgrounding(r *run, by int) {
 	a.changed(r)
 }
 
-// Notes in the chat that started the background task what it answered, or why it did not finish, and the session to open for the rest
+// Notes in the session that started the background task what it answered, or why it did not finish, and the session to open for the rest
 func (a *Agent) backgrounded(run *runs.Run, chat, shown string) {
 	reply := run.Reply
 	var text string
@@ -77,7 +82,14 @@ func (a *Agent) backgrounded(run *runs.Run, chat, shown string) {
 		text = strs.Full(cmp.Or(reply.Failure, "It was stopped."))
 	}
 	if reply.Session != "" {
-		text += "\n\nIts session is " + reply.Session + ". Open it with /resume " + reply.Session + "."
+		// The session is named by its title, its id only while it has none
+		name := reply.Session
+		if store, err := a.store(); err == nil {
+			if session, err := store.Get(a.ctx, reply.Session); err == nil && session.GetTitle() != "" {
+				name = session.GetTitle()
+			}
+		}
+		text += "\n\nOpen its session with /resume " + name + "."
 	}
 	cfg := a.runner.Settings(run.Profile)
 	a.runner.Deliver(run, cfg, "session:"+chat, runs.Delivery{Title: "Background task “" + shown + "”", Text: text, Source: backgroundSource,

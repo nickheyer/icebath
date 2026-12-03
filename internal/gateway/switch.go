@@ -154,7 +154,7 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 	}
 	// The session belongs to this chat from now on, so the chat finds it again by itself
 	platform := r.Platform
-	if err := store.Update(ctx, target.GetId(), sessions.Change{Source: &platform, Peer: g.peer(r)}); err != nil {
+	if err := store.Update(ctx, target.GetId(), sessions.Change{Surface: &platform, Peer: g.peer(r)}); err != nil {
 		return err
 	}
 	if err := agent.Leave(ctx, current, target.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {
@@ -187,7 +187,7 @@ func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r 
 	// A session of another chat or of the terminal is only an approver's to take over; one of another thread of a chat whose sessions are
 	// those of every thread of it is the chat's own
 	peer := g.peer(r)
-	own := found.GetSource() == r.Platform && found.GetPeer().GetChatId() == peer.GetChatId() &&
+	own := sessions.Surface(found) == strings.ToLower(r.Platform) && found.GetPeer().GetChatId() == peer.GetChatId() &&
 		(whole(link, r) || found.GetPeer().GetThreadId() == peer.GetThreadId()) && (peer.GetUserId() == "" || found.GetPeer().GetUserId() == peer.GetUserId())
 	if !own && !g.approver(link, r, from) {
 		return nil, "No session of this chat is called " + argument + ". Type /resume to see those there are."

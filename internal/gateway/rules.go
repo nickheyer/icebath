@@ -35,7 +35,7 @@ func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, 
 func (g *Gateway) tune(ctx context.Context, link *Link, r *route, agent Agent) access.ChatRules {
 	chat := r.chat()
 	rules := g.access.Rules(link.Config, link.Platform.Name, chat.ID, chat.Thread, chat.Title)
-	tuning := Tuning{Instructions: rules.Instructions, Skills: rules.Skills, Provider: rules.Provider, Model: rules.Model}
+	tuning := Tuning{Instructions: rules.Instructions, Skills: rules.Skills, Provider: rules.Provider, Model: rules.Model, Writable: rules.Writable}
 	switch {
 	case rules.Silence == accessconfig.May:
 		tuning.Instructions = strings.TrimSpace(tuning.Instructions + "\n\n" + silenceAny)
@@ -44,7 +44,8 @@ func (g *Gateway) tune(ctx context.Context, link *Link, r *route, agent Agent) a
 	}
 	r.mu.Lock()
 	session := r.Session
-	stamp := strings.Join([]string{session, tuning.Instructions, strings.Join(tuning.Skills, ","), tuning.Provider, tuning.Model}, "\x00")
+	stamp := strings.Join([]string{session, tuning.Instructions, strings.Join(tuning.Skills, ","), tuning.Provider, tuning.Model,
+		strings.Join(tuning.Writable, "\x01")}, "\x00")
 	same := r.tuned == stamp
 	r.tuned = stamp
 	r.mu.Unlock()

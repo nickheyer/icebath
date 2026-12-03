@@ -535,7 +535,7 @@ func (d *desk) stop(hub *cards.Hub, on *cards.List, id, name string, then func()
 	question := cards.Question{Text: "Stop the work in " + name + "? The reply under way and those waiting stop, and so does every " +
 		"discussion started so far.", Verb: "Stop"}
 	on.Confirm(question, func() tea.Cmd {
-		return act(d, hub, "Stopping the work…", func(ctx context.Context) (*roomsv1.StopResponse, error) {
+		return act(d, hub, "Stopping the work...", func(ctx context.Context) (*roomsv1.StopResponse, error) {
 			return d.service.Stop(ctx, &roomsv1.StopRequest{Room: id, Id: cancel})
 		}, func(stopped *roomsv1.StopResponse) string {
 			return stoppedWith("Stopped the work in "+name+".", stopped.GetStopped())
@@ -547,7 +547,7 @@ func (d *desk) stop(hub *cards.Hub, on *cards.List, id, name string, then func()
 // Disbands the room for good after the question asked along the bottom of the list
 func (d *desk) disband(hub *cards.Hub, on *cards.List, id, name string, then func() tea.Cmd) tea.Cmd {
 	on.Confirm(cards.Question{Text: "Disband " + name + " for good?", Verb: "Disband", Deletes: true}, func() tea.Cmd {
-		return act(d, hub, "Disbanding…", func(ctx context.Context) (*roomsv1.DisbandResponse, error) {
+		return act(d, hub, "Disbanding...", func(ctx context.Context) (*roomsv1.DisbandResponse, error) {
 			return d.service.Disband(ctx, &roomsv1.DisbandRequest{Room: id})
 		}, func(gone *roomsv1.DisbandResponse) string {
 			switch {
@@ -571,7 +571,7 @@ func (d *desk) rename(hub *cards.Hub, id, name string, then func() tea.Cmd) tea.
 		if text == name {
 			return nil
 		}
-		return act(d, hub, "Renaming…", func(ctx context.Context) (*roomsv1.RenameResponse, error) {
+		return act(d, hub, "Renaming...", func(ctx context.Context) (*roomsv1.RenameResponse, error) {
 			return d.service.Rename(ctx, &roomsv1.RenameRequest{Room: id, Name: text, Id: event})
 		}, func(renamed *roomsv1.RenameResponse) string {
 			return "Renamed to " + cmp.Or(renamed.GetRoom().GetName(), text) + "."
@@ -581,7 +581,7 @@ func (d *desk) rename(hub *cards.Hub, id, name string, then func() tea.Cmd) tea.
 
 // Lets the discussion that paused go on as long again
 func (d *desk) resume(hub *cards.Hub, id, discussion string, then func() tea.Cmd) tea.Cmd {
-	return act(d, hub, "Letting the discussion go on…", func(ctx context.Context) (*roomsv1.ContinueResponse, error) {
+	return act(d, hub, "Letting the discussion go on...", func(ctx context.Context) (*roomsv1.ContinueResponse, error) {
 		return d.service.Continue(ctx, &roomsv1.ContinueRequest{Room: id, Discussion: discussion})
 	}, func(*roomsv1.ContinueResponse) string { return "The discussion goes on." }, then)
 }
@@ -594,7 +594,7 @@ func (d *desk) answer(hub *cards.Hub, id string, ask *roomsv1.Approval, choice, 
 	if choice == deny {
 		said = "Denied it to " + who + "."
 	}
-	return act(d, hub, "Answering "+who+"…", func(ctx context.Context) (*roomsv1.ApproveResponse, error) {
+	return act(d, hub, "Answering "+who+"...", func(ctx context.Context) (*roomsv1.ApproveResponse, error) {
 		return d.service.Approve(ctx, request)
 	}, func(*roomsv1.ApproveResponse) string { return said }, then)
 }
@@ -606,7 +606,7 @@ func (d *desk) retry(hub *cards.Hub, id string, wait *roomsv1.Pending, who strin
 		said = "Trying again to give the members their replies."
 	}
 	request := &roomsv1.RetryRequest{Room: id, Task: wait.GetTask(), Generation: wait.GetGeneration(), Cancels: wait.GetCancels()}
-	return act(d, hub, "Trying again…", func(ctx context.Context) (*roomsv1.RetryResponse, error) {
+	return act(d, hub, "Trying again...", func(ctx context.Context) (*roomsv1.RetryResponse, error) {
 		return d.service.Retry(ctx, request)
 	}, func(*roomsv1.RetryResponse) string { return said }, then)
 }
@@ -617,7 +617,7 @@ func (d *desk) discard(hub *cards.Hub, on *cards.List, id string, wait *roomsv1.
 	request := &roomsv1.DiscardRequest{Room: id, Task: wait.GetTask(), Generation: wait.GetGeneration(), Cancels: wait.GetCancels()}
 	on.Confirm(cards.Question{Text: "Discard the reply of " + who + "? The discussion goes on without it.", Verb: "Discard", Deletes: true},
 		func() tea.Cmd {
-			return act(d, hub, "Discarding…", func(ctx context.Context) (*roomsv1.DiscardResponse, error) {
+			return act(d, hub, "Discarding...", func(ctx context.Context) (*roomsv1.DiscardResponse, error) {
 				return d.service.Discard(ctx, request)
 			}, func(*roomsv1.DiscardResponse) string { return "Discarded the reply of " + who + "." }, then)
 		})

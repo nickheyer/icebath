@@ -15,9 +15,14 @@ import (
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	accessapp "github.com/nickheyer/icebath/v2/internal/gateway/access/app"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1/gatewayv1connect"
+	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -49,9 +54,11 @@ func Register(host *app.App) {
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := gatewayv1connect.NewGatewayServiceClient(conn)
+	packages := packagesv1connect.NewPackageServiceClient(conn)
+	values := configv1connect.NewConfigServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupAutomation,
 		Order:   51,
 		Title:   "Chat apps",
 		Short:   "Which chat apps are connected, and what the others wait for",
@@ -67,7 +74,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		}},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, _ := profile.Split(argument)
-			return (&page{kit: kit, service: service, profile: name}).open()
+			return (&page{kit: kit, service: service, packages: packages, values: values, profile: name}).open()
 		},
 	}}
 }
@@ -97,7 +104,7 @@ func (c *chats) open() tea.Cmd {
 	}
 	// The chats come as a list over the view that asked for them, unless the person left that view while they were read
 	asking := c.hub.Top()
-	c.hub.Busy("Reading the chats…")
+	c.hub.Busy("Reading the chats...")
 	return tui.Call(c.hub, func() (*gatewayv1.ChatsResponse, error) {
 		return c.service.Chats(c.kit.Env.Ctx, &gatewayv1.ChatsRequest{Profile: c.ask.Profile, App: c.ask.Of})
 	}, func(listed *gatewayv1.ChatsResponse) tea.Cmd {
@@ -118,7 +125,7 @@ func (c *chats) open() tea.Cmd {
 		}
 		choices = append(choices, tui.Choice{ID: typedChat, Title: "Another chat", Detail: "Type the id of the chat", Group: "Chats"})
 		current := c.current()
-		return c.kit.PickFrom(c.hub, cmp.Or(c.ask.Title, "Chat"), c.ask.Intro, cmp.Or(c.ask.Verb, "Choose"), choices, current,
+		return c.kit.PickAsked(c.hub, c.ask, cmp.Or(c.ask.Title, "Chat"), c.ask.Intro, cmp.Or(c.ask.Verb, "Choose"), choices, current,
 			func(choice tui.Choice) tea.Cmd {
 				if choice.ID == typedChat {
 					return c.typed(current)
@@ -146,6 +153,10 @@ func (c *chats) done(address string) tea.Cmd {
 type page struct {
 	kit     *tui.Kit
 	service gatewayv1connect.GatewayServiceClient
+	// packages installs the program an app needs (install)
+	packages packagesv1connect.PackageServiceClient
+	// values turns on the switch an app's remedy names (remedy)
+	values configv1connect.ConfigServiceClient
 	// Profile the list was opened on, the one in use when empty
 	profile string
 	hub     *cards.Hub
@@ -226,7 +237,7 @@ func (p *page) open() tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": p.with(p.use),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the chat apps…")
+				p.hub.Busy("Reading the chat apps...")
 				return p.load()
 			},
 			"chatapps.connect": p.with(p.connect),
@@ -238,7 +249,7 @@ func (p *page) open() tea.Cmd {
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
 	p.hub.OnClose(p.unwatch)
-	p.hub.Busy("Reading the chat apps…")
+	p.hub.Busy("Reading the chat apps...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
@@ -405,6 +416,12 @@ func rank(a *gatewayv1.App) int {
 // How the app stands, in a word or two
 func (p *page) standing(a *gatewayv1.App) string {
 	t := p.kit.Env.Theme
+	if program := a.GetNeeds(); program != "" && a.GetState() != gatewayv1.State_STATE_OFF {
+		return render.Warm("Needs "+program, t)
+	}
+	if remedy := a.GetRemedy(); remedy != nil && a.GetState() != gatewayv1.State_STATE_OFF {
+		return render.Warm(remedy.GetState(), t)
+	}
 	switch a.GetState() {
 	case gatewayv1.State_STATE_CONNECTED:
 		if a.GetNote() != "" {
@@ -487,6 +504,12 @@ func (p *page) hints(i int) []wm.Hint {
 	if i < 0 || i >= len(p.rows) {
 		return []wm.Hint{people}
 	}
+	if p.rows[i].GetNeeds() != "" {
+		return []wm.Hint{{Action: "hub.use", Label: "install"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+	}
+	if p.rows[i].GetRemedy() != nil {
+		return []wm.Hint{{Action: "hub.use", Label: "fix"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+	}
 	switch p.rows[i].GetState() {
 	case gatewayv1.State_STATE_OFF:
 		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "turn on"}, people}
@@ -524,6 +547,17 @@ func (p *page) use(a *gatewayv1.App) tea.Cmd {
 	case gatewayv1.State_STATE_OFF, gatewayv1.State_STATE_INCOMPLETE:
 		return p.settings(a)
 	}
+	// An app that needs a program installs it, once the person agrees
+	if program := a.GetNeeds(); program != "" {
+		p.list.Confirm(cards.Question{Text: "Install " + program + "? " + a.GetTitle() + " connects once it is installed.", Verb: "Install"},
+			func() tea.Cmd { return p.install(a) })
+		return p.hub.PopTo(p.list)
+	}
+	// An app that lacks a switch turns it on, once the person agrees
+	if remedy := a.GetRemedy(); remedy != nil {
+		p.list.Confirm(cards.Question{Text: remedy.GetAsk(), Verb: "Turn on"}, func() tea.Cmd { return p.remedy(a) })
+		return p.hub.PopTo(p.list)
+	}
 	choices := []tui.Choice{{ID: "settings", Title: "Settings", Detail: "What " + a.GetTitle() + " connects with, and who may write there"}}
 	if a.GetState() != gatewayv1.State_STATE_ELSEWHERE {
 		choices = append(choices, tui.Choice{ID: "connect", Title: "Connect again", Detail: "Drop the connection and make it anew"})
@@ -559,9 +593,46 @@ func (p *page) connect(a *gatewayv1.App) tea.Cmd {
 	case gatewayv1.State_STATE_INCOMPLETE:
 		return p.hub.Fail(a.GetTitle() + " lacks something it needs to connect. Open its settings to fill it in.")
 	}
-	return act(p, "Connecting "+a.GetTitle()+"…", func() (*gatewayv1.ReconnectResponse, error) {
+	return act(p, "Connecting "+a.GetTitle()+"...", func() (*gatewayv1.ReconnectResponse, error) {
 		return p.service.Reconnect(p.kit.Env.Ctx, &gatewayv1.ReconnectRequest{Profile: p.profile, App: a.GetName()})
 	}, a.GetTitle()+" is being connected again.")
+}
+
+// remedy turns on the switch the app's row offers, then connects the app again.
+func (p *page) remedy(a *gatewayv1.App) tea.Cmd {
+	key := a.GetRemedy().GetKey()
+	if key == "" {
+		return nil
+	}
+	p.hub.Busy("Turning it on...")
+	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
+		return p.values.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: "true"})
+	}, func(*configv1.SetResponse) tea.Cmd { return p.connect(a) })
+}
+
+// install installs the program the app needs on a job page, then connects the app again once it worked.
+func (p *page) install(a *gatewayv1.App) tea.Cmd {
+	program := a.GetNeeds()
+	if program == "" {
+		return nil
+	}
+	terminal := packagesapp.Terminal(p.kit)
+	worked := false
+	return p.kit.Job(p.hub, "Installing "+program, func(out tui.Output) tui.Outcome {
+		stream, err := p.packages.Install(p.kit.Env.Ctx, &packagesv1.InstallRequest{Profile: p.profile, Terminal: terminal,
+			Names: []string{program}})
+		if err != nil {
+			return tui.Outcome{Err: err}
+		}
+		outcome := packagesapp.Follow(out, stream)
+		worked = outcome.Err == nil && !outcome.Problems
+		return outcome
+	}, func() tea.Cmd {
+		if !worked {
+			return p.load()
+		}
+		return p.connect(a)
+	})
 }
 
 // Turns the app on, or off after the question
@@ -572,9 +643,9 @@ func (p *page) turn(a *gatewayv1.App) tea.Cmd {
 		}, said)
 	}
 	if a.GetState() == gatewayv1.State_STATE_OFF {
-		return set(true, "Turning "+a.GetTitle()+" on…", a.GetTitle()+" is turned on.")
+		return set(true, "Turning "+a.GetTitle()+" on...", a.GetTitle()+" is turned on.")
 	}
 	p.list.Confirm(cards.Question{Text: "Turn " + a.GetTitle() + " off? Your agent stops answering there. What you set up is kept.", Verb: "Turn off"},
-		func() tea.Cmd { return set(false, "Turning "+a.GetTitle()+" off…", a.GetTitle()+" is turned off.") })
+		func() tea.Cmd { return set(false, "Turning "+a.GetTitle()+" off...", a.GetTitle()+" is turned off.") })
 	return p.hub.PopTo(p.list)
 }

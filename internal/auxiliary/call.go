@@ -72,10 +72,10 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	if err != nil {
 		return Answer{}, err
 	}
-	spec, _ := c.Providers.Spec(next.route.Spec)
+	spec, _ := c.Providers.RouteSpec(next.route)
 	model := next.route.Model
 	bare := strings.ToLower(model[strings.LastIndex(model, "/")+1:])
-	learned := c.Config.Profile() + "/" + next.key() + "/" + bare + "/"
+	seen := c.Config.Profile() + "/" + next.key() + "/" + bare + "/"
 	call := &provider.Request{
 		Model:       model,
 		Messages:    request.Messages,
@@ -108,24 +108,24 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 	if forwards(task, next.route) {
 		call.MaxTokens = request.MaxTokens
 	}
-	if c.State.refuses(learned + "temperature") {
+	if c.learned().refuses(seen + "temperature") {
 		call.Temperature = nil
 	}
-	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || c.State.refuses(learned+"format")) {
+	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || c.learned().refuses(seen+"format")) {
 		call.Format = nil
 	}
 	// A shape the route takes no format of its own for is asked for in words
 	if request.Format != nil && call.Format == nil {
 		call.Messages = instructed(request.Messages, request.Format)
 	}
-	if call.Reasoning.Effort == "none" && c.State.refuses(learned+"floor") {
+	if call.Reasoning.Effort == "none" && c.learned().refuses(seen+"floor") {
 		call.Reasoning.Effort = "low"
 	}
 	window := request.Timeout
 	if window <= 0 {
 		window = max(s.timeout, time.Duration(task.MinTimeout)*time.Second)
 	}
-	stall := min(cmp.Or(s.stall, unsetStall), window)
+	stall := min(s.stall, window)
 	retries := c.Config.GetInt(auxiliaryconfig.TransientRetries)
 	done := map[string]bool{}
 	once := func(rung string) bool {
@@ -193,19 +193,19 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			}
 		case call.Temperature != nil && rejected(failure, text, "temperature") && once("temperature"):
 			call.Temperature = nil
-			c.State.refuse(learned + "temperature")
+			c.learned().refuse(seen + "temperature")
 		case call.Format != nil && formatRefused(failure, text) && once("format"):
 			call.Format = nil
 			call.Messages = instructed(request.Messages, request.Format)
 			if capability(text) {
-				c.State.refuse(learned + "format")
+				c.learned().refuse(seen + "format")
 			}
 		case reasoningRequired(failure, text) && once("floor"):
 			call.Reasoning.Effort = "low"
 			for _, field := range reasoningFields {
 				delete(call.Extra, field)
 			}
-			c.State.refuse(learned + "floor")
+			c.learned().refuse(seen + "floor")
 		case (call.Reasoning.Effort != "" || hasReasoning(call.Extra)) && reasoningRefused(failure, text) && once("reasoning"):
 			call.Reasoning.Effort = ""
 			for _, field := range reasoningFields {

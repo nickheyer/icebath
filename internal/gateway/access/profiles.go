@@ -38,10 +38,10 @@ func (a *Access) Delete(name string) error {
 }
 
 // A profile renamed takes the people it let in with its folder
-func (a *Access) Rename(old, renamed string) error {
+func (a *Access) Move(old, renamed string) ([]string, error) {
 	a.forget(old)
 	a.forget(renamed)
-	return nil
+	return nil, nil
 }
 
 // A profile made from another takes the people the other let in when it took the other's chat apps, and none of them when it did not: a

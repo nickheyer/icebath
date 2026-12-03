@@ -23,9 +23,6 @@ func Register(cfg *config.Config, backends methods, own config.Registrant) {
 type sections methods
 
 func (backends sections) Sections(values *config.Config) []config.Section {
-	efforts := func() []config.Option {
-		return provider.EffortOptions(config.Option{Title: "As the agent"})
-	}
 	return []config.Section{{
 		Key:   Key,
 		Title: "Subagents",
@@ -33,23 +30,32 @@ func (backends sections) Sections(values *config.Config) []config.Section {
 		Group: config.GroupAbilities,
 		Order: 70,
 		Settings: []config.Setting{
-			{Key: Provider, Title: "Provider", About: "The provider that subagents use instead of the agent's.", Default: "", Zero: "As the agent",
-				Picks: providerconfig.PickProvider},
-			{Key: Model, Title: "Model", About: "The model that subagents use instead of the agent's.", Default: "", Zero: "As the agent",
+			{Key: Provider, Title: "Provider", About: "The provider that subagents use instead of their session's.",
+				Help: "Empty takes the session's provider.", Default: "", Empty: true, Picks: providerconfig.PickProvider},
+			{Key: Model, Title: "Model", About: "The model that subagents use instead of their session's.",
+				Help: "Empty takes the session's model, or the default model of a provider named above.", Default: "", Empty: true,
 				Picks: providerconfig.PickModel},
-			{Key: ReasoningEffort, Title: "Effort", About: "How much subagents think before they answer.", Default: "", Options: efforts,
+			{Key: ReasoningEffort, Title: "Effort", About: "How much subagents think before they answer.",
+				Help: "Empty takes the session's effort.", Default: "", Empty: true, Options: provider.EffortChoices,
 				Picks: auxiliaryconfig.PickEffort},
 			{Key: ServiceTier, Title: "Speed", About: "How fast the provider serves subagents, and at what price.",
-				Help:    "Slow asks for the cheaper tier a provider keeps for work that can wait. A model without the tier runs at normal speed.",
-				Default: "", Options: auxiliaryconfig.Speeds(config.Option{Title: "As the agent", About: "The speed of the chat that started them"},
-					auxiliaryconfig.NormalSpeed)},
-			{Key: Fallbacks, Title: "Fallbacks", About: "Models that subagents try in order when their own model fails.", Default: []string{},
-				Zero: "As the agent", Picks: providerconfig.PickModel, Ordered: true, Entry: &config.Entry{Noun: "model"}},
+				Help: "Slow asks for the cheaper tier a provider keeps for work that can wait. A model without the tier runs at normal speed. " +
+					"Empty takes the speed of the session that started them.", Default: "", Empty: true,
+				Options: provider.SpeedOptions(provider.NormalSpeed)},
+			{Key: FallbackSource, Title: "Fallbacks", About: "Which models subagents try in order when their own model fails.",
+				Default: FallbacksSession, Options: config.Options(
+					config.Option{Value: FallbacksSession, Title: "The session's",
+						About: "Those of the session that started them, none for a subagent on a model of its own"},
+					config.Option{Value: FallbacksThese, Title: "These", About: "The models listed under Fallback models"},
+					config.Option{Value: FallbacksNone, Title: "None", About: "No fallback model"},
+				)},
+			{Key: Fallbacks, Title: "Fallback models", About: "Models that subagents try in order when their own model fails.", Default: []string{},
+				Empty: true, Picks: providerconfig.PickModel, Ordered: true, Entry: &config.Entry{Noun: "model"},
+				ShownWhen: &config.When{Key: FallbackSource, Is: []string{FallbacksThese}}},
 			{Key: MaxConcurrent, Title: "Concurrency", About: "How many subagents may run at the same time.",
-				Help: "Each one uses model tokens, so more at once costs more.", Default: 10, Counts: "subagents", Least: config.Num(1)},
+				Help: "Each one uses model tokens, so more at once costs more.", Default: Concurrency, Counts: "subagents", Least: config.Num(1)},
 			{Key: MaxSpawnDepth, Title: "Depth", About: "How many levels deep subagents may start subagents of their own.",
 				Help: "Each level multiplies the cost.", Default: 1, Counts: "levels", Least: config.Num(1)},
-			{Key: OrchestratorEnabled, Title: "Orchestrate", About: "Let subagents start and lead subagents of their own.", Default: true},
 			{Key: SubagentAutoApprove, Title: "Risky", About: "Let subagents run risky commands without asking.",
 				Help: "When this is off, risky commands from subagents are refused.", Default: false},
 			{Key: WorktreeIsolation, Title: "Worktrees", About: "Give each subagent a git worktree of its own, made from your current commit.",
@@ -58,35 +64,20 @@ func (backends sections) Sections(values *config.Config) []config.Section {
 				Slash: "delegation", Picks: PickMethod, Advanced: true},
 			{Key: Backends, Title: "Methods", About: "Settings of each method, listed by the name of the method.", Default: map[string]any{},
 				Internal: true},
-			{Key: BaseURL, Title: "Address", About: "The address of a server of your own for subagents.", Help: "Such as http://localhost:8080/v1.",
-				Default: "", Zero: "The provider's address", Starts: []string{"http://", "https://"}, Advanced: true},
-			{Key: APIKey, Title: "Key", About: "Your API key for the server at Address.", Default: "", Secret: true, Advanced: true},
-			{Key: APIMode, Title: "Format", About: "Which API the server at Address speaks.", Default: "", Advanced: true,
-				Options: config.Options(
-					config.Option{Title: "Automatic", About: "Told from Address"},
-					config.Option{Value: "chat_completions", Title: "OpenAI chat completions"},
-					config.Option{Value: "codex_responses", Title: "OpenAI responses"},
-					config.Option{Value: "anthropic_messages", Title: "Anthropic messages"},
-				)},
-			{Key: Command, Title: "Program", About: "A coding agent on this computer that answers for subagents.",
-				Help: "A program that speaks the Agent Client Protocol, such as gemini. It answers in place of the provider and of the " +
-					"server at Address.", Default: "", Zero: "None", Advanced: true},
-			{Key: Args, Title: "Program arguments", About: "The arguments the program for subagents is started with.",
-				Help: "Whatever has the program speak the protocol, such as --experimental-acp for the Gemini CLI.", Default: []string{},
-				Entry: &config.Entry{Noun: "argument"}, Advanced: true},
 			{Key: RequestOverrides, Title: "Fields", About: "Fields added as they are to every model request of a subagent.",
 				Default: map[string]any{}, Advanced: true, Entry: &config.Entry{Noun: "field", Name: "Name", Fields: []config.Setting{auxiliaryconfig.RequestField}}},
-			{Key: MaxIterations, Title: "Steps", About: "The most model calls one subagent may make.", Default: 250, Counts: "calls",
+			{Key: MaxIterations, Title: "Steps", About: "The most model calls one subagent may make.", Default: Steps, Counts: "calls",
 				Least: config.Num(1), Advanced: true},
 			{Key: OneshotMaxChildren, Title: "Oneshot", About: "The most subagents that a single-question run may start.", Default: 2,
-				Zero: "No limit", Counts: "subagents", Least: config.Num(0), Advanced: true},
-			{Key: ChildTimeout, Title: "Idle", About: "How long a subagent may go without progress before it is stopped.",
-				Help: "A limit under 30 seconds is raised to 30 seconds.", Default: time.Duration(0), Zero: "No limit", Advanced: true},
-			{Key: CompressionThreshold, Title: "Summarize", About: "The session size at which a subagent summarizes its older messages.", Default: 0,
-				Zero: "The usual share", Counts: "tokens", Least: config.Num(16000), Advanced: true},
+				Empty: true, Counts: "subagents", Least: config.Num(1), Advanced: true},
+			{Key: ChildTimeout, Title: "Idle", About: "How long a subagent may go without progress before it is stopped.", Default: IdleLimit,
+				Empty: true, Min: config.Bound(30 * time.Second), Advanced: true},
+			{Key: CompressionThreshold, Title: "Summarize", About: "The session size at which a subagent summarizes its older messages.",
+				Help: "Empty takes the usual share of the model's window.", Default: 0, Empty: true, Counts: "tokens", Least: config.Num(16000),
+				Advanced: true},
 			{Key: MaxSummaryChars, Title: "Report", About: "The longest report that a subagent hands back whole.",
-				Help: "A longer report is cut short and saved to a file.", Default: 24000, Zero: "No fixed limit", Counts: "characters",
-				Least: config.Num(0), Advanced: true},
+				Help: "A longer report is cut short and saved to a file.", Default: 24000, Empty: true, Counts: "characters",
+				Least: config.Num(1), Advanced: true},
 			{Key: GatewayMode, Title: "Chats", About: "Whether subagents in chat apps finish within the reply or in the background.",
 				Default: GatewayAuto, Advanced: true, Options: config.Options(
 					config.Option{Value: GatewayAuto, Title: "Automatic", About: "Decided by the chat app"},
@@ -101,4 +92,15 @@ func (backends sections) Sections(values *config.Config) []config.Section {
 				Default: false, Advanced: true},
 		},
 	}}
+}
+
+// SubagentFallbacks returns the fallback models subagents try, and nil to keep the session's fallbacks.
+func SubagentFallbacks(cfg *config.Config) []string {
+	switch cfg.GetString(FallbackSource) {
+	case FallbacksThese:
+		return append([]string{}, cfg.GetStringSlice(Fallbacks)...)
+	case FallbacksNone:
+		return []string{}
+	}
+	return nil
 }

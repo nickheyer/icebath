@@ -11,7 +11,7 @@ import (
 )
 
 // Where the person reads a tool result the scanner flagged
-const flaggedSee = "Open the call's result in the chat to read it."
+const flaggedSee = "Open the call's result in the session to read it."
 
 // The notice of each finding of the scanner kept on a tool result, under the result in the color of a warning, as alpha shows a flagged
 // output: kept with the message, so a session read again shows it as it did live

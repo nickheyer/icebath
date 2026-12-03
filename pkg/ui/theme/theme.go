@@ -43,7 +43,7 @@ type Theme struct {
 
 // The words a style greets and parts with and its banner art, as alpha's skins have them
 type Brand struct {
-	// Line over the banner of a new chat, and line the app writes as it quits; empty for none
+	// Line over the banner of a new session, and line the app writes as it quits; empty for none
 	Welcome, Goodbye string
 	// Banner art written in text, drawn in place of icebath's backdrop: the wide art where a window has room across for it, else the
 	// stacked art; empty for none. A color is marked as [#rrggbb], [on #rrggbb] for the ground or a part of the style such as [accent],

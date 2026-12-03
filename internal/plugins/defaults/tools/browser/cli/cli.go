@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 )
@@ -155,7 +153,8 @@ func connectTo(cmd *cobra.Command, service browserv1connect.BrowserServiceClient
 	}
 }
 
-// Profile a command acts for: the one its --profile names, else the one -p picked for icebath, else the one in use
-func named(cmd *cobra.Command, flag string) string {
-	return cmp.Or(flag, picked.Picked(cmd.Context()))
+// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// comes from, the one -p picked
+func named(_ *cobra.Command, flag string) string {
+	return flag
 }

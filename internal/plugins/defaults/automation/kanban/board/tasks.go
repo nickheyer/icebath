@@ -81,6 +81,8 @@ type Spec struct {
 	Project string
 	// Linked to no project, the worker's and the board's left out
 	Unlinked bool
+	// Writable lists the folders its worker changes without asking, besides the session's folder.
+	Writable []string
 	// Repository the worktree of a task of a project is made under .worktrees of, and the slug its branch starts with, once its id is
 	// drawn; set as the project is found
 	repo, slug string
@@ -136,14 +138,16 @@ type Edit struct {
 	Result      *string
 	Summary     *string
 	Metadata    map[string]any
+	// Writable replaces the folders its worker changes without asking.
+	Writable *[]string
 }
 
 // Changes the fields the edit sets; a result rewrites the summary and metadata of the task's last completion, or records one, the secrets
 // in them masked as a completion masks them
 func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (Landed, error) {
 	switch {
-	case edit.Title == nil && edit.Body == nil && edit.Priority == nil && edit.Result == nil:
-		return Landed{}, errors.New("There is nothing to change: give a title, details, a priority or a result.")
+	case edit.Title == nil && edit.Body == nil && edit.Priority == nil && edit.Result == nil && edit.Writable == nil:
+		return Landed{}, errors.New("There is nothing to change: give a title, details, a priority, a result or Writable folders.")
 	case edit.Title != nil && strings.TrimSpace(*edit.Title) == "":
 		return Landed{}, errors.New("A task needs a title.")
 	case edit.Result == nil && (edit.Summary != nil || edit.Metadata != nil):
@@ -186,6 +190,9 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 		if edit.Result != nil {
 			sets, args, changed = append(sets, "result = ?"), append(args, *edit.Result), append(changed, "result")
 		}
+		if edit.Writable != nil {
+			sets, args, changed = append(sets, "writable = ?"), append(args, jsonText(*edit.Writable)), append(changed, "writable")
+		}
 		result, err := t.Exec(`UPDATE tasks SET `+strings.Join(sets, ", ")+` WHERE id = ? AND status = ?`, append(args, id, task.Status)...)
 		if err != nil {
 			return err
@@ -197,6 +204,9 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 			if err := t.event(id, 0, EventReprioritized, map[string]any{"priority": *edit.Priority, "actor": actor}); err != nil {
 				return err
 			}
+		}
+		if edit.Writable != nil {
+			fields = append(fields, "writable")
 		}
 		if len(fields) > 0 {
 			if err := t.event(id, 0, EventEdited, map[string]any{"fields": fields, "actor": actor}); err != nil {
@@ -491,10 +501,10 @@ func (t *tx) create(spec Spec) (Created, error) {
 	session := cmp.Or(spec.Session, creator.Session)
 	if _, err := t.Exec(`INSERT INTO tasks (id, title, body, assignee, status, priority, created_by, created_at, workspace_kind, `+
 		`workspace_path, branch, tenant, idempotency_key, max_runtime, max_retries, skills, model, provider, effort, goal, goal_turns, `+
-		`session, contract, role, project) VALUES (`+marks(25)+`)`, id, spec.Title, spec.Body, spec.Assignee, status, spec.Priority,
+		`session, contract, role, project, writable) VALUES (`+marks(26)+`)`, id, spec.Title, spec.Body, spec.Assignee, status, spec.Priority,
 		spec.CreatedBy, epoch(t.now), spec.Workspace.Kind, spec.Workspace.Path, spec.Workspace.Branch, tenant, spec.Key,
 		int64(spec.MaxRuntime/time.Second), spec.MaxRetries, jsonText(spec.Skills), spec.Model, spec.Provider, spec.Effort, spec.Goal,
-		spec.GoalTurns, session, spec.Contract, spec.Role, spec.Project); err != nil {
+		spec.GoalTurns, session, spec.Contract, spec.Role, spec.Project, jsonText(spec.Writable)); err != nil {
 		return Created{}, err
 	}
 	for _, parent := range spec.Parents {

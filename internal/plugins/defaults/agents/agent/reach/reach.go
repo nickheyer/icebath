@@ -6,7 +6,7 @@ import (
 	"maps"
 )
 
-// How far a pick of a model reaches: the chat, the profile (its new chats and this chat), the person's next reply alone
+// How far a pick of a model reaches: the session, the profile (its new sessions and this session), the person's next reply alone
 const (
 	Session = "session"
 	Global  = "global"
@@ -34,7 +34,7 @@ func Of(global, session, once, target bool, fallback string) (string, error) {
 }
 
 // Reach of a pick that names none: the profile's where Save model switches is on, or where the profile has no model and no provider yet,
-// so its first pick is the model of new chats; else the chat's
+// so its first pick is the model of new sessions; else the session's
 func Default(saves, unset bool) string {
 	if saves || unset {
 		return Global

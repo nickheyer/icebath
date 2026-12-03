@@ -20,7 +20,7 @@ import (
 // Word of the slash command the verbs are typed after
 const Command = "disk-cleanup"
 
-// The words of /disk-cleanup as chats, the screen and the Connect service run them, answered in text a person reads
+// The words of /disk-cleanup as sessions, the screen and the Connect service run them, answered in text a person reads
 type Verbs struct {
 	config  *config.Config
 	cleanup *cleanup.Cleanup
@@ -133,7 +133,7 @@ func (c *call) off() string {
 	if c.cfg.GetBool(diskcleanupconfig.Enabled) {
 		return ""
 	}
-	return "Disk cleanup is off for this profile, so it tracks nothing new. Turn on Track and clean up in the Disk cleanup settings.\n\n"
+	return "Disk cleanup is off for this profile, so it tracks nothing new. Turn on Tracking in the Disk cleanup settings.\n\n"
 }
 
 // The per-category breakdown and the ten largest, as alpha shows them, with what the cleanup freed and when it runs next

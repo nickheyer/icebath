@@ -122,7 +122,7 @@ func (a *Agent) runQuick(r *run, command string) string {
 		return "The quick command printed nothing."
 	}
 	if tail := strs.Tail(output, quickOutput); tail != output {
-		output = "…" + tail
+		output = "..." + tail
 	}
 	note := "```\n" + output + "\n```"
 	if ran.Code != 0 {

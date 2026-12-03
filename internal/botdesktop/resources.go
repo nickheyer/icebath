@@ -118,11 +118,7 @@ func memory() Memory {
 
 // Free memory a start needs, in MB, zero turning the check off
 func minFree(cfg *config.Config) int {
-	n := cfg.GetInt(bdconfig.MinFreeMemory)
-	if _, err := strconv.Atoi(strings.TrimSpace(cfg.GetString(bdconfig.MinFreeMemory))); err != nil {
-		return bdconfig.DefaultMinFreeMemory
-	}
-	return max(n, 0)
+	return max(cfg.GetInt(bdconfig.MinFreeMemory), 0)
 }
 
 // Free memory below which a start goes ahead with a warning, a third above the floor

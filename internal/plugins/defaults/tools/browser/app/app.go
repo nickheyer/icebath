@@ -176,7 +176,7 @@ func (p *page) open(argument string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the browser…")
+				p.hub.Busy("Reading the browser...")
 				read := p.load(true, nil)
 				p.asked = p.reads
 				return read
@@ -442,7 +442,7 @@ func (p *page) connect(address string) tea.Cmd {
 
 // Disconnects your browser and forgets its address, saying so and that a variable of the environment wins when it names one
 func (p *page) disconnect() tea.Cmd {
-	p.hub.Busy("Disconnecting…")
+	p.hub.Busy("Disconnecting...")
 	return tui.Call(p.hub, func() (*browserv1.DisconnectResponse, error) {
 		return p.service.Disconnect(p.kit.Env.Ctx, &browserv1.DisconnectRequest{Profile: p.profile})
 	}, func(response *browserv1.DisconnectResponse) tea.Cmd {
@@ -457,7 +457,7 @@ func (p *page) disconnect() tea.Cmd {
 // Asks which browser closes while more than one is installed, your default one first, then asks before closing it, since its unsaved tabs
 // go with it
 func (p *page) confirmClose(l *cards.List) tea.Cmd {
-	p.hub.Busy("Looking for the browsers on this computer…")
+	p.hub.Busy("Looking for the browsers on this computer...")
 	return tui.Call(p.hub, func() (*browserv1.InstalledResponse, error) {
 		return p.service.Installed(p.kit.Env.Ctx, &browserv1.InstalledRequest{})
 	}, func(response *browserv1.InstalledResponse) tea.Cmd {
@@ -471,7 +471,7 @@ func (p *page) confirmClose(l *cards.List) tea.Cmd {
 		if len(programs) < 2 {
 			return ask("", "Your browser")
 		}
-		choices := []tui.Choice{{ID: "", Title: "Your default browser", Detail: cmp.Or(response.GetBrowser(), "The one this computer opens links in")}}
+		choices := []tui.Choice{{ID: "", Title: "System browser", Detail: cmp.Or(response.GetBrowser(), "The one this computer opens links in")}}
 		for _, program := range programs {
 			choices = append(choices, tui.Choice{ID: program.GetKey(), Title: program.GetTitle(), Detail: program.GetPath()})
 		}
@@ -483,9 +483,9 @@ func (p *page) confirmClose(l *cards.List) tea.Cmd {
 
 // Closes the browser of the key, your default one for none, saying how that went
 func (p *page) closeProfile(key, title string) tea.Cmd {
-	busy := "Closing your browser…"
+	busy := "Closing your browser..."
 	if key != "" {
-		busy = "Closing " + title + "…"
+		busy = "Closing " + title + "..."
 	}
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, func() (*browserv1.CloseProfileResponse, error) {

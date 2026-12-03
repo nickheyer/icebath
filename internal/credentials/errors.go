@@ -68,32 +68,29 @@ func Unreachable(err error) bool {
 	return network || address
 }
 
-// Lines a failed sign in prints: why in words the person can act on, then the details when it didn't stop on its own
-func FailureLines(err error, host, retry string) []string {
-	host, retry = strings.TrimSpace(host), strings.TrimSpace(retry)
+// Lines a failed sign in prints: why in words the person can act on, then the details when it didn't stop on its own. The sign-in is
+// tried again in /providers
+func FailureLines(err error, host string) []string {
+	host = strings.TrimSpace(host)
 	if host == "" {
 		host = "the sign-in service"
 	}
-	if retry == "" {
-		retry = "icebath auth add"
-	}
 	switch {
 	case Cancelled(err):
-		return []string{fmt.Sprintf("The sign-in was cancelled. Run `%s` when you want to try again.", retry)}
+		return []string{"The sign-in was cancelled. Sign in again in /providers when you want to."}
 	case Unreachable(err):
-		return []string{fmt.Sprintf("icebath could not reach %s, so the sign-in stopped. Check your internet connection or proxy, then run `%s` again.",
-			host, retry), "  Details: " + err.Error()}
+		return []string{fmt.Sprintf("icebath could not reach %s, so the sign-in stopped. Check your internet connection or proxy, then sign in "+
+			"again in /providers.", host), "  Details: " + err.Error()}
 	}
 	failure, ok := errors.AsType[*AuthError](err)
 	switch {
 	case ok && failure.Code == Expired:
-		return []string{strings.TrimSpace(failure.Message) + fmt.Sprintf(" Run `%s` to get a new code.", retry)}
+		return []string{strings.TrimSpace(failure.Message) + " Sign in again in /providers to get a new code."}
 	case ok:
 		return []string{"The sign-in failed. " + strings.TrimSpace(failure.Message),
-			fmt.Sprintf("Run `%s` to try again, or `icebath providers` to pick another provider.", retry)}
+			"Sign in again in /providers, or pick another provider there."}
 	}
-	return []string{fmt.Sprintf("The sign-in failed. Run `%s` to try again, or `icebath providers` to pick another provider.", retry),
-		"  Details: " + err.Error()}
+	return []string{"The sign-in failed. Sign in again in /providers, or pick another provider there.", "  Details: " + err.Error()}
 }
 
 // Sentence that tells where a provider is signed in again, the provider by the name a person knows it by, such as its label

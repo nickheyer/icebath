@@ -47,9 +47,7 @@ func said(l *lang.Language, setting *configv1.Setting, id string) {
 	setting.Title = l.Copy(name+":title", setting.Title)
 	setting.Description = l.Copy(name+":about", setting.Description)
 	setting.Help = l.Copy(name+":help", setting.Help)
-	setting.Zero = l.Copy(name+":zero", setting.Zero)
 	setting.Counts = l.Copy(name+":counts", setting.Counts)
-	setting.Unset = l.Copy(name+":null", setting.Unset)
 	setting.Consent = l.Copy(name+":consent", setting.Consent)
 	for _, option := range setting.Options {
 		at := "option:" + id + "=" + option.Value

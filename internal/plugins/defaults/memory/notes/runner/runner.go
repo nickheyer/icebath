@@ -1,4 +1,4 @@
-// Reviews of a conversation for what to keep: each one a run of the runner host in a session that starts from the conversation reviewed,
+// Reviews of a session for what to keep: each one a run of the runner host in a session that starts from the session reviewed,
 // with only the memory and skill tools, file reading and search and the tools the profile adds, which tells the session what it saved once
 // it ended
 package runner
@@ -29,7 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source of the runs that review a conversation, whose turns memory never keeps
+// Source of the runs that review a session, whose turns memory never keeps
 const Source = "memory_review"
 
 // Most model calls of a review
@@ -60,7 +60,7 @@ const (
 
 // A review going on, as the memory tool sees it
 type Review struct {
-	// Session whose conversation it reviews, which its writes are for
+	// Session it reviews, which its writes are for
 	Session string
 	// The user asked for it, so what it deletes is not held for approval
 	Attended bool
@@ -168,7 +168,7 @@ func (r *Reviews) Tick(cfg *config.Config, session string) {
 		scope = Skills
 	}
 	if _, err := r.Start(cfg, session, scope, "", false); err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("a review of the conversation did not start")
+		log.Debug().Str("session", session).Err(err).Msg("a review of the session did not start")
 	}
 }
 
@@ -184,7 +184,7 @@ func (r *Reviews) Of(session string) (Review, bool) {
 	return Review{}, false
 }
 
-// Starts a review of the session's conversation in the background, one at a time for a session; one the user did not ask for waits while
+// Starts a review of the session in the background, one at a time for a session; one the user did not ask for waits while
 // the session replies, as the profile says. False when one runs already
 func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus string, attended bool) (bool, error) {
 	host := r.registry.Host()
@@ -211,9 +211,9 @@ func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus s
 		}
 		if err := r.dispatch(ctx, cfg, held, scope, focus); err != nil {
 			r.forget(held)
-			log.Warn().Str("session", session).Err(err).Msg("a review of the conversation did not start")
+			log.Warn().Str("session", session).Err(err).Msg("a review of the session did not start")
 			if attended {
-				r.note(cfg, session, "The review of this conversation did not start. "+strs.Sentence(err.Error()))
+				r.note(cfg, session, "The review of this session did not start. "+strs.Sentence(err.Error()))
 			}
 		}
 	})
@@ -255,7 +255,7 @@ func (r *Reviews) store(cfg *config.Config) (sessions.Store, error) {
 	return r.sessions.Of(cfg)
 }
 
-// Starts the run of the review: a session made from the conversation reviewed, which no list of sessions shows, as much of it carried over
+// Starts the run of the review: a session made from the session reviewed, which no list of sessions shows, as much of it carried over
 // as the budget allows, on the model the review task is held to, with every tool off but those the review may call; the skill tools hold
 // its writes to the guards of a review
 func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review, scope Scope, focus string) error {
@@ -271,8 +271,8 @@ func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review
 	budget := r.budget(ctx, cfg, route)
 	text, allowed := scope.prompt(cfg, focus)
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: held.Session, Title: "Memory review", From: held.Session,
-		// As many characters of the conversation as the budget has tokens, about a quarter of it, leaving room for the review's own calls
-		FromLimit: budget, Text: text, Display: "Reviewing the conversation for what to keep", Provider: route.Provider, Model: route.Model,
+		// As many characters of the session as the budget has tokens, about a quarter of it, leaving room for the review's own calls
+		FromLimit: budget, Text: text, Display: "Reviewing the session for what to keep", Provider: route.Provider, Model: route.Model,
 		Effort: effort, Speed: speed, Settings: map[string]any{toolsconfig.Disabled: r.disabled(cfg, allowed)}, Unattended: true, Hidden: true,
 		Steps: steps, Scope: func(ctx context.Context) context.Context { return skills.As(skills.Review(ctx), skills.ActorAgent) }}
 	host := r.registry.Host()
@@ -383,15 +383,15 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 	note := ""
 	switch failure := run.Reply.Failure; {
 	case failure != "":
-		log.Warn().Str("session", held.Session).Str("error", failure).Msg("a review of the conversation did not finish")
+		log.Warn().Str("session", held.Session).Str("error", failure).Msg("a review of the session did not finish")
 		if held.Attended {
-			note = "The review of this conversation did not finish. " + strs.Sentence(failure)
+			note = "The review of this session did not finish. " + strs.Sentence(failure)
 		}
 	case mode == memoryconfig.NoticesOff && !held.Attended:
 	default:
 		note = SavedNote(Saved(messages, mode), mode == memoryconfig.NoticesVerbose)
 		if note == "" && held.Attended {
-			note = "The review of this conversation found nothing to save."
+			note = "The review of this session found nothing to save."
 		}
 	}
 	if note != "" {

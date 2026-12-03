@@ -636,7 +636,7 @@ func (h *Extensions) validatePack(ctx context.Context, cfg *config.Config, path 
 			declared := setting(seed.Extension, installed.Manifest.Settings[spec])
 			if declared.Secret {
 				add(0, manifests.Refused, "The pack seeds %s of %s, which holds a secret: a pack never sets one.", key, seed.Extension)
-			} else if _, err := declared.Check(seed.Values[key]); err != nil {
+			} else if _, err := declared.Check(asDeclared(declared, seed.Values[key])); err != nil {
 				add(0, manifests.Warned, "The pack seeds %s of %s with a value it does not take: %s", key, seed.Extension,
 					strs.Full(err.Error()))
 			}

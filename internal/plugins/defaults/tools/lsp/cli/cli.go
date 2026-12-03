@@ -15,7 +15,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	lspv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -67,7 +66,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Long:  "Lists every language server icebath knows and those you added, how each stands and the files it checks.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.Status(cmd.Context(), &lspv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Status(cmd.Context(), &lspv1.StatusRequest{})
 			if err != nil {
 				return err
 			}
@@ -94,7 +93,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Example: "  icebath lsp install gopls",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return installed(cmd, service, &lspv1.InstallRequest{Profile: picked.Picked(cmd.Context()), Server: args[0]})
+			return installed(cmd, service, &lspv1.InstallRequest{Server: args[0]})
 		},
 	}
 	all := &cobra.Command{
@@ -104,7 +103,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			"what that server needs.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return installed(cmd, service, &lspv1.InstallRequest{Profile: picked.Picked(cmd.Context()), All: true})
+			return installed(cmd, service, &lspv1.InstallRequest{All: true})
 		},
 	}
 	stop := &cobra.Command{
@@ -120,7 +119,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				return c.Fail("✗ Language servers run inside the icebath that started them, and this command runs on its own, so it has none " +
 					"to stop. Stop them in the app with /lsp, or reach your server with icebath connect first.")
 			}
-			response, err := service.Stop(cmd.Context(), &lspv1.StopRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Stop(cmd.Context(), &lspv1.StopRequest{})
 			if err != nil {
 				return err
 			}
@@ -139,7 +138,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Example: "  icebath lsp which gopls",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			response, err := service.Which(cmd.Context(), &lspv1.WhichRequest{Profile: picked.Picked(cmd.Context()), Server: args[0]})
+			response, err := service.Which(cmd.Context(), &lspv1.WhichRequest{Server: args[0]})
 			if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeNotFound {
 				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+failure.Message())
 				return exit(2)
@@ -163,7 +162,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Example: `  icebath lsp add my-go --command "gopls serve" --types .go,.mod`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if _, err := service.Add(cmd.Context(), &lspv1.AddRequest{Profile: picked.Picked(cmd.Context()), Name: args[0], Command: command, Types: fileTypes}); err != nil {
+			if _, err := service.Add(cmd.Context(), &lspv1.AddRequest{Name: args[0], Command: command, Types: fileTypes}); err != nil {
 				return refused(cmd, err)
 			}
 			cli.NewConsole(cmd).Success("Added " + args[0] + ". It checks " + strings.Join(strings.FieldsFunc(fileTypes, separator), ", ") + " files.")
@@ -179,7 +178,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Long:    "Removes a language server you added. For a server icebath knows, it puts back what you changed of it.",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if _, err := service.Remove(cmd.Context(), &lspv1.RemoveRequest{Profile: picked.Picked(cmd.Context()), Server: args[0]}); err != nil {
+			if _, err := service.Remove(cmd.Context(), &lspv1.RemoveRequest{Server: args[0]}); err != nil {
 				return refused(cmd, err)
 			}
 			cli.NewConsole(cmd).Success("Removed " + args[0] + ".")
@@ -192,7 +191,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			use, short, long, done = "on <server>", "Turn a language server on", "Turns a language server on again after it was turned off.", " is now on."
 		}
 		return &cobra.Command{Use: use, Short: short, Long: long, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-			if _, err := service.Turn(cmd.Context(), &lspv1.TurnRequest{Profile: picked.Picked(cmd.Context()), Server: args[0], On: on}); err != nil {
+			if _, err := service.Turn(cmd.Context(), &lspv1.TurnRequest{Server: args[0], On: on}); err != nil {
 				return refused(cmd, err)
 			}
 			cli.NewConsole(cmd).Success(args[0] + done)
@@ -211,7 +210,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				return cli.NewConsole(cmd).Fail("✗ This command runs on its own, so it knows no folder a language server was kept out of. Trust " +
 					"them in the app with /lsp, or reach your server with icebath connect first.")
 			}
-			response, err := service.Trust(cmd.Context(), &lspv1.TrustRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.Trust(cmd.Context(), &lspv1.TrustRequest{})
 			if err != nil {
 				return refused(cmd, err)
 			}
@@ -340,7 +339,7 @@ func running(state string) string {
 }
 
 func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bool) error {
-	response, err := service.Status(cmd.Context(), &lspv1.StatusRequest{Profile: picked.Picked(cmd.Context())})
+	response, err := service.Status(cmd.Context(), &lspv1.StatusRequest{})
 	if err != nil {
 		return err
 	}

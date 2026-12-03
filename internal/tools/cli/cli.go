@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 )
@@ -42,7 +41,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "✗ There is no tools command called “%s”. Run icebath tools --help to see them.\n", args[0])
 				return exit(2)
 			}
-			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{})
 			if err != nil {
 				return err
 			}
@@ -64,7 +63,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Long:  "Lists every tool of the agent under its group: its name, whether it is on, and what it lacks when it is on and can't run.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{Profile: picked.Picked(cmd.Context())})
+			response, err := service.List(cmd.Context(), &toolsv1.ListRequest{})
 			if err != nil {
 				return err
 			}
@@ -94,7 +93,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		}
 		return &cobra.Command{Use: use, Short: short, Long: long, Example: "  icebath tools disable web_search Browser", Args: cobra.MinimumNArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				response, err := service.Turn(cmd.Context(), &toolsv1.TurnRequest{Profile: picked.Picked(cmd.Context()), Words: args, On: on})
+				response, err := service.Turn(cmd.Context(), &toolsv1.TurnRequest{Words: args, On: on})
 				if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() != connect.CodeUnavailable {
 					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+failure.Message())
 					return exit(1)

@@ -20,7 +20,7 @@ func Title(mark string, columns int, parts ...string) string {
 			return r
 		}, ansi.Strip(part))), " ")
 		if i == 0 && columns > 0 && ansi.StringWidth(part) > columns {
-			part = ansi.Truncate(part, columns-1, "") + "…"
+			part = ansi.Truncate(part, columns, "...")
 		}
 		if part != "" {
 			said = append(said, part)

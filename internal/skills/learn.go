@@ -20,7 +20,7 @@ const learnStandards = "Follow the icebath skill-authoring standards exactly. Th
 	"                  academic papers using keywords, authors, and categories.`\n" +
 	"- version: 0.1.0\n" +
 	"- author: always the literal value `icebath`, in lower case. NEVER fill it from the host\n" +
-	"  environment: the OS/login username (e.g. the `user=` line in your\n" +
+	"  environment: the OS account's username (e.g. the `user=` line in your\n" +
 	"  environment hints), git config, or any identity you can probe must not be\n" +
 	"  written. Skills get shared and published, so an environment-derived name is\n" +
 	"  a privacy leak the user never opted into. The skill names itself as icebath.\n" +

@@ -22,7 +22,7 @@ const (
 	watchEvery = 2 * time.Second
 	sweepEvery = 2 * time.Minute
 	refitEvery = 30 * time.Second
-	// How often an icebath that does not supervise looks whether the one that did let go
+	// standbyEvery pauses a retry after the supervise lock failed to open.
 	standbyEvery = 15 * time.Second
 	// How long a server runs well before the waits of its restarts start over
 	settled = 10 * time.Minute
@@ -39,41 +39,69 @@ var restarts = []time.Duration{time.Second, 5 * time.Second, 15 * time.Second, t
 func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 	lock := filepath.Join(e.Dir(), "supervise.lock")
 	var release func()
-	for {
+	for release == nil {
 		held, ok, err := fsx.TryLock(lock)
 		if ok {
 			release = held
-			break
+			continue
 		}
-		if err != nil {
-			e.setUnready("The local models can't be supervised here: " + err.Error())
-		} else {
+		if err == nil {
+			// Another icebath supervises, so this one waits in the system for its turn
 			e.setUnready("")
+			held, err = fsx.AwaitLock(ctx, lock)
+			if err == nil {
+				release = held
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
 		}
+		e.setUnready("The local models can't be supervised here: " + err.Error())
+		pause := time.NewTimer(standbyEvery)
 		select {
 		case <-ctx.Done():
+			pause.Stop()
 			return nil
-		case <-time.After(standbyEvery):
+		case <-pause.C:
 		}
 	}
 	defer release()
 	defer e.leave(cfg)
-	go func() {
-		if _, err := e.Catalog().Refresh(ctx, cfg.Getenv, false); err != nil {
-			log.Debug().Err(err).Msg("The catalog of local models was not read again")
-		}
-	}()
-	tick := time.NewTicker(watchEvery)
-	defer tick.Stop()
+	// Every icebath writes the record by a rename and removes it whole, which a name watch hears on every system without opening the file
+	watch := fsx.NewNameWatch(e.recordPath())
+	defer watch.Close()
 	var deaths int
 	var lastDeath, empty, swept, refitted, refreshed time.Time
-	refreshed = time.Now()
+	// recorded starts true so the first look comes after watchEvery, as for a server that already runs
+	recorded := true
 	for {
+		// A live server's death, its idle time, the battery and the free memory tell nothing, so a record keeps the period. Without one, a
+		// trusted watch wakes the supervisor once a record is written
+		var timer *time.Timer
+		var due <-chan time.Time
+		if recorded || !watch.Trusted() {
+			timer = time.NewTimer(watchEvery)
+			due = timer.C
+		}
 		select {
 		case <-ctx.Done():
-			return nil
-		case <-tick.C:
+		case <-watch.Changed():
+		case <-e.spawned:
+		case <-due:
 		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		var r Record
+		if r, recorded = e.record(); !recorded {
+			empty = time.Time{}
+			continue
+		}
+		// The catalog is read again only while local models are in use
 		if time.Since(refreshed) > time.Hour {
 			refreshed = time.Now()
 			go func() {
@@ -81,11 +109,6 @@ func (e *Engine) Supervise(ctx context.Context, cfg *config.Config) error {
 					log.Debug().Err(err).Msg("The catalog of local models was not read again")
 				}
 			}()
-		}
-		r, recorded := e.record()
-		if !recorded {
-			empty = time.Time{}
-			continue
 		}
 		if !r.Live() {
 			if !lastDeath.IsZero() && time.Since(lastDeath) > settled {

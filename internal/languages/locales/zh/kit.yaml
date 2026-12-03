@@ -2,7 +2,6 @@
 "↑ %d more": "↑ 还有 %d 项"
 "↓ %d more": "↓ 还有 %d 项"
 "Nothing matches.": "没有匹配项。"
-"Search commands": "搜索命令"
 "TABS %d": "标签页 %d"
 "Copied %d line. ⟨plural⟩ Copied %d lines.":
   other: "已复制 %d 行。"
@@ -17,14 +16,13 @@
 "%d line selected ⟨plural⟩ %d lines selected":
   other: "已选中 %d 行"
 "Removed the attached images.": "已移除附加的图片。"
-"Type / for commands, or %s for the command palette": "输入 / 使用命令，或按 %s 打开命令面板"
 "history %d/%d": "历史 %d/%d"
 "No match:": "无匹配："
 "Search this session:": "搜索此会话："
 "Search history:": "搜索历史："
 "Done": "完成"
-"This can't be empty.": "此项不能为空。"
-"Enter a number.": "请输入数字。"
+"required": "必填"
+"a number": "数字"
 "▸ More options": "▸ 更多选项"
 "▾ Fewer options": "▾ 更少选项"
 "No": "否"
@@ -33,7 +31,6 @@
 "Press enter to close": "按 Enter 关闭"
 "%s found ⟨plural⟩ %s found":
   other: "找到 %s 项"
-"Search": "搜索"
 "Nothing here yet.": "这里还没有内容。"
 "Nothing matches “%s”.": "没有与“%s”匹配的内容。"
 "%s clears the search.": "按 %s 清除搜索。"
@@ -44,15 +41,20 @@
 "next": "下一项"
 "show": "显示"
 "change": "更改"
+"copy": "复制"
 "Next": "下一步"
 "choose": "选择"
 "Nothing here starts with that.": "这里没有以此开头的内容。"
 "+%s more ⟨plural⟩ +%s more":
   other: "+还有 %s 项"
-"Reading the folder…": "正在读取文件夹…"
-"Loading…": "正在加载…"
+"Reading the folder...": "正在读取文件夹..."
+"Loading...": "正在加载..."
 "Nothing to choose from.": "没有可选的内容。"
-"searching for \"%s\"…": "正在搜索“%s”…"
+"Add an item": "添加一项"
+"%s is already in the list.": "%s 已在列表中。"
+"Remove %s?": "移除 %s？"
+"Remove": "移除"
+"searching for \"%s\"...": "正在搜索“%s”..."
 "%d-%d of %d": "%d-%d / %d"
 "playing, %s of %s": "播放中，%s / %s"
 "%s of %s": "%s / %s"
@@ -92,8 +94,8 @@
   other: "已附加 %[1]s 张图片，%[2]s"
 "%s attached ⟨plural⟩ %s attached":
   other: "已附加 %s"
-"reading %s image… ⟨plural⟩ reading %s images…":
-  other: "正在读取 %s 张图片…"
+"reading %s image... ⟨plural⟩ reading %s images...":
+  other: "正在读取 %s 张图片..."
 "Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
   other: "已将粘贴的 %s 行折叠为一个标签。它会随消息完整发送。"
 "%s unfolds it.": "按 %s 展开。"
@@ -139,6 +141,8 @@
 "%s: %s": "%s：%s"
 "The shell did not start: %s": "shell 未能启动：%s"
 "Every key now goes to the shell. %s gives them back.": "现在所有按键都会发送到 shell。按 %s 恢复。"
+"Restart %s?": "重新启动 %s？"
+"restart": "重新启动"
 "Every key now goes to the shell.": "现在所有按键都会发送到 shell。"
 "Window keys work again.": "窗口按键恢复可用。"
 "No more prompts. Moving between prompts needs shell integration.": "没有更多请求了。在请求之间移动需要 shell 集成。"
@@ -168,3 +172,5 @@
 "Replies under way wait until then.": "进行中的回复会等到那时。"
 "Suspending to the shell is not supported on Windows.": "Windows 上不支持挂起到 shell。"
 "Suspending to the shell needs job control, and the shell that started icebath has none.": "挂起到 shell 需要作业控制，而启动 icebath 的 shell 没有作业控制。"
+"%s session ⟨plural⟩ %s sessions":
+  other: "%s 个会话"

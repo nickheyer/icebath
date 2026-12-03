@@ -1,13 +1,10 @@
-"""Chatting with the agent: connecting a provider, choosing a model, and what a conversation looks like as the model answers, formats,
-reasons, calls tools and asks. The model is the tour's own, which answers what each message asks it for."""
-
 import time
 
-from . import journey
+from . import LEADER, journey
 from ..world import LIVED, READY
 
 
-@journey("a provider", "chat", base=READY, keeps=LIVED)
+@journey("a provider", "sessions", base=READY, keeps=LIVED)
 def provider(trip):
     trip.app.clear()
     trip.command("Providers")
@@ -21,42 +18,42 @@ def provider(trip):
     trip.shot("ready", "The provider is ready")
     trip.press("esc", "esc")
     trip.app.clear()
-    trip.press("alt+m")
+    trip.press(LEADER, "m")
     trip.shot("models", "The models of the provider")
+    trip.press("ctrl+r")
+    trip.shot("refreshed", "The models read again, the rows kept in place")
     trip.row("tour-large")
     trip.press("enter")
     trip.app.clear()
-    trip.shot("chosen", "A chat with a model to answer")
+    trip.shot("chosen", "A session with a model to answer")
     trip.ask("Hello, who are you?")
     trip.shot("reply", "The first reply", calm=True)
-    # The home the rest of the tour starts from has been lived in: files the agent wrote and changed, something it remembers, a plan,
-    # and a second chat
     trip.ask("Please write a file")
     trip.ask("Please patch the file")
     trip.ask("Please remember this")
     trip.ask("Make a plan")
-    trip.shot("worked", "A chat in which the agent has worked")
-    trip.press("alt+n")
+    trip.shot("worked", "A session in which the agent has worked")
+    trip.press(LEADER, "n")
     trip.app.clear()
     trip.ask("Show me markdown formatting")
-    trip.shot("second", "A second chat beside the first")
-    trip.press("alt+w")
+    trip.shot("second", "A second session beside the first")
+    trip.press(LEADER, "q")
     trip.app.clear()
     trip.did("ctrl+q")
     trip.app.quit()
-    trip.shot("parting", "What icebath says as it quits a chat")
+    trip.shot("parting", "What icebath says as it quits")
 
 
-@journey("a conversation", "chat", base=LIVED)
+@journey("a session", "sessions", base=LIVED)
 def conversation(trip):
     trip.app.clear()
     trip.ask("Show me markdown formatting")
     trip.shot("markdown", "A reply with every kind of formatting")
     trip.ask("Think about it first")
     trip.shot("reasoning", "A reply that reasoned first")
-    trip.press("alt+t")
+    trip.press(LEADER, "ctrl+t")
     trip.shot("reasoning open", "The reasoning unfolded")
-    trip.press("alt+t")
+    trip.press(LEADER, "ctrl+t")
     trip.ask("Give me a long reply slowly", until=r"Part 2")
     trip.shot("streaming", "A reply as it is written")
     trip.session.type("And one more thing")
@@ -70,18 +67,18 @@ def conversation(trip):
     trip.press("pgup")
     trip.shot("scrolled", "Scrolled up a page")
     trip.press("ctrl+home")
-    trip.shot("top", "The start of the chat")
+    trip.shot("top", "The start of the session")
     trip.press("ctrl+end")
 
 
-@journey("tools", "chat", base=LIVED)
+@journey("tools", "sessions", base=LIVED)
 def tools(trip):
     trip.app.clear()
     trip.ask("Please run a command")
     trip.shot("command", "The agent ran a command")
-    trip.press("alt+e")
+    trip.press(LEADER, "E")
     trip.shot("expanded", "The work of the tools unfolded")
-    trip.press("alt+shift+e")
+    trip.press(LEADER, "C")
     trip.ask("Please write a file")
     trip.shot("write", "The agent wrote a file")
     trip.ask("Please read the file")
@@ -143,9 +140,21 @@ def tools(trip):
     trip.shot("sudo declined", "The password declined")
 
 
-@journey("the prompt", "chat", base=LIVED)
+@journey("a reply at its step limit", "sessions", base=LIVED, started=False)
+def step_limit(trip):
+    trip.run("icebath config set agent.max_turns 1")
+    trip.clear()
+    trip.start()
+    trip.app.clear()
+    trip.ask("Please run a command", until=r"stopped at its limit of 1 step", timeout=60)
+    trip.session.until(lambda: trip.replied("Please run a command"), 30)
+    trip.shot("step limit", "A reply that used its one step stops on one line, and the next message goes on")
+
+
+@journey("the prompt", "sessions", base=LIVED)
 def prompt(trip):
     trip.app.clear()
+    trip.shot("empty", "An empty prompt: the mark alone, and the palette's key on the window's button")
     trip.type("/")
     trip.shot("slash", "A slash lists the commands")
     trip.type("mo")
@@ -166,16 +175,18 @@ def prompt(trip):
     time.sleep(1.5)
     trip.shot("bash ran", "The shell line ran")
     trip.type("A message of")
-    trip.press("shift+enter")
+    trip.press("ctrl+j")
     trip.type("two lines")
     trip.shot("lines", "A message of more than one line")
     trip.press("ctrl+s")
-    trip.shot("put aside", "The message put aside")
+    trip.shot("put aside", "The message put aside, counted on its own row above the prompt")
     trip.press("ctrl+s")
     trip.shot("brought back", "The message brought back")
     trip.press("shift+left", "shift+left", "shift+left", "shift+left", "shift+left")
     trip.shot("selection", "Text selected with the keys")
-    trip.press("ctrl+shift+a")
+    trip.press("ctrl+c")
+    trip.shot("copied", "ctrl+c copies the selection, and stops a reply only when nothing is selected")
+    trip.press(LEADER, "A")
     trip.shot("all selected", "All of the message selected")
     trip.press("backspace")
     trip.shot("deleted", "The selection deleted")

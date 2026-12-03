@@ -25,7 +25,7 @@ type Event struct {
 	Version string
 	// Update it is of, empty for none
 	Update string
-	// Deadline it speaks of, such as when a window closes, zero for none
+	// Deadline it speaks of, such as when a terminal closes, zero for none
 	Until time.Time
 	At    time.Time
 }
@@ -50,7 +50,7 @@ const (
 	Completed = "completed"
 )
 
-// Pause between the looks of a process at whether a newer version is due to be looked for, and at what an update still owes
+// tick is how soon a look or a settling that was due but held back is tried again
 const tick = 10 * time.Minute
 
 // The updates of the install this process runs: the look for new versions, one update at a time, their records and what they owe
@@ -139,17 +139,74 @@ func Shared() string {
 	return shared(install.ID())
 }
 
-// Every few minutes looks for a newer version when one is due and settles what an earlier update still owes, until the context ends
+// looking looks for a newer version and settles what an earlier update owes, each when due, until the context ends. It sleeps until the
+// next of them is due, and a settings change wakes it.
 func (u *Updater) looking(ctx context.Context) {
+	changed := make(chan struct{}, 1)
+	stop := u.config.Follow(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer stop()
 	for {
 		u.lookIfDue(ctx)
+		var timer *time.Timer
+		var due <-chan time.Time
+		if next := u.due(); !next.IsZero() {
+			timer = time.NewTimer(time.Until(next))
+			due = timer.C
+		}
 		select {
 		case <-ctx.Done():
+		case <-due:
+		case <-changed:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
 			return
-		case <-time.After(tick):
 		}
 		u.complete(ctx)
 	}
+}
+
+// due returns when the next look or settling is due, zero while neither is. One due but held back waits tick.
+func (u *Updater) due() time.Time {
+	now := time.Now()
+	var next time.Time
+	soon := func(at time.Time) {
+		if !at.After(now) {
+			at = now.Add(tick)
+		}
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	if u.config.GetBool(updatesconfig.Check) {
+		at := now
+		if o, ok := u.Offered(); ok {
+			wait := u.config.GetDuration(updatesconfig.CheckEvery)
+			if o.Failure != "" {
+				wait = min(wait, failedLookWait)
+			}
+			at = o.Checked.Add(wait)
+		}
+		soon(at)
+	}
+	// Only the program the update put in place settles what it owes
+	if o, ok := u.owing(install.ID()); ok && o.Tries < triesMost {
+		if b := install.Running(); b.Version == o.To.Version && b.Commit == o.To.Commit {
+			at := now
+			if o.Tries >= triesAtOnce {
+				at = o.Last.Add(retryWait)
+			}
+			soon(at)
+		}
+	}
+	return next
 }
 
 // Passes what other updates told this process on to its windows, until the context ends

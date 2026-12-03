@@ -20,7 +20,7 @@ import (
 // Word of the slash command the verbs are typed after
 const Command = "spotify"
 
-// The words of /spotify as chats, the screen and the Connect service run them, answered in text a person reads
+// The words of /spotify as sessions, the screen and the Connect service run them, answered in text a person reads
 type Verbs struct {
 	config   *config.Config
 	accounts *account.Accounts

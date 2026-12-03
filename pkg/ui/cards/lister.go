@@ -1,7 +1,6 @@
 package cards
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -321,8 +320,6 @@ type lister struct {
 	roomy, barred bool
 	// Row of the filter field at the last paint
 	barY int
-	// Words the empty filter field shows
-	search string
 	// Shows the filter field of a list to pick from at once
 	always bool
 	// Lines above the rows saying what the list is
@@ -1032,7 +1029,7 @@ func (l *lister) field(w int) string {
 	if l.bar.Query() != "" {
 		count = lang.N(len(l.shown), "%s found", "%s found", lang.Window().Number(len(l.shown)))
 	}
-	return l.bar.View(w, count, cmp.Or(l.search, lang.T("Search")), !l.rest, l.env.Theme)
+	return l.bar.View(w, count, !l.rest, l.env.Theme)
 }
 
 // Lines above the rows: what failed to load, then what the list is, as the spec said them at the last read, wrapped again only for another

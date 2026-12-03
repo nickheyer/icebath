@@ -46,10 +46,14 @@ func (h *Hub) Scan(ctx context.Context, cfg *config.Config, dir, source string) 
 		log.Warn().Msg("Agent-created skill blocked (dangerous findings): " + reason)
 	}
 	verdict := skills.Verdict{Level: result.Verdict, Allowed: decision == "allow", Reason: reason, Report: report(result)}
+	// The verdict is kept for the digest only when the folder still holds it after the scan: one changed while the scan ran answers for no
+	// content but what the scan read
 	if key != "" {
-		h.mu.Lock()
-		h.verdicts[key] = verdict
-		h.mu.Unlock()
+		if after, err := h.digestOf(dir); err == nil && key == source+"\x00"+fsx.Resolved(dir)+"\x00"+after {
+			h.mu.Lock()
+			h.verdicts[key] = verdict
+			h.mu.Unlock()
+		}
 	}
 	return verdict, nil
 }
@@ -62,19 +66,20 @@ type keptDigest struct {
 	mark, digest string
 }
 
-// Digest of a skill folder's files as contentDigest reads them, read again only once the folder's fingerprint moved; one that failed is
-// never kept
+// Digest of a skill folder's files as contentDigest reads them, read again only once the folder's fingerprint moved, and on each look while
+// one of its files changed a moment ago, as a change right after it may keep its version: the verdict of a scan stands on the digest, so
+// a skill changed since must never pass on it. One that failed is never kept
 func (h *Hub) digestOf(dir string) (string, error) {
-	mark := folderMark(dir)
+	mark, settled := folderMark(dir)
 	h.mu.Lock()
 	known, ok := h.digests[dir]
 	h.mu.Unlock()
-	if ok && known.mark == mark {
+	if ok && settled && known.mark == mark {
 		return known.digest, nil
 	}
 	digest, err := contentDigest(dir)
-	if err != nil {
-		return "", err
+	if err != nil || !settled {
+		return digest, err
 	}
 	h.mu.Lock()
 	if h.digests == nil || len(h.digests) >= digestsKept {
@@ -85,25 +90,24 @@ func (h *Hub) digestOf(dir string) (string, error) {
 	return digest, nil
 }
 
-// Every path under a folder as walkFiles walks it, with its kind, size and time, a link looked through as contentDigest reads it: what
-// the digest is read again for once it moves
-func folderMark(root string) string {
+// Every path under a folder as walkFiles walks it, with its kind and version (fsx.Settled), a link looked through as contentDigest reads
+// it: what the digest is read again for once it moves; and whether every one was settled
+func folderMark(root string) (string, bool) {
 	var b strings.Builder
+	settled := true
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			b.WriteString(p + "\x00!\x01")
 			return nil
 		}
-		info, err := d.Info()
-		if err == nil && d.Type()&os.ModeSymlink != 0 {
-			info, err = os.Stat(p)
-		}
-		if err != nil {
+		version, still := fsx.Settled(p)
+		if version == "" {
 			b.WriteString(p + "\x00?\x01")
 			return nil
 		}
-		fmt.Fprintf(&b, "%s\x00%d\x00%d\x00%d\x01", p, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		settled = settled && still
+		fmt.Fprintf(&b, "%s\x00%d\x00%s\x01", p, d.Type(), version)
 		return nil
 	})
-	return b.String()
+	return b.String(), settled
 }

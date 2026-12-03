@@ -310,8 +310,12 @@ type entry struct {
 	button, first int
 	// Sheets the card asked to show inside its frame, the first one showing and the rest waiting behind it
 	sheets []*entry
-	// Card a sheet sits in, nil for any other entry
+	// Card a sheet sits in and the card it was attached for, which may be one tab of a group; nil for any other entry
 	host *entry
+	of   Card
+	// Screen columns of the line of the top edge a click fires the action of, none while it has no action
+	lineX0, lineX1 int
+	lineAction     string
 	// When a sheet came into view and when a key last went past it to its card while it held keys back
 	shownAt, lastKey time.Time
 	// Drawings of the edges of the frame kept between frames
@@ -326,7 +330,7 @@ type hintSpan struct {
 
 func (e *entry) key() string { return keyOf(e.card) }
 
-// Group of cards bound to one session, tiled in master and stack order with dialogs floating above
+// Space of cards, tiled in master and stack order with dialogs floating above
 type Workspace struct {
 	ID     string
 	tiles  []*entry
@@ -375,7 +379,7 @@ func (w *Workspace) find(key string) *entry {
 	return nil
 }
 
-// Entry whose card is c or holds it, the tiles looked through before the floats as entries lists them. Asked for each working chat
+// Entry whose card is c or holds it, the tiles looked through before the floats as entries lists them. Asked for each working window
 // on every frame, so it lists nothing to look
 func (w *Workspace) holds(c Card) *entry {
 	for _, among := range [2][]*entry{w.tiles, w.floats} {

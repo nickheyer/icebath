@@ -69,6 +69,13 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	if err != nil {
 		return reply, err
 	}
+	// A session a session started is held by the window that holds the session that started it
+	if parent := a.here(job.Parent); made && parent != nil && parent != r {
+		holder := parent.heldBy()
+		r.mu.Lock()
+		r.holder = holder
+		r.mu.Unlock()
+	}
 	// A run whose reply waits for the work it leaves going has its turns keep that work inside them, as a query's client waiting alone does
 	if job.Finite {
 		r.finite.Store(true)
@@ -226,15 +233,13 @@ func wantsOf(ctx context.Context) *wants {
 }
 
 // Has the turn about to run take what the run of its message asks, the session's fallback state set aside when the run names its own
-// model, as for a turn the voice chat model runs
+// model, as for a turn the voice mode model runs
 func (a *Agent) want(r *run, w *wants) {
 	bound := *w
 	r.mu.Lock()
 	if bound.routed {
 		bound.prior, bound.refused = r.failover, r.refused
-		if prior := r.failover; prior != nil {
-			r.failover = &failover{next: prior.next, backoff: prior.backoff}
-		}
+		r.failover = r.failover.fresh()
 		r.refused = refusals{}
 	}
 	r.wants = &bound
@@ -262,7 +267,7 @@ func (a *Agent) unwant(r *run) {
 	}
 	r.mu.Unlock()
 	if floored && route.Model != "" {
-		a.learned.Floor(settings.Profile(), route)
+		a.auxiliary.Floor(settings.Profile(), route)
 	}
 	a.changed(r)
 }
@@ -270,7 +275,7 @@ func (a *Agent) unwant(r *run) {
 // Makes the session of a run: in its folder, else the folder of the session it starts from, else the folder sessions of its profile start
 // in when nothing names one, such as the main folder of the project the profile works in, under a title not yet taken, hidden from the
 // lists from the moment it is made when the run asks it, with the run's settings, its most model calls and its skills kept and the
-// conversation it starts from carried over
+// messages of the session it starts from carried over
 func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 	a := d.Agent
 	store, err := a.store()
@@ -296,15 +301,23 @@ func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 			return "", err
 		}
 	}
-	session, err := store.Create(ctx, &sessionsv1.Session{Profile: job.Profile, Source: job.Source, Directory: dir, Title: title,
-		ParentId: job.From, Hidden: job.Hidden})
-	if err != nil {
-		return "", err
+	// A session made from another's messages is its fork; one a session started, such as a background task, is spawned by it
+	made := &sessionsv1.Session{Profile: job.Profile, Source: job.Source, Directory: dir, Title: title, Hidden: job.Hidden}
+	switch {
+	case from != nil:
+		made.ParentId, made.Relation = from.GetId(), sessions.RelationFork
+	case job.Parent != "":
+		made.ParentId, made.Relation = job.Parent, sessions.RelationSpawned
 	}
+	var copied []*sessionsv1.Message
 	if from != nil {
-		if err := d.fork(ctx, store, from.GetId(), session.GetId(), job.FromLimit); err != nil {
+		if copied, err = forked(ctx, store, from.GetId(), job.FromLimit); err != nil {
 			return "", err
 		}
+	}
+	session, err := store.Create(ctx, made, copied...)
+	if err != nil {
+		return "", err
 	}
 	values := maps.Clone(job.Settings)
 	if values == nil {
@@ -323,25 +336,25 @@ func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 	if job.Pinned {
 		values[agentconfig.Fallbacks] = []string{}
 	}
-	if len(values) == 0 && len(job.Skills) == 0 {
-		return session.GetId(), nil
+	if len(values) > 0 {
+		if _, err := store.Configure(ctx, session.GetId(), values, nil, false); err != nil {
+			return "", err
+		}
 	}
-	change := (*sessions.Overrides)(nil).Merge(values, nil).Change()
 	if skills := skillNames(job.Skills); len(skills) > 0 {
-		change.ModelConfig[skillsKey] = skills
-	}
-	if err := store.Update(ctx, session.GetId(), change); err != nil {
-		return "", err
+		if err := store.Update(ctx, session.GetId(), sessions.Change{ModelConfig: map[string]any{skillsKey: skills}}); err != nil {
+			return "", err
+		}
 	}
 	return session.GetId(), nil
 }
 
-// Copies the conversation of the session the model is sent into the session made from it: at most limit characters of it, the newest
+// The messages of the session the model is sent, as a session made from it starts with: at most limit characters of it, the newest
 // kept and starting at a message of the person so no tool result is cut from its call; all of it for no limit
-func (d Driver) fork(ctx context.Context, store sessions.Store, from, into string, limit int) error {
+func forked(ctx context.Context, store sessions.Store, from string, limit int) ([]*sessionsv1.Message, error) {
 	history, err := store.Messages(ctx, from, sessions.Model)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	copied := make([]*sessionsv1.Message, 0, len(history))
 	for _, message := range history {
@@ -364,10 +377,7 @@ func (d Driver) fork(ctx context.Context, store sessions.Store, from, into strin
 		}
 		copied = copied[start:]
 	}
-	if len(copied) == 0 {
-		return nil
-	}
-	return store.Append(ctx, into, sessions.Guard{}, copied...)
+	return copied, nil
 }
 
 // Characters a message carries to the model: its text and the arguments of its tool calls
@@ -551,7 +561,7 @@ func (a *Agent) cancelTicket(r *run, t *ticket, cause string) {
 		return
 	}
 	if at := slices.IndexFunc(r.queue, func(q queued) bool { return q.ticket == t }); at >= 0 {
-		a.settleQueued(r.queue[at].admission, "removed")
+		a.settleAdmission(r, r.queue[at].admission)
 		r.queue = slices.Delete(r.queue, at, at+1)
 		r.unhold()
 		t.end(turnEnd{stopped: true})
@@ -738,9 +748,7 @@ func (d Driver) settled(ctx context.Context, r *run, reply runs.Reply) runs.Repl
 // Lets go of a session made for a run once no window shows it, which stays stored and can be opened again
 func (d Driver) release(id string) {
 	a := d.Agent
-	a.mu.Lock()
-	r := a.runs[id]
-	a.mu.Unlock()
+	r := a.here(id)
 	if r == nil {
 		return
 	}
@@ -751,16 +759,13 @@ func (d Driver) release(id string) {
 	}
 	r.mu.Unlock()
 	if watched == 0 {
-		a.close(r, sessions.EndClosed, 0)
+		a.close(r, "")
 	}
 }
 
 // Whether the session has no reply running and none about to, what waits being held for the person; true for one the agent does not hold
 func (d Driver) Idle(session string) bool {
-	a := d.Agent
-	a.mu.Lock()
-	r := a.runs[session]
-	a.mu.Unlock()
+	r := d.Agent.here(session)
 	if r == nil {
 		return true
 	}
@@ -789,17 +794,24 @@ func (d Driver) Note(ctx context.Context, session, text string) error {
 			case <-time.After(500 * time.Millisecond):
 			}
 		}
-		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
+		// No change of the transcript is written meanwhile, and a reply that began since goes first
+		r.writing.Lock()
 		r.mu.Lock()
-		if r.busy {
-			r.mu.Unlock()
+		busy := r.busy
+		r.mu.Unlock()
+		if busy {
+			r.writing.Unlock()
 			continue
 		}
-		err := store.Append(ctx, r.sessionID(), sessions.Guard{}, message)
+		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
+		err := store.Append(ctx, r.sessionID(), message)
 		if err == nil {
+			r.mu.Lock()
+			r.shown = max(r.shown, message.GetId())
 			r.publish(messageEvent(message))
+			r.mu.Unlock()
 		}
-		r.mu.Unlock()
+		r.writing.Unlock()
 		return err
 	}
 }
@@ -821,9 +833,18 @@ func (d Driver) Steer(ctx context.Context, session, text string) (bool, error) {
 // What the goal judge decides of the session's reply against a stop condition, on the session's helper model: done, blocked, or neither
 // when the reply has not met it yet; an error saying why when the judge could not be reached, so no caller takes that for a ruling
 func (d Driver) Judge(ctx context.Context, _ *config.Config, session, condition, reply string) (runs.Verdict, error) {
-	r, err := d.Agent.run(session)
-	if err != nil {
-		return runs.Verdict{}, err
+	// Judging reads the session's settings alone, so a session this process does not run is read, never taken
+	r := d.Agent.here(session)
+	if r == nil {
+		store, err := d.Agent.store()
+		if err != nil {
+			return runs.Verdict{}, err
+		}
+		record, err := store.Get(ctx, session)
+		if err != nil {
+			return runs.Verdict{}, err
+		}
+		r = d.Agent.detached(record)
 	}
 	judged := d.Agent.judge(ctx, r, &goalState{Goal: condition, Status: agentconfig.GoalActive}, reply)
 	if judged.transportFailed {
@@ -842,8 +863,6 @@ func (d Driver) Owns(ctx context.Context, session string) bool {
 	if !g.parked() {
 		return true
 	}
-	a.mu.Lock()
-	r := a.runs[session]
-	a.mu.Unlock()
+	r := a.here(session)
 	return r != nil && !a.goalWaiting(r, g)
 }

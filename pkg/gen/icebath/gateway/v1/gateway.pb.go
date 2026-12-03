@@ -107,7 +107,11 @@ type App struct {
 	// The account it is connected as, as far as the app told
 	Account string `protobuf:"bytes,9,opt,name=account,proto3" json:"account,omitempty"`
 	// Key of the section its settings sit in
-	Section       string `protobuf:"bytes,10,opt,name=section,proto3" json:"section,omitempty"`
+	Section string `protobuf:"bytes,10,opt,name=section,proto3" json:"section,omitempty"`
+	// Program the app connects only once it is installed, empty for none
+	Needs string `protobuf:"bytes,11,opt,name=needs,proto3" json:"needs,omitempty"`
+	// Switch of its settings the row offers to turn on so it connects, unset for none
+	Remedy        *Remedy `protobuf:"bytes,12,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -212,6 +216,84 @@ func (x *App) GetSection() string {
 	return ""
 }
 
+func (x *App) GetNeeds() string {
+	if x != nil {
+		return x.Needs
+	}
+	return ""
+}
+
+func (x *App) GetRemedy() *Remedy {
+	if x != nil {
+		return x.Remedy
+	}
+	return nil
+}
+
+// A switch of an app's settings that may let it connect, which the app's row turns on once the person agrees
+type Remedy struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Key of the switch's setting
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// How the row says the app stands while the switch is offered
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// The question asked before the switch is turned on
+	Ask           string `protobuf:"bytes,3,opt,name=ask,proto3" json:"ask,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Remedy) Reset() {
+	*x = Remedy{}
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Remedy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Remedy) ProtoMessage() {}
+
+func (x *Remedy) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Remedy.ProtoReflect.Descriptor instead.
+func (*Remedy) Descriptor() ([]byte, []int) {
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Remedy) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *Remedy) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Remedy) GetAsk() string {
+	if x != nil {
+		return x.Ask
+	}
+	return ""
+}
+
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile whose chat apps are listed, the one in use when empty
@@ -222,7 +304,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[1]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -234,7 +316,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[1]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -247,7 +329,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{1}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -266,7 +348,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[2]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -278,7 +360,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[2]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -291,7 +373,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{2}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListResponse) GetApps() []*App {
@@ -312,7 +394,7 @@ type ReconnectRequest struct {
 
 func (x *ReconnectRequest) Reset() {
 	*x = ReconnectRequest{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[3]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -324,7 +406,7 @@ func (x *ReconnectRequest) String() string {
 func (*ReconnectRequest) ProtoMessage() {}
 
 func (x *ReconnectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[3]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -337,7 +419,7 @@ func (x *ReconnectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconnectRequest.ProtoReflect.Descriptor instead.
 func (*ReconnectRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{3}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ReconnectRequest) GetProfile() string {
@@ -362,7 +444,7 @@ type ReconnectResponse struct {
 
 func (x *ReconnectResponse) Reset() {
 	*x = ReconnectResponse{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[4]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -374,7 +456,7 @@ func (x *ReconnectResponse) String() string {
 func (*ReconnectResponse) ProtoMessage() {}
 
 func (x *ReconnectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[4]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -387,7 +469,7 @@ func (x *ReconnectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconnectResponse.ProtoReflect.Descriptor instead.
 func (*ReconnectResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{4}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{5}
 }
 
 type TurnRequest struct {
@@ -402,7 +484,7 @@ type TurnRequest struct {
 
 func (x *TurnRequest) Reset() {
 	*x = TurnRequest{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[5]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -414,7 +496,7 @@ func (x *TurnRequest) String() string {
 func (*TurnRequest) ProtoMessage() {}
 
 func (x *TurnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[5]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -427,7 +509,7 @@ func (x *TurnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnRequest.ProtoReflect.Descriptor instead.
 func (*TurnRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{5}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TurnRequest) GetProfile() string {
@@ -459,7 +541,7 @@ type TurnResponse struct {
 
 func (x *TurnResponse) Reset() {
 	*x = TurnResponse{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[6]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -471,7 +553,7 @@ func (x *TurnResponse) String() string {
 func (*TurnResponse) ProtoMessage() {}
 
 func (x *TurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[6]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -484,7 +566,7 @@ func (x *TurnResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnResponse.ProtoReflect.Descriptor instead.
 func (*TurnResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{6}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{7}
 }
 
 // A chat of an app that a setting can name
@@ -504,7 +586,7 @@ type Chat struct {
 
 func (x *Chat) Reset() {
 	*x = Chat{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[7]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -516,7 +598,7 @@ func (x *Chat) String() string {
 func (*Chat) ProtoMessage() {}
 
 func (x *Chat) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[7]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -529,7 +611,7 @@ func (x *Chat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chat.ProtoReflect.Descriptor instead.
 func (*Chat) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{7}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Chat) GetAddress() string {
@@ -571,7 +653,7 @@ type ChatsRequest struct {
 
 func (x *ChatsRequest) Reset() {
 	*x = ChatsRequest{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[8]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -583,7 +665,7 @@ func (x *ChatsRequest) String() string {
 func (*ChatsRequest) ProtoMessage() {}
 
 func (x *ChatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[8]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -596,7 +678,7 @@ func (x *ChatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatsRequest.ProtoReflect.Descriptor instead.
 func (*ChatsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{8}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ChatsRequest) GetProfile() string {
@@ -622,7 +704,7 @@ type ChatsResponse struct {
 
 func (x *ChatsResponse) Reset() {
 	*x = ChatsResponse{}
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[9]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -634,7 +716,7 @@ func (x *ChatsResponse) String() string {
 func (*ChatsResponse) ProtoMessage() {}
 
 func (x *ChatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[9]
+	mi := &file_icebath_gateway_v1_gateway_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -647,7 +729,7 @@ func (x *ChatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatsResponse.ProtoReflect.Descriptor instead.
 func (*ChatsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{9}
+	return file_icebath_gateway_v1_gateway_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ChatsResponse) GetChats() []*Chat {
@@ -661,7 +743,7 @@ var File_icebath_gateway_v1_gateway_proto protoreflect.FileDescriptor
 
 const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\n" +
-	" icebath/gateway/v1/gateway.proto\x12\x12icebath.gateway.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xba\x02\n" +
+	" icebath/gateway/v1/gateway.proto\x12\x12icebath.gateway.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x84\x03\n" +
 	"\x03App\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -673,7 +755,13 @@ const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x04next\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x04next\x12\x18\n" +
 	"\aaccount\x18\t \x01(\tR\aaccount\x12\x18\n" +
 	"\asection\x18\n" +
-	" \x01(\tR\asection\"'\n" +
+	" \x01(\tR\asection\x12\x14\n" +
+	"\x05needs\x18\v \x01(\tR\x05needs\x122\n" +
+	"\x06remedy\x18\f \x01(\v2\x1a.icebath.gateway.v1.RemedyR\x06remedy\"B\n" +
+	"\x06Remedy\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x10\n" +
+	"\x03ask\x18\x03 \x01(\tR\x03ask\"'\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\";\n" +
 	"\fListResponse\x12+\n" +
@@ -725,40 +813,42 @@ func file_icebath_gateway_v1_gateway_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_gateway_v1_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_icebath_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_icebath_gateway_v1_gateway_proto_goTypes = []any{
 	(State)(0),                    // 0: icebath.gateway.v1.State
 	(*App)(nil),                   // 1: icebath.gateway.v1.App
-	(*ListRequest)(nil),           // 2: icebath.gateway.v1.ListRequest
-	(*ListResponse)(nil),          // 3: icebath.gateway.v1.ListResponse
-	(*ReconnectRequest)(nil),      // 4: icebath.gateway.v1.ReconnectRequest
-	(*ReconnectResponse)(nil),     // 5: icebath.gateway.v1.ReconnectResponse
-	(*TurnRequest)(nil),           // 6: icebath.gateway.v1.TurnRequest
-	(*TurnResponse)(nil),          // 7: icebath.gateway.v1.TurnResponse
-	(*Chat)(nil),                  // 8: icebath.gateway.v1.Chat
-	(*ChatsRequest)(nil),          // 9: icebath.gateway.v1.ChatsRequest
-	(*ChatsResponse)(nil),         // 10: icebath.gateway.v1.ChatsResponse
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*Remedy)(nil),                // 2: icebath.gateway.v1.Remedy
+	(*ListRequest)(nil),           // 3: icebath.gateway.v1.ListRequest
+	(*ListResponse)(nil),          // 4: icebath.gateway.v1.ListResponse
+	(*ReconnectRequest)(nil),      // 5: icebath.gateway.v1.ReconnectRequest
+	(*ReconnectResponse)(nil),     // 6: icebath.gateway.v1.ReconnectResponse
+	(*TurnRequest)(nil),           // 7: icebath.gateway.v1.TurnRequest
+	(*TurnResponse)(nil),          // 8: icebath.gateway.v1.TurnResponse
+	(*Chat)(nil),                  // 9: icebath.gateway.v1.Chat
+	(*ChatsRequest)(nil),          // 10: icebath.gateway.v1.ChatsRequest
+	(*ChatsResponse)(nil),         // 11: icebath.gateway.v1.ChatsResponse
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
 }
 var file_icebath_gateway_v1_gateway_proto_depIdxs = []int32{
 	0,  // 0: icebath.gateway.v1.App.state:type_name -> icebath.gateway.v1.State
-	11, // 1: icebath.gateway.v1.App.since:type_name -> google.protobuf.Timestamp
-	11, // 2: icebath.gateway.v1.App.next:type_name -> google.protobuf.Timestamp
-	1,  // 3: icebath.gateway.v1.ListResponse.apps:type_name -> icebath.gateway.v1.App
-	8,  // 4: icebath.gateway.v1.ChatsResponse.chats:type_name -> icebath.gateway.v1.Chat
-	2,  // 5: icebath.gateway.v1.GatewayService.List:input_type -> icebath.gateway.v1.ListRequest
-	4,  // 6: icebath.gateway.v1.GatewayService.Reconnect:input_type -> icebath.gateway.v1.ReconnectRequest
-	6,  // 7: icebath.gateway.v1.GatewayService.Turn:input_type -> icebath.gateway.v1.TurnRequest
-	9,  // 8: icebath.gateway.v1.GatewayService.Chats:input_type -> icebath.gateway.v1.ChatsRequest
-	3,  // 9: icebath.gateway.v1.GatewayService.List:output_type -> icebath.gateway.v1.ListResponse
-	5,  // 10: icebath.gateway.v1.GatewayService.Reconnect:output_type -> icebath.gateway.v1.ReconnectResponse
-	7,  // 11: icebath.gateway.v1.GatewayService.Turn:output_type -> icebath.gateway.v1.TurnResponse
-	10, // 12: icebath.gateway.v1.GatewayService.Chats:output_type -> icebath.gateway.v1.ChatsResponse
-	9,  // [9:13] is the sub-list for method output_type
-	5,  // [5:9] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	12, // 1: icebath.gateway.v1.App.since:type_name -> google.protobuf.Timestamp
+	12, // 2: icebath.gateway.v1.App.next:type_name -> google.protobuf.Timestamp
+	2,  // 3: icebath.gateway.v1.App.remedy:type_name -> icebath.gateway.v1.Remedy
+	1,  // 4: icebath.gateway.v1.ListResponse.apps:type_name -> icebath.gateway.v1.App
+	9,  // 5: icebath.gateway.v1.ChatsResponse.chats:type_name -> icebath.gateway.v1.Chat
+	3,  // 6: icebath.gateway.v1.GatewayService.List:input_type -> icebath.gateway.v1.ListRequest
+	5,  // 7: icebath.gateway.v1.GatewayService.Reconnect:input_type -> icebath.gateway.v1.ReconnectRequest
+	7,  // 8: icebath.gateway.v1.GatewayService.Turn:input_type -> icebath.gateway.v1.TurnRequest
+	10, // 9: icebath.gateway.v1.GatewayService.Chats:input_type -> icebath.gateway.v1.ChatsRequest
+	4,  // 10: icebath.gateway.v1.GatewayService.List:output_type -> icebath.gateway.v1.ListResponse
+	6,  // 11: icebath.gateway.v1.GatewayService.Reconnect:output_type -> icebath.gateway.v1.ReconnectResponse
+	8,  // 12: icebath.gateway.v1.GatewayService.Turn:output_type -> icebath.gateway.v1.TurnResponse
+	11, // 13: icebath.gateway.v1.GatewayService.Chats:output_type -> icebath.gateway.v1.ChatsResponse
+	10, // [10:14] is the sub-list for method output_type
+	6,  // [6:10] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_icebath_gateway_v1_gateway_proto_init() }
@@ -772,7 +862,7 @@ func file_icebath_gateway_v1_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_gateway_v1_gateway_proto_rawDesc), len(file_icebath_gateway_v1_gateway_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   10,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

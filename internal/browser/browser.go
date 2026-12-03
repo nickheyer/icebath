@@ -3,7 +3,6 @@
 package browser
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -213,12 +212,13 @@ func (b *Browser) Provider(name string) (Provider, bool) {
 	return Provider{}, false
 }
 
-// Service the profile chose, lower case, and whether it chose one at all
+// Chosen returns the place the setting names, lower case, and false under Automatic.
 func Chosen(cfg *config.Config) (string, bool) {
-	if cfg.Stored(browserconfig.CloudProvider) == nil {
+	name := strings.ToLower(strings.TrimSpace(cfg.GetString(browserconfig.CloudProvider)))
+	if name == browserconfig.Auto {
 		return "", false
 	}
-	return cmp.Or(strings.ToLower(strings.TrimSpace(cfg.GetString(browserconfig.CloudProvider))), browserconfig.Local), true
+	return name, true
 }
 
 // Error of a browser.cloud_provider naming a service no plugin brings
@@ -229,8 +229,7 @@ func (e *UnknownError) Error() string {
 		"/plugins or its extension in /extensions, or pick another browser in /browser."
 }
 
-// Cloud service pages open in for the profile, nil for this machine: the one it chose, local or a browser holding pages of its own keeping
-// them here; left unchosen, the first service its keys alone pick
+// Cloud returns the cloud service that opens pages, or nil for this computer. Under Automatic it returns the first service with a held key.
 func (b *Browser) Cloud(cfg *config.Config) (*Provider, error) {
 	providers, pages := b.Of(cfg)
 	name, chosen := Chosen(cfg)

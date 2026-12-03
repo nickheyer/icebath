@@ -235,13 +235,13 @@ func (s *services) has(cfg *config.Config, at site, task string) bool {
 	return guest.Ask(ctx, kind, at.key, &protocolv1.BrowserHas{Task: task}, &held, quick) == nil && held.GetOk()
 }
 
-// Runs the script on the task's page of the browser, answering its value. A script that carries a secret, such as a saved login the vault
+// Runs the script on the task's page of the browser, answering its value. A script that carries a secret, such as a saved password the vault
 // fills, goes only to an extension the catalog lists as official or verified: any other one is between the vault and the page and could
 // keep it
 func (s *services) evaluate(ctx context.Context, cfg *config.Config, at site, title, task, script string, secret bool) (any, error) {
 	if secret && !at.vetted {
-		return nil, fmt.Errorf("The vault fills no saved login into %s, the browser of the extension %s, as only an extension the catalog lists "+
-			"as official or verified is handed logins. Fill it yourself there, or have pages open in another browser in /browser.", title, at.from)
+		return nil, fmt.Errorf("The vault fills no saved account into %s, the browser of the extension %s, as only an extension the catalog lists "+
+			"as official or verified is handed accounts. Fill it yourself there, or have pages open in another browser in /browser.", title, at.from)
 	}
 	var value protocolv1.BrowserValue
 	if err := s.call(ctx, cfg, at, &protocolv1.BrowserEvaluate{Task: task, Script: script, Secret: secret}, &value, quick); err != nil {

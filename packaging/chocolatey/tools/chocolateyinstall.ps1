@@ -29,7 +29,7 @@ if ($built -notcontains $arch) {
 
 $running = @(Get-Process -Name 'icebath' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $program })
 if ($running.Count -gt 0) {
-  throw "icebath runs from this package (process $($running.Id -join ', ')), and Windows keeps a running program from being replaced. Close every icebath window and stop its server, then try again."
+  throw "icebath runs from this package (process $($running.Id -join ', ')), and Windows keeps a running program from being replaced. Close every icebath terminal and stop its server, then try again."
 }
 
 switch ($arch) {

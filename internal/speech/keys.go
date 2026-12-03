@@ -27,18 +27,32 @@ type glanced struct {
 	ok         bool
 }
 
-// Credential of a provider of a kind the profile connected. A reading, which only tells how the services stand, glances at it once for
-// every check that asks, nothing renewed or probed while its page waits and what is due done behind; any other job takes it as a call
-// about to use it does, its sign-in renewed when due
+// Credential of a provider of a kind the profile connected. A reading, which only tells how the services stand, reads it once for every
+// check that asks, as it is kept, nothing renewed or probed while its page waits; any other job takes it as a call about to use it does,
+// its sign-in renewed when due under the context of the request the job is for
 func (j *Job) credential(kind string) (credentials.Credential, bool) {
 	if j.survey != nil {
 		found := j.survey.credentials.get(kind, func() glanced {
-			credential, ok := web.GlanceCredential(j.Speech.providers, j.Speech.credentials, j.Config, kind)
+			credential, ok := web.ViewCredential(j.Speech.providers, j.Speech.credentials, j.Config, kind)
 			return glanced{credential: credential, ok: ok}
 		})
 		return found.credential, found.ok
 	}
-	return web.Credential(j.Speech.providers, j.Speech.credentials, j.Config, kind)
+	return web.Credential(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, kind)
+}
+
+// Context of the request the job is for, the background for a job of no request
+func (j *Job) context() context.Context {
+	if j.ctx != nil {
+		return j.ctx
+	}
+	return context.Background()
+}
+
+// The job, for the request of the context given: its calls renew a sign-in under that context
+func (j *Job) For(ctx context.Context) *Job {
+	j.ctx = ctx
+	return j
 }
 
 // Provider of the profile of a kind, by its name in the profile; empty while the profile has none. A reading looks each kind up once
@@ -74,7 +88,7 @@ func (j *Job) XAI(preferKey bool) (web.XAI, bool) {
 	if j.survey != nil {
 		return web.XAIBearerFrom(j.Config, preferKey, j.credential)
 	}
-	return web.XAIBearer(j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
+	return web.XAIBearer(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
 }
 
 // Renews the Grok sign in of the profile after xAI refused a call made with it

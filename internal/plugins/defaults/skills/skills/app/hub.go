@@ -14,6 +14,7 @@ import (
 
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
@@ -85,9 +86,9 @@ func (s *screen) findSkills() tea.Cmd {
 	s.page = max(s.page, 1)
 	reload := func() tea.Cmd {
 		if s.query != "" {
-			s.hub.Busy("Searching the skill registries…")
+			s.hub.Busy("Searching the skill registries...")
 		} else {
-			s.hub.Busy("Reading the skill registries…")
+			s.hub.Busy("Reading the skill registries...")
 		}
 		asked++
 		scope, query, source, at, mine := s.scope(), s.query, s.source, s.page, asked
@@ -126,7 +127,7 @@ func (s *screen) findSkills() tea.Cmd {
 				verb: "change", run: func(*cards.List) tea.Cmd { return s.pickRegistry(reload) }},
 			{title: "Install by name", about: "A skill you know the name, the identifier or the address of.", verb: "install", opens: true,
 				run: func(*cards.List) tea.Cmd { return s.installByName(installed) }},
-			{title: "Updates", value: counted(len(s.hubSkills()), "skill"), about: "Whether your skills from the hub have newer versions, and getting them.",
+			{title: "Updates", value: strs.Count(len(s.hubSkills()), "skill"), about: "Whether your skills from the hub have newer versions, and getting them.",
 				verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.updates() }},
 		}
 	}
@@ -138,7 +139,6 @@ func (s *screen) findSkills() tea.Cmd {
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search this page",
 		Intro: func() []string {
 			lines := []string{"Skills you can install from the registries of the skill hub."}
 			again := s.kit.Env.Keys.Display("hub.refresh") + " tries again."
@@ -303,8 +303,7 @@ func (s *screen) hubDetail(r hubRow) []string {
 
 // Searches the registries for words typed, in the registry the page shows; nothing typed browses every skill again
 func (s *screen) search(reload func() tea.Cmd) tea.Cmd {
-	field := cards.Field{ID: "query", Label: "Words", Value: s.query, Select: true,
-		Help: "Words of a name, a description or a tag, such as pdf.\nLeave empty to browse every skill again."}
+	field := cards.Field{ID: "query", Label: "Words", Value: s.query, Select: true, Help: "Words of a name, a description or a tag."}
 	var form *cards.Form
 	form = cards.NewForm(s.kit.Env, cards.FormSpec{Title: "Search", Fields: []cards.Field{field}, Submit: "Search",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
@@ -329,13 +328,13 @@ func (s *screen) pickRegistry(reload func() tea.Cmd) tea.Cmd {
 // Asks for a skill by its name, identifier or address, and the folder among your skills it goes in, then installs it
 func (s *screen) installByName(reload func() tea.Cmd) tea.Cmd {
 	fields := []cards.Field{
-		{ID: "skill", Label: "Skill", Required: true, Help: "A name, an identifier such as openai/skills/skill-creator, or the address of a SKILL.md."},
+		{ID: "skill", Label: "Skill", Required: true, Help: "A name, an identifier, or the address of a SKILL.md."},
 		{ID: "folder", Label: "Folder", Check: func(typed string) string {
 			if typed = strings.TrimSpace(typed); typed != "" && !categoryName.MatchString(typed) {
-				return "Use lower case letters, digits, -, _ and /, starting with a letter."
+				return "lower case letters, digits, -, _ and /"
 			}
 			return ""
-		}, Help: "The folder among your skills it goes in, such as research. Leave empty for the one its source gives."},
+		}, Help: "The folder among your skills it goes in."},
 	}
 	var form *cards.Form
 	form = cards.NewForm(s.kit.Env, cards.FormSpec{Title: "Install by name", Fields: fields, Submit: "Install",
@@ -416,7 +415,7 @@ func (s *screen) inspectHub(identifier string, after func() tea.Cmd) tea.Cmd {
 // What /skills inspect shows: the installed skill of the name, else the hub's
 func (s *screen) inspect(name string) tea.Cmd {
 	request := &skillsv1.ShowRequest{Scope: s.scope(), Name: name}
-	s.hub.Busy("Reading " + name + "…")
+	s.hub.Busy("Reading " + name + "...")
 	return tui.Async(func() func() tea.Cmd {
 		read, err := s.fetch(request)
 		return func() tea.Cmd {
@@ -489,7 +488,7 @@ func (s *screen) askName(w wanted, pending *skillsv1.Pending, after func() tea.C
 			return "Use lower case letters, digits, - and _, starting with a letter."
 		}
 		return ""
-	}, Help: "The skill at " + pending.GetUrl() + " has no name of its own. Give it one, such as pdf-tools."}
+	}, Help: "The skill at " + pending.GetUrl() + " has no name of its own. Give it one."}
 	return s.kit.Ask(s.hub, "Name the skill", field, "Install", func(name string) tea.Cmd {
 		w.name = name
 		return s.stage(w, after)
@@ -604,10 +603,10 @@ func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category stri
 		}
 		field := cards.Field{Label: "Folder", Check: func(typed string) string {
 			if !categoryName.MatchString(strings.TrimSpace(typed)) {
-				return "Use lower case letters, digits, -, _ and /, starting with a letter."
+				return "lower case letters, digits, -, _ and /"
 			}
 			return ""
-		}, Help: "The name of the new folder, such as research."}
+		}}
 		return s.kit.Ask(s.hub, "A new folder", field, "Install", func(name string) tea.Cmd { return done(name) })
 	})
 }

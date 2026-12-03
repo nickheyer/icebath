@@ -1,4 +1,4 @@
-// How the chat shows the tools of RetainDB: the memories a call found as a list under their count, a file read folded, the files kept
+// How a window shows the tools of RetainDB: the memories a call found as a list under their count, a file read folded, the files kept
 // listed, and what a change did in a word, with no id of a memory or a file shown
 package app
 
@@ -186,9 +186,13 @@ func files(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strs.Count(len(r.Files), "file"), look), Open: len(r.Files) <= listOpen}
 	for _, file := range r.Files {
-		row := cmp.Or(file.Path, file.Name, "Unnamed")
+		row := cmp.Or(file.Path, file.Name)
 		if file.Size > 0 {
-			row += render.Dim(" · "+strs.Size(file.Size), look)
+			size := render.Dim(strs.Size(file.Size), look)
+			if row != "" {
+				size = render.Dim(" · ", look) + size
+			}
+			row += size
 		}
 		shown.Rows = append(shown.Rows, row)
 	}

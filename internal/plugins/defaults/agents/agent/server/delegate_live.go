@@ -54,7 +54,7 @@ type transcript struct {
 func clipped(text string, limit int) string {
 	text = strs.Line(text)
 	if n := utf8.RuneCountInString(text); n > limit {
-		text = strs.Head(text, limit) + fmt.Sprintf(" …(+%d chars)", n-limit)
+		text = strs.Head(text, limit) + fmt.Sprintf(" ...(+%d chars)", n-limit)
 	}
 	return text
 }

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -90,6 +91,21 @@ type Backend struct {
 	polling  bool
 	stop     chan struct{}
 	closed   bool
+	// Called with the name of a profile each time it takes new settings, before any reader sees them; nil for none
+	installed atomic.Pointer[func(profile string)]
+}
+
+// Has the function called with the name of a profile each time the profile takes new settings, before any reader sees them. It runs while
+// the profile is locked, so it returns at once and reads nothing of the profile
+func (b *Backend) OnInstall(installed func(profile string)) {
+	b.installed.Store(&installed)
+}
+
+// Whether the settings of the profile were fetched in this process, so reading them asks the plane nothing
+func (b *Backend) Held(name string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.profiles[name] != nil
 }
 
 func New() *Backend {
@@ -166,6 +182,10 @@ func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mut
 			b.mu.Lock()
 			b.profiles[name] = p
 			b.mu.Unlock()
+			// Told again now that Held says so, before anything reads the profile, as what learned of the first telling read none of it
+			if installed := b.installed.Load(); installed != nil {
+				(*installed)(name)
+			}
 			return p, nil
 		}()
 		if err == nil {
@@ -304,13 +324,19 @@ func kind(v any) string {
 
 // Takes an answer as the profile's settings, under p.mu, its malformed locks told and left out
 func (p *Profile) install(body map[string]any, etag string) {
+	// Told before anything of the answer is read or written to the log, so a record that holds a value of it waits for the logs to learn it
+	if p.backend != nil {
+		if installed := p.backend.installed.Load(); installed != nil {
+			(*installed)(p.name)
+		}
+	}
 	var locks []Lock
 	raw, _ := body["locks"].([]any)
 	for _, entry := range raw {
 		lock, ok := decodeLock(entry)
 		if !ok {
 			shown, _ := json.Marshal(entry)
-			log.Warn().Msg("Remote Config: ignoring malformed lock entry " + string(shown))
+			log.Warn().Str("profile", p.name).Msg("Remote Config: ignoring malformed lock entry " + string(shown))
 			continue
 		}
 		locks = append(locks, lock)
@@ -350,6 +376,13 @@ func decodeLock(entry any) (Lock, bool) {
 		name = fmt.Sprint(level)
 	}
 	return Lock{Path: path, Level: name}, true
+}
+
+// How many answers the profile took as its settings so far, which grows each time a fetch brings settings that changed
+func (p *Profile) Installed() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.installed
 }
 
 // Settings of the profile as the plane resolves them, a copy

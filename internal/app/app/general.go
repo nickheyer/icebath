@@ -171,7 +171,7 @@ func (g *general) open(target string) tea.Cmd {
 // Reads the option rows, the note under the page saying so until they are read, then runs then. A read that fails says why in place of
 // the note
 func (g *general) load(then func() tea.Cmd) tea.Cmd {
-	g.hub.Busy("Reading the settings…")
+	g.hub.Busy("Reading the settings...")
 	return g.options.Load(func() tea.Cmd {
 		if g.hub.Waiting() {
 			g.hub.Quiet()

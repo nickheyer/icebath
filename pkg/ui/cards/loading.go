@@ -10,7 +10,7 @@ import (
 
 // What a view says in place of what it shows while that is being read. A list whose Empty says exactly this shows it beside a spinner
 // that turns until its rows come, so a view that reads what it shows never sits still or blank meanwhile
-const Loading = "Loading…"
+const Loading = "Loading..."
 
 // Time each frame of a spinner shows
 const SpinEvery = 100 * time.Millisecond

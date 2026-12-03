@@ -69,15 +69,12 @@ func told(call *tools.Call, server, result string) string {
 	return result
 }
 
-// Seconds one call of a server's tool may run: its own timeout, else the setting
+// timeout returns the server's tool timeout or, if unset, the shared one.
 func (p *pool) timeout(s *spec) time.Duration {
 	if s.Timeout > 0 {
 		return s.Timeout
 	}
-	if f, ok := seconds(p.cfg.Get(mcpconfig.ToolTimeout)); ok && f > 0 {
-		return duration(f)
-	}
-	return 300 * time.Second
+	return p.cfg.GetDuration(mcpconfig.ToolTimeout)
 }
 
 // Calls one tool of a server: through the trust gate and the spend limit, past the circuit breaker, recovering a dead stdio child, a lapsed
@@ -431,7 +428,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 		}
 		return ""
 	}
-	// Past the spend limit a call is approved once only, so every further paid call of the chat asks again
+	// Past the spend limit a call is approved once only, so every further paid call of the session asks again
 	var parts []string
 	title := toolTitle(tool)
 	if gated {

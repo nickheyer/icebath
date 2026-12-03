@@ -19,7 +19,7 @@ import (
 )
 
 // Key of the model settings of a session holding the shell of its client, as the session froze it
-const clientKey = "_client"
+const clientKey = sessions.ClientKey
 
 // Source of the sessions a one-shot run of the command line makes, whose tools wait longer and which wait for their background work
 // before they end
@@ -52,7 +52,8 @@ func (r *run) shell() *tools.Client {
 
 // Freezes the shell of the client with the session as the first message it is sent comes with it: its variables kept by the rules of a
 // client on this machine when the connection and the machine's name prove it is one, else by those of a remote one. A session that
-// already holds messages or a client keeps what it has
+// already holds messages or a client keeps what it has, but a clone, which holds its source's messages and none of its client, takes the
+// shell of the client that sends it its first message
 func (a *Agent) freeze(ctx context.Context, id string, variables map[string]string, host string) error {
 	if len(variables) == 0 {
 		return nil
@@ -69,7 +70,7 @@ func (a *Agent) freeze(ctx context.Context, id string, variables map[string]stri
 	if err != nil {
 		return err
 	}
-	if session.GetMessages() > 0 || r.shell() != nil {
+	if r.shell() != nil || session.GetMessages() > 0 && session.GetRelation() != sessions.RelationBranch {
 		return nil
 	}
 	local := onThisMachine(ctx, host)

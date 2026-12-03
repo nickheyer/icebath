@@ -141,7 +141,7 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 			},
 			"logs.since": func(*cards.List, int) tea.Cmd {
 				field := cards.Field{Label: "Since", Value: r.filter.GetSince(), Select: true,
-					Help: "A length of time back, such as 30m, 2h or 1d, a day, or a time, such as 2026-12-01 09:30 or 09:30. Nothing for any time."}
+					Help: "A length of time back, a day, or a time."}
 				return r.kit.AskAny(r.hub, "Records since", field, "Read", func(since string) tea.Cmd {
 					filter := r.filtered()
 					filter.Since = strings.TrimSpace(since)
@@ -209,7 +209,7 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	r.asks++
 	at := r.asks
 	r.reading = true
-	r.hub.Busy("Reading the log…")
+	r.hub.Busy("Reading the log...")
 	ctx := r.while()
 	return tui.AsyncTo(r.list, func() func() tea.Cmd {
 		read, err := r.service.Read(ctx, request)

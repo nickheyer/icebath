@@ -176,12 +176,9 @@ func (s *Store) judge(ctx context.Context, tasks []Task, events []Event, runs []
 	return out
 }
 
-// The limits as the rules use them: a failure warning at the failure limit when it names none, and every count at least one
+// bounded raises every count to at least one.
 func (h Health) bounded() Health {
-	h.FailureLimit = max(h.FailureLimit, 1)
-	if h.FailureThreshold <= 0 {
-		h.FailureThreshold = h.FailureLimit
-	}
+	h.FailureLimit, h.FailureThreshold = max(h.FailureLimit, 1), max(h.FailureThreshold, 1)
 	h.CrashThreshold, h.CycleThreshold = max(h.CrashThreshold, 1), max(h.CycleThreshold, 1)
 	return h
 }

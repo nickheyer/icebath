@@ -47,7 +47,7 @@ const (
 )
 
 // Recovers a turn from a provider's refusal of its request for its size: the output cap clamped to the room the provider states, the
-// window the provider names adopted, the conversation compressed, the pictures shrunk; the reply the turn ends with when nothing helps
+// window the provider names adopted, the session compressed, the pictures shrunk; the reply the turn ends with when nothing helps
 func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, failure error,
 	request []*sessionsv1.Message, tokens int) (recovery, string, error) {
 	refusal := contexts.Refused(failure, contexts.Load{Tokens: tokens, Window: env.Window, Messages: len(request)})
@@ -196,7 +196,7 @@ func (a *Agent) recoverTooLarge(ctx context.Context, r *run, settings *config.Co
 }
 
 // Recovery from a request over the window: the output cap clamped when the provider states the room left, the window it names adopted,
-// then the conversation compressed
+// then the session compressed
 func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, message string,
 	request []*sessionsv1.Message, tokens int, model string, refusal contexts.Refusal) (recovery, string, error) {
 	window := env.Window
@@ -341,7 +341,7 @@ func pause(ctx context.Context, wait time.Duration) {
 	}
 }
 
-// The context_management field that asks the provider to compact the conversation itself, nil when the route does not take it or the
+// The context_management field that asks the provider to compact the session's messages itself, nil when the route does not take it or the
 // settings do not ask for it
 func nativeCompaction(settings *config.Config, route provider.Route) []map[string]any {
 	if !settings.GetBool(contextsconfig.CodexNative) || !settings.GetBool(contextsconfig.Enabled) || settings.GetBool(contextsconfig.CheckpointRequired) ||
@@ -380,7 +380,7 @@ func nativeThreshold(set, trigger int) int {
 	return max(1024, min(set, upper))
 }
 
-// Fields of the request that ask the provider to compact the conversation itself, nil when it is not to
+// Fields of the request that ask the provider to compact the session's messages itself, nil when it is not to
 func (a *Agent) nativeFields(r *run, settings *config.Config, route provider.Route, engine contexts.Engine) map[string]any {
 	r.mu.Lock()
 	off := r.cx.nativeOff

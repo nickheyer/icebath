@@ -73,7 +73,7 @@ func New(host *terminal.Terminal, pm *packages.Packages, desktop *botdesktop.Des
 
 // Program the profile names in place of the managed driver, empty for none
 func (d *Driver) Override(cfg *config.Config) string {
-	return strings.TrimSpace(cfg.GetString(cuconfig.DriverCommand))
+	return cfg.GetPath(cuconfig.DriverCommand)
 }
 
 // Binary of the driver as a person is told it: the profile's override as the settings write it when they name a variable in it and the
@@ -374,11 +374,12 @@ func (d *Driver) Contract(ctx context.Context, cfg *config.Config, binary string
 			return Contract{}, err
 		}
 	}
-	st, err := os.Stat(binary)
-	if binary == "" || err != nil {
+	// A binary that changed too lately for its version to tell a later write in place (fsx.Settled) is checked each time until it settles
+	version, settled := fsx.Settled(binary)
+	if binary == "" || version == "" || !settled {
 		return d.check(ctx, cfg, binary), nil
 	}
-	fingerprint := fmt.Sprintf("%s\x00%d\x00%d", binary, st.ModTime().UnixNano(), st.Size())
+	fingerprint := binary + "\x00" + version
 	d.mu.Lock()
 	if d.checked.fingerprint == fingerprint && time.Since(d.checked.at) < 30*time.Second {
 		c := d.checked.contract

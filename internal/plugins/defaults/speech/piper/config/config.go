@@ -18,4 +18,6 @@ const (
 	DefaultVoice  = "en_US-lessac-medium"
 	// Characters one request takes when its setting is unset
 	DefaultLimit = 5000
+	// VoicesFolder is the default voices folder, relative to the profile's folder.
+	VoicesFolder = "cache/piper-voices"
 )

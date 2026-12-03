@@ -25,7 +25,7 @@ import (
 )
 
 // First line of the page, what the area is
-const intro = "Servers that give the agent more tools, such as GitHub."
+const intro = "Servers that give the agent more tools."
 
 // How often the page reads how the servers stand while it is open, so a server that connects or fails shows it
 const refresh = 3 * time.Second
@@ -96,7 +96,6 @@ func (s *servers) open(argument string) tea.Cmd {
 		Shared:  []string{serversContext},
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search MCP servers",
 		Intro:   func() []string { return []string{intro} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -141,7 +140,7 @@ func (s *servers) open(argument string) tea.Cmd {
 			"hub.remove": func(l *cards.List, i int) tea.Cmd { return s.removeRow(l, s.shown[i]) },
 			"hub.add":    func(*cards.List, int) tea.Cmd { return s.add() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				s.hub.Busy("Reading the servers…")
+				s.hub.Busy("Reading the servers...")
 				return tea.Batch(s.read("", func() tea.Cmd {
 					s.hub.Quiet()
 					return nil
@@ -267,7 +266,7 @@ func (s *servers) explain(r row, cut bool) []string {
 	case r.server != nil:
 		return s.detail(r.server)
 	case r.add:
-		return []string{"One from the catalog, such as GitHub, or a server of your own."}
+		return []string{"One from the catalog, or a server of your own."}
 	case r.values:
 		return []string{"API keys and other values that the settings of your servers read as ${NAME}."}
 	case r.act != nil:
@@ -489,7 +488,7 @@ func (s *servers) find(name string) *mcpv1.Server {
 // Turns a server on or off for new sessions
 func (s *servers) toggle(server *mcpv1.Server) tea.Cmd {
 	enabled := !server.GetEnabled()
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.EnableResponse, error) {
 		return s.service.Enable(s.kit.Env.Ctx, &mcpv1.EnableRequest{Profile: s.profile, Name: server.GetName(), Enabled: enabled})
 	}, func(*mcpv1.EnableResponse) tea.Cmd {
@@ -503,7 +502,7 @@ func (s *servers) toggle(server *mcpv1.Server) tea.Cmd {
 
 // Connects to a server once and counts its tools
 func (s *servers) test(server *mcpv1.Server) tea.Cmd {
-	s.hub.Busy("Connecting to " + server.GetName() + "…")
+	s.hub.Busy("Connecting to " + server.GetName() + "...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
 		return s.service.Probe(s.kit.Env.Ctx, &mcpv1.ProbeRequest{Profile: s.profile, Name: server.GetName()})
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
@@ -526,7 +525,7 @@ func (s *servers) remove(l *cards.List, server *mcpv1.Server) tea.Cmd {
 	}
 	l.Confirm(cards.Question{Text: "Remove " + server.GetName() + "? Its sign-in and any files it downloaded are deleted too.", Verb: "Remove",
 		Deletes: true}, func() tea.Cmd {
-		s.hub.Busy("Removing " + server.GetName() + "…")
+		s.hub.Busy("Removing " + server.GetName() + "...")
 		return tui.Call(s.hub, func() (*mcpv1.RemoveResponse, error) {
 			return s.service.Remove(s.kit.Env.Ctx, &mcpv1.RemoveRequest{Profile: s.profile, Name: server.GetName(), Purge: true})
 		}, func(*mcpv1.RemoveResponse) tea.Cmd {
@@ -540,7 +539,7 @@ func (s *servers) remove(l *cards.List, server *mcpv1.Server) tea.Cmd {
 // follows too
 func (s *servers) reload(l *cards.List) tea.Cmd {
 	run := func() tea.Cmd {
-		s.hub.Busy("Connecting the servers again…")
+		s.hub.Busy("Connecting the servers again...")
 		return tui.Call(s.hub, func() (*mcpv1.ReloadResponse, error) {
 			return s.service.Reload(s.kit.Env.Ctx, &mcpv1.ReloadRequest{Profile: s.profile})
 		}, func(r *mcpv1.ReloadResponse) tea.Cmd {

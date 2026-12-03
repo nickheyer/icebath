@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 			{Key: User, Title: "User", About: "The account that commands sign in as.", Default: "", Env: []string{"TERMINAL_SSH_USER"}},
 			{Key: Port, Title: "Port", About: "The port that SSH connects to.", Default: 22, Counts: config.Plain, Least: config.Num(1),
 				Most: config.Num(65535), Env: []string{"TERMINAL_SSH_PORT"}},
-			{Key: KeyFile, Title: "Key", About: "The private key file that SSH signs in with.", Default: "", Zero: "SSH's usual keys",
+			{Key: KeyFile, Title: "Key", About: "The private key file that SSH signs in with.", Default: "", Empty: true,
 				Path: &config.Path{Kind: config.PathFile, Exists: true},
 				Env:  []string{"TERMINAL_SSH_KEY"}},
 			{Key: Persistent, Title: "Exports", About: "Keep the variables that a remote command exports for the commands after it.",

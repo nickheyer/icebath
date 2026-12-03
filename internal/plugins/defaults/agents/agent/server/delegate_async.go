@@ -24,7 +24,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/running"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -44,24 +45,30 @@ const (
 	// in the ledger
 	maxDeliveries = 8
 	maxReplayAge  = 48 * time.Hour
-	// How long a background unit may go without any of its subagents moving on before they are stopped, idle and inside a tool, how long
-	// it then has to end before it is ended for it as stalled, and how often that is looked at
-	stallIdle   = 450 * time.Second
+	// A background unit inside a tool gets at least stallInTool before it is stopped. Then it has stallGrace to end, checked every
+	// stallCheck.
 	stallInTool = 1200 * time.Second
 	stallGrace  = 120 * time.Second
 	stallCheck  = 30 * time.Second
+	// Longest a change of the ledger waits for another process's change to end
+	ledgerWait = 30 * time.Second
 )
 
 // Refusal of background work for a session that is closing
 const closingRefusal = "This session was closed (exit or /new): no new background work."
 
+// Refusal of background work while as many units run as the settings allow
+var errPoolFull = errors.New("the background pool is full")
+
 // Why a call that asked for the background ran in it instead
 const (
-	syncNoAsync = "background=true is not available in this session. It cannot receive a detached subagent result after the turn ends (a finite " +
-		"chat using -Q, --oneshot, or non-TTY stdio, `icebath -z`, a /bg background task, a cron job, a Kanban worker, or a stateless HTTP endpoint). " +
-		"%s ran SYNCHRONOUSLY and the result is included above."
-	syncAtCapacity = "The background delegation pool was at capacity (delegation.max_concurrent_children), so %s ran SYNCHRONOUSLY and " +
-		"the result is included above. Raise delegation.max_concurrent_children in config.yaml to allow more concurrent background delegations."
+	syncNoAsync = "background=true is not available in this session. It cannot receive a subagent's result after its turn ends (a one-shot " +
+		"run, a /bg background task, a scheduled job, a Kanban worker, or a request with no session to come back to). %s ran SYNCHRONOUSLY and " +
+		"the result is included above."
+	syncAtCapacity = "As many background delegations as the settings allow at once were already running, so %s ran SYNCHRONOUSLY and the " +
+		"result is included above."
+	syncRefused = "%s ran SYNCHRONOUSLY, as it could not run in the background (%s). The result is " +
+		"included above."
 	backgroundOne = "Subagent is running in the background. Its full result re-enters the conversation as a new message when it finishes. Results " +
 		"are delivered only after you END YOUR TURN: do anything that does not depend on it, then stop with a one-line status. Do not poll its " +
 		"transcript or artifacts to wait for it."
@@ -82,13 +89,19 @@ type delegations struct {
 	units map[string]*unit
 	// The stall watch runs while units do
 	watching bool
+	// Sessions this process runs that wait for a unit another live process runs, by run, with the conversation of each, and whether the
+	// watch of the ledger runs, which it does while any session waits and at no other time
+	waiting   map[*run]string
+	following bool
+	// Results claimed for a session this process let go of before it read them, to give back to the ledger
+	returned []string
 	// The ledger as last read for reading alone, with the size and time its file had then
 	ledger struct {
-		mu       sync.Mutex
-		held     bool
-		size     int64
-		modified time.Time
-		records  []*record
+		mu      sync.Mutex
+		held    bool
+		version string
+		settled bool
+		records []*record
 	}
 }
 
@@ -109,22 +122,24 @@ type unit struct {
 }
 
 func newDelegations(a *Agent) *delegations {
-	return &delegations{a: a, units: map[string]*unit{}}
+	return &delegations{a: a, units: map[string]*unit{}, waiting: map[*run]string{}}
 }
 
 // A unit as the ledger keeps it
 type record struct {
-	ID          string            `json:"delegation_id"`
-	Session     string            `json:"parent_session_id"`
-	Profile     string            `json:"profile"`
-	Goals       []string          `json:"goals"`
-	Indexes     []int             `json:"task_indexes"`
-	Context     string            `json:"context,omitempty"`
-	Role        string            `json:"role"`
-	Model       string            `json:"model,omitempty"`
-	Group       *string           `json:"group,omitempty"`
-	Transcripts map[string]string `json:"task_transcripts,omitempty"`
-	Cwd         string            `json:"owner_cwd,omitempty"`
+	ID      string `json:"delegation_id"`
+	Session string `json:"parent_session_id"`
+	// Conversation of that session, whose session taken up hears of the unit's end however often it was compressed since
+	Conversation string            `json:"conversation_id,omitempty"`
+	Profile      string            `json:"profile"`
+	Goals        []string          `json:"goals"`
+	Indexes      []int             `json:"task_indexes"`
+	Context      string            `json:"context,omitempty"`
+	Role         string            `json:"role"`
+	Model        string            `json:"model,omitempty"`
+	Group        *string           `json:"group,omitempty"`
+	Transcripts  map[string]string `json:"task_transcripts,omitempty"`
+	Cwd          string            `json:"owner_cwd,omitempty"`
 	// Who started it when another than the agent did, such as the extension foo, and the id of the subagent of each of its tasks
 	By        string   `json:"started_by,omitempty"`
 	Subagents []string `json:"subagent_ids,omitempty"`
@@ -132,14 +147,25 @@ type record struct {
 	State      string    `json:"state"`
 	Dispatched time.Time `json:"dispatched_at"`
 	Completed  time.Time `json:"completed_at,omitzero"`
-	PID        int       `json:"owner_pid"`
-	Start      int64     `json:"owner_started_at"`
-	Results    []*entry  `json:"results,omitempty"`
+	// Key of the process that runs the unit, whose record's lock says whether it still runs
+	Owner   string   `json:"owner"`
+	Results []*entry `json:"results,omitempty"`
 	// What the session is told of its end, secrets masked, whether it was told, and the times it was offered
 	Message   string `json:"message,omitempty"`
 	Title     string `json:"title,omitempty"`
 	Delivered bool   `json:"delivered,omitempty"`
 	Attempts  int    `json:"delivery_attempts,omitempty"`
+	// What its subagents cost, how much of it the session that dispatched it was charged, and whether nothing more comes of the unit: its
+	// goroutine counted its cost, or its process is gone
+	Cost    float64 `json:"cost_usd,omitempty"`
+	Charged float64 `json:"cost_charged_usd,omitempty"`
+	Settled bool    `json:"settled,omitempty"`
+}
+
+// What one look at the ledger took on for a session this process runs: the result to tell it and the cost to add to its usage
+type claimed struct {
+	id, message, title string
+	cost               float64
 }
 
 // File of the ledger, one for every profile of the config folder
@@ -147,13 +173,14 @@ func (g *delegations) path() string {
 	return filepath.Join(g.a.config.Dir(), "delegations.json")
 }
 
-// Changes the ledger under its lock, every process sharing the config folder seeing one change at a time
-func (g *delegations) change(edit func(records []*record) []*record) {
+// Changes the ledger under its lock, every process sharing the config folder seeing one change at a time; whether the change was written.
+// Nothing slow is done under the lock, so it waits only on another change
+func (g *delegations) change(edit func(records []*record) []*record) bool {
 	path := g.path()
-	release, err := fsx.Lock(context.Background(), path+".lock", 10*time.Second)
+	release, err := fsx.Lock(context.Background(), path+".lock", ledgerWait)
 	if err != nil {
 		log.Warn().Err(err).Msg("The background delegation ledger could not be locked")
-		return
+		return false
 	}
 	defer release()
 	var records []*record
@@ -170,18 +197,22 @@ func (g *delegations) change(edit func(records []*record) []*record) {
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("The background delegation ledger could not be written")
+		return false
 	}
+	return true
 }
 
-// The ledger's records for reading alone, decoded again only once a look at its file finds another size or time than the read kept
+// The ledger's records for reading alone, decoded again only once a look at its file finds another version than the read kept, or while
+// the file had changed too lately then for its version to tell a later write (fsx.Settled): two writes within one tick of the file's
+// times can leave the same size and time, a new file taking the number of the one it replaced
 func (g *delegations) read() []*record {
 	path := g.path()
-	info, err := os.Stat(path)
-	if err != nil {
+	version, settled := fsx.Settled(path)
+	if version == "" {
 		return nil
 	}
 	g.ledger.mu.Lock()
-	if g.ledger.held && g.ledger.size == info.Size() && g.ledger.modified.Equal(info.ModTime()) {
+	if g.ledger.held && g.ledger.settled && g.ledger.version == version {
 		records := g.ledger.records
 		g.ledger.mu.Unlock()
 		return records
@@ -194,7 +225,7 @@ func (g *delegations) read() []*record {
 	var records []*record
 	json.Unmarshal(data, &records)
 	g.ledger.mu.Lock()
-	g.ledger.held, g.ledger.size, g.ledger.modified, g.ledger.records = true, info.Size(), info.ModTime(), records
+	g.ledger.held, g.ledger.version, g.ledger.settled, g.ledger.records = true, version, settled, records
 	g.ledger.mu.Unlock()
 	return records
 }
@@ -222,8 +253,8 @@ func prune(records []*record) []*record {
 	return records
 }
 
-func (g *delegations) update(id string, edit func(r *record)) {
-	g.change(func(records []*record) []*record {
+func (g *delegations) update(id string, edit func(r *record)) bool {
+	return g.change(func(records []*record) []*record {
 		for _, r := range records {
 			if r.ID == id {
 				edit(r)
@@ -276,8 +307,12 @@ func forcedCopy(cfg *config.Config, e *entry) *entry {
 	return &copied
 }
 
-// Tells the session at once of one failed subagent of a unit whose siblings still run
+// Tells the session at once of one failed subagent of a unit whose siblings still run, while this process runs it; the unit's end tells
+// it in any case
 func (g *delegations) taskFailed(b *batch, e *entry) {
+	if !g.a.holds(b.parent) {
+		return
+	}
 	lines := []string{fmt.Sprintf("[ASYNC DELEGATION TASK FAILED: %s, task %d/%d]", b.unit, e.TaskIndex+1, len(b.tasks)),
 		"One subagent in a background fan-out you dispatched has failed while its siblings are still running. The batch's consolidated results will " +
 			"still arrive when the last sibling finishes. This is an early warning so you can re-dispatch or investigate now instead of then."}
@@ -292,7 +327,7 @@ func (g *delegations) taskFailed(b *batch, e *entry) {
 	if e.TaskIndex < len(b.writers) && b.writers[e.TaskIndex].path != "" {
 		lines = append(lines, "Live transcript: "+b.writers[e.TaskIndex].path)
 	}
-	if err := g.a.deliver(b.parent, tools.Notice{Text: strings.Join(lines, "\n"), Title: "The background subagent working on “" + strs.Fit(b.tasks[e.TaskIndex].goal, 200, "…") + "” failed."}); err != nil {
+	if err := g.a.deliver(b.parent, tools.Notice{Text: strings.Join(lines, "\n"), Title: "The background subagent working on “" + strs.Fit(b.tasks[e.TaskIndex].goal, 200, "...") + "” failed."}); err != nil {
 		log.Debug().Err(err).Msg("task failure notice failed")
 	}
 }
@@ -351,7 +386,7 @@ func (a *Agent) laterResults(b *batch) bool {
 		return false
 	}
 	session, err := store.Get(a.ctx, b.parent.sessionID())
-	return err == nil && !tools.Scheduled(session.GetSource())
+	return err == nil && !tools.Scheduled(surfaceOf(session))
 }
 
 // Runs a background call: each unit handed to a goroutine of its own and the session told of each as it ends; the call runs in the turn
@@ -374,8 +409,12 @@ func (a *Agent) dispatch(ctx context.Context, b *batch) string {
 		}
 		if err := a.async.start(u); err != nil {
 			if len(dispatched) == 0 {
-				log.Info().Msgf("delegate_task: async pool at capacity (%s); running the whole batch synchronously instead.", err)
-				return a.inline(ctx, b, fmt.Sprintf(syncAtCapacity, strs.Count(len(b.tasks), "subagent")))
+				log.Info().Msgf("delegate_task: not run in the background (%s); running the whole batch synchronously instead.", err)
+				note := fmt.Sprintf(syncRefused, strs.Count(len(b.tasks), "subagent"), err)
+				if errors.Is(err, errPoolFull) {
+					note = fmt.Sprintf(syncAtCapacity, strs.Count(len(b.tasks), "subagent"))
+				}
+				return a.inline(ctx, b, note)
 			}
 			log.Warn().Msgf("delegate_task: unit %d/%d not accepted (%s); running it inline.", k+1, len(units), err)
 			inline = append(inline, a.execute(ctx, u, true).Results...)
@@ -457,26 +496,15 @@ func dispatchedPayload(b *batch, units []*batch, inline []*entry) map[string]any
 // Starts a unit in the background unless the pool is full or its session is closing, its record kept in the ledger
 func (g *delegations) start(b *batch) error {
 	a := b.a
-	// A session closed while its turn dispatched takes no new background work
-	if !a.holds(b.parent) {
-		return errors.New(closingRefusal)
-	}
-	limit := maxChildren(b.cfg)
-	ctx, cancel := context.WithCancel(a.ctx)
-	g.mu.Lock()
-	if len(g.units) >= limit {
-		g.mu.Unlock()
-		cancel()
-		return fmt.Errorf("%d background delegations already run", len(g.units))
-	}
-	u := &unit{id: b.unit, b: b, cancel: cancel, moved: time.Now()}
-	g.units[b.unit] = u
-	g.mu.Unlock()
-	start, _ := terminal.StartTime(os.Getpid())
 	r := &record{ID: b.unit, Session: b.parent.sessionID(), Profile: b.cfg.Profile(), Context: b.context, Role: b.role, By: b.by, State: "running",
-		Dispatched: time.Now(), PID: os.Getpid(), Start: start, Transcripts: map[string]string{}, Cwd: a.workspace(b.parent, b.cfg, b.call.Env.Cwd)}
+		Dispatched: time.Now(), Owner: a.processKey(), Transcripts: map[string]string{}, Cwd: a.workspace(b.parent, b.cfg, b.call.Env.Cwd)}
 	if b.grouped {
 		r.Group = &b.group
+	}
+	if store, err := a.store(); err == nil {
+		if session, err := store.Get(a.ctx, r.Session); err == nil {
+			r.Conversation = session.GetConversationId()
+		}
 	}
 	for _, c := range b.children {
 		if c == nil {
@@ -490,19 +518,57 @@ func (g *delegations) start(b *batch) error {
 			r.Transcripts[strconv.Itoa(c.index)] = c.transcript.path
 		}
 	}
-	u.r = r
-	g.change(func(records []*record) []*record { return append(prune(records), r) })
+	// The record is in the ledger before the unit can be seen, so whatever ends the unit finds it there; a unit refused takes it out again,
+	// and one whose record could not be written runs in the turn, as its session could never be told of it
+	if !g.change(func(records []*record) []*record { return append(prune(records), r) }) {
+		return errors.New("the background delegation ledger could not be written")
+	}
+	refused := func(err error) error {
+		g.change(func(records []*record) []*record {
+			return slices.DeleteFunc(records, func(kept *record) bool { return kept.ID == r.ID })
+		})
+		return err
+	}
+	limit := maxChildren(b.cfg)
+	ctx, cancel := context.WithCancel(a.ctx)
+	u := &unit{id: b.unit, b: b, r: r, cancel: cancel, moved: time.Now()}
+	// A session closed while its turn dispatched takes no new background work. The test and the start are made under the agent's lock, which
+	// letting go of a run takes too (closeIdle, close), so the run is never let go of between them for want of work
+	a.mu.Lock()
+	if a.ctx.Err() != nil || !a.runsHere(b.parent) {
+		a.mu.Unlock()
+		cancel()
+		return refused(errors.New(closingRefusal))
+	}
+	g.mu.Lock()
+	if len(g.units) >= limit {
+		running := len(g.units)
+		g.mu.Unlock()
+		a.mu.Unlock()
+		cancel()
+		return refused(fmt.Errorf("%w: %d background delegations already run", errPoolFull, running))
+	}
+	b.background = true
+	g.units[b.unit] = u
+	g.mu.Unlock()
 	a.working.Add(1)
+	a.mu.Unlock()
 	go func() {
 		defer a.working.Done()
 		defer cancel()
 		result := a.execute(ctx, b, false)
+		// The unit counts among the session's live work until its end is told, so the session is not let go of in between
 		u.ended.Do(func() {
+			g.finish(b, r, result)
 			g.mu.Lock()
 			delete(g.units, b.unit)
 			g.mu.Unlock()
-			g.finish(b, r, result)
 		})
+		// A unit the stall watch ended first counts its cost only now: a session this process runs is charged it at once, one another process
+		// runs as that process sees the ledger change, one nobody runs as it is taken up
+		if a.holds(b.parent) {
+			g.pending(b.parent)
+		}
 	}()
 	g.watch()
 	return nil
@@ -568,11 +634,11 @@ func (g *delegations) sweep(now time.Time) bool {
 			u.seen, u.moved = seen, now
 			continue
 		}
-		limit := stallIdle
-		if inTool {
-			limit = stallInTool
+		limit := childTimeout(u.b.cfg)
+		if inTool && limit > 0 {
+			limit = max(limit, stallInTool)
 		}
-		if quiet := now.Sub(u.moved); quiet >= limit {
+		if quiet := now.Sub(u.moved); limit > 0 && quiet >= limit {
 			u.stalling, u.quiet = now, quiet
 			log.Warn().Msgf("Async delegation %s made no progress for %.0fs (in_tool=%t) — interrupting; grace window %.0fs", u.id,
 				quiet.Seconds(), inTool, stallGrace.Seconds())
@@ -589,9 +655,6 @@ func (g *delegations) sweep(now time.Time) bool {
 // Ends a unit whose subagents did not return within the grace after they were stopped for going quiet, each reported stalled
 func (g *delegations) stalled(u *unit) {
 	u.ended.Do(func() {
-		g.mu.Lock()
-		delete(g.units, u.id)
-		g.mu.Unlock()
 		u.cancel()
 		duration := seconds(time.Since(u.r.Dispatched))
 		log.Error().Msgf("Async delegation %s force-finalized as stalled after %.0fs", u.id, duration)
@@ -604,6 +667,10 @@ func (g *delegations) stalled(u *unit) {
 			}
 		}
 		g.finish(u.b, u.r, &combined{Results: results, TotalDuration: duration})
+		// Its cost, which its goroutine counts once it returns, reaches the ledger after this; the session is charged it as owed tells
+		g.mu.Lock()
+		delete(g.units, u.id)
+		g.mu.Unlock()
 	})
 }
 
@@ -637,22 +704,14 @@ func (g *delegations) finish(b *batch, r *record, result *combined) {
 		Dispatched: r.Dispatched, Completed: r.Completed}, forced, result.TotalDuration)
 	g.update(r.ID, func(kept *record) {
 		kept.State, kept.Completed, kept.Results, kept.Message, kept.Title = state, r.Completed, forced, childText(b.cfg, stored, true), title
-	})
-	if b.quiet {
 		// Whoever started it reads its result from the ledger, and the session is told nothing of it
-		g.update(r.ID, func(kept *record) { kept.Delivered = true })
-		return
-	}
-	err := g.a.deliver(b.parent, tools.Notice{Text: message, Title: title})
-	g.update(r.ID, func(kept *record) {
-		kept.Attempts++
-		kept.Delivered = err == nil
+		kept.Delivered = b.quiet
 	})
-	if err == nil {
-		return
+	// The session hears of the end through the run this process holds for it, told the result as it stands here; one this process let go
+	// of hears of it from whichever process takes it up next
+	if g.a.holds(b.parent) {
+		g.owed(b.parent, r.ID, message)
 	}
-	log.Warn().Str("delegation", r.ID).Err(err).
-		Msg("A background delegation's result could not reach its session; it is told again when icebath starts")
 }
 
 // Message a finished unit re-enters its session with: what was dispatched and when, then each subagent's result in task order
@@ -763,13 +822,18 @@ func displayTitle(r *record, results []*entry) string {
 		if i := slices.Index(r.Indexes, e.TaskIndex); i >= 0 && i < len(r.Goals) {
 			goal = r.Goals[i]
 		}
-		titles = append(titles, strs.Line(cmp.Or(goal, "Background task")))
+		if goal = strs.Line(goal); goal != "" {
+			titles = append(titles, goal)
+		}
 	}
 	if len(results) == 0 {
-		return "The background subagents working on “" + strs.Fit(strings.Join(r.Goals, ", "), 200, "…") + "” ended in an unknown state."
+		return "The background subagents working on “" + strs.Fit(strings.Join(r.Goals, ", "), 200, "...") + "” ended in an unknown state."
 	}
 	if len(results) == 1 {
-		return fmt.Sprintf("The background subagent working on “%s” %s.", strs.Fit(titles[0], 200, "…"), outcome[0])
+		if len(titles) == 0 {
+			return "The background subagent " + outcome[0] + "."
+		}
+		return fmt.Sprintf("The background subagent working on “%s” %s.", strs.Fit(titles[0], 200, "..."), outcome[0])
 	}
 	verdict := outcome[0]
 	for _, o := range outcome[1:] {
@@ -782,8 +846,10 @@ func displayTitle(r *record, results []*entry) string {
 	if r.Group != nil {
 		title = strs.Line(*r.Group)
 	}
-	return fmt.Sprintf("%s working on “%s” %s.", strs.Count(len(results), "background subagent"),
-		strs.Fit(cmp.Or(title, strings.Join(titles, ", ")), 200, "…"), verdict)
+	if title = cmp.Or(title, strings.Join(titles, ", ")); title == "" {
+		return strs.Count(len(results), "background subagent") + " " + verdict + "."
+	}
+	return fmt.Sprintf("%s working on “%s” %s.", strs.Count(len(results), "background subagent"), strs.Fit(title, 200, "..."), verdict)
 }
 
 // Stops the background units of the session, as it closes, /stop ends them or icebath exits; how many were stopped
@@ -835,65 +901,325 @@ func (g *delegations) failed(cfg *config.Config, session string, lineage func() 
 	return out
 }
 
-// Whether the process that owned a record still runs: its pid alive with the start time it had
-func ownerAlive(r *record) bool {
-	if r.PID == os.Getpid() {
+// Whether the process that runs the unit of the record still runs: this one, or one whose record's lock is held
+func (g *delegations) ownerAlive(r *record) bool {
+	if r.Owner == "" {
 		return false
 	}
-	if r.PID <= 0 || !processAlive(r.PID) {
-		return false
-	}
-	start, ok := terminal.StartTime(r.PID)
-	return !ok || r.Start == 0 || start == r.Start
+	return r.Owner == g.a.processKey() || running.Live(g.a.config.Dir(), r.Owner)
 }
 
-// As the server starts: units a process that died left running are told to their sessions as outcome unknown with what was recorded, and
-// results never told are told again
+// As the server starts: units a process that is gone left running are marked outcome unknown with what was recorded, and every session
+// owed a result or a cost is taken up so it is told: the newest session of its conversation, unless another live process runs it, which
+// tells it itself
 func (g *delegations) recover(ctx context.Context) {
-	var tell []*record
+	var owed []string
+	ends := g.endings(func(*record) bool { return true })
 	g.change(func(records []*record) []*record {
 		for _, r := range records {
-			switch {
-			case r.State == "running" && !ownerAlive(r):
-				g.abandoned(r)
-				tell = append(tell, r)
-			case r.State == "running" || r.Delivered || r.Message == "":
-			case r.Attempts >= maxDeliveries:
-				log.Warn().Msgf("Async delegation %s exhausted its %d delivery attempts; marking terminally dropped (result remains "+
-					"queryable).", r.ID, maxDeliveries)
-				r.Delivered = true
-			case time.Since(r.Completed) > maxReplayAge:
-				log.Warn().Msgf("Async delegation %s: pending completion is %.1fh old (cap %.1fh); terminally dropping the replay (result "+
-					"remains queryable).", r.ID, time.Since(r.Completed).Hours(), maxReplayAge.Hours())
-				r.Delivered = true
-			default:
-				tell = append(tell, r)
+			if r.State == "running" && !g.ownerAlive(r) {
+				g.abandoned(r, ends)
+			}
+			if r.State != "running" && (!r.Delivered && r.Message != "" || r.Cost > r.Charged) && !slices.Contains(owed, r.Session) {
+				owed = append(owed, r.Session)
 			}
 		}
 		return prune(records)
 	})
-	for _, r := range tell {
-		target, err := g.a.run(r.Session)
-		if err != nil {
-			log.Warn().Str("delegation", r.ID).Str("session", r.Session).Err(err).
-				Msg("A background delegation's session is gone; its result is dropped")
-			g.update(r.ID, func(kept *record) { kept.Delivered = true })
+	store, err := g.a.store()
+	if err != nil {
+		return
+	}
+	for _, id := range owed {
+		tip, err := store.Tip(ctx, id)
+		if err != nil || tip == "" {
+			tip = id
+		}
+		session, err := store.Get(ctx, tip)
+		if errors.Is(err, sessions.ErrNotFound) {
+			log.Warn().Str("session", id).Msg("The session of a background delegation is gone, so its result is dropped")
+			g.change(func(records []*record) []*record {
+				for _, r := range records {
+					if r.Session == id {
+						r.Delivered, r.Charged = true, r.Cost
+					}
+				}
+				return records
+			})
 			continue
 		}
-		err = g.a.deliver(target, tools.Notice{Text: r.Message, Title: r.Title})
-		g.update(r.ID, func(kept *record) {
-			kept.Attempts++
-			kept.Delivered = err == nil
-		})
 		if err != nil {
-			log.Warn().Str("delegation", r.ID).Err(err).Msg("A recovered background delegation's result could not reach its session")
+			continue
 		}
+		if owner := session.GetOwner(); owner.GetProcess() != "" && !owner.GetHere() {
+			continue
+		}
+		target, err := g.a.run(tip)
+		if err != nil {
+			log.Warn().Str("session", tip).Err(err).Msg("A background delegation's result waits for its session")
+			continue
+		}
+		g.pending(target)
 	}
 }
 
-// Marks a unit whose owner died as outcome unknown, its recorded children kept and the rest unknown, with the last lines of each transcript
-// and the state of the checkout it worked in
-func (g *delegations) abandoned(r *record) {
+// Tells the session of the run, which this process runs, the results of its background subagents nobody told it yet and charges it what
+// they cost: those of every session of its conversation, whichever process ran them, and those a process that is gone left running, which
+// end here as outcome unknown. Each is claimed in the ledger before it is told, so it is told once whichever process looks
+func (g *delegations) pending(target *run) {
+	g.owed(target, "", "")
+}
+
+// Tells the session of the run what it is owed, as pending does, the result of the unit of the id given told as the message given when it
+// is among them
+func (g *delegations) owed(target *run, unit, message string) {
+	id := target.sessionID()
+	if !slices.ContainsFunc(g.read(), func(r *record) bool { return r.Session == id || r.Conversation != "" }) {
+		g.wait(target, "", false)
+		return
+	}
+	conversation := ""
+	if store, err := g.a.store(); err == nil {
+		if session, err := store.Get(g.a.ctx, id); err == nil {
+			conversation = session.GetConversationId()
+		}
+	}
+	g.owedIn(target, conversation, unit, message)
+}
+
+// Tells the session of the run, of the conversation given, what the records of its conversation owe it, claimed first, then has it wait
+// for the units of it another live process runs, or no longer
+func (g *delegations) owedIn(target *run, conversation, unit, message string) {
+	id := target.sessionID()
+	of := func(r *record) bool { return r.Session == id || conversation != "" && r.Conversation == conversation }
+	records := g.read()
+	if slices.ContainsFunc(records, func(r *record) bool { return of(r) && g.owes(r) }) {
+		for _, c := range g.claim(id, conversation) {
+			if c.id == unit && c.message != "" {
+				c.message = message
+			}
+			g.settle(target, c)
+		}
+		records = g.read()
+	}
+	g.wait(target, conversation, slices.ContainsFunc(records, func(r *record) bool { return of(r) && g.awaited(r) }))
+}
+
+// Whether the record owes its session anything: a result or a cost, or an end as its process is gone
+func (g *delegations) owes(r *record) bool {
+	if r.State == "running" {
+		return !g.ownerAlive(r)
+	}
+	return !r.Delivered && r.Message != "" || r.Cost > r.Charged
+}
+
+// Whether a session waits on the record for more: its unit runs in another live process, which has yet to write its end or its cost. The
+// cost is written before the end, so a record that still runs is waited on whatever its cost says. This process's own units tell their
+// sessions themselves as they end
+func (g *delegations) awaited(r *record) bool {
+	return (r.State == "running" || !r.Settled) && r.Owner != g.a.processKey() && g.ownerAlive(r)
+}
+
+// Has the session of the run wait for units another live process runs, of the conversation given, or no longer; the watch of the ledger
+// runs while any session waits, started with the first and ended with the last
+func (g *delegations) wait(target *run, conversation string, waits bool) {
+	g.mu.Lock()
+	if !waits {
+		delete(g.waiting, target)
+		g.mu.Unlock()
+		return
+	}
+	g.waiting[target] = conversation
+	start := !g.following
+	g.following = true
+	g.mu.Unlock()
+	if start {
+		g.follow()
+	}
+}
+
+// Takes on in the ledger, under its lock, what the records of the session or its conversation owe it: a unit whose process is gone ended
+// as outcome unknown, a result not told marked told and a cost not charged marked charged. A result offered too often or too old is dropped
+func (g *delegations) claim(id, conversation string) []claimed {
+	var out []claimed
+	of := func(r *record) bool { return r.Session == id || conversation != "" && r.Conversation == conversation }
+	ends := g.endings(of)
+	written := g.change(func(records []*record) []*record {
+		for _, r := range records {
+			if !of(r) {
+				continue
+			}
+			if r.State == "running" {
+				if g.ownerAlive(r) {
+					continue
+				}
+				g.abandoned(r, ends)
+			}
+			c := claimed{id: r.ID}
+			switch {
+			case r.Delivered || r.Message == "":
+			case r.Attempts >= maxDeliveries:
+				log.Warn().Str("delegation", r.ID).Msgf("A background delegation's result was offered %d times and is dropped; it stays in the ledger",
+					maxDeliveries)
+				r.Delivered = true
+			case time.Since(r.Completed) > maxReplayAge:
+				log.Warn().Str("delegation", r.ID).Msgf("A background delegation's result is %.1fh old and is dropped; it stays in the ledger",
+					time.Since(r.Completed).Hours())
+				r.Delivered = true
+			default:
+				r.Delivered, r.Attempts = true, r.Attempts+1
+				c.message, c.title = r.Message, r.Title
+			}
+			// What the unit cost beyond what was charged, taken whole, so every part of the cost is charged once however its parts and the
+			// claims interleave
+			if due := r.Cost - r.Charged; due > 0 {
+				r.Charged, c.cost = r.Cost, due
+			}
+			if c.message != "" || c.cost > 0 {
+				out = append(out, c)
+			}
+		}
+		return records
+	})
+	// What the ledger did not keep as claimed is not taken on, so no other look tells it again
+	if !written {
+		return nil
+	}
+	return out
+}
+
+// Charges the session of the run and tells it what the claim took on, giving back to the ledger what did not reach it
+func (g *delegations) settle(target *run, c claimed) {
+	if c.cost > 0 {
+		if err := g.a.countSubagents(g.a.ctx, target.sessionID(), c.cost); err != nil {
+			log.Warn().Str("delegation", c.id).Err(err).Msg("The cost of a background delegation could not be added to its session")
+			g.update(c.id, func(kept *record) { kept.Charged = max(kept.Charged-c.cost, 0) })
+		}
+	}
+	if c.message == "" {
+		return
+	}
+	if err := g.a.deliverOwed(target, tools.Notice{Text: c.message, Title: c.title}, c.id); err != nil {
+		log.Warn().Str("delegation", c.id).Err(err).Msg("A background delegation's result could not reach its session")
+		g.update(c.id, func(kept *record) { kept.Delivered = false })
+	}
+}
+
+// Gives back to the ledger the results of the delegations of the ids, which reached a session this process let go of before it read them,
+// so whichever process runs the session next tells them: in the background, else as icebath shuts down. Takes no lock but its own
+func (g *delegations) giveBack(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	g.mu.Lock()
+	g.returned = append(g.returned, ids...)
+	g.mu.Unlock()
+	g.a.aside(g.returning)
+}
+
+// Gives back to the ledger what giveBack holds
+func (g *delegations) returning() {
+	g.mu.Lock()
+	ids := g.returned
+	g.returned = nil
+	g.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	if !g.change(func(records []*record) []*record {
+		for _, r := range records {
+			if slices.Contains(ids, r.ID) {
+				r.Delivered = false
+			}
+		}
+		return records
+	}) {
+		g.mu.Lock()
+		g.returned = append(g.returned, ids...)
+		g.mu.Unlock()
+	}
+}
+
+// How often the ledger is looked at while a session this process runs waits for a unit another process runs
+const ledgerPoll = 2 * time.Second
+
+// Watches the ledger while sessions this process runs wait for units another live process runs: every look reads the ledger again only
+// when its file changed, tells each waiting session what came, and ends that session's wait once its units are settled, their process is
+// gone (which ends them here as outcome unknown) or this process let the session go. It ends with the last wait, or with the agent. Started
+// by wait alone, with following set
+func (g *delegations) follow() {
+	a := g.a
+	started := a.aside(func() {
+		ticker := time.NewTicker(ledgerPoll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-a.ctx.Done():
+				g.mu.Lock()
+				g.following = false
+				g.mu.Unlock()
+				return
+			case <-ticker.C:
+			}
+			g.mu.Lock()
+			waiting := maps.Clone(g.waiting)
+			if len(waiting) == 0 {
+				g.following = false
+				g.mu.Unlock()
+				return
+			}
+			g.mu.Unlock()
+			for r, conversation := range waiting {
+				if !a.holds(r) {
+					g.wait(r, "", false)
+					continue
+				}
+				g.owedIn(r, conversation, "", "")
+			}
+		}
+	})
+	if !started {
+		g.mu.Lock()
+		g.following = false
+		g.mu.Unlock()
+	}
+}
+
+// What a unit whose process is gone ends with: its results, and the message and title its session is told
+type ending struct {
+	results        []*entry
+	message, title string
+}
+
+// Endings of the running units of the records the test takes whose process is gone, by id: read before the ledger is locked, as the
+// transcripts and the checkout they quote are slow to read
+func (g *delegations) endings(of func(r *record) bool) map[string]ending {
+	out := map[string]ending{}
+	for _, r := range g.read() {
+		if r.State == "running" && of(r) && !g.ownerAlive(r) {
+			out[r.ID] = endingOf(r, true)
+		}
+	}
+	return out
+}
+
+// Marks a unit whose owner died as outcome unknown with the ending worked out for it, under the ledger's lock; one whose process ended
+// since the endings were read ends without the transcripts and the checkout quoted
+func (g *delegations) abandoned(r *record, ends map[string]ending) {
+	end, ok := ends[r.ID]
+	if !ok {
+		end = endingOf(r, false)
+	}
+	// Nothing more comes of a unit whose process is gone
+	r.State, r.Completed, r.Results, r.Settled = "unknown", time.Now(), end.results, true
+	r.Message, r.Title = end.message, end.title
+}
+
+// Ending of a unit whose owner died, read from its record without changing it: its recorded children kept and the rest unknown, with, when
+// slow reads are allowed, the last lines of each transcript and the state of the checkout it worked in
+func endingOf(kept *record, slow bool) ending {
+	copied := *kept
+	r := &copied
 	reason := "Delegation owner exited before recording a terminal result. Outcome unknown."
 	var results []*entry
 	if len(r.Indexes) > 0 {
@@ -920,12 +1246,17 @@ func (g *delegations) abandoned(r *record) {
 		"inspect evidence before retrying side effects.", last))
 	for _, index := range slices.Sorted(maps.Keys(r.Transcripts)) {
 		lines = append(lines, fmt.Sprintf("Task index %s transcript (may be incomplete): %s", index, r.Transcripts[index]))
+		if !slow {
+			continue
+		}
 		if tail := transcriptTail(r.Transcripts[index]); tail != "" {
 			lines = append(lines, fmt.Sprintf("--- last lines of task %s transcript ---", index), tail, "--- end ---")
 		}
 	}
-	if hint := gitHint(r.Cwd); hint != "" {
-		lines = append(lines, "Owner working tree at recovery: "+hint)
+	if slow {
+		if hint := gitHint(r.Cwd); hint != "" {
+			lines = append(lines, "Owner working tree at recovery: "+hint)
+		}
 	}
 	lines = append(lines, "--- ERROR ---", reason)
 	for _, e := range results {
@@ -936,8 +1267,7 @@ func (g *delegations) abandoned(r *record) {
 			lines = append(lines, "("+e.Error+")")
 		}
 	}
-	r.Message = strings.Join(lines, "\n")
-	r.Title = displayTitle(r, results)
+	return ending{results: results, message: strings.Join(lines, "\n"), title: displayTitle(r, results)}
 }
 
 // Last lines of a transcript, bounded in characters, empty when it can't be read
@@ -959,7 +1289,7 @@ func transcriptTail(path string) string {
 	all := strings.Split(strings.ToValidUTF8(string(data), "�"), "\n")
 	tail := strings.TrimSpace(strings.Join(all[max(0, len(all)-tailLines):], "\n"))
 	if utf8.RuneCountInString(tail) > tailChars {
-		tail = "…" + strs.Tail(tail, tailChars)
+		tail = "..." + strs.Tail(tail, tailChars)
 	}
 	return tail
 }

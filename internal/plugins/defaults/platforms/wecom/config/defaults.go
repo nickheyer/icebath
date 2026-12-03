@@ -19,8 +19,8 @@ func Register(cfg *config.Config) {
 	bot := []config.Setting{
 		{Key: BotID, Title: "Bot id", About: "The id of your bot in WeCom.",
 			Help:    "Leave it and the secret out to make a bot here: icebath then shows an address whose code you scan with WeCom.",
-			Default: "", Zero: "Made here", Env: []string{"WECOM_BOT_ID"}},
-		{Key: Secret, Title: "Secret", About: "The secret of the bot.", Default: "", Secret: true, Zero: "Made here", Env: []string{"WECOM_SECRET"}},
+			Default: "", Empty: true, Env: []string{"WECOM_BOT_ID"}},
+		{Key: Secret, Title: "Secret", About: "The secret of the bot.", Default: "", Secret: true, Empty: true, Env: []string{"WECOM_SECRET"}},
 	}
 	// WeCom shows a reply live in the one stream it has for each message a person sends, which its people expect
 	bot = append(bot, gatewayconfig.Common(Name, "WeCom", gatewayconfig.Has{Off: true, Tier: gatewayconfig.TierLow,
@@ -30,10 +30,10 @@ func Register(cfg *config.Config) {
 			Starts: []string{"ws://", "wss://"}, Env: []string{"WECOM_WEBSOCKET_URL"}, Advanced: true},
 		config.Setting{Key: TextWait, Title: "Text wait", About: "How long to wait for the rest of a message that WeCom sends in parts.",
 			Help:    "WeCom sends a long message, and a file with words, in parts that are taken as one message.",
-			Default: 600 * time.Millisecond, Zero: "No wait", Min: config.Bound(0), Advanced: true},
+			Default: 600 * time.Millisecond, Min: config.Bound(0), Advanced: true},
 		config.Setting{Key: LongTextWait, Title: "Long text wait", About: "How long to wait after a part that filled a whole message of WeCom's.",
 			Help:    "WeCom cuts a long message into parts of about 4000 characters.",
-			Default: 2 * time.Second, Zero: "No wait", Min: config.Bound(0), Advanced: true},
+			Default: 2 * time.Second, Min: config.Bound(0), Advanced: true},
 	)
 	app := []config.Setting{
 		{Key: CorpID, Title: "Organisation id", About: "The id of your organisation in WeCom.",
@@ -53,7 +53,7 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: Listen, Title: "Webhook port", About: "The address and port of this computer that takes WeCom's posts.",
 			Help: "WeCom reaches only public addresses, so a tunnel or a proxy forwards to this one. With none, the API takes the posts " +
 				"at /api/platforms/wecomcallback/events.",
-			Default: "127.0.0.1:8645", Zero: "None", Env: []string{"WECOM_CALLBACK_LISTEN"}, Advanced: true},
+			Default: "127.0.0.1:8651", Empty: true, Env: []string{"WECOM_CALLBACK_LISTEN"}, Advanced: true},
 		config.Setting{Key: Path, Title: "Webhook path", About: "The path of the address that WeCom posts to.",
 			Default: "/wecom/callback", Starts: []string{"/"}, Env: []string{"WECOM_CALLBACK_PATH"}, Advanced: true},
 		config.Setting{Key: APIURL, Title: "Address", About: "The address of WeCom's API.", Default: DefaultAPIURL,

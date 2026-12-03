@@ -1,6 +1,6 @@
 # Japanese words of the example plugin, the template every feature's translation follows
 "Example plugin": "サンプルプラグイン"
-"Asking the example plugin for its greeting…": "サンプルプラグインに挨拶を問い合わせています…"
+"Asking the example plugin for its greeting...": "サンプルプラグインに挨拶を問い合わせています..."
 "The example plugin did not answer. %s": "サンプルプラグインが応答しませんでした。%s"
 "Greeting": "挨拶"
 "Shows how a plugin adds settings of its own": "プラグインが独自の設定を追加する方法を示します"

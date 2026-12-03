@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -35,6 +36,7 @@ func testHome(t *testing.T) (*config.Config, *runner.Runner, *sessions.Sessions)
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
 	stores := sessions.New(cfg, nil)
+	stores.Noticing(server.New(cfg).Notices)
 	points := hooks.New(cfg)
 	shells := terminal.New(cfg, points)
 	toolset := tools.New(cfg, points)
@@ -274,7 +276,7 @@ func TestTheStoreOpensItsFile(t *testing.T) {
 		aside, err := filepath.Glob(path + ".notadb-*.bak")
 		testOK(t, "looking for the file moved aside", err)
 		testSame(t, "the files moved aside", len(aside), 1)
-		told := stores.Registry.Notices("default")
+		told := stores.Registry.Read("default", "")
 		if !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, "moved aside") }) {
 			t.Errorf("what the person was told: expected a notice that the file was moved aside, got %q", told)
 		}
@@ -296,7 +298,7 @@ func TestTheStoreOpensItsFile(t *testing.T) {
 		aside, err := filepath.Glob(path + ".other-version-*.bak")
 		testOK(t, "looking for the file moved aside", err)
 		testSame(t, "the files moved aside", len(aside), 1)
-		told := stores.Registry.Notices("default")
+		told := stores.Registry.Read("default", "")
 		if !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, "another version") }) {
 			t.Errorf("what the person was told: expected a notice that the file was of another version, got %q", told)
 		}

@@ -386,7 +386,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Fetches every store again, the hub saying so until they answer, then reads them
 func (p *page) reload() tea.Cmd {
-	p.hub.Busy("Fetching from every store again…")
+	p.hub.Busy("Fetching from every store again...")
 	cmd := p.read(func() (*secretsv1.SourcesResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &secretsv1.ReloadRequest{Profile: p.profile})
 	}, nil)
@@ -467,7 +467,7 @@ func (p *page) own(name string) Store {
 
 // Runs a change of the stores with the hub saying it waits, then says what it did and reads the stores again
 func (p *page) change(call func() (*secretsv1.ChangeResponse, error), then func() tea.Cmd) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, call, func(response *secretsv1.ChangeResponse) tea.Cmd {
 		cmds := []tea.Cmd{p.hub.Done(response.GetNote()), p.load(nil)}
 		if then != nil {

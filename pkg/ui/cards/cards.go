@@ -130,8 +130,8 @@ func (e *Env) run(cmd tea.Cmd) {
 	}()
 }
 
-// First key of the action the terminal can send, as a legend shows it
-func (e *Env) key(id string) string { return e.Keys.Display(id) }
+// key returns the keys that fire the action, spelled for a legend.
+func (e *Env) key(id string) string { return e.Keys.Reach(id) }
 
 // Text led by the first key of the action, the text alone while the action is unbound
 func (e *Env) keyed(id, text string) string {

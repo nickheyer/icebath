@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -25,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -82,16 +82,32 @@ func (d *Dispatcher) Service() runner.Service {
 		Claims: true}
 }
 
-// Passes over every board every interval of the settings while the service runs, the first a few seconds after it starts
+// Start passes over the boards every interval while one exists. It waits in Await, with no timer, while none exists.
+// The first pass after a board appears waits firstPass.
 func (d *Dispatcher) Start(ctx context.Context, _ *runner.Runner) error {
 	first := true
-	return runner.Every(ctx, func() time.Duration {
-		if first {
-			first = false
-			return firstPass
+	for {
+		if !d.boards.Any() {
+			first = true
+			if !d.boards.Await(ctx) {
+				return nil
+			}
 		}
-		return d.config.GetDuration(kanbanconfig.Interval)
-	}, d.tick)
+		wait := d.config.GetDuration(kanbanconfig.Interval)
+		if first {
+			wait, first = firstPass, false
+		}
+		timer := time.NewTimer(max(wait, time.Second))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+		if err := d.tick(ctx); err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
 }
 
 // One pass over every board that is not archived while the settings let the board start tasks, a board whose file can't be opened passed
@@ -120,6 +136,10 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		// Opening the default board creates it, and a pass must not create a board.
+		if !d.boards.Made(listed.Slug) {
+			continue
+		}
 		store := d.open(listed.Slug)
 		if store == nil {
 			continue
@@ -134,31 +154,30 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 // How long a board whose file can't be opened is passed over while its file stays as it was
 const brokenWait = 5 * time.Minute
 
-// The file of a board as a pass found it: its path, when it changed last and its size, and when that was seen
+// The file of a board as a pass found it: its path, its version and whether it was settled (fsx.Settled), and when that was seen
 type fileState struct {
-	path     string
-	modified time.Time
-	size     int64
-	seen     time.Time
+	path    string
+	version string
+	settled bool
+	seen    time.Time
 }
 
 // Whether the file is as it was
 func (f fileState) same(other fileState) bool {
-	return f.path == other.path && f.modified.Equal(other.modified) && f.size == other.size
+	return f.path == other.path && f.version == other.version
 }
 
 // Store of the board for a pass, nil for one archived meanwhile or whose file can't be opened, which is told once and passed over until
-// its path, its time or its size changes or a while passed
+// its path or its version changes or a while passed; one changed a moment ago is tried on each pass, as a change right after it may keep
+// its version
 func (d *Dispatcher) open(slug string) *board.Store {
 	path := filepath.Join(d.boards.Folder(slug), "kanban.db")
 	now := fileState{path: path, seen: time.Now()}
-	if info, err := os.Stat(path); err == nil {
-		now.modified, now.size = info.ModTime(), info.Size()
-	}
+	now.version, now.settled = fsx.Settled(path)
 	d.mu.Lock()
 	was, skipped := d.broken[slug]
 	d.mu.Unlock()
-	if skipped && was.same(now) && time.Since(was.seen) < brokenWait {
+	if skipped && now.settled && was.settled && was.same(now) && time.Since(was.seen) < brokenWait {
 		return nil
 	}
 	store, err := d.boards.Open(slug)

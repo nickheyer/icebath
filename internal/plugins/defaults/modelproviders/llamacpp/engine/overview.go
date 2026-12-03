@@ -52,7 +52,7 @@ type Overview struct {
 	Folder     string
 	FolderSize int64
 	Free       int64
-	// The server starts by itself, and the model of new chats where it is a local one
+	// The server starts by itself, and the model of new sessions where it is a local one
 	Enabled bool
 	Primary string
 	Jobs    []Job
@@ -101,7 +101,7 @@ func (e *Engine) Overview(ctx context.Context, cfg *config.Config) Overview {
 	return o
 }
 
-// The model of new chats of the profile when its provider is one of the local models of this server, empty otherwise
+// The model of new sessions of the profile when its provider is one of the local models of this server, empty otherwise
 func (e *Engine) primary(cfg *config.Config) string {
 	providerKey, modelKey, ok := e.providers.Primary()
 	if !ok {

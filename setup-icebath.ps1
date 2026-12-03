@@ -1,7 +1,4 @@
-# Builds icebath.exe in this source checkout and publishes it: the checkout on the user PATH, so a terminal runs the program built here,
-# and the stamp in the checkout that tells icebath, its updates and its uninstall that it is one. The publishing is scripts\install.ps1 of
-# this checkout with -Checkout, so it puts the PATH entry where an install of a release would. Any other option goes on to install.ps1,
-# such as -NoModifyPath.
+# Builds icebath.exe in this source checkout and publishes it
 [CmdletBinding(PositionalBinding = $false)]
 param(
     # Build, publish nothing

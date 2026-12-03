@@ -2,8 +2,8 @@ package monitoring
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
 // Name of the event of a model request that asked for a faster tier
@@ -11,7 +11,7 @@ const sped = "icebath.agent.fast"
 
 var (
 	// Faster tiers a request asks for, and how it was served
-	tiers  = []string{agentconfig.SpeedFast, agentconfig.SpeedUltrafast}
+	tiers  = []string{provider.SpeedFast, provider.SpeedUltrafast}
 	served = []string{server.SpeedServed, server.SpeedStandard, server.SpeedRefused}
 )
 

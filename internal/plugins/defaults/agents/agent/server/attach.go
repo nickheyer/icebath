@@ -21,7 +21,7 @@ type seeing struct {
 
 // What whether a model takes images depends on: the model and how the settings say images reach it
 type seeingKey struct {
-	provider, model, input, sees string
+	provider, model, input string
 }
 
 type seen struct {
@@ -33,8 +33,7 @@ type seen struct {
 // the pages of a PDF as images or as their text. Found out once a minute for each model and setting of images at most, as that may ask a
 // model server of this computer, and never for longer than three seconds
 func (a *Agent) takesImages(r *run, settings *config.Config, route provider.Route) bool {
-	key := seeingKey{provider: route.Provider, model: route.Model, input: settings.GetString(agentconfig.ImageInput),
-		sees: settings.GetString(agentconfig.SupportsVision)}
+	key := seeingKey{provider: route.Provider, model: route.Model, input: settings.GetString(agentconfig.ImageInput)}
 	a.seeing.mu.Lock()
 	if found, ok := a.seeing.known[key]; ok && time.Since(found.at) < seenFor {
 		a.seeing.mu.Unlock()

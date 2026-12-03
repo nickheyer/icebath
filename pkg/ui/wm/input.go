@@ -54,6 +54,10 @@ func regionOf(f Box, x, y int) region {
 
 // Fires the action the keymap binds the key to in the contexts of the overlay or the focused card, else hands the key over as text
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	// The interrupt key copies a mouse sweep still held, like any other selection.
+	if m.sel != nil && m.sel.moved && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "interrupt") {
+		return m.endSelection()
+	}
 	m.sel = nil
 	target := m.overlay
 	if target == nil {
@@ -63,7 +67,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.leaderKey(target, msg)
 	}
 	if m.startsLeader(target, msg) {
-		return m.beginLeader()
+		m.leader.key = msg
+		return m.beginLeader(target)
 	}
 	// The palette key pressed again in an empty palette is meant for the window under it, a program in a terminal that uses the key itself
 	if p, open := m.Overlay().(*Palette); open && p.Query() == "" && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "palette") {
@@ -417,6 +422,9 @@ func (m *Model) press(msg tea.MouseClickMsg, sx, sy int) tea.Cmd {
 			return tea.Batch(m.focusEntry(e), m.fireAt(e, id))
 		}
 	}
+	if reg == rTitle && mo.Button == tea.MouseLeft && e.lineAction != "" && sx >= e.lineX0 && sx < e.lineX1 {
+		return tea.Batch(m.focusEntry(e), m.fireAt(e, e.lineAction))
+	}
 	if mo.Button == tea.MouseMiddle || (reg == rClose && mo.Button == tea.MouseLeft) {
 		if !closable(e.card) {
 			return m.nudge()
@@ -478,6 +486,14 @@ func (m *Model) pressBar(at barSpot) tea.Cmd {
 		return m.CloseWorkspace()
 	case barChip:
 		return m.Switch(at.i)
+	case barSession, barChild:
+		if m.sessionOpen != nil && at.i < len(m.sessions) {
+			return m.sessionOpen(m.sessions[at.i].key)
+		}
+	case barMore:
+		if m.sessionMore != "" {
+			return m.Fire(m.sessionMore)
+		}
 	}
 	return nil
 }
@@ -594,6 +610,7 @@ func (m *Model) drag(sx, sy int) tea.Cmd {
 func (m *Model) release(msg tea.MouseReleaseMsg, sx, sy int) tea.Cmd {
 	if m.resizer != nil {
 		m.resizer = nil
+		m.reshape()
 		return m.wake()
 	}
 	if h := m.held; h != nil {
@@ -1006,6 +1023,49 @@ func (m *Model) endSelection() tea.Cmd {
 	n := strings.Count(text, "\n") + 1
 	label := lang.N(n, "Copied %d line.", "Copied %d lines.", n)
 	return tea.Batch(clip.Copy(text), m.Toast(label, Success, 0))
+}
+
+// front returns the overlay or the focused window, and the card it shows now.
+func (m *Model) front() (*entry, Card) {
+	target := m.overlay
+	if target == nil {
+		target = m.focused()
+	}
+	if target == nil {
+		return nil, nil
+	}
+	return target, inner(target.card)
+}
+
+// CopySelection copies the front window's selection, and reports false when it has none.
+func (m *Model) CopySelection() (tea.Cmd, bool) {
+	e, c := m.front()
+	copier, ok := c.(Copier)
+	if !ok {
+		return nil, false
+	}
+	cmd, copied := copier.CopySelection()
+	if copied {
+		e.dirty = true
+	}
+	return cmd, copied
+}
+
+// selectAll selects all the front window's text, when it has text to select.
+func (m *Model) selectAll() tea.Cmd {
+	e, c := m.front()
+	if s, ok := c.(Selector); ok {
+		s.SelectAll()
+		e.dirty = true
+	}
+	return m.wake()
+}
+
+// selects reports whether the front window selects all its text on the select-all command.
+func (m *Model) selects() bool {
+	_, c := m.front()
+	_, ok := c.(Selector)
+	return ok
 }
 
 // Text currently swept with the time now, else the text the last sweep copied with when it ended; empty when nothing was swept

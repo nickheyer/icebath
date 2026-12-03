@@ -51,7 +51,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Security guidance",
 		Short:   "Warn the agent of dangerous code it writes",
 		Slash:   []string{"security-guidance"},
-		Usage:   "[@profile] [status|on|off|mode|rules|rule|scan …]",
+		Usage:   "[@profile] [status|on|off|mode|rules|rule|scan ...]",
 		Actions: guidanceKeys,
 		Where:   map[string]string{guidanceContext: "Security guidance"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -146,7 +146,7 @@ func (p *page) open(words string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading security guidance…")
+				p.hub.Busy("Reading security guidance...")
 				return tea.Batch(p.options.Load(nil), p.load())
 			},
 			"securityguidance.scan": func(*cards.List, int) tea.Cmd { return p.scan() },
@@ -157,7 +157,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading security guidance…")
+	p.hub.Busy("Reading security guidance...")
 	cmds := []tea.Cmd{cmd, p.options.Load(nil), p.load()}
 	if words != "" {
 		cmds = append(cmds, p.command(words))
@@ -285,7 +285,7 @@ func (p *page) load() tea.Cmd {
 // Turns one pattern on or off
 func (p *page) toggle(rule *securityguidancev1.Rule) tea.Cmd {
 	on := !rule.GetOn()
-	p.hub.Busy("Changing the pattern…")
+	p.hub.Busy("Changing the pattern...")
 	return tui.Call(p.hub, func() (*securityguidancev1.RuleResponse, error) {
 		return p.service.Rule(p.kit.Env.Ctx, &securityguidancev1.RuleRequest{Profile: p.profile, Name: rule.GetName(), On: on})
 	}, func(*securityguidancev1.RuleResponse) tea.Cmd {
@@ -299,10 +299,10 @@ func (p *page) toggle(rule *securityguidancev1.Rule) tea.Cmd {
 
 // Asks for a file of the computer of the server and shows the patterns it holds with the guidance they give
 func (p *page) scan() tea.Cmd {
-	field := cards.Field{Label: "File", Help: "A file of the computer icebath runs on, such as ~/project/app.py."}
+	field := cards.Field{Label: "File", Help: "A file of the computer icebath runs on."}
 	return p.kit.Ask(p.hub, "Scan a file", field, "Scan", func(text string) tea.Cmd {
 		path := strings.TrimSpace(text)
-		p.hub.Busy("Looking at " + path + "…")
+		p.hub.Busy("Looking at " + path + "...")
 		return tui.Call(p.hub, func() (*securityguidancev1.ScanResponse, error) {
 			return p.service.Scan(p.kit.Env.Ctx, &securityguidancev1.ScanRequest{Profile: p.profile, Path: path})
 		}, func(response *securityguidancev1.ScanResponse) tea.Cmd {

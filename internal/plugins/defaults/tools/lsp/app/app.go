@@ -122,7 +122,6 @@ func (p *page) open(argument string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search language servers",
 		Intro:   p.intro,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -162,7 +161,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"hub.remove": func(l *cards.List, i int) tea.Cmd { return p.remove(l, p.rows[i]) },
 			"hub.add":    func(*cards.List, int) tea.Cmd { return p.add() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the language servers…")
+				p.hub.Busy("Reading the language servers...")
 				return tea.Batch(p.read(func() tea.Cmd {
 					p.hub.Quiet()
 					return nil
@@ -519,7 +518,7 @@ func (p *page) forget(l *cards.List, srv *lspv1.Server) tea.Cmd {
 		text = "Remove " + srv.GetId() + "? The program it runs stays on this computer."
 	}
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Removing " + srv.GetId() + "…")
+		p.hub.Busy("Removing " + srv.GetId() + "...")
 		return tui.Call(p.hub, func() (*lspv1.RemoveResponse, error) {
 			return p.service.Remove(p.kit.Env.Ctx, &lspv1.RemoveRequest{Profile: p.profile, Server: srv.GetId()})
 		}, func(*lspv1.RemoveResponse) tea.Cmd {
@@ -531,7 +530,7 @@ func (p *page) forget(l *cards.List, srv *lspv1.Server) tea.Cmd {
 
 // Stops the servers that run for the profile
 func (p *page) stop(*cards.List) tea.Cmd {
-	p.hub.Busy("Stopping the language servers…")
+	p.hub.Busy("Stopping the language servers...")
 	return tui.Call(p.hub, func() (*lspv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &lspv1.StopRequest{Profile: p.profile})
 	}, func(r *lspv1.StopResponse) tea.Cmd {
@@ -548,7 +547,7 @@ func (p *page) trust(l *cards.List) tea.Cmd {
 	folders := strings.Join(p.status.GetSkipped(), ", ")
 	l.Confirm(cards.Question{Text: "Trust " + folders + "? Language servers may then run the project's own programs there.", Verb: "Trust"},
 		func() tea.Cmd {
-			p.hub.Busy("Trusting the folders…")
+			p.hub.Busy("Trusting the folders...")
 			return tui.Call(p.hub, func() (*lspv1.TrustResponse, error) {
 				return p.service.Trust(p.kit.Env.Ctx, &lspv1.TrustRequest{Profile: p.profile})
 			}, func(r *lspv1.TrustResponse) tea.Cmd {

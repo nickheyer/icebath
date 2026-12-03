@@ -5,7 +5,7 @@ const (
 	Key = "kanban"
 	// The agent may list, add, link and unblock tasks
 	Tools = Key + ".tools"
-	// A task made from a chat is followed by that chat
+	// A task made in a session or a chat app is followed there
 	Follow = Key + ".follow"
 	// A worker that stops before it handed its task back is sent back
 	StopNudge = Key + ".stop_nudge"

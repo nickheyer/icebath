@@ -248,8 +248,9 @@ func (b *searchBar) CursorX() int {
 	return 3 + caret
 }
 
-// Row at width with the count at the right, lit as a field while it takes typing and its list has the keys
-func (b *searchBar) View(w int, count string, placeholder string, keyed bool, t theme.Theme) string {
+// Row at width with the count at the right, lit as a field while it takes typing and its list has the keys: the search glyph and what was
+// typed, the glyph alone while nothing was
+func (b *searchBar) View(w int, count string, keyed bool, t theme.Theme) string {
 	glyph := t.Glyphs.Search
 	base := lipgloss.NewStyle()
 	lit := b.active && keyed
@@ -263,9 +264,6 @@ func (b *searchBar) View(w int, count string, placeholder string, keyed bool, t 
 	b.room = max(w-3-ansi.StringWidth(right)-1, 1)
 	query, _ := b.input().Line(b.room)
 	text := base.Foreground(t.Text).Render(query)
-	if b.Query() == "" {
-		text = base.Foreground(t.TextDim).Render(placeholder)
-	}
 	mark := t.TextDim
 	if lit || b.Query() != "" {
 		mark = t.Accent

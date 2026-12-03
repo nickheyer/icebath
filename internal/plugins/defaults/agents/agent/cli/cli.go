@@ -28,7 +28,6 @@ import (
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -84,7 +83,7 @@ func Register(registry *cli.Registry, launches *launch.Registry, signins *provid
 	signins.Register(chooser{})
 }
 
-// The profile's provider of new sessions, which auth logout clears with the last login of the provider it names
+// The profile's provider of new sessions, which signing out clears with the last account of the provider it names
 type chooser struct{}
 
 func (chooser) SignIns() []credentials.SignIn { return nil }
@@ -95,7 +94,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{c.chat(conn)}
 }
 
-// What a chat run is asked to do
+// What a run of the chat command is asked to do
 type options struct {
 	query, queryFile, oneshot, usageFile, format, image string
 	model, provider, reasoning, resume, continued, in   string
@@ -205,18 +204,23 @@ func (c commands) chat(conn *connect.Client) *cobra.Command {
 	return cmd
 }
 
-// Runs the chat inside the work the features do around a launch, such as the worktree of -w, its lines kept off the standard output of a
+// Runs the session inside the work the features do around a launch, such as the worktree of -w, its lines kept off the standard output of a
 // run that prints only its reply or JSON there
 func (c commands) around(cmd *cobra.Command, conn *connect.Client, o options, given launch.Given) error {
+	ctx := cmd.Context()
 	if given.Has("-w") && o.in != "" {
-		// The worktree is made of the repository --in names, and the session works in it
-		dir, err := folder(o.in)
+		// The worktree is made of the repository --in names, and the session works in it; the process keeps its own folder
+		dir, err := folder(ctx, o.in)
 		if err != nil {
 			return err
 		}
-		if err := os.Chdir(dir); err != nil {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			if err == nil {
+				err = fmt.Errorf("%s is no folder", dir)
+			}
 			return fmt.Errorf("icebath can't work in %s, the folder --in names. %s", o.in, agentprompt.Cause(err, "open"))
 		}
+		ctx = launch.WithFolder(ctx, dir)
 		o.in = ""
 	}
 	cmd.SetOut(cmd.OutOrStdout())
@@ -225,7 +229,7 @@ func (c commands) around(cmd *cobra.Command, conn *connect.Client, o options, gi
 		os.Stdout = os.Stderr
 		defer func() { os.Stdout = stdout }()
 	}
-	return c.launch.Around(cmd.Context(), conn, given, func(ctx context.Context) error {
+	return c.launch.Around(ctx, conn, given, func(ctx context.Context) error {
 		return run(ctx, conn, cmd, o, given, c.asked)
 	})
 }
@@ -257,7 +261,7 @@ func run(ctx context.Context, conn *connect.Client, cmd *cobra.Command, o option
 	if o.format == "stream-json" {
 		o.quiet = true
 	}
-	dir, err := folder(o.in)
+	dir, err := folder(ctx, o.in)
 	if err != nil {
 		return err
 	}
@@ -270,7 +274,7 @@ func run(ctx context.Context, conn *connect.Client, cmd *cobra.Command, o option
 	asked.Hold(session.GetId(), session.GetProfile())
 	r := &runner{o: o, agents: agents, sessions: sessions, id: session.GetId(), out: cmd.OutOrStdout(), errs: cmd.ErrOrStderr(), started: time.Now(),
 		launch: o.launch(cmd, given), asked: asked}
-	// The replies print as the profile's settings of the command line chat say
+	// The replies print as the profile's settings of command line sessions say
 	r.print = printing(ctx, configv1connect.NewConfigServiceClient(conn), session.GetProfile(), r.out, r.errs)
 	r.profile.Store(new(session.GetProfile()))
 	r.current.Store(new(session.GetId()))
@@ -355,9 +359,12 @@ func (e exit) with(cmd *cobra.Command, message string) error {
 	return e
 }
 
-// Folder the session works in: the one --in names, else this one
-func folder(in string) (string, error) {
+// Folder the session works in: the one --in names, else the one the launch works in, such as the worktree -w made, else this process's
+func folder(ctx context.Context, in string) (string, error) {
 	if in == "" {
+		if dir := launch.Folder(ctx); dir != "" {
+			return dir, nil
+		}
 		return os.Getwd()
 	}
 	dir, err := filepath.Abs(in)
@@ -401,7 +408,7 @@ func (o *options) session(ctx context.Context, sessions sessionsv1connect.Sessio
 		ref = title
 	}
 	if ref != "" {
-		found, err := sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Profile: picked.Picked(ctx), Ref: ref, Tip: true})
+		found, err := sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: ref, Tip: true})
 		if err == nil {
 			return found.GetSession(), nil
 		}
@@ -409,16 +416,16 @@ func (o *options) session(ctx context.Context, sessions sessionsv1connect.Sessio
 			return nil, err
 		}
 	}
-	made, err := sessions.Create(ctx, &sessionsv1.CreateRequest{Profile: picked.Picked(ctx), Directory: dir, Source: source, Title: title})
+	made, err := sessions.Create(ctx, &sessionsv1.CreateRequest{Directory: dir, Source: source, Title: title})
 	if err != nil {
 		return nil, err
 	}
 	return made.GetSession(), nil
 }
 
-// Lists the tools a chat would have, by name, or their toolsets
+// Lists the tools a session would have, by name, or their toolsets
 func list(ctx context.Context, conn *connect.Client, out io.Writer, sets bool) error {
-	listed, err := toolsv1connect.NewToolServiceClient(conn).List(ctx, &toolsv1.ListRequest{Profile: picked.Picked(ctx)})
+	listed, err := toolsv1connect.NewToolServiceClient(conn).List(ctx, &toolsv1.ListRequest{})
 	if err != nil {
 		return err
 	}
@@ -497,7 +504,7 @@ func (r *runner) run(parent context.Context, conn *connect.Client, query string)
 
 // Sends the query once the session is watched, and follows the turn it starts to its end
 func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query string) error {
-	stream, err := r.agents.Watch(ctx, &agentv1.WatchRequest{SessionId: r.id, Client: "cli-" + fmt.Sprint(os.Getpid()), Profile: r.on()})
+	stream, err := r.agents.Watch(ctx, &agentv1.WatchRequest{SessionId: r.id, Profile: r.on()})
 	if err != nil {
 		return err
 	}
@@ -515,7 +522,7 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 	}
 	r.before, r.spent, r.helped, r.spentOn = len(got.GetMessages()), got.GetSession().GetUsage(), got.GetSession().GetHelpers(), r.id
 	r.profile.Store(new(got.GetSession().GetProfile()))
-	// The model and effort of this launch, held by the session as the rows of This chat hold them
+	// The model and effort of this launch, held by the session as the rows of This session hold them
 	if err := r.hold(ctx); err != nil {
 		return err
 	}
@@ -566,7 +573,7 @@ func graceOf(ctx context.Context, settings configv1connect.ConfigServiceClient, 
 	return grace
 }
 
-// Holds the session to the model, provider and reasoning effort the launch names, through the functions the rows of This chat use
+// Holds the session to the model, provider and reasoning effort the launch names, through the functions the rows of This session use
 func (r *runner) hold(ctx context.Context) error {
 	if r.o.model != "" || r.o.provider != "" {
 		// Nobody answers a question of the run before its query goes, so a model the guards warn of is refused as a run nobody watches

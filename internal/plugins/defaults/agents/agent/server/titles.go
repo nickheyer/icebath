@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -15,14 +16,32 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
 // Longest account of a failed title shown
 const failureChars = 220
 
+// titleParts returns what a title is made from: the typed words with each paste's chip label taken out, and the first paste's text.
+// A message sent with no chip is its own words, with no paste.
+func titleParts(display, text string) (string, string) {
+	if display == "" {
+		return text, ""
+	}
+	folded, ok := cards.Unfolded(display, text)
+	if !ok {
+		return display, ""
+	}
+	typed := display
+	for _, paste := range folded {
+		typed = strings.Replace(typed, paste.Label, " ", 1)
+	}
+	return strings.TrimSpace(typed), folded[0].Text
+}
+
 // Names the session from the message the user sent: an instant title from its first line now, then one the title model writes. The first
 // message always tries; the second and third try again while the title is only the instant one; later ones only while it has none
-func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *auxiliary.Client, route provider.Route, message string) {
+func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *auxiliary.Client, route provider.Route, message, preview string) {
 	// A message that loads skills is titled as the user typed it, the slash command and its instruction
 	if described, ok := skills.Describe(message, " "); ok {
 		message = described
@@ -31,6 +50,7 @@ func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *au
 	if a.references != nil {
 		message = a.references.Stripped(aux.Config, message)
 	}
+	pasted := strings.TrimSpace(preview) != ""
 	history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
 	if err != nil {
 		return
@@ -46,14 +66,19 @@ func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *au
 		return
 	}
 	upgraded := session.GetTitle() != "" && sessions.TitleRank(session.GetTitleSource()) > sessions.TitleRank(sessions.TitleDerived)
-	if turns > 1 && (upgraded || turns > 3 && session.GetTitle() != "") || !sessions.Titleable(message) {
+	// A paste with no typed words still titles the session
+	if turns > 1 && (upgraded || turns > 3 && session.GetTitle() != "") || !sessions.Titleable(message) && !pasted {
 		return
 	}
 	task := auxiliary.Task{Name: sessions.TitleTask}
 	if !aux.Config.GetBool(task.Key(sessions.TitleEnabled)) {
 		return
 	}
-	if derived := sessions.DeriveTitle(message, ""); derived != "" {
+	// A session titled from its first message keeps that title unless retitling is on
+	if turns > 1 && session.GetTitle() != "" && !aux.Config.GetBool(task.Key(sessions.TitleRetitle)) {
+		return
+	}
+	if derived := sessions.DeriveTitle(message, preview); derived != "" {
 		if stored, err := store.SetTitle(ctx, r.sessionID(), derived, sessions.TitleDerived); err != nil {
 			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Instant title failed")
 		} else if stored != "" {
@@ -68,7 +93,7 @@ func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *au
 		ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		defer cancel()
 		defer context.AfterFunc(a.ctx, cancel)()
-		a.upgradeTitle(ctx, r, store, aux, route, message)
+		a.upgradeTitle(ctx, r, store, aux, route, message, preview)
 	}
 	if route.Local && sharesEndpoint(aux, task, route) {
 		r.mu.Lock()
@@ -79,21 +104,21 @@ func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *au
 	a.aside(upgrade)
 }
 
-// Whether the title model would run on the turn's own local server, which then serves the turn first
+// Whether the title model would run on the turn's own local server, which then serves the turn first: on the provider of the turn, the
+// helper task naming none of its own
 func sharesEndpoint(aux *auxiliary.Client, task auxiliary.Task, route provider.Route) bool {
 	pinned := strings.TrimSpace(aux.Config.GetString(task.Key(auxiliaryconfig.Provider)))
-	base := strings.TrimRight(strings.TrimSpace(aux.Config.GetString(task.Key(auxiliaryconfig.BaseURL))), "/")
-	sameProvider := pinned == "" || pinned == auxiliaryconfig.Auto || pinned == auxiliaryconfig.Main || pinned == route.Provider
-	return sameProvider && (base == "" || base == strings.TrimRight(route.BaseURL, "/"))
+	return pinned == "" || pinned == auxiliaryconfig.Auto || pinned == auxiliaryconfig.Main || pinned == route.Provider
 }
 
 // Writes the title the model gives, taking a numbered one when another session holds it, and tells the watchers
-func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, aux *auxiliary.Client, route provider.Route, message string) {
+func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, aux *auxiliary.Client, route provider.Route, message,
+	preview string) {
 	session, err := store.Get(ctx, r.sessionID())
 	if err != nil || session.GetTitle() != "" && sessions.TitleRank(session.GetTitleSource()) > sessions.TitleRank(sessions.TitleDerived) {
 		return
 	}
-	request := sessions.TitleRequest{Message: message}
+	request := sessions.TitleRequest{Message: message, Preview: preview}
 	task := auxiliary.Task{Name: sessions.TitleTask}
 	if aux.Config.GetBool(task.Key(sessions.TitlePreferFast)) && route.Model != "" {
 		if pinned := aux.Config.GetString(task.Key(auxiliaryconfig.Provider)); pinned == "" || pinned == auxiliaryconfig.Auto || pinned == auxiliaryconfig.Main {
@@ -107,14 +132,14 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 	title, source, err := sessions.GenerateTitle(ctx, aux, request)
 	if err != nil {
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Title generation failed")
-		detail := strs.Fit(strs.Line(maskedFailure(err.Error())), failureChars, "…")
+		detail := strs.Fit(strs.Line(maskedFailure(err.Error())), failureChars, "...")
 		r.mu.Lock()
 		a.notify(r, "⚠ The helper model could not name this session: "+strings.TrimSuffix(cmp.Or(detail, "no reason given"), ".")+
 			". Check its model with /settings session titles.")
 		r.mu.Unlock()
 	}
 	if title == "" {
-		title, source = sessions.DeriveTitle(message, ""), sessions.TitleDerived
+		title, source = sessions.DeriveTitle(message, preview), sessions.TitleDerived
 	}
 	if title == "" {
 		return
@@ -136,9 +161,45 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 	}
 }
 
-// Tells the watchers the session's new title
+// Tells the watchers the session's new title, once for each change
 func (a *Agent) titled(r *run, title string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if title == r.title {
+		return
+	}
+	r.title = title
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Title{Title: title}})
+}
+
+// Tells the watchers of each session this process runs the titles changed in the store, whoever changed them, such as a person renaming
+// the session from the sessions list, until icebath closes
+func (a *Agent) followTitles() {
+	store, err := a.store()
+	if err != nil {
+		return
+	}
+	changes, stop := store.Subscribe()
+	defer stop()
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case ids, ok := <-changes:
+			if !ok {
+				return
+			}
+			runs := a.held()
+			if len(ids) > 0 {
+				runs = slices.DeleteFunc(runs, func(r *run) bool { return !slices.Contains(ids, r.sessionID()) })
+			}
+			for _, r := range runs {
+				if session, err := store.Get(a.ctx, r.sessionID()); err == nil {
+					a.titled(r, session.GetTitle())
+					// A surface changed in the store, such as by a hand-over to a chat app, is the run's too
+					a.surfaced(r, surfaceOf(session))
+				}
+			}
+		}
+	}
 }

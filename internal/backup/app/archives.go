@@ -7,9 +7,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/app/known"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	backupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -29,13 +31,14 @@ const (
 // The list of archives: each with when and why it was taken, its size and who signed it, then the rows that take one, bring one in from a
 // file, check the databases and open the snapshots
 type archives struct {
-	kit     *tui.Kit
-	service backupv1connect.BackupServiceClient
-	hub     *cards.Hub
-	list    *cards.List
-	listed  *backupv1.ArchivesResponse
-	loaded  bool
-	err     error
+	kit      *tui.Kit
+	service  backupv1connect.BackupServiceClient
+	profiles profilev1connect.ProfileServiceClient
+	hub      *cards.Hub
+	list     *cards.List
+	listed   *backupv1.ArchivesResponse
+	loaded   bool
+	err      error
 }
 
 func (a *archives) open() tea.Cmd {
@@ -115,7 +118,7 @@ func (a *archives) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				a.hub.Busy("Reading the archives…")
+				a.hub.Busy("Reading the archives...")
 				return a.load()
 			},
 		},
@@ -123,7 +126,7 @@ func (a *archives) open() tea.Cmd {
 	a.list.ToggleDetail()
 	hub, cmd := a.kit.Show(Screen, a.list)
 	a.hub = hub
-	a.hub.Busy("Reading the archives…")
+	a.hub.Busy("Reading the archives...")
 	return tea.Batch(cmd, a.load())
 }
 
@@ -325,10 +328,9 @@ func confirm(r *restoring, question string) tea.Cmd {
 
 // Asks the file of an archive from anywhere on this computer, then what of it to write back
 func (a *archives) bring() tea.Cmd {
-	field := cards.Field{ID: "file", Label: "File", Path: cards.PathFile, Help: "The archive, such as ~/Downloads/icebath-backup.zip. Tab " +
-		"completes it.", Required: true}
+	field := cards.Field{ID: "file", Label: "Archive", Path: cards.PathFile, Required: true}
 	return a.kit.Ask(a.hub, "Restore from a file", field, "Next", func(text string) tea.Cmd {
-		a.hub.Busy("Reading the archive…")
+		a.hub.Busy("Reading the archive...")
 		return tui.Call(a.hub, func() (*backupv1.Done, error) {
 			return verified(a.kit, a.service, &backupv1.VerifyRequest{Path: text})
 		}, func(done *backupv1.Done) tea.Cmd {
@@ -364,28 +366,36 @@ func verified(kit *tui.Kit, service backupv1connect.BackupServiceClient, request
 	return done, nil
 }
 
-// Asks what a backup holds and where it goes, then takes it on a job page
+// take asks what a backup has and where it goes, then takes it on a job page.
+// The profiles are picked from this installation's profiles, read off the UI loop first.
 func (a *archives) take() tea.Cmd {
-	var form *cards.Form
-	form = cards.NewForm(a.kit.Env, cards.FormSpec{
-		Title: "Take a backup",
-		Fields: []cards.Field{
-			{ID: "profiles", Label: "Profiles", Help: "Names split by commas. Leave it empty to back up every profile."},
-			{ID: "alone", Label: "Leave out what profiles share", Kind: cards.FieldBool, Value: "false",
-				Help: "For a profile to bring into another installation."},
-			{ID: "bare", Label: "Leave out keys and passwords", Kind: cards.FieldBool, Value: "false",
-				Help: "So the archive can be handed on safely."},
-			{ID: "file", Label: "File", Path: cards.PathFile, More: true,
-				Help: "Where to save it. Leave it empty to save it in the folder of archives."},
-		},
-		Submit: "Take it",
-		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
-			request := &backupv1.CreateRequest{Profiles: listed(values["profiles"]), Alone: values["alone"] == "true",
-				Bare: values["bare"] == "true", Output: strings.TrimSpace(values["file"])}
-			return tea.Batch(a.hub.Finish(form), a.create(request))
-		},
+	a.hub.Busy("Reading the profiles...")
+	return tui.Async(func() func() tea.Cmd {
+		choices := known.Profiles(a.kit.Env.Ctx, a.profiles)
+		return func() tea.Cmd {
+			a.hub.Quiet()
+			var form *cards.Form
+			form = cards.NewForm(a.kit.Env, cards.FormSpec{
+				Title: "Take a backup",
+				Fields: []cards.Field{
+					{ID: "profiles", Label: "Profiles", Kind: cards.FieldList, Choices: choices, Adding: "Add a profile",
+						Help: "Every profile when none is picked."},
+					{ID: "alone", Label: "Skip shared parts", Kind: cards.FieldBool, Value: "false",
+						Help: "For a profile to bring into another installation."},
+					{ID: "bare", Label: "Skip secrets", Kind: cards.FieldBool, Value: "false",
+						Help: "So the archive can be handed on safely."},
+					{ID: "file", Label: "File", Path: cards.PathFile, More: true},
+				},
+				Submit: "Take it",
+				Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
+					request := &backupv1.CreateRequest{Profiles: cards.ItemsOf(values["profiles"]), Alone: values["alone"] == "true",
+						Bare: values["bare"] == "true", Output: strings.TrimSpace(values["file"])}
+					return tea.Batch(a.hub.Finish(form), a.create(request))
+				},
+			})
+			return a.hub.Push(form)
+		}
 	})
-	return a.hub.Push(form)
 }
 
 // Takes the backup on a job page, the archive's path the last line
@@ -474,7 +484,7 @@ func tone(signer string) tui.Tone {
 }
 
 func (a *archives) remove(one *backupv1.Archive) tea.Cmd {
-	a.hub.Busy("Removing " + one.GetName() + "…")
+	a.hub.Busy("Removing " + one.GetName() + "...")
 	return tui.Call(a.hub, func() (*backupv1.RemoveResponse, error) {
 		return a.service.Remove(a.kit.Env.Ctx, &backupv1.RemoveRequest{Path: one.GetPath()})
 	}, func(*backupv1.RemoveResponse) tea.Cmd {

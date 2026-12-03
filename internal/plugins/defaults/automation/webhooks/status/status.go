@@ -32,7 +32,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if ask.Depth == status.Brief {
 			return nil
 		}
-		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Webhooks", Value: "None", Mark: status.Off}}}}
+		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Webhooks", Mark: status.Off}}}}
 	}
 	listener := r.hooks.Listener(cfg)
 	row := status.Row{Label: "Webhooks", Value: strs.Count(len(hooks), "webhook"), Mark: status.Good}

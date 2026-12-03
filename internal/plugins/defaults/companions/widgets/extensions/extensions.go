@@ -21,7 +21,7 @@ import (
 // How often the app asks a widget shown to refresh, each fetching anew only once the refresh of its settings passed
 const tick = 30 * time.Second
 
-// The weather and the ticker, alpha's built-in widgets, beside the chat by the very model of an extension's widget: the app lists them,
+// The weather and the ticker, alpha's built-in widgets, beside the window by the very model of an extension's widget: the app lists them,
 // opens them by their slash commands and refreshes them as it does any other
 type widgets struct {
 	fetcher *service.Service
@@ -85,7 +85,7 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 			}
 			return encode(s)
 		case *protocolv1.WidgetInput:
-			// Beside the chat they take no keys; one handed a key all the same stays as it was
+			// Beside the window they take no keys; one handed a key all the same stays as it was
 			return &protocolv1.WidgetState{State: asked.GetState(), Open: true}, nil
 		case *protocolv1.WidgetRender:
 			s, err := decode(asked.GetState())

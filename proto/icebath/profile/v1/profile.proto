@@ -7,16 +7,10 @@ service ProfileService {
   rpc Show(ShowRequest) returns (ShowResponse);
   rpc Create(CreateRequest) returns (CreateResponse);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
-  // Runs this server on a profile, or makes it the profile a new icebath opens with
-  rpc Use(UseRequest) returns (UseResponse);
   // Renames a profile, or sets the name the default profile shows
   rpc Rename(RenameRequest) returns (RenameResponse);
   // Reads, sets, or has the helper model write what profiles are good at
   rpc Describe(DescribeRequest) returns (DescribeResponse);
-  // Removes again what features keep of a deleted profile
-  rpc PurgeIdentity(PurgeIdentityRequest) returns (PurgeIdentityResponse);
-  // Moves again what features keep under a renamed profile's old name
-  rpc MigrateIdentity(MigrateIdentityRequest) returns (MigrateIdentityResponse);
   // Archive of a profile without its credentials
   rpc Export(ExportRequest) returns (ExportResponse);
   rpc Import(ImportRequest) returns (ImportResponse);
@@ -29,36 +23,41 @@ service ProfileService {
   rpc Info(InfoRequest) returns (InfoResponse);
   // Gives a profile every skill that comes with icebath, or only the essential ones
   rpc Bundled(BundledRequest) returns (BundledResponse);
-  // Has a profile keep pulling what the profile in use imports from other agents, or stop
+  // Has a profile keep pulling what the terminal's profile imports from other agents, or stop
   rpc SyncImports(SyncImportsRequest) returns (SyncImportsResponse);
-  // Marks the window that asks as working on its profile for as long as the stream is open, so no other window deletes that profile without
-  // saying so, and tells the window when its profile was renamed or deleted. A window that ends, however it ends, stops counting
+  // Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
+  // saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
   rpc Attend(AttendRequest) returns (stream AttendResponse);
+  // Checks that the terminal that asks can be on the profile and says how it stands; the terminal names it from its next request on.
+  // Nothing else of the server changes
+  rpc Switch(SwitchRequest) returns (SwitchResponse);
+  // Makes a profile the one a new terminal opens with
+  rpc SetOpening(SetOpeningRequest) returns (SetOpeningResponse);
 }
 
 message AttendRequest {
-  // Profile the window works on, the one its window names when empty
+  // Profile the terminal is on, the one its requests name when empty
   string profile = 1;
 }
 
-// What became of the profile a window works on
+// What became of the profile a terminal is on
 message AttendResponse {
   oneof change {
-    // It was renamed to this name, which the window works on from now on
+    // It was renamed to this name, which the terminal is on from now on
     string renamed = 1;
-    // It was deleted, and the window works on the default profile from now on
+    // It was deleted, and the terminal is on the default profile from now on
     bool deleted = 2;
   }
 }
 
 message Profile {
   string name = 1;
-  // The profile the window that asks works on, the one this server has in use for a caller that names no window
+  // The profile the terminal that asks is on, the one the server started on for a caller that names no terminal
   bool active = 2;
   // The profile that is always there and can't be deleted
   bool default = 3;
   string path = 4;
-  // The profile a new icebath opens with when nothing picks one
+  // The profile a new terminal opens with when nothing picks one
   bool sticky = 5;
   string model = 6;
   string provider = 7;
@@ -79,15 +78,18 @@ message Profile {
   bool bundled = 19;
   // It keeps pulling what another profile imports from other agents
   bool sync_imports = 20;
-  // Windows of this computer working on it now, besides the one that asks
+  // Terminals on it now, counted across every process of the settings folder, besides the one that asks
   int32 windows = 21;
+  // Why no terminal can be on it, such as a folder made by hand under a name no profile can have; empty when one can. It can still be
+  // renamed and deleted
+  string unusable = 22;
 }
 
 message ListRequest {}
 
 message ListResponse {
   repeated Profile profiles = 1;
-  // Profile the window that asks works on, the one this server has in use for a caller that names no window
+  // Profile the terminal that asks is on, the one the server started on for a caller that names no terminal
   string active = 2;
 }
 
@@ -101,7 +103,7 @@ message ShowResponse {
 
 message CreateRequest {
   string name = 1;
-  // Profile whose settings the new one starts with, the one in use when clone is set and this is empty
+  // Profile whose settings the new one starts with, the terminal's when clone is set and this is empty
   string from = 2;
   bool clone = 3;
   // Copies every file of the source but its history
@@ -112,7 +114,7 @@ message CreateRequest {
   bool no_skills = 7;
   string description = 8;
   string soul = 9;
-  // Takes no keys, sign-ins or model: from the profile in use for a fresh one, from the source for a copy
+  // Takes no keys, sign-ins or model: from the terminal's profile for a fresh one, from the source for a copy
   bool no_credentials = 10;
   string model = 11;
   string provider = 12;
@@ -127,17 +129,17 @@ message CreateResponse {
   repeated string notes = 4;
   // Steps that failed, the profile made all the same
   repeated string warnings = 5;
-  // Keys of the profile in use were copied into its .env
+  // Keys of the terminal's profile were copied into its .env
   bool keys = 6;
   // What features put into it, said before its alias
   repeated string seeded = 7;
-  // Profile the request came from, whose keys, logins and model a fresh profile takes
+  // Profile the request came from, whose keys, accounts and model a fresh profile takes
   string launch = 8;
 }
 
 message DeleteRequest {
   string name = 1;
-  // Deletes it while other windows work on it, which move to the default profile; refused without it while any does
+  // Deletes it while other terminals work on it, which move to the default profile; refused without it while any does
   bool others = 2;
 }
 
@@ -145,30 +147,18 @@ message DeleteResponse {
   string path = 1;
   // What the delete did besides deleting, each a sentence
   repeated string done = 2;
-  // What failed, each a sentence, the profile deleted all the same
+  // What failed, each a sentence, the profile deleted all the same; every terminal tries it again
   repeated string failed = 3;
-  // Every feature removed what it keeps of the profile; PurgeIdentity removes the rest
-  bool settled = 4;
   // Why the folder would not go, the rest done all the same
   string failure = 5;
-  // Other windows work on it, so nothing changed: asked again with others, the delete goes ahead
+  // Other terminals are on it, so nothing changed: asked again with others, the delete goes ahead
   int32 windows = 6;
-}
-
-message UseRequest {
-  string name = 1;
-  // Makes it the profile a new icebath opens with, the profile this one runs on left as it is
-  bool start = 2;
-}
-
-message UseResponse {
-  Profile profile = 1;
 }
 
 message RenameRequest {
   string old = 1;
   string new = 2;
-  // Renames it while other windows work on it, which follow it to the new name; refused without it while any does
+  // Renames it while other terminals work on it, which follow it to the new name; refused without it while any does
   bool others = 3;
 }
 
@@ -178,11 +168,9 @@ message RenameResponse {
   string name = 2;
   // What the rename did besides renaming, each a sentence
   repeated string done = 3;
-  // What failed, each a sentence, the profile renamed all the same
+  // What failed, each a sentence, the profile renamed all the same; every terminal tries it again
   repeated string failed = 4;
-  // Every feature moved what it keeps under the old name; MigrateIdentity moves the rest
-  bool settled = 5;
-  // Other windows work on it, so nothing changed: asked again with others, the rename goes ahead
+  // Other terminals are on it, so nothing changed: asked again with others, the rename goes ahead
   int32 windows = 6;
 }
 
@@ -213,30 +201,8 @@ message DescribeResponse {
   bool description_auto = 3;
 }
 
-message PurgeIdentityRequest {
-  string name = 1;
-}
-
-message PurgeIdentityResponse {
-  // What failed again, each a sentence
-  repeated string failed = 1;
-  bool settled = 2;
-}
-
-message MigrateIdentityRequest {
-  string old = 1;
-  string new = 2;
-}
-
-message MigrateIdentityResponse {
-  // What moved, and what failed again, each a sentence
-  repeated string done = 1;
-  repeated string failed = 2;
-  bool settled = 3;
-}
-
 message ExportRequest {
-  // Profile to export, the one in use when empty
+  // Profile to export, the terminal's when empty
   string name = 1;
 }
 
@@ -348,4 +314,21 @@ message SyncImportsRequest {
 
 message SyncImportsResponse {
   string note = 1;
+}
+
+message SwitchRequest {
+  string name = 1;
+}
+
+message SwitchResponse {
+  Profile profile = 1;
+}
+
+message SetOpeningRequest {
+  // Profile a new terminal opens with, the default one for empty
+  string name = 1;
+}
+
+message SetOpeningResponse {
+  Profile profile = 1;
 }

@@ -238,7 +238,7 @@ func (p *page) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the key proxy…")
+				p.hub.Busy("Reading the key proxy...")
 				return p.load(p.quiet)
 			},
 		},
@@ -358,7 +358,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.stop:
 		return []string{"Stop the proxy and leave your keys hidden.", render.Dim("Docker sandboxes can't start until it runs again.", t)}
 	case r.restart:
-		return []string{"Stop the proxy and start it again, such as after you change an API key."}
+		return []string{"Stop the proxy and start it again, so it reads changed keys."}
 	case r.reload:
 		return []string{"Make the running proxy read its rules again, keeping its connections.", render.Dim("Use it after you edit the rules file.", t)}
 	case r.rules:
@@ -419,7 +419,7 @@ func (p *page) quiet() tea.Cmd {
 
 // Stops hiding the keys, the proxy stopped with it
 func (p *page) off() tea.Cmd {
-	p.hub.Busy("Turning off…")
+	p.hub.Busy("Turning off...")
 	return tui.Async(func() func() tea.Cmd {
 		done, outcome := p.receive(&egressv1.TurnRequest{Profile: p.profile}, nil)
 		return func() tea.Cmd { return p.ended(done, outcome) }
@@ -559,7 +559,7 @@ func (p *page) tokens() tea.Cmd {
 
 // Starts the proxy with what it was set up with, saying why it did not when it did not
 func (p *page) start() tea.Cmd {
-	p.hub.Busy("Starting the proxy…")
+	p.hub.Busy("Starting the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StartResponse, error) {
 		return p.service.Start(p.kit.Env.Ctx, &egressv1.StartRequest{Profile: p.profile})
 	}, func(started *egressv1.StartResponse) tea.Cmd {
@@ -574,7 +574,7 @@ func (p *page) start() tea.Cmd {
 
 // Stops the proxy, leaving the keys hidden
 func (p *page) stop() tea.Cmd {
-	p.hub.Busy("Stopping the proxy…")
+	p.hub.Busy("Stopping the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &egressv1.StopRequest{Profile: p.profile})
 	}, func(*egressv1.StopResponse) tea.Cmd {
@@ -584,7 +584,7 @@ func (p *page) stop() tea.Cmd {
 
 // Stops the proxy and starts it again
 func (p *page) restart() tea.Cmd {
-	p.hub.Busy("Restarting the proxy…")
+	p.hub.Busy("Restarting the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &egressv1.StopRequest{Profile: p.profile})
 	}, func(*egressv1.StopResponse) tea.Cmd { return p.start() })
@@ -592,7 +592,7 @@ func (p *page) restart() tea.Cmd {
 
 // Has the running proxy read its rules again
 func (p *page) reload() tea.Cmd {
-	p.hub.Busy("Reloading the rules…")
+	p.hub.Busy("Reloading the rules...")
 	return tui.Call(p.hub, func() (*egressv1.ReloadResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &egressv1.ReloadRequest{Profile: p.profile})
 	}, func(*egressv1.ReloadResponse) tea.Cmd {

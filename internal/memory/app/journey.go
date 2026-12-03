@@ -87,7 +87,6 @@ func (p *journeyPage) open(target string) tea.Cmd {
 		Context: journeyContext,
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
-		Search:  "Search what the agent learned",
 		Intro: func() []string {
 			fresh()
 			return said
@@ -236,7 +235,7 @@ func (p *journeyPage) load() tea.Cmd {
 
 // Reads the journey again at the person's asking, the hub saying so until it answers
 func (p *journeyPage) again() tea.Cmd {
-	p.hub.Busy("Reading the journey again…")
+	p.hub.Busy("Reading the journey again...")
 	cmd := p.load()
 	p.told = p.asked
 	return cmd
@@ -313,7 +312,7 @@ func nodeDetail(node *memoryv1.Node, t theme.Theme) []string {
 
 // Reads the whole of a node and shows it as a page: the skill's SKILL.md as it reads, or the entry
 func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
-	p.hub.Busy("Reading…")
+	p.hub.Busy("Reading...")
 	return tui.Call(p.hub, func() (*memoryv1.NodeResponse, error) {
 		return p.service.Node(p.kit.Env.Ctx, &memoryv1.NodeRequest{Profile: p.profile, Id: node.GetId()})
 	}, func(response *memoryv1.NodeResponse) tea.Cmd {
@@ -349,7 +348,7 @@ func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
 
 // Changes a node: reads its whole text first, then opens it to edit
 func (p *journeyPage) edit(node *memoryv1.Node) tea.Cmd {
-	p.hub.Busy("Reading…")
+	p.hub.Busy("Reading...")
 	return tui.Call(p.hub, func() (*memoryv1.NodeResponse, error) {
 		return p.service.Node(p.kit.Env.Ctx, &memoryv1.NodeRequest{Profile: p.profile, Id: node.GetId()})
 	}, func(response *memoryv1.NodeResponse) tea.Cmd {
@@ -362,7 +361,7 @@ func (p *journeyPage) edit(node *memoryv1.Node) tea.Cmd {
 // was read on closed then when there is one
 func (p *journeyPage) change(node *memoryv1.Node, text string, skill bool, page *cards.Page) tea.Cmd {
 	save := func(edited string) tea.Cmd {
-		return p.call("Saving…", func() (*memoryv1.ChangeResponse, error) {
+		return p.call("Saving...", func() (*memoryv1.ChangeResponse, error) {
 			return p.service.EditNode(p.kit.Env.Ctx, &memoryv1.EditNodeRequest{Profile: p.profile, Id: node.GetId(), Text: edited})
 		}, page)
 	}
@@ -384,9 +383,9 @@ func (p *journeyPage) change(node *memoryv1.Node, text string, skill bool, page 
 // What the hub says while a node goes
 func removing(node *memoryv1.Node) string {
 	if node.GetKind() == memory.NodeSkill {
-		return "Archiving…"
+		return "Archiving..."
 	}
-	return "Removing…"
+	return "Removing..."
 }
 
 // Where a question is asked before something goes: the list, or the page a node is read on

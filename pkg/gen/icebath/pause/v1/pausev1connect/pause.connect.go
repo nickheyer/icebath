@@ -30,6 +30,8 @@ const (
 	PauseServicePauseProcedure = "/icebath.pause.v1.PauseService/Pause"
 	// PauseServiceUnpauseProcedure is the procedure name of the PauseService's Unpause RPC.
 	PauseServiceUnpauseProcedure = "/icebath.pause.v1.PauseService/Unpause"
+	// PauseServiceWatchProcedure is the procedure name of the PauseService's Watch RPC.
+	PauseServiceWatchProcedure = "/icebath.pause.v1.PauseService/Watch"
 )
 
 var (
@@ -54,6 +56,13 @@ var (
 			Procedure:  PauseServiceUnpauseProcedure,
 		}
 	})
+	pauseServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_pause_v1_pause_proto.Services().ByName("PauseService").Methods().ByName("Watch"),
+			Procedure:  PauseServiceWatchProcedure,
+		}
+	})
 )
 
 // PauseServiceClient is a client for the icebath.pause.v1.PauseService service.
@@ -64,12 +73,34 @@ type PauseServiceClient interface {
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 	// Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
+	// How the stop stands now, then again as a stop comes into force or is lifted, until the caller leaves
+	Watch(context.Context, *v1.GetRequest) (PauseServiceWatchClientStream, error)
 }
 
 // NewPauseServiceClient constructs a client for the icebath.pause.v1.PauseService service. Multiple
 // service clients may share a single connect.Client.
 func NewPauseServiceClient(client *connect.Client) PauseServiceClient {
 	return &pauseServiceClient{client: client}
+}
+
+// PauseServiceWatchClientStream is the client stream for the PauseService's Watch RPC.
+type PauseServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PauseServiceWatchClientStream) Receive() (*v1.GetResponse, error) {
+	var res v1.GetResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PauseServiceWatchClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // PauseServiceHandler is an implementation of the icebath.pause.v1.PauseService service.
@@ -80,6 +111,8 @@ type PauseServiceHandler interface {
 	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 	// Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
+	// How the stop stands now, then again as a stop comes into force or is lifted, until the caller leaves
+	Watch(context.Context, *v1.GetRequest, PauseServiceWatchServerStream) error
 }
 
 // RegisterPauseServiceHandler registers svc as the icebath.pause.v1.PauseService implementation on
@@ -90,7 +123,23 @@ func RegisterPauseServiceHandler(server *connect.Server, svc PauseServiceHandler
 		connect.Method{Spec: pauseServiceGetSpec(), Handler: adapter.get},
 		connect.Method{Spec: pauseServicePauseSpec(), Handler: adapter.pause},
 		connect.Method{Spec: pauseServiceUnpauseSpec(), Handler: adapter.unpause},
+		connect.Method{Spec: pauseServiceWatchSpec(), Handler: adapter.watch},
 	)
+}
+
+// PauseServiceWatchServerStream is the server stream for the PauseService's Watch RPC.
+type PauseServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PauseServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PauseServiceWatchServerStream) Send(res *v1.GetResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedPauseServiceHandler returns CodeUnimplemented from all methods.
@@ -106,6 +155,10 @@ func (UnimplementedPauseServiceHandler) Pause(context.Context, *v1.PauseRequest)
 
 func (UnimplementedPauseServiceHandler) Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.pause.v1.PauseService.Unpause is not implemented")
+}
+
+func (UnimplementedPauseServiceHandler) Watch(context.Context, *v1.GetRequest, PauseServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.pause.v1.PauseService.Watch is not implemented")
 }
 
 type pauseServiceClient struct {
@@ -134,6 +187,14 @@ func (c *pauseServiceClient) Unpause(ctx context.Context, req *v1.UnpauseRequest
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *pauseServiceClient) Watch(ctx context.Context, req *v1.GetRequest) (PauseServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, pauseServiceWatchSpec(), req)
+	if err != nil {
+		return PauseServiceWatchClientStream{}, err
+	}
+	return PauseServiceWatchClientStream{stream: stream}, nil
 }
 
 type pauseServiceHandler struct{ svc PauseServiceHandler }
@@ -172,4 +233,12 @@ func (h pauseServiceHandler) unpause(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h pauseServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, PauseServiceWatchServerStream{stream: stream})
 }

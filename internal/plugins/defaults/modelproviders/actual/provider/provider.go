@@ -25,12 +25,9 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          provider.ModelsURL(NormalizeBaseURL(base)),
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
-		AuthType:           provider.AuthTypeAPIKey,
 		KeyEnv:             []string{actualconfig.APIKeyEnv},
 		Aliases:            []string{"actual-computer", "actualcomputer", "aci"},
 		DefaultModel:       actualconfig.DefaultModel,
-		ModelListing:       true,
-		HealthCheck:        true,
 		VisionToolMessages: true,
 	}}
 }

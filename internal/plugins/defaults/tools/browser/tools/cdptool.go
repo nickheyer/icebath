@@ -171,7 +171,7 @@ func opaque(value any, always, flagged [][]string, keep func(string) any, depth 
 	return out
 }
 
-// Thumbnail of the first picture among the base64 the method's result carries at its declared paths, as a data URL the chat draws; empty
+// Thumbnail of the first picture among the base64 the method's result carries at its declared paths, as a data URL the window draws; empty
 // when it holds none
 func thumbnail(method string, result any) string {
 	for _, declared := range []struct {

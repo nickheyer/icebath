@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// The teammate rules of a bot, in the prompt of its Bot Chat alone: who its teammates are, how it messages them and how it answers them
+// The teammate rules of a bot, in the prompt of its Bot Session alone: who its teammates are, how it messages them and how it answers them
 type sections struct {
 	bots *roster.Roster
 }
@@ -17,7 +17,7 @@ func Register(registry *prompt.Registry, bots *roster.Roster) {
 	registry.Register(sections{bots: bots})
 }
 
-// Kept with the memory and the skills, as the rules change only once the roster does, which builds the prompt of the Bot Chat again
+// Kept with the memory and the skills, as the rules change only once the roster does, which builds the prompt of the Bot Session again
 func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	if env.Config == nil || !env.Config.GetBool(botsconfig.Chat) {
 		return nil, nil

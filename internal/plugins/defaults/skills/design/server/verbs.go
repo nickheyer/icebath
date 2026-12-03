@@ -26,7 +26,7 @@ const (
 	InstallHook = "hallmark-install-hook"
 )
 
-// The words of /design, /hallmark-install and /hallmark-install-hook as chats, the screen and the Connect service run them, answered in
+// The words of /design, /hallmark-install and /hallmark-install-hook as sessions, the screen and the Connect service run them, answered in
 // text a person reads
 type Verbs struct {
 	config *config.Config

@@ -58,7 +58,7 @@ func (s *service) List(ctx context.Context, request *webv1.ListRequest) (*webv1.
 	// Every backend is found, and asked whether it is set up, once for the whole list
 	read := s.backends.Read(cfg)
 	response := &webv1.ListResponse{
-		Backend:        web.Chosen(cfg, webconfig.Backend),
+		Backend:        web.Main(cfg),
 		SearchBackend:  web.Chosen(cfg, webconfig.SearchBackend),
 		ExtractBackend: web.Chosen(cfg, webconfig.ExtractBackend),
 		Available:      read.Available(cfg),

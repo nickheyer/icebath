@@ -77,6 +77,8 @@ message Hook {
   // Why a declared route does not read, in words naming its key; it takes no event until it does
   string problem = 31;
   string setting = 32;
+  // Folders its runs change without asking, besides the session's folder
+  repeated string writable = 33;
 }
 
 // A scheme of signature a webhook may take

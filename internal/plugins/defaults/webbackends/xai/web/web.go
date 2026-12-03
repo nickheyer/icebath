@@ -60,15 +60,15 @@ func (b backends) Backends(*config.Config) []web.Backend {
 	}}
 }
 
-// Bearer of a search, the Grok sign in first
-func (b backends) bearer(cfg *config.Config) (web.XAI, bool) {
-	return web.XAIBearer(b.providers, b.creds, cfg, false)
+// Bearer of a search under the context given, the Grok sign in first
+func (b backends) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
+	return web.XAIBearer(ctx, b.providers, b.creds, cfg, false)
 }
 
-// Whether the profile has a bearer of a search, for the pages and the choices of a service that show whether xAI can search: glanced at,
-// nothing renewed while they wait and what is due done behind
+// Whether the profile has a bearer of a search, for the pages and the choices of a service that show whether xAI can search: read as it is
+// kept, nothing renewed while they wait
 func (b backends) ready(cfg *config.Config) bool {
-	_, ok := web.GlanceXAIBearer(b.providers, b.creds, cfg, false)
+	_, ok := web.ViewXAIBearer(b.providers, b.creds, cfg, false)
 	return ok
 }
 
@@ -118,7 +118,7 @@ type annotation struct {
 
 // Asks Grok to search with its web_search tool and to answer with the results as JSON
 func (b backends) search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
-	bearer, ok := b.bearer(cfg)
+	bearer, ok := b.bearer(ctx, cfg)
 	if !ok {
 		return web.Failed("No xAI credentials found. Ask the user to connect xAI or xAI Grok OAuth in /providers, or to set XAI_API_KEY."), nil
 	}
@@ -134,7 +134,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 		Shown:  bearer.Shown,
 		Header: map[string]string{"Authorization": "Bearer " + bearer.Key, "User-Agent": provider.UserAgent("Icebath-Agent")},
 		Body: request{
-			Model:   cmp.Or(strings.TrimSpace(cfg.GetString(xaiconfig.Model)), xaiconfig.DefaultModel),
+			Model:   strings.TrimSpace(cfg.GetString(xaiconfig.Model)),
 			Input:   []message{{Role: "user", Content: prompt(query, limit)}},
 			Tools:   []webSearch{tool},
 			Include: []string{"no_inline_citations"},
@@ -144,7 +144,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	response, err := web.Send(ctx, cfg, call)
 	// A Grok sign in refused once is renewed and tried again
 	if err == nil && response.Status == http.StatusUnauthorized && bearer.Source == web.XAIOAuth && web.RenewXAI(ctx, b.providers, b.creds, cfg) == nil {
-		if fresh, ok := b.bearer(cfg); ok && fresh.Key != bearer.Key {
+		if fresh, ok := b.bearer(ctx, cfg); ok && fresh.Key != bearer.Key {
 			call.Header["Authorization"] = "Bearer " + fresh.Key
 			response, err = web.Send(ctx, cfg, call)
 		}

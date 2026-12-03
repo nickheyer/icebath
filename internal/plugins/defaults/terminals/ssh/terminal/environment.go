@@ -205,7 +205,7 @@ func (r *runner) checked(remote string, timeout time.Duration, reason, subject s
 
 // Opens the shared connection, failing with what to check
 func (r *runner) connect(ctx context.Context) error {
-	hint := fmt.Sprintf("Check that %s is up, sshd is running on port %s, and %s can log in with the configured key, then retry. The "+
+	hint := fmt.Sprintf("Check that %s is up, sshd is running on port %s, and %s can sign in with the configured key, then retry. The "+
 		"connection is re-established automatically.", r.shownHost, r.shownPort, r.shownUser)
 	result, err := r.capture(ctx, "echo 'SSH connection established'", 15*time.Second)
 	if errors.Is(err, terminal.ErrTimedOut) {

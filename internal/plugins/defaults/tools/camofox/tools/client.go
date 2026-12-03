@@ -128,9 +128,6 @@ func (s *scope) rewriteLoopback(raw string) (string, map[string]any, error) {
 		return raw, nil, nil
 	}
 	alias := s.setting(camofoxconfig.LoopbackHostAlias)
-	if alias == "" {
-		alias = "host.docker.internal"
-	}
 	hostname := strings.ToLower(parsed.Hostname())
 	if parsed.Scheme != "http" && parsed.Scheme != "https" || !loopbackHost(hostname) {
 		return raw, nil, nil

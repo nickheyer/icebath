@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
 	openrouterprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -25,8 +27,7 @@ import (
 )
 
 const (
-	videoDefault       = "minimax/hailuo-3-max"
-	videoCatalogTTL    = 5 * time.Minute
+	videoDefault       = openrouterconfig.DefaultVideoModel
 	videoCatalogLimit  = 10 * time.Second
 	videoRefs          = 3
 	videoPollEvery     = 10 * time.Second
@@ -54,14 +55,13 @@ func offline() []map[string]any {
 		"pricing_skus": map[string]any{"duration_seconds_480p": "0.05", "duration_seconds_768p": "0.08"}}}
 }
 
-// Video models OpenRouter lists, read again after five minutes; the offline catalog when it can't be read or lists none, and asked for
-// again after a short wait
+// videoEntries returns OpenRouter's video models, kept for Keep lists for. A failed or empty read returns the offline catalog.
 func (s *Services) videoEntries(ctx context.Context, cfg *config.Config) []map[string]any {
 	base, shown := openrouterprovider.BaseURL, openrouterprovider.BaseURL
-	if route, ok := s.route(cfg); ok {
+	if route, ok := s.view(cfg); ok {
 		base, shown = route.BaseURL, route.Shown()
 	}
-	entries := s.videos.Get(ctx, base, func(ctx context.Context) ([]map[string]any, bool) {
+	entries := s.videos.Get(ctx, base, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) ([]map[string]any, bool) {
 		reply, err := generation.Get(ctx, cfg.Getenv, base+"/videos/models", nil, videoCatalogLimit)
 		if err != nil {
 			log.Debug().Msgf("OpenRouter video catalog unavailable: %v", httpx.Said(err, base, shown))
@@ -184,7 +184,7 @@ func (s *Services) videoModels(ctx context.Context, cfg *config.Config) []genera
 
 // What the model video_gen.openrouter.model names takes, the whole API's when the catalog doesn't list it
 func (s *Services) videoTakes(cfg *config.Config) generation.VideoTakes {
-	if e := s.entry(context.Background(), cfg, strs.Filled(strings.TrimSpace(cfg.GetString(openrouterconfig.VideoModel)), videoDefault)); len(e) > 0 {
+	if e := s.entry(context.Background(), cfg, strings.TrimSpace(cfg.GetString(openrouterconfig.VideoModel))); len(e) > 0 {
 		return takes(e)
 	}
 	return generation.VideoTakes{Modalities: []string{"text", "image"}, Aspects: allRatios, Resolutions: resolutionOrder, MinDuration: 1, MaxDuration: 30, Audio: true,
@@ -292,7 +292,7 @@ func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request g
 	if prompt == "" {
 		return call.Fail("prompt is required", "invalid_request")
 	}
-	route, ok := s.route(cfg)
+	route, ok := s.route(ctx, cfg)
 	if !ok {
 		return call.Fail("No OpenRouter credential: set OPENROUTER_API_KEY or connect OpenRouter in /providers", "missing_credentials")
 	}
@@ -361,12 +361,16 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 		return "", nil, "", videoResultMissing, "api_error", nil
 	}
 	deadline := time.Now().Add(videoPollFor)
-	last := "unknown"
+	last := ""
 	var reply map[string]any
 	for {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return "", nil, "", "", "", fmt.Errorf("video job %s did not finish within %ds (last status=%s)", id, int(videoPollFor.Seconds()), last)
+			said := fmt.Sprintf("video job %s did not finish within %ds", id, int(videoPollFor.Seconds()))
+			if last != "" {
+				said += " (last status=" + last + ")"
+			}
+			return "", nil, "", "", "", errors.New(said)
 		}
 		status, raw, err := request(ctx, job.Config.Getenv, http.MethodGet, route.BaseURL+"/videos/"+id, headers, nil, max(time.Millisecond,
 			min(videoRequestLimit, remaining)))
@@ -379,11 +383,13 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 		if err := json.Unmarshal(raw, &reply); err != nil {
 			return "", nil, "", "", "", err
 		}
-		last = strs.Filled(strings.ToLower(generation.Text(reply, "status")), "unknown")
+		last = strings.ToLower(generation.Text(reply, "status"))
 		if videoEnded[last] {
 			break
 		}
-		job.Report(-1, "The video is "+strings.ReplaceAll(last, "_", " ")+" at OpenRouter")
+		if last != "" {
+			job.Report(-1, "The video is "+strings.ReplaceAll(last, "_", " ")+" at OpenRouter")
+		}
 		select {
 		case <-ctx.Done():
 			return "", nil, "", "", "", ctx.Err()

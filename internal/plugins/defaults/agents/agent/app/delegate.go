@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// How a chat shows the tool that starts subagents: the goal or the count of tasks on its line, and its results folded to one line a task
+// How a session shows the tool that starts subagents: the goal or the count of subagents on its line, and one result line per subagent
 type delegateView struct{}
 
 func (delegateView) Views() []toolsapp.View {
@@ -36,7 +36,7 @@ func delegateLine(call toolsapp.Call) string {
 	case args.Action != "":
 		return strings.TrimSpace(args.Action + " " + args.ID)
 	case len(args.Tasks) > 1:
-		return fmt.Sprintf("%s · %s", strs.Count(len(args.Tasks), "task"), strs.Line(args.Tasks[0].Goal))
+		return fmt.Sprintf("%s · %s", strs.Count(len(args.Tasks), "subagent"), strs.Line(args.Tasks[0].Goal))
 	case len(args.Tasks) == 1:
 		return strs.Line(args.Tasks[0].Goal)
 	}
@@ -83,7 +83,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 			for i, index := range unit.Indexes {
 				tasks[i] = strconv.Itoa(index + 1)
 			}
-			shown.Rows = append(shown.Rows, render.Dim(fmt.Sprintf("Tasks %s run together as %s", strings.Join(tasks, ", "), unit.ID), t))
+			shown.Rows = append(shown.Rows, render.Dim(fmt.Sprintf("Subagents %s run together as %s", strings.Join(tasks, ", "), unit.ID), t))
 		}
 		if result.Note != "" {
 			shown.Rows = append(shown.Rows, render.Dim(strs.Line(result.Note), t))
@@ -102,7 +102,10 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 		} else {
 			failed++
 		}
-		meta := []string{statusWord(status)}
+		var meta []string
+		if word := statusWord(status); word != "" {
+			meta = append(meta, word)
+		}
 		if r.Duration > 0 {
 			meta = append(meta, render.Elapsed(time.Duration(r.Duration*float64(time.Second))))
 		}

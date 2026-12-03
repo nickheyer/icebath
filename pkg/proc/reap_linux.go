@@ -24,7 +24,7 @@ func init() {
 	runtime.LockOSThread()
 }
 
-// How often the reaper looks for ended orphans without being told one ended, so a signal the system merged never leaves one unreaped
+// reapEvery is how soon the reaper looks again at an ended orphan the program held, which the program may release unwaited.
 const reapEvery = 5 * time.Second
 
 // How often an end of the processes left looks whether they are gone, and how long it waits once it killed them
@@ -46,10 +46,10 @@ var reaper struct {
 	work   chan func()
 }
 
-// What the first thread alone reads and changes: the signal that a child ended and the ticker that looks without one, nil until it reaps
+// first is the state the first thread alone reads and changes. held is true while the last pass left an ended orphan the program held.
 var first struct {
 	ended chan os.Signal
-	every *time.Ticker
+	held  bool
 }
 
 // Runs the program, keeping the first thread of the process apart for the processes orphaned below it: the first process of a container
@@ -73,10 +73,19 @@ func Main(program func()) {
 	if unix.Getpid() == 1 {
 		begin(First)
 	}
+	// A SIGCHLD starts each pass, and a timer runs only while a pass left a held orphan
+	var again *time.Timer
 	for {
 		var tick <-chan time.Time
-		if first.every != nil {
-			tick = first.every.C
+		switch {
+		case first.held && again == nil:
+			again = time.NewTimer(reapEvery)
+			tick = again.C
+		case first.held:
+			tick = again.C
+		case again != nil:
+			again.Stop()
+			again = nil
 		}
 		select {
 		case <-done:
@@ -86,6 +95,7 @@ func Main(program func()) {
 		case <-first.ended:
 			pass()
 		case <-tick:
+			again = nil
 			pass()
 		}
 	}
@@ -101,7 +111,6 @@ func begin(as Reaping) {
 	}
 	first.ended = make(chan os.Signal, 1)
 	signal.Notify(first.ended, unix.SIGCHLD)
-	first.every = time.NewTicker(reapEvery)
 	pass()
 }
 
@@ -154,6 +163,7 @@ func Adopted() (Reaping, int64) {
 func pass() {
 	var held map[int]bool
 	var reaped int64
+	first.held = false
 	for _, pid := range orphans() {
 		if !zombie(pid) {
 			continue
@@ -162,6 +172,7 @@ func pass() {
 			held = holding()
 		}
 		if held[pid] {
+			first.held = true
 			continue
 		}
 		var status unix.WaitStatus

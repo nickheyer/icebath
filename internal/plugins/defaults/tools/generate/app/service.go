@@ -306,7 +306,7 @@ func (p *page) use(name string) tea.Cmd {
 	f := p.kit.Flow(p.hub, "Use "+s.GetTitle())
 	return f.Ask("", []cards.Field{keyField(s)}, "Use", func(values map[string]string) tea.Cmd {
 		typed := strings.TrimSpace(values["key"])
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*generatev1.ChooseResponse, error) {
 			ctx := p.kit.Env.Ctx
 			if _, err := p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: s.GetKey(), Value: strconv.Quote(typed)}); err != nil {

@@ -7,28 +7,21 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A file as the system knows it: its device and inode
-type identity struct {
-	dev, ino uint64
-}
-
-func (i identity) same(other identity) bool {
-	return i == other
-}
-
-// Facts of the regular file at the path, through links, its time of change among them; false for a path that is no regular file or can't
-// be looked at
+// Facts of the regular file at the path, through links, its version taken first; false for a path that is no regular file or can't be
+// looked at
 func factsOf(path string) (facts, bool) {
+	version, settled := fsx.Settled(path)
 	var st unix.Stat_t
 	err := unix.Stat(path, &st)
 	for errors.Is(err, unix.EINTR) {
 		err = unix.Stat(path, &st)
 	}
-	if err != nil || uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
+	if err != nil || version == "" || uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
 		return facts{}, false
 	}
-	return facts{id: identity{dev: uint64(st.Dev), ino: uint64(st.Ino)}, size: st.Size, modified: time.Unix(0, st.Mtim.Nano()),
-		changed: time.Unix(0, st.Ctim.Nano())}, true
+	return facts{version: version, settled: settled, modified: time.Unix(0, st.Mtim.Nano())}, true
 }

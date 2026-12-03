@@ -7,218 +7,345 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"regexp"
 	"slices"
-	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Leases expired longer than this ago are swept away
-const leaseSweep = 24 * time.Hour
-
-var holderPID = regexp.MustCompile(`(?:^|:)pid=(\d+)(?::|$)`)
-
-// Whether the process a lease holder names is gone, which frees its lease at once. A holder naming this process, or none, is alive
-func holderDead(holder string) bool {
-	match := holderPID.FindStringSubmatch(holder)
-	if match == nil {
-		return false
-	}
-	pid, err := strconv.Atoi(match[1])
-	if err != nil || pid <= 0 || pid == os.Getpid() {
-		return false
-	}
-	return proc.Gone(pid)
+// Key of this process among the processes of the settings folder, empty when it has none
+func (s *store) self() string {
+	return s.registry.Key()
 }
 
-// Takes the row of a lease table for the holder: a lease expired or held by a dead process is reclaimed first
-func claim(ctx context.Context, tx *sql.Tx, table, id, holder string, ttl time.Duration) (bool, error) {
-	at := now()
-	var current string
-	var expires float64
-	err := tx.QueryRowContext(ctx, `SELECT holder, expires_at FROM `+table+` WHERE session_id = ?`, id).Scan(&current, &expires)
+// Whether the process of the key still runs
+func (s *store) alive(key string) bool {
+	if key == "" {
+		return false
+	}
+	if key == s.self() {
+		return true
+	}
+	return running.Live(s.config.Dir(), key)
+}
+
+// Keys of every live process of the settings folder, this one's among them
+func (s *store) living() []string {
+	keys := running.Keys(s.config.Dir())
+	if self := s.self(); self != "" && !slices.Contains(keys, self) {
+		keys = append(keys, self)
+	}
+	return keys
+}
+
+// Refusal of a write to the session the live process of the key runs
+func (s *store) elsewhere(id, key string) error {
+	process, _ := running.Find(s.config.Dir(), key)
+	process.Key = cmp.Or(process.Key, key)
+	return &sessions.Elsewhere{Session: id, Owner: process}
+}
+
+// Owner check of a write to the session, run inside its transaction. Another live process's session is refused with *Elsewhere; a dead
+// owner is let go of, its turns cut short marked lost; and a write only the process running the session makes is refused with ErrNotOwned
+// when this process does not run it
+func (s *store) check(ctx context.Context, tx *sql.Tx, id string, mine bool) error {
+	var owner string
+	err := tx.QueryRowContext(ctx, `SELECT owner FROM sessions WHERE id = ?`, id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sessions.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	self := s.self()
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return false, err
-	case current == holder:
-		_, err := tx.ExecContext(ctx, `UPDATE `+table+` SET expires_at = ? WHERE session_id = ? AND holder = ?`, at+max(ttl.Seconds(), 0.1), id, holder)
-		return err == nil, err
-	case expires <= at || holderDead(current):
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE session_id = ? AND holder = ?`, id, current); err != nil {
-			return false, err
+	case owner != "" && owner == self:
+		return nil
+	case owner != "" && s.alive(owner):
+		// A write as the session's owner means this process ran it, so another took it over: writeWithin tells the registry
+		if mine {
+			s.lost.Store(true)
 		}
-	default:
-		return false, nil
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO `+table+` (session_id, holder, acquired_at, expires_at) VALUES (?, ?, ?, ?)`, id, holder, at,
-		at+max(ttl.Seconds(), 0.1))
-	return err == nil, err
-}
-
-func (s *store) AcquireTurn(ctx context.Context, id, holder string, ttl time.Duration) (bool, error) {
-	acquired := false
-	err := s.writeWithin(ctx, time.Second, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM session_turn_leases WHERE expires_at < ?`, now()-leaseSweep.Seconds()); err != nil {
+		return s.elsewhere(id, owner)
+	case owner != "":
+		if err := release(ctx, tx, id, owner); err != nil {
 			return err
 		}
-		var err error
-		acquired, err = claim(ctx, tx, "session_turn_leases", id, holder, ttl)
-		return err
-	})
-	if busy(err) {
-		return false, nil
 	}
-	return acquired, err
+	if mine {
+		s.lost.Store(true)
+		return sessions.ErrNotOwned
+	}
+	return nil
 }
 
-func (s *store) RefreshTurn(ctx context.Context, id, holder string, ttl time.Duration) (bool, error) {
-	return s.refresh(ctx, "session_turn_leases", id, holder, ttl)
-}
-
-func (s *store) ReleaseTurn(ctx context.Context, id, holder string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM session_turn_leases WHERE session_id = ? AND holder = ?`, id, holder)
+// Owner check of a change of every session of the profile, run inside its transaction: refused with *Elsewhere while another live process
+// owns one of them; the sessions of dead owners are let go of. Sessions this process owns stay its own, as it stopped them itself
+func (s *store) checkProfile(ctx context.Context, tx *sql.Tx, profile string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, owner FROM sessions WHERE profile = ? AND owner <> ''`, profile)
+	if err != nil {
 		return err
-	})
+	}
+	type owned struct{ id, owner string }
+	var found []owned
+	for rows.Next() {
+		var o owned
+		if err := rows.Scan(&o.id, &o.owner); err != nil {
+			rows.Close()
+			return err
+		}
+		found = append(found, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	self := s.self()
+	for _, o := range found {
+		switch {
+		case o.owner == self:
+		case s.alive(o.owner):
+			return s.elsewhere(o.id, o.owner)
+		default:
+			if err := release(ctx, tx, o.id, o.owner); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-func (s *store) refresh(ctx context.Context, table, id, holder string, ttl time.Duration) (bool, error) {
-	refreshed := false
+// Lets go of the session a dead process owned: it has no owner, and the turns that process had started are lost
+func release(ctx context.Context, tx *sql.Tx, id, owner string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = '', owner_since = NULL WHERE id = ? AND owner = ?`, id, owner); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE session_admissions SET status = 'unknown' WHERE session_id = ? AND owner = ? AND status = 'started'`, id, owner)
+	return err
+}
+
+func (s *store) Own(ctx context.Context, id string) error {
+	self := s.self()
+	if self == "" {
+		return sessions.ErrNoProcess
+	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE `+table+` SET expires_at = ? WHERE session_id = ? AND holder = ?`, now()+max(ttl.Seconds(), 0.1), id, holder)
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT owner FROM sessions WHERE id = ?`, id).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			return sessions.ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		n, _ := result.RowsAffected()
-		refreshed = n > 0
+		switch {
+		case owner == self:
+			return nil
+		case owner != "" && s.alive(owner):
+			return s.elsewhere(id, owner)
+		case owner != "":
+			if err := release(ctx, tx, id, owner); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = ?, owner_since = ? WHERE id = ?`, self, now(), id); err != nil {
+			return err
+		}
+		// What another process left waiting for the session is this process's to run now
+		_, err = tx.ExecContext(ctx, `UPDATE session_admissions SET owner = ? WHERE session_id = ?`, self, id)
+		return err
+	})
+	if err == nil {
+		s.changed(id)
+		s.registry.Owning()
+	}
+	return err
+}
+
+func (s *store) Disown(ctx context.Context, id string) error {
+	self := s.self()
+	if self == "" {
 		return nil
-	})
-	return refreshed, err
-}
-
-func (s *store) Beat(ctx context.Context, b sessions.Backend) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO backend_heartbeats (backend_id, pid, started_at, last_heartbeat, profile, host) VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (backend_id) DO UPDATE SET last_heartbeat = excluded.last_heartbeat`, b.ID, b.PID, seconds(b.Started), now(), b.Profile, b.Host)
+	}
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = '', owner_since = NULL WHERE id = ? AND owner = ?`, id, self)
 		return err
 	})
+	if err == nil {
+		s.changed(id)
+		s.registry.Owning()
+	}
+	return err
 }
 
-func (s *store) EndBeat(ctx context.Context, id string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM backend_heartbeats WHERE backend_id = ?`, id)
-		return err
-	})
-}
-
-func (s *store) Backends(ctx context.Context) ([]sessions.Backend, error) {
-	db, err := s.read(ctx)
+func (s *store) Owned(ctx context.Context, profile string) ([]*sessionsv1.Session, error) {
+	keys := s.living()
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT backend_id, pid, started_at, profile, host FROM backend_heartbeats ORDER BY started_at`)
+	defer done()
+	where, args := ownedSQL("s", keys)
+	if profile != "" {
+		where, args = where+" AND s.profile = ?", append(args, profile)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT `+columns+` FROM sessions s WHERE `+where+` ORDER BY s.owner_since`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []sessions.Backend
+	var out []*sessionsv1.Session
 	for rows.Next() {
-		var b sessions.Backend
-		var started float64
-		if err := rows.Scan(&b.ID, &b.PID, &started, &b.Profile, &b.Host); err != nil {
+		session, err := scan(rows)
+		if err != nil {
 			return nil, err
 		}
-		b.Started = fromSeconds(started)
-		out = append(out, b)
+		out = append(out, session)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.owners(out...)
+	return out, nil
 }
 
-func (s *store) SweepOrphans(ctx context.Context, sources []string, idle time.Duration) ([]string, error) {
-	if idle <= 0 || len(sources) == 0 {
-		return nil, nil
+// OwnedElsewhere counts sessions that other live processes run, without subagents when top is set.
+// A profile narrows the count to that profile.
+func (s *store) OwnedElsewhere(ctx context.Context, profile string, top bool) (int, error) {
+	self := s.self()
+	keys := slices.DeleteFunc(s.living(), func(key string) bool { return key == self })
+	if len(keys) == 0 {
+		return 0, nil
 	}
-	var victims []string
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		victims = nil
-		at := now()
-		cutoff := at - idle.Seconds()
-		// Rows a live process may own are kept: a process that beat within twice the idle window and started before the session
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions s WHERE ended_at IS NULL AND source IN (`+marks(len(sources))+`)
-			AND s.pinned = 0 AND started_at < ? AND COALESCE(last_activity_at, started_at) < ?
-			AND NOT EXISTS (SELECT 1 FROM backend_heartbeats h WHERE h.last_heartbeat >= ? AND h.started_at <= s.started_at + ?)`,
-			append(strings2any(sources), cutoff, cutoff, at-2*idle.Seconds(), 2*idle.Seconds())...)
-		if err != nil {
-			return err
-		}
-		candidates, err := collect(rows)
-		if err != nil {
-			return err
-		}
-		held, err := guarded(ctx, tx, candidates)
-		if err != nil {
-			return err
-		}
-		for _, id := range candidates {
-			if !slices.Contains(held, id) {
-				victims = append(victims, id)
-			}
-		}
-		for _, chunk := range chunks(victims) {
-			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, end_reason = ? WHERE ended_at IS NULL AND id IN (`+marks(len(chunk))+`)`,
-				append([]any{at, sessions.EndOrphan}, strings2any(chunk)...)...); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil && len(victims) > 0 {
-		s.changed(victims...)
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return 0, err
 	}
-	return victims, err
+	defer done()
+	where, args := ownedSQL("s", keys)
+	if profile != "" {
+		where, args = where+" AND s.profile = ?", append(args, profile)
+	}
+	if top {
+		// A subagent belongs to its parent's turn, while a branch, a fork or a continuation counts as a session
+		where += " AND COALESCE(s.relation, '') <> '" + sessions.RelationSubagent + "'"
+	}
+	var count int
+	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s WHERE `+where, args...).Scan(&count)
+	return count, err
 }
 
-func (s *store) Admit(ctx context.Context, session, text, backend string) (*sessionsv1.Admission, error) {
-	admission := &sessionsv1.Admission{Id: "adm_" + strs.Random(12), SessionId: session, Text: text, Status: "queued", Created: timestamppb.Now()}
-	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO session_admissions (admission_id, session_id, text, status, backend_id, created_at) VALUES (?, ?, ?, 'queued', ?, ?)`,
-			admission.GetId(), session, text, backend, seconds(admission.GetCreated().AsTime()))
+// Fills the owner of each session as its process stands now: a dead one's left out, a live one's described
+func (s *store) owners(list ...*sessionsv1.Session) {
+	self := s.self()
+	for _, session := range list {
+		owner := session.GetOwner()
+		if owner.GetProcess() == "" {
+			session.Owner = nil
+			continue
+		}
+		if owner.GetProcess() == self {
+			owner.Here = true
+			if me := s.registry.Self(); me != nil {
+				p := me.Process()
+				owner.Pid, owner.Purpose, owner.Host = int32(p.PID), p.Purpose, p.Host
+			}
+			continue
+		}
+		process, found := running.Find(s.config.Dir(), owner.GetProcess())
+		if !found || !running.Live(s.config.Dir(), owner.GetProcess()) {
+			session.Owner = nil
+			continue
+		}
+		owner.Pid, owner.Purpose, owner.Host = int32(process.PID), process.Purpose, process.Host
+	}
+}
+
+func (s *store) Admit(ctx context.Context, admission *sessionsv1.Admission) error {
+	id := cmp.Or(admission.GetId(), "adm_"+strs.Random(12))
+	created := time.Now()
+	if admission.GetCreated() != nil {
+		created = admission.GetCreated().AsTime()
+	}
+	return s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, admission.GetSessionId(), true); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_admissions (admission_id, session_id, text, status, owner, created_at)
+			VALUES (?, ?, ?, 'queued', ?, ?)`, id, admission.GetSessionId(), admission.GetText(), s.self(), seconds(created))
 		return err
 	})
-	return admission, err
 }
 
-func (s *store) Begin(ctx context.Context, id, backend string) error {
+func (s *store) Begin(ctx context.Context, id string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE session_admissions SET status = 'started', backend_id = ?, started_at = ?, attempts = attempts + 1
-			WHERE admission_id = ? AND status IN ('queued', 'unknown')`, backend, now(), id)
+		var session string
+		err := tx.QueryRowContext(ctx, `SELECT session_id FROM session_admissions WHERE admission_id = ?`, id).Scan(&session)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.check(ctx, tx, session, true); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE session_admissions SET status = 'started', owner = ?, started_at = ?, attempts = attempts + 1
+			WHERE admission_id = ? AND status IN ('queued', 'unknown')`, s.self(), now(), id)
 		return err
 	})
 }
 
-func (s *store) Settle(ctx context.Context, id, outcome string) error {
+func (s *store) Settle(ctx context.Context, id string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE session_admissions SET status = 'terminal', outcome = ?, settled_at = ? WHERE admission_id = ? AND status <> 'terminal'`,
-			outcome, now(), id)
+		// An admission is settled by the process it belongs to, or by any process once that one is gone; one a live process took over with
+		// its session, after this one let the session go, stays that process's
+		var owner, session string
+		err := tx.QueryRowContext(ctx, `SELECT owner, session_id FROM session_admissions WHERE admission_id = ?`, id).Scan(&owner, &session)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if owner != "" && owner != s.self() && s.alive(owner) {
+			return s.elsewhere(session, owner)
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM session_admissions WHERE admission_id = ?`, id)
 		return err
 	})
 }
 
 func (s *store) Pending(ctx context.Context, session string) ([]*sessionsv1.Admission, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return admissions(ctx, db, `WHERE session_id = ? AND status <> 'terminal'`, session)
+	defer done()
+	return admissions(ctx, db, `WHERE session_id = ?`, session)
+}
+
+func (s *store) Stranded(ctx context.Context) ([]*sessionsv1.Admission, error) {
+	keys := s.living()
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if len(keys) == 0 {
+		return admissions(ctx, db, `WHERE 1`)
+	}
+	// Admissions cascade with their session, so "not a live process's session" reads the few owned rows through idx_sessions_owner.
+	return admissions(ctx, db, `WHERE session_id NOT IN (SELECT id FROM sessions WHERE owner <> '' AND owner IN (`+marks(len(keys))+`))`,
+		strings2any(keys)...)
 }
 
 func admissions(ctx context.Context, q querier, where string, args ...any) ([]*sessionsv1.Admission, error) {
@@ -245,26 +372,12 @@ func admissions(ctx context.Context, q querier, where string, args ...any) ([]*s
 	return out, rows.Err()
 }
 
-func (s *store) Recover(ctx context.Context, alive []string) ([]*sessionsv1.Admission, error) {
-	var lost []*sessionsv1.Admission
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		dead, args := "", []any{}
-		if len(alive) > 0 {
-			dead, args = ` AND COALESCE(backend_id, '') NOT IN (`+marks(len(alive))+`)`, strings2any(alive)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE session_admissions SET status = 'unknown' WHERE status = 'started'`+dead, args...); err != nil {
-			return err
-		}
-		var err error
-		lost, err = admissions(ctx, tx, `WHERE status = 'unknown' OR status = 'queued'`+dead, args...)
-		return err
-	})
-	return lost, err
-}
-
 func (s *store) Discard(ctx context.Context, session string, ids []string) ([]string, error) {
 	var discarded []string
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, session, false); err != nil {
+			return err
+		}
 		lost, err := admissions(ctx, tx, `WHERE session_id = ? AND status = 'unknown'`, session)
 		if err != nil {
 			return err
@@ -274,8 +387,7 @@ func (s *store) Discard(ctx context.Context, session string, ids []string) ([]st
 			if len(ids) > 0 && !slices.Contains(ids, a.GetId()) {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE session_admissions SET status = 'terminal', outcome = 'discarded', settled_at = ? WHERE admission_id = ?`,
-				now(), a.GetId()); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM session_admissions WHERE admission_id = ?`, a.GetId()); err != nil {
 				return err
 			}
 			discarded = append(discarded, a.GetId())
@@ -293,45 +405,12 @@ func (s *store) Discard(ctx context.Context, session string, ids []string) ([]st
 	return discarded, err
 }
 
-func (s *store) AcquireCompression(ctx context.Context, id, holder string, ttl time.Duration) (bool, error) {
-	acquired := false
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		var err error
-		acquired, err = claim(ctx, tx, "compression_locks", id, holder, ttl)
-		return err
-	})
-	return acquired, err
-}
-
-func (s *store) RefreshCompression(ctx context.Context, id, holder string, ttl time.Duration) (bool, error) {
-	return s.refresh(ctx, "compression_locks", id, holder, ttl)
-}
-
-func (s *store) ReleaseCompression(ctx context.Context, id, holder string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM compression_locks WHERE session_id = ? AND holder = ?`, id, holder)
-		return err
-	})
-}
-
-func (s *store) CompressionHolder(ctx context.Context, id string) (string, error) {
-	db, err := s.read(ctx)
-	if err != nil {
-		return "", err
-	}
-	var holder string
-	err = db.QueryRowContext(ctx, `SELECT holder FROM compression_locks WHERE session_id = ? AND expires_at >= ?`, id, now()).Scan(&holder)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return holder, err
-}
-
 func (s *store) CompressionCooldown(ctx context.Context, id string) (sessions.Cooldown, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return sessions.Cooldown{}, err
 	}
+	defer done()
 	var c sessions.Cooldown
 	var until, deadline sql.NullFloat64
 	var failure sql.NullString
@@ -358,14 +437,44 @@ func (s *store) SetCompressionCooldown(ctx context.Context, id string, c session
 		}
 		return seconds(t)
 	}
-	return s.change(ctx, id, `UPDATE sessions SET compression_failure_cooldown_until = ?, compression_failure_error = NULLIF(?, ''),
-		compression_fallback_streak = ?, compression_ineffective_count = ?, compression_recovery_deadline = ?, compression_overload_streak = ? WHERE id = ?`,
-		optional(c.Until), c.Error, c.FallbackStreak, c.IneffectiveCount, optional(c.RecoveryDeadline), c.OverloadStreak, id)
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, id, true); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET compression_failure_cooldown_until = ?, compression_failure_error = NULLIF(?, ''),
+			compression_fallback_streak = ?, compression_ineffective_count = ?, compression_recovery_deadline = ?, compression_overload_streak = ?
+			WHERE id = ?`, optional(c.Until), c.Error, c.FallbackStreak, c.IneffectiveCount, optional(c.RecoveryDeadline), c.OverloadStreak, id)
+		return err
+	})
+	if err == nil {
+		s.changed(id)
+	}
+	return err
 }
 
-func (s *store) Compact(ctx context.Context, id string, through int64, list []*sessionsv1.Message, guard sessions.Guard) error {
+// Refuses a compaction of a session edited in place since the revision its summary was made at, or continued already
+func unchanged(ctx context.Context, tx *sql.Tx, id string, revision int64) error {
+	var current int64
+	var reason sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT transcript_revision, end_reason FROM sessions WHERE id = ?`, id).Scan(&current, &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sessions.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if current != revision || reason.String == sessions.EndCompression {
+		return sessions.ErrStale
+	}
+	return nil
+}
+
+func (s *store) Compact(ctx context.Context, id string, through, revision int64, list []*sessionsv1.Message) error {
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
-		if err := checkGuard(ctx, tx, id, guard); err != nil {
+		if err := s.check(ctx, tx, id, true); err != nil {
+			return err
+		}
+		if err := unchanged(ctx, tx, id, revision); err != nil {
 			return err
 		}
 		// Messages at the start of the list that are stored already stay as they are, the rest of those up to through folded away
@@ -466,22 +575,37 @@ func collectIDs(rows *sql.Rows) ([]int64, error) {
 	return out, rows.Err()
 }
 
-func (s *store) Continue(ctx context.Context, id string, child *sessionsv1.Session, list []*sessionsv1.Message) (*sessionsv1.Session, error) {
+func (s *store) Continue(ctx context.Context, id string, revision int64, child *sessionsv1.Session, list []*sessionsv1.Message) (*sessionsv1.Session, error) {
 	childID := cmp.Or(child.GetId(), newID(time.Now()))
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, id, true); err != nil {
+			return err
+		}
+		if err := unchanged(ctx, tx, id, revision); err != nil {
+			return err
+		}
 		parent, err := get(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ?`, now(), sessions.EndCompression, id); err != nil {
+		at := now()
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, end_reason = ?, owner = '', owner_since = NULL WHERE id = ?`, at,
+			sessions.EndCompression, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, created_source, user_id, session_key, chat_id, chat_type, thread_id,
-			display_name, origin_json, model, model_config, system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root,
-			billing_provider, billing_base_url, pinned, hidden, yolo)
-			SELECT ?, profile, source, created_source, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json,
-			COALESCE(NULLIF(?, ''), model), model_config, system_prompt_hash, tool_names, id, ?, cwd, git_branch, git_repo_root, billing_provider,
-			billing_base_url, pinned, hidden, yolo FROM sessions WHERE id = ?`, childID, child.GetModel(), now(), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, relation, conversation_id, subagent_id,
+			transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model,
+			model_config, system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url,
+			pinned, hidden, archived, yolo, last_read_at)
+			SELECT ?, profile, source, surface, ?, ?, ?, conversation_id, subagent_id, transcript_path, account, effort, speed, route_from, user_id,
+			session_key, chat_id, chat_type, thread_id, display_name, origin_json, COALESCE(NULLIF(?, ''), model), model_config, system_prompt_hash,
+			tool_names, id, ?, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, pinned, hidden, archived, yolo, last_read_at
+			FROM sessions WHERE id = ?`,
+			childID, s.self(), at, sessions.RelationContinuation, child.GetModel(), at, id); err != nil {
+			return err
+		}
+		// What waited for the session waits for its continuation
+		if _, err := tx.ExecContext(ctx, `UPDATE session_admissions SET session_id = ? WHERE session_id = ?`, childID, id); err != nil {
 			return err
 		}
 		for _, m := range list {
@@ -506,43 +630,41 @@ func (s *store) Continue(ctx context.Context, id string, child *sessionsv1.Sessi
 		return nil, err
 	}
 	s.changed(id, childID)
+	// The continuation is this process's to run, the session it continues let go
+	s.registry.Owning()
 	return s.Get(ctx, childID)
 }
 
 func (s *store) Tip(ctx context.Context, id string) (string, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return "", err
 	}
-	current := id
-	for range 1000 {
-		var child string
-		err := db.QueryRowContext(ctx, `SELECT c.id FROM sessions c JOIN sessions p ON p.id = c.parent_session_id WHERE p.id = ? AND `+continuation+`
-			ORDER BY c.started_at DESC LIMIT 1`, current).Scan(&child)
-		if errors.Is(err, sql.ErrNoRows) {
-			return current, nil
-		}
-		if err != nil {
-			return "", err
-		}
-		current = child
+	defer done()
+	var tip string
+	err = db.QueryRowContext(ctx, `SELECT c.id FROM sessions c WHERE c.conversation_id = (SELECT conversation_id FROM sessions WHERE id = ?)
+		ORDER BY c.started_at DESC, c.id DESC LIMIT 1`, id).Scan(&tip)
+	if errors.Is(err, sql.ErrNoRows) {
+		return id, nil
 	}
-	return current, nil
+	return tip, err
 }
 
 func (s *store) Lineage(ctx context.Context, id string) ([]string, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	return chainOf(ctx, db, id)
 }
 
 func (s *store) Routes(ctx context.Context, scope string) (map[string]string, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	rows, err := db.QueryContext(ctx, `SELECT session_key, entry_json FROM gateway_routing WHERE scope = ?`, scope)
 	if err != nil {
 		return nil, err
@@ -575,12 +697,13 @@ func (s *store) DeleteRoute(ctx context.Context, scope, key string) error {
 }
 
 func (s *store) PeerSession(ctx context.Context, source string, peer *sessionsv1.Peer) (string, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return "", err
 	}
+	defer done()
 	var id string
-	err = db.QueryRowContext(ctx, `SELECT id FROM sessions WHERE source = ? AND chat_id = ? AND COALESCE(thread_id, '') = ?
+	err = db.QueryRowContext(ctx, `SELECT id FROM sessions WHERE surface = ? AND chat_id = ? AND COALESCE(thread_id, '') = ?
 		AND (? = '' OR COALESCE(user_id, '') = ?) AND (? = '' OR COALESCE(chat_type, '') = ?) AND COALESCE(end_reason, '') <> 'compression'
 		ORDER BY started_at DESC LIMIT 1`, source, peer.GetChatId(), peer.GetThreadId(), peer.GetUserId(), peer.GetUserId(), peer.GetChatType(),
 		peer.GetChatType()).Scan(&id)
@@ -597,13 +720,33 @@ func (s *store) RequestHandoff(ctx context.Context, id, platform string) error {
 func (s *store) ClaimHandoffs(ctx context.Context, profile, platform string) ([]string, error) {
 	var claimed []string
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE handoff_state = 'pending' AND handoff_platform = ? AND profile = ?
+		rows, err := tx.QueryContext(ctx, `SELECT id, owner FROM sessions WHERE handoff_state = 'pending' AND handoff_platform = ? AND profile = ?
 			ORDER BY started_at`, platform, profile)
 		if err != nil {
 			return err
 		}
-		if claimed, err = collect(rows); err != nil {
+		type waiting struct{ id, owner string }
+		var found []waiting
+		for rows.Next() {
+			var w waiting
+			if err := rows.Scan(&w.id, &w.owner); err != nil {
+				rows.Close()
+				return err
+			}
+			found = append(found, w)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
 			return err
+		}
+		// A session another live process still runs waits until that process lets go of it, as the one that hands it over does
+		claimed = nil
+		self := s.self()
+		for _, w := range found {
+			if w.owner != "" && w.owner != self && s.alive(w.owner) {
+				continue
+			}
+			claimed = append(claimed, w.id)
 		}
 		for _, chunk := range chunks(claimed) {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET handoff_state = 'running' WHERE id IN (`+marks(len(chunk))+`)`, strings2any(chunk)...); err != nil {
@@ -615,12 +758,29 @@ func (s *store) ClaimHandoffs(ctx context.Context, profile, platform string) ([]
 	return claimed, err
 }
 
+// Settles a hand-over the process holding the app's connection claimed: the mailbox between processes, as ClaimHandoffs writes it, which
+// a session another live process still runs takes too, so a hand-over that could not take the session is settled as failed rather than
+// left claimed
 func (s *store) FinishHandoff(ctx context.Context, id, failure string) error {
 	state := "completed"
 	if failure != "" {
 		state = "failed"
 	}
-	return s.change(ctx, id, `UPDATE sessions SET handoff_state = ?, handoff_error = NULLIF(?, '') WHERE id = ?`, state, failure, id)
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE sessions SET handoff_state = ?, handoff_error = NULLIF(?, '') WHERE id = ? AND handoff_state = 'running'`,
+			state, failure, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			return sessions.ErrNotFound
+		}
+		return nil
+	})
+	if err == nil {
+		s.changed(id)
+	}
+	return err
 }
 
 func (s *store) ReclaimHandoffs(ctx context.Context, profile, platform string) (int, error) {
@@ -635,6 +795,14 @@ func (s *store) ReclaimHandoffs(ctx context.Context, profile, platform string) (
 		return err
 	})
 	return int(reclaimed), err
+}
+
+// Puts a hand-over the process holding the app's connection claimed back to wait: the mailbox alone, as FinishHandoff writes it
+func (s *store) ReturnHandoff(ctx context.Context, id string) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET handoff_state = 'pending' WHERE id = ? AND handoff_state = 'running'`, id)
+		return err
+	})
 }
 
 func (s *store) HygieneFailures(ctx context.Context, key string, failed bool) (int, error) {
@@ -654,10 +822,11 @@ func (s *store) HygieneFailures(ctx context.Context, key string, failed bool) (i
 }
 
 func (s *store) HygieneStreaks(ctx context.Context, namespace string) (map[string]int, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	rows, err := db.QueryContext(ctx, `SELECT session_key, failure_streak FROM gateway_hygiene_state WHERE substr(session_key, 1, ?) = ?
 		AND failure_streak > 0`, len(namespace), namespace)
 	if err != nil {

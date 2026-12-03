@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"strings"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 	webv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
@@ -32,8 +30,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "web",
 		GroupID: cli.GroupAbilities,
 		Short:   "Show which services search the web and read pages",
-		Long: "Lists the services that search the web and read pages for the agent, how each stands and what answers now. use chooses a " +
-			"service for searches and pages, or for one of them, and automatic leaves it to the keys you have, as /web does.",
+		Long: "Lists the services that search the web and read pages for the agent, how each stands and what answers now. use picks a " +
+			"service for searches and pages, or for one of them. use free sends both to the free services, and automatic to the first " +
+			"service you have a key for.",
 		Example: "  icebath web\n  icebath web use brave-free --for searches\n  icebath web use exa --plan free\n  icebath web automatic",
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return list(cmd, service, profile) },
@@ -70,7 +69,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Short: "Leave web search to the services your keys allow",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return say(cmd, service, &webv1.ChooseRequest{Profile: named(cmd, profile)})
+			return say(cmd, service, &webv1.ChooseRequest{Profile: named(cmd, profile), Backend: webconfig.Auto})
 		},
 	})
 	return []*cobra.Command{root}
@@ -94,14 +93,14 @@ func list(cmd *cobra.Command, service webv1connect.WebServiceClient, profile str
 	if err != nil {
 		return err
 	}
-	automatic := listed.GetBackend() == "" && listed.GetSearchBackend() == "" && listed.GetExtractBackend() == ""
 	mark := func(on bool) string {
 		if on {
 			return c.Paint("●", cli.Green)
 		}
 		return ""
 	}
-	rows := [][]string{{mark(automatic), "Automatic", "", "The first service you have an API key for, else a free one"}}
+	rows := [][]string{{mark(listed.GetBackend() == webconfig.Free), "Free", webconfig.Free, ""},
+		{mark(listed.GetBackend() == webconfig.Auto), "Automatic", webconfig.Auto, ""}}
 	for _, s := range listed.GetBackends() {
 		chosen := listed.GetBackend() == s.GetName() || listed.GetSearchBackend() == s.GetName() || listed.GetExtractBackend() == s.GetName()
 		state := s.GetState()
@@ -125,7 +124,8 @@ func list(cmd *cobra.Command, service webv1connect.WebServiceClient, profile str
 	return nil
 }
 
-// Profile a command acts for: the one its --profile names, else the one -p picked for icebath, else the one in use
-func named(cmd *cobra.Command, flag string) string {
-	return cmp.Or(flag, picked.Picked(cmd.Context()))
+// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// comes from, the one -p picked
+func named(_ *cobra.Command, flag string) string {
+	return flag
 }

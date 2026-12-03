@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Manifests of the servers icebath ships in its catalog, one folder each
@@ -46,17 +47,10 @@ type catalog struct {
 	order   []string
 }
 
-// Entry of one manifest of a folder and the stamp of the file it was read from
+// Entry of one manifest of a folder and the version of the file it was read from
 type read struct {
-	stamp stamp
-	entry mcp.Entry
-}
-
-// What tells a manifest changed since it was read: its size, its time of change and its mode
-type stamp struct {
-	size int64
-	mod  int64
-	mode fs.FileMode
+	version string
+	entry   mcp.Entry
 }
 
 func Register(registry *mcp.Registry) {
@@ -66,7 +60,7 @@ func Register(registry *mcp.Registry) {
 // Entries of the folder tools.mcp.catalog_dir names, else of the bundled manifests; a manifest that can't be read is an entry with its
 // problem
 func (c *catalog) Catalog(cfg *config.Config) []mcp.Entry {
-	if dir := strings.TrimSpace(cfg.GetString(mcpconfig.CatalogDir)); dir != "" {
+	if dir := cfg.GetPath(mcpconfig.CatalogDir); dir != "" {
 		return c.folder(dir)
 	}
 	return slices.Clone(shipped())
@@ -91,8 +85,8 @@ var shipped = sync.OnceValue(func() []mcp.Entry {
 	return entries
 })
 
-// Entries of the manifests of a folder of this computer, a manifest whose file has the stamp it had when it was last read taken as it was
-// read then
+// Entries of the manifests of a folder of this computer, a manifest whose file has the version it had when it was last read taken as it was
+// read then. One read from a file changed a moment ago is not kept, as a change right after it may keep its version
 func (c *catalog) folder(dir string) []mcp.Entry {
 	root := os.DirFS(dir)
 	children, err := fs.ReadDir(root, ".")
@@ -110,15 +104,16 @@ func (c *catalog) folder(dir string) []mcp.Entry {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		now := stamp{size: info.Size(), mod: info.ModTime().UnixNano(), mode: info.Mode()}
-		if was, ok := known[child.Name()]; ok && was.stamp == now {
+		path := filepath.Join(dir, child.Name(), "manifest.yaml")
+		version, settled := fsx.Settled(path)
+		if was, ok := known[child.Name()]; ok && settled && was.version == version {
 			reads[child.Name()] = was
 			entries = append(entries, was.entry)
 			continue
 		}
-		entry, whole := load(root, rel, filepath.Join(dir, child.Name(), "manifest.yaml"), child.Name())
-		if whole {
-			reads[child.Name()] = read{stamp: now, entry: entry}
+		entry, whole := load(root, rel, path, child.Name())
+		if whole && settled {
+			reads[child.Name()] = read{version: version, entry: entry}
 		}
 		entries = append(entries, entry)
 	}

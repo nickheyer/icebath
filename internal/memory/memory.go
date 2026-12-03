@@ -58,9 +58,9 @@ type Service interface {
 	Recall(ctx context.Context, session string, ask Ask) (string, error)
 	// Keeps one finished exchange
 	Sync(ctx context.Context, session string, turn Exchange) error
-	// The session closed: what it wants to keep of the whole conversation
+	// The session closed: what it wants to keep of the whole session
 	Ended(ctx context.Context, session string, conversation []Exchange) error
-	// The session's context was compacted, the conversation before it given, so what it holds is kept before it is folded away
+	// The session's context was compacted, the messages before it given, so what it holds is kept before it is folded away
 	Compacted(ctx context.Context, session string, conversation []Exchange) error
 	// The memory tool changed the built-in notes, which a service may mirror
 	Wrote(ctx context.Context, session string, write Write) error
@@ -173,7 +173,7 @@ func (r *Registry) KindOf(cfg *config.Config, name string) (Kind, bool) {
 
 // Memory of every profile: the kinds of outside service the plugins registered, the service open for each profile, and the moments of a
 // session's life they are told of: each turn as it begins, the recall it waits for, the exchange it ends with and the recall readied for
-// the next, what a compaction is about to fold away, the work of a subagent, the conversation compacted and closed
+// the next, what a compaction is about to fold away, the work of a subagent, the messages compacted and closed
 type Memory struct {
 	Registry
 	moments
@@ -192,7 +192,7 @@ type opened struct {
 	service Service
 }
 
-// Memory over the sessions it reads conversations from and the skills its journey reads
+// Memory over the sessions it reads messages from and the skills its journey reads
 func New(cfg *config.Config, stores *sessions.Sessions, skillset *skills.Skills) *Memory {
 	m := &Memory{config: cfg, sessions: stores, skills: skillset, open: map[string]opened{}}
 	m.recalls, m.calls, m.workers, m.asked = newGate(), newGate(), map[string]*worker{}, map[string]Ask{}
@@ -272,8 +272,8 @@ func closeQuietly(o opened) {
 	}
 }
 
-// The conversation of the session as exchanges of what the user sent and what the agent answered last, read from the store the settings of
-// its profile name; a session of another profile is not there, so no profile's service ever hears another's conversation
+// The messages of the session as exchanges of what the user sent and what the agent answered last, read from the store the settings of
+// its profile name; a session of another profile is not there, so no profile's service ever hears another's messages
 func (m *Memory) Conversation(ctx context.Context, cfg *config.Config, session string, view sessions.View) ([]Exchange, error) {
 	store, err := m.sessions.Of(cfg)
 	if err != nil {

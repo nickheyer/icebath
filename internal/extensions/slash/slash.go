@@ -22,7 +22,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 }
 
 // Runs the words after /extensions on the profile of the session they were typed in, those about projects on the folder it works in. Words
-// not understood answer with what they take, which the chat shows as it is rather than under the mark of a refusal
+// not understood answer with what they take, which the session shows as it is rather than under the mark of a refusal
 func (c commands) extensions(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, call.Config, call.Cwd, call.Argument))
 }

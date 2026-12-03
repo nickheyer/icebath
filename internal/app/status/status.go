@@ -54,7 +54,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	leader := status.Row{Label: "Leader key", Value: bound.Display(keys.LeaderID)}
 	switch wait := cfg.GetDuration(appconfig.LeaderWait); {
 	case leader.Value == "":
-		leader.Value, leader.Mark = "None", status.Warn
+		leader.Mark = status.Warn
 		leader.Notes = []string{"No key after the leader can be reached. /keys leader gives it a key."}
 	case wait > 0:
 		leader.Value += ", the keys after it wait " + wait.Round(time.Millisecond).String()
@@ -87,7 +87,7 @@ func images(cfg *config.Config) status.Row {
 		row.Mark = status.Off
 		return row
 	}
-	drawn := app.Drawn()
+	drawn := app.Drawn(cfg.Dir())
 	for _, key := range slices.Sorted(maps.Keys(drawn)) {
 		g := drawn[key]
 		if time.Since(g.At) > drawnWithin {

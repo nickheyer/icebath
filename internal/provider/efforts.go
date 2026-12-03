@@ -46,13 +46,20 @@ func ParseEffort(value any) (string, bool) {
 func LadderOptions() []config.Option {
 	options := make([]config.Option, 0, len(Ladder))
 	for _, effort := range Ladder {
-		title := effortTitles[effort]
-		if title == "" {
-			title = strings.ToUpper(effort[:1]) + effort[1:]
-		}
-		options = append(options, config.Option{Value: effort, Title: title})
+		options = append(options, config.Option{Value: effort, Title: EffortTitle(effort)})
 	}
 	return options
+}
+
+// Name of an effort as a person reads it, the one list of their names every page and text reads
+func EffortTitle(effort string) string {
+	if title := effortTitles[effort]; title != "" {
+		return title
+	}
+	if effort == "" {
+		return ""
+	}
+	return strings.ToUpper(effort[:1]) + effort[1:]
 }
 
 var (
@@ -202,7 +209,7 @@ func (r *Registry) EffortKeys() (effort, overrides string, ok bool) {
 	if r == nil {
 		return "", "", false
 	}
-	for _, registrant := range r.leaves(nil) {
+	for _, registrant := range r.leaves() {
 		if owner, owns := registrant.(Effortful); owns {
 			effort, overrides = owner.EffortKeys()
 			return effort, overrides, true

@@ -63,6 +63,8 @@ type meter struct {
 	writer sync.WaitGroup
 	// Closed as the app ends, stopping the readout's timer
 	done chan struct{}
+	// kick wakes the readout's timer for a counted frame.
+	kick chan struct{}
 }
 
 // Meter the options ask for, nil when they ask for neither the readout nor the log
@@ -70,7 +72,7 @@ func newMeter(o Options) *meter {
 	if !o.FrameRate && !o.FrameLog {
 		return nil
 	}
-	m := &meter{shown: o.FrameRate, floor: max(o.FrameLogFloor, 0), path: o.FrameLogFile, done: make(chan struct{})}
+	m := &meter{shown: o.FrameRate, floor: max(o.FrameLogFloor, 0), path: o.FrameLogFile, done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	if o.FrameLog && o.FrameLogFile != "" {
 		m.logged = make(chan tty.FrameStat, meterBacklog)
 	}
@@ -95,21 +97,60 @@ func (m *meter) start(send func(tea.Msg)) {
 		m.writer.Go(func() { writeFrames(m.path, m.logged) })
 	}
 	if m.shown {
-		go func() {
-			ticker := time.NewTicker(meterRefresh)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-m.done:
-					return
-				case <-ticker.C:
-					if text, _ := m.reading(); text != m.shownText() {
-						send(readoutMsg{})
-					}
-				}
-			}
-		}()
+		go m.follow(send)
 	}
+}
+
+// follow draws the readout again when its text changes.
+// It sleeps until a counted frame comes or the span's oldest frame ages out.
+// It looks at most once per meterRefresh, so an idle app wakes nothing.
+func (m *meter) follow(send func(tea.Msg)) {
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
+	var looked, armedAt time.Time
+	arm := func(at time.Time) {
+		if armedAt.IsZero() || at.Before(armedAt) {
+			armedAt = at
+			timer.Reset(time.Until(at))
+		}
+	}
+	for {
+		select {
+		case <-m.done:
+			return
+		case <-m.kick:
+			arm(looked.Add(meterRefresh))
+			continue
+		case <-timer.C:
+			armedAt = time.Time{}
+		}
+		looked = time.Now()
+		if text, _ := m.reading(); text != m.shownText() {
+			send(readoutMsg{})
+		}
+		if oldest, ok := m.oldest(); ok {
+			arm(later(oldest.Add(meterSpan), looked.Add(meterRefresh)))
+		}
+	}
+}
+
+// later returns the later of two times.
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// oldest returns when the span's oldest frame was drawn, or false.
+func (m *meter) oldest() (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.frames) == 0 {
+		return time.Time{}, false
+	}
+	return m.frames[0].at, true
 }
 
 // Notes that a message of the app's own reached it, so the frame drawn next counts in the readout
@@ -131,6 +172,10 @@ func (m *meter) frame(stat tty.FrameStat) {
 		m.total++
 		if m.shown {
 			m.frames = append(recent(m.frames, stat.At), frameTime{at: stat.At, took: stat.Total()})
+			select {
+			case m.kick <- struct{}{}:
+			default:
+			}
 		}
 	}
 	m.stirred = false

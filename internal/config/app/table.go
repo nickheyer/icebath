@@ -126,7 +126,6 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search in " + heading,
 		Intro: func() []string {
 			about := setting.GetDescription()
 			if path != "" {
@@ -193,6 +192,126 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 	})
 	s.views.Add(view)
 	return view
+}
+
+// groupList edits a declared group field in an entry's form.
+// held reads the field's group, and put puts a changed group back for the form to save.
+func (s *settings) groupList(field *configv1.Setting, held func() map[string]any, put func(next map[string]any) tea.Cmd) *cards.List {
+	t := s.kit.Env.Theme
+	schema := field.GetEntry()
+	what := noun(field)
+	said := func(name string) string { return s.entryName(field, schema, name, false) }
+	var names []string
+	var view *cards.List
+	keep := func(next map[string]any, inHand string) tea.Cmd {
+		cmd := put(next)
+		view.Refresh()
+		view.Select(slices.Index(names, inHand))
+		return cmd
+	}
+	open := func(name string, adding bool) tea.Cmd {
+		return s.hub.Push(s.entry(schema, said(name), held()[name], adding, func(next any, from wm.Card, _ string) tea.Cmd {
+			group := cloned(held())
+			group[name] = next
+			return tea.Batch(s.hub.Close(from), keep(group, name))
+		}))
+	}
+	adding := "Add " + article(what) + " " + what
+	add := func() tea.Cmd {
+		return s.kit.Ask(s.hub, adding, nameField(schema, what, nil), "Next", func(name string) tea.Cmd {
+			name = strings.TrimSpace(name)
+			if have, taken := holding(schema, held(), name); taken {
+				return open(have, false)
+			}
+			return open(name, true)
+		})
+	}
+	rename := func(name string) tea.Cmd {
+		return s.kit.Ask(s.hub, "Rename "+said(name), nameField(schema, what, func(typed string) string {
+			if have, there := holding(schema, held(), strings.TrimSpace(typed)); there && have != name {
+				return "There is " + article(what) + " " + what + " named " + said(have) + " already."
+			}
+			return ""
+		}), "Rename", func(to string) tea.Cmd {
+			to = strings.TrimSpace(to)
+			if to == "" || to == name {
+				return nil
+			}
+			group := cloned(held())
+			group[to] = group[name]
+			delete(group, name)
+			return keep(group, to)
+		})
+	}
+	view = cards.NewList(s.kit.Env, cards.ListSpec{
+		Title:   field.GetTitle(),
+		Glyph:   t.Glyphs.Settings,
+		Key:     "group:" + field.GetKey(),
+		Context: cards.HubContext,
+		Primary: "hub.use",
+		Pick:    true,
+		Intro: func() []string {
+			return s.opening(field.GetDescription(), what, field.GetTitle(), len(held()) == 0)
+		},
+		Columns: []render.Column{{}, {Flex: 1}},
+		Rows: func() [][]string {
+			entries := held()
+			names = slices.Sorted(maps.Keys(entries))
+			rows := make([][]string, len(names), len(names)+1)
+			for i, name := range names {
+				rows[i] = []string{said(name), render.Dim(summary(schema, entries[name]), t)}
+			}
+			return append(rows, []string{adding, render.Dim(t.Glyphs.Forward, t)})
+		},
+		Free: map[string]bool{"hub.add": true},
+		Hints: func(_ *cards.List, i int) []wm.Hint {
+			switch {
+			case i < 0:
+				return []wm.Hint{{Action: "hub.add"}}
+			case i >= len(names):
+				return []wm.Hint{{Action: "hub.use", Label: "add"}}
+			}
+			return []wm.Hint{{Action: "hub.use", Label: "change"}, {Action: "hub.rename", Label: "rename"}, {Action: "hub.add"},
+				{Action: "hub.remove"}}
+		},
+		Actions: map[string]func(*cards.List, int) tea.Cmd{
+			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				if i >= len(names) {
+					return add()
+				}
+				return open(names[i], false)
+			},
+			"hub.add": func(*cards.List, int) tea.Cmd { return add() },
+			"hub.rename": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(names) {
+					return nil
+				}
+				return rename(names[i])
+			},
+			"hub.remove": func(l *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(names) {
+					return nil
+				}
+				name := names[i]
+				l.Confirm(cards.Question{Text: "Remove " + said(name) + "?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
+					group := cloned(held())
+					delete(group, name)
+					return keep(group, "")
+				})
+				return nil
+			},
+		},
+	})
+	return view
+}
+
+// groupWords returns a group field's count of entries, in a few words.
+func groupWords(field *configv1.Setting, value string) string {
+	group, _ := entryValue(value).(map[string]any)
+	if len(group) == 0 {
+		return ""
+	}
+	return strs.Count(len(group), noun(field))
 }
 
 // Field a new entry of a table is named in, under what its table calls a name. A name that can't be one part of a key is refused first, then
@@ -288,32 +407,51 @@ func (s *settings) entry(schema *configv1.Entry, said string, value any, adding 
 			fields = append(fields, entryField(field, field.GetKey(), heldAt(group, field.GetKey())))
 		}
 	default:
-		fields = []cards.Field{{ID: "value", Label: strs.Capital(cmp.Or(schema.GetNoun(), "entry")), Value: entryText(value),
-			Help: "Text, a number, or true or false. A list or a group of values is written as JSON, such as [\"a\", \"b\"] or {\"name\": \"value\"}."}}
+		fields = []cards.Field{{ID: "value", Label: strs.Capital(cmp.Or(schema.GetNoun(), "entry")), Value: entryText(value)}}
 	}
 	var form *cards.Form
 	form = cards.NewForm(s.kit.Env, cards.FormSpec{
 		Title:  said,
 		Fields: fields,
 		Submit: submit,
-		Pick: func(f *cards.Form, field cards.Field) tea.Cmd {
-			// A list that names its values is ticked row by row, what is ticked going back into the field
+		// A list that names things picks each item with their picker.
+		Item: func(_ *cards.Form, field cards.Field) func(heading, was string, done func(item string) tea.Cmd) tea.Cmd {
 			for _, declared := range declared {
-				if id := cmp.Or(declared.GetKey(), "value"); id == field.ID && declared.GetKind() == configv1.Kind_KIND_LIST && len(declared.GetOptions()) > 0 {
-					return s.hub.Push(s.ticks(declared, split(f.Values()[field.ID]), func(ticked []string) tea.Cmd {
-						return f.Commit(field.ID, strings.Join(ticked, ", "))
-					}))
+				if cmp.Or(declared.GetKey(), "value") == field.ID {
+					return s.itemAsker(declared)
 				}
 			}
-			// A group of values that holds a secret kept is changed in the settings file, as no field here shows its secrets
+			return nil
+		},
+		Pick: func(f *cards.Form, field cards.Field) tea.Cmd {
 			for _, declared := range declared {
+				if cmp.Or(declared.GetKey(), "value") != field.ID {
+					continue
+				}
 				had := heldAt(group, declared.GetKey())
 				if single {
 					had = value
 				}
-				if id := cmp.Or(declared.GetKey(), "value"); id == field.ID && !declared.GetSecret() && masks(declared, had) {
+				kind := declared.GetKind()
+				switch {
+				case !declared.GetSecret() && masks(declared, had):
+					// A group of values that holds a secret kept is changed in the settings file, as no field here shows its secrets
 					return s.hub.Say(declared.GetTitle()+" holds secrets that are never shown here, so it is changed in Settings files in /settings.",
 						cards.NoteInfo)
+				case kind == configv1.Kind_KIND_TABLE && declared.GetEntry() != nil:
+					// A declared group opens its entries' editor, and each change goes into the field.
+					held := func() map[string]any {
+						entries, _ := entryValue(f.Values()[field.ID]).(map[string]any)
+						return entries
+					}
+					return s.hub.Push(s.groupList(declared, held, func(next map[string]any) tea.Cmd {
+						text := ""
+						if len(next) > 0 {
+							data, _ := json.Marshal(next)
+							text = string(data)
+						}
+						return f.Commit(field.ID, text)
+					}))
 				}
 			}
 			var choices []tui.Choice
@@ -371,7 +509,7 @@ func fieldWords(field *configv1.Setting, value any) string {
 	case field.GetSecret() && kept(value):
 		return config.Hidden
 	case field.GetSecret():
-		return config.NotSet
+		return ""
 	case listed && len(field.GetOptions()) > 0 && len(items) > 0:
 		values := make([]string, len(items))
 		for i, item := range items {
@@ -491,17 +629,6 @@ func heldWords(field *configv1.Setting, value any) string {
 	return entryWords(value)
 }
 
-// Items of text typed with commas between them
-func split(typed string) []string {
-	var items []string
-	for _, item := range strings.Split(typed, ",") {
-		if item = strings.TrimSpace(item); item != "" {
-			items = append(items, item)
-		}
-	}
-	return items
-}
-
 // Records of a list, each a group of the fields the list declares, changed, added or removed on the hub. Key names the view, heading and
 // about say what the list is, held reads the records as they are now and put writes them all
 func (s *settings) records(key, heading, about string, schema *configv1.Entry, held func() []any, put func(next []any, from wm.Card, told string) tea.Cmd) *cards.List {
@@ -596,92 +723,28 @@ func (s *settings) records(key, heading, about string, schema *configv1.Entry, h
 	return view
 }
 
-// Values a list field names, each ticked or not, enter ticking the highlighted one; leaving the list hands what is ticked back
-func (s *settings) ticks(field *configv1.Setting, ticked []string, done func(ticked []string) tea.Cmd) *cards.List {
-	t := s.kit.Env.Theme
-	options := field.GetOptions()
-	var view *cards.List
-	view = cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   field.GetTitle(),
-		Glyph:   t.Glyphs.Settings,
-		Key:     "ticks:" + field.GetKey(),
-		Context: cards.HubContext,
-		Primary: "hub.use",
-		Pick:    true,
-		Bar:     len(options) > 8,
-		Search:  "Search in " + field.GetTitle(),
-		Intro:   func() []string { return []string{field.GetDescription(), "Tick the ones you want, then go back."} },
-		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
-		Rows: func() [][]string {
-			rows := make([][]string, len(options))
-			for i, option := range options {
-				box := "[ ]"
-				if slices.Contains(ticked, option.GetValue()) {
-					box = "[x]"
-				}
-				rows[i] = []string{box, title(field, option.GetValue()), render.Dim(option.GetDescription(), t)}
-			}
-			return rows
-		},
-		Detail: func(i int) []string {
-			if view.Shows(2) || options[i].GetDescription() == "" {
-				return nil
-			}
-			return []string{options[i].GetDescription()}
-		},
-		Hints: func(_ *cards.List, i int) []wm.Hint {
-			if i < 0 {
-				return nil
-			}
-			if slices.Contains(ticked, options[i].GetValue()) {
-				return []wm.Hint{{Action: "hub.use", Label: "untick"}}
-			}
-			return []wm.Hint{{Action: "hub.use", Label: "tick"}}
-		},
-		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(l *cards.List, i int) tea.Cmd {
-				value := options[i].GetValue()
-				if at := slices.Index(ticked, value); at >= 0 {
-					ticked = slices.Delete(ticked, at, at+1)
-				} else {
-					ticked = append(ticked, value)
-				}
-				l.Refresh()
-				// The field holds the ticks at once, in the order the list names its values
-				var ordered []string
-				for _, option := range options {
-					if slices.Contains(ticked, option.GetValue()) {
-						ordered = append(ordered, option.GetValue())
-					}
-				}
-				return done(ordered)
-			},
-		},
-	})
-	view.ToggleDetail()
-	return view
-}
-
-// Field of a form for one declared field of an entry, holding the value the entry has for it
+// Field of a form for one declared field of an entry, holding the value the entry has for it, what it holds and its own help under it and
+// its unit after it. A field left empty is left out of the entry
 func entryField(field *configv1.Setting, id string, value any) cards.Field {
-	// Every field has its line under it: what it holds, then what an empty field means and how to write it
-	help := strings.TrimSpace(field.GetDescription() + "\n" + guide(field))
-	if help == "" {
-		help = "The value of " + field.GetTitle() + "."
+	// A field the entry leaves out opens with its default, selected, unless it follows another setting or is left empty by default
+	fromDefault := false
+	if value == nil && !field.GetSecret() {
+		value, fromDefault = defaultOf(field), true
 	}
-	out := cards.Field{ID: id, Label: field.GetTitle(), Help: help, Required: field.GetNeed(), Check: func(typed string) string {
-		if strings.TrimSpace(typed) == "" {
-			return ""
-		}
-		return check(field, typed)
-	}}
+	_, tag := inputOf(field, value)
+	out := cards.Field{ID: id, Label: field.GetTitle(), Help: strings.TrimSpace(field.GetDescription() + "\n" + field.GetHelp()), Select: fromDefault,
+		Unit: tag, Required: field.GetNeed(), Check: func(typed string) string {
+			if strings.TrimSpace(typed) == "" {
+				return ""
+			}
+			return check(field, typed, tag)
+		}}
 	switch {
 	case field.GetSecret():
 		out.Kind = cards.FieldSecret
-		// A secret kept is never shown, as the field of a secret of its own says, and the field left empty keeps it
+		// A secret kept is never shown, and the field left empty keeps it
 		if kept(value) {
 			out.Required = false
-			out.Help = strings.TrimSpace(out.Help + "\n" + keptWords)
 		}
 	case masks(field, value):
 		// A group of values that holds a secret kept is never written out to be changed as text: it says what it holds, and stays as it is
@@ -692,32 +755,80 @@ func entryField(field *configv1.Setting, id string, value any) cards.Field {
 		on, _ := value.(bool)
 		out.Value = strconv.FormatBool(on)
 	case field.GetKind() == configv1.Kind_KIND_CHOICE:
-		out.Kind = cards.FieldChoice
+		// An emptied choice is left out of the entry, the same as an empty field
+		out.Kind, out.Unset = cards.FieldChoice, !field.GetNeed()
 		out.Value, _ = value.(string)
 		for _, option := range field.GetOptions() {
 			out.Choices = append(out.Choices, cards.Choice{Value: option.GetValue(), Label: title(field, option.GetValue()), Meaning: option.GetDescription()})
 		}
 	case field.GetKind() == configv1.Kind_KIND_LIST:
+		// The form's list editor changes it. Named values are ticked, and other items typed or picked.
+		out.Kind, out.Value, out.Ordered = cards.FieldList, fieldInput(field, value), field.GetOrdered()
+		out.Adding, out.Choices = adds(field.GetEntry().GetNoun(), field.GetTitle()), optionChoices(field)
+	case field.GetKind() == configv1.Kind_KIND_NUMBER, field.GetKind() == configv1.Kind_KIND_DURATION:
+		// A number opens as a setting's field does.
+		// A share opens in percent, a size in its unit, and a length as 90s or 1h.
+		out.Value, _ = inputOf(field, value)
+	case field.GetKind() == configv1.Kind_KIND_TABLE:
+		out.Value = entryText(value)
+		if len(field.GetEntry().GetFields()) > 0 || field.GetEntry() != nil {
+			out.Kind, out.Picked, out.Unset = cards.FieldChoice, true, !field.GetNeed()
+			out.Says = func(value string) string { return groupWords(field, value) }
+		}
+	default:
+		out.Value = entryText(value)
+	}
+	return out
+}
+
+// fieldInput returns the text an entry's field opens with in entryField.
+func fieldInput(field *configv1.Setting, value any) string {
+	switch field.GetKind() {
+	case configv1.Kind_KIND_NUMBER, configv1.Kind_KIND_DURATION:
+		text, _ := inputOf(field, value)
+		return text
+	case configv1.Kind_KIND_LIST:
 		items, _ := value.([]any)
 		parts := make([]string, len(items))
 		for i, item := range items {
 			parts[i] = fmt.Sprint(item)
 		}
-		out.Value = strings.Join(parts, ", ")
-		if len(field.GetOptions()) > 0 {
-			// Ticked from the values the list names, the form opening them, and shown by their titles
-			out.Kind, out.Picked, out.Placeholder = cards.FieldChoice, true, config.None
-			out.Says = func(value string) string { return titles(field, split(value)) }
-		} else {
-			out.Help = strings.TrimSpace(out.Help + "\nSeparate several with commas.")
-		}
-	case field.GetKind() == configv1.Kind_KIND_TABLE:
-		out.Value = entryText(value)
-		out.Help = strings.TrimSpace(out.Help + "\nA group of values, written as JSON such as {\"name\": \"value\"}.")
-	default:
-		out.Value = entryText(value)
+		return cards.ItemsValue(parts)
 	}
-	return out
+	return entryText(value)
+}
+
+// defaultOf returns the default an entry's field opens with.
+// A follower, a secret and a field empty by default get nil.
+func defaultOf(field *configv1.Setting) any {
+	if field.GetFrom() != "" || field.GetSecret() {
+		return nil
+	}
+	value := decode(field.GetDefaultValue())
+	unset := field.GetEmpty() || field.GetNullable()
+	switch v := value.(type) {
+	case string:
+		if v == "" {
+			return nil
+		}
+	case int:
+		if v == 0 && unset {
+			return nil
+		}
+	case float64:
+		if v == 0 && unset {
+			return nil
+		}
+	case []any:
+		if len(v) == 0 {
+			return nil
+		}
+	case map[string]any:
+		if len(v) == 0 {
+			return nil
+		}
+	}
+	return value
 }
 
 // Value an entry keeps for a declared field from the text of its form field, nil for a field left empty, which the entry then leaves out. A
@@ -725,6 +836,14 @@ func entryField(field *configv1.Setting, id string, value any) cards.Field {
 // that holds such a secret
 func fieldValue(field *configv1.Setting, typed string, had any) any {
 	typed = strings.TrimSpace(typed)
+	// A field the entry left out and saved as it opened, with its default, stays out
+	opened := had
+	if def := defaultOf(field); had == nil && def != nil {
+		if typed == fieldInput(field, def) {
+			return nil
+		}
+		opened = def
+	}
 	switch {
 	case field.GetKind() == configv1.Kind_KIND_TOGGLE:
 		// A switch left at its default is left out of the entry, like any field left as it is
@@ -741,23 +860,16 @@ func fieldValue(field *configv1.Setting, typed string, had any) any {
 		return nil
 	}
 	switch field.GetKind() {
-	case configv1.Kind_KIND_NUMBER:
-		if whole, err := strconv.Atoi(typed); err == nil {
-			return whole
-		}
-		if number, err := strconv.ParseFloat(typed, 64); err == nil {
-			return number
-		}
-	case configv1.Kind_KIND_DURATION:
-		if number, err := strconv.ParseFloat(typed, 64); err == nil {
+	case configv1.Kind_KIND_NUMBER, configv1.Kind_KIND_DURATION:
+		// The field's tag comes from the value it opened with.
+		_, tag := inputOf(field, opened)
+		if number, err := typedOf(field, typed, tag); err == nil {
 			return number
 		}
 	case configv1.Kind_KIND_LIST:
 		var items []any
-		for _, item := range strings.Split(typed, ",") {
-			if item = strings.TrimSpace(item); item != "" {
-				items = append(items, item)
-			}
+		for _, item := range cards.ItemsOf(typed) {
+			items = append(items, item)
 		}
 		return items
 	case configv1.Kind_KIND_TABLE:
@@ -772,7 +884,7 @@ func summary(schema *configv1.Entry, value any) string {
 	if fields := schema.GetFields(); len(fields) == 1 && fields[0].GetKey() == "" && recorded(fields[0]) {
 		records, _ := value.([]any)
 		if len(records) == 0 {
-			return config.None
+			return ""
 		}
 		return strs.Count(len(records), cmp.Or(fields[0].GetEntry().GetNoun(), "entry"))
 	}
@@ -795,7 +907,7 @@ func summary(schema *configv1.Entry, value any) string {
 		}
 	}
 	if len(parts) == 0 {
-		return config.None
+		return ""
 	}
 	if len(parts) > namedFields {
 		parts = append(parts[:namedFields:namedFields], "+"+strconv.Itoa(len(parts)-namedFields)+" more")
@@ -828,20 +940,17 @@ func entryValue(text string) any {
 func entryWords(value any) string {
 	switch v := value.(type) {
 	case nil:
-		return config.NotSet
+		return ""
 	case bool:
 		if v {
 			return "On"
 		}
 		return "Off"
 	case string:
-		if v == "" {
-			return config.NotSet
-		}
 		return v
 	case []any:
 		if len(v) == 0 {
-			return config.None
+			return ""
 		}
 		parts := make([]string, len(v))
 		for i, item := range v {
@@ -933,7 +1042,6 @@ func (s *settings) pairs(setting *configv1.Setting) *cards.List {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search in " + setting.GetTitle(),
 		Intro: func() []string {
 			return s.opening(setting.GetDescription(), schema.GetNoun(), setting.GetTitle(), len(held()) == 0)
 		},
@@ -1034,7 +1142,7 @@ func (s *settings) pickName(setting *configv1.Setting, title, verb string, done 
 		return nil, false
 	}
 	key := setting.GetKey()
-	ask := tui.Ask{Title: title, Intro: []string{setting.GetDescription()}, Key: key, Values: map[string]string{key: setting.GetValue()},
+	ask := tui.Ask{Title: title, Key: key, Values: map[string]string{key: setting.GetValue()},
 		Profile: s.named, Verb: verb, Done: func(values map[string]string) tea.Cmd {
 			if name := strings.TrimSpace(text(values[key])); name != "" {
 				return done(name)

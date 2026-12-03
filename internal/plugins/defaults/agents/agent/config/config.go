@@ -21,9 +21,6 @@ const (
 	Splash              = Key + ".splash"
 	ClarifyTimeout      = Key + ".clarify_timeout"
 	ImageInput          = Key + ".image_input_mode"
-	SupportsVision      = Key + ".supports_vision"
-	Sees                = "true"
-	Blind               = "false"
 	ReplayImages        = Key + ".replay_recent_images"
 	// The reply a turn ends with lists the edits of files that failed in it and were never made good
 	FailedEdits = Key + ".file_mutation_verifier"
@@ -47,7 +44,7 @@ const (
 	BusyInputMode = Key + ".busy_input_mode"
 	BusyChatMode  = Key + ".busy_chat_mode"
 	// Speed tier the model is asked for: normal, fast (priority processing, Anthropic's fast mode), ultrafast, auto (fast for a while after
-	// each message a person sends) or cold (the same on a chat's first reply alone)
+	// each message a person sends) or cold (the same on a session's first reply alone)
 	ServiceTier = Key + ".service_tier"
 	// How long auto and cold ask for the fast tier after the message that starts a reply, or after the person's last word during it
 	FastWindow = Key + ".fast_auto_seconds"
@@ -66,8 +63,6 @@ const (
 	// or more, no more once the same request gave the same nothing twice
 	EmptyGuard     = Key + ".empty_response_guard.enabled"
 	EmptyThreshold = Key + ".empty_response_guard.cost_threshold_usd"
-	// Tokens the main model takes in at once, when what icebath knows of it is wrong
-	ContextLength = Key + ".context_length"
 	// Short names for models, each giving a model and its provider
 	Aliases = Key + ".aliases"
 	// Slash commands of the person's own: a shell command run, or another command under a name of theirs
@@ -80,27 +75,33 @@ const (
 	// The model the person picked for their next reply alone, and once that reply took it up what the session held before: kept by the
 	// session, so a pick not used yet outlasts a restart
 	ModelOnce = Key + ".model_once"
-	// /model changes the model of the profile, not only of the chat, unless told the pick is the chat's or the next reply's alone
+	// /model changes the model of the profile, not only of the session, unless told the pick is the session's or the next reply's alone
 	SaveSwitches = Key + ".save_model_switches"
 )
 
-// How long a project instruction file is waited for: the default of its setting, and what the setting's zero stands for
+// ContextFileWait is the default project file wait.
 const ContextFileWait = 5 * time.Second
+
+// Steps is the default step limit for a reply, above a subagent's, as a reply can be long work.
+const Steps = 200
+
+// ToolLimit is the default tool batch limit.
+const ToolLimit = 7 * time.Minute
+
+// AdviceTask is the helper task that runs a mixture's advisers.
+const AdviceTask = "moa_reference"
+
+// TraceFolder is the default mixture record folder, relative to the profile's folder.
+const TraceFolder = "moa_traces"
+
+// NeedsModel is the error detail of a message refused for want of a model.
+// The terminal app then opens the Model step with the message kept.
+const NeedsModel = "icebath.agent.NeedsModel"
 
 // Kinds of a quick command: a shell command run, another slash command
 const (
 	QuickExec  = "exec"
 	QuickAlias = "alias"
-)
-
-// Values of service_tier
-const (
-	SpeedNormal    = "normal"
-	SpeedFast      = "fast"
-	SpeedUltrafast = "ultrafast"
-	SpeedAuto      = "auto"
-	SpeedCold      = "cold"
-	SpeedSlow      = "slow"
 )
 
 // Statuses of a standing goal
@@ -117,7 +118,7 @@ const (
 	GoalJudgeMaxTokens = "max_tokens"
 )
 
-// Mixture of agents: models that each advise on the conversation before one model, the acting one, works on it with their advice
+// Mixture of agents: models that each advise on the session before one model, the acting one, works on it with their advice
 const (
 	Mixtures = Key + ".moa"
 	// Mixtures by name, each its acting model with its provider and effort, its advisers and how they are asked
@@ -218,9 +219,6 @@ const (
 	GuidanceNever  = "never"
 )
 
-// Words of a chat taking the account that its provider's own Account used picks
-const ProviderChoice = "Same as provider"
-
 // Values of busy_input_mode
 const (
 	BusyQueue     = "queue"
@@ -228,7 +226,7 @@ const (
 	BusyInterrupt = "interrupt"
 )
 
-// How the chats of the terminal app show their transcripts and status lines, which the switches of the app turn: the time beside each
+// How the session windows of the terminal show their transcripts and status lines, which the switches of the app turn: the time beside each
 // message, the room between parts, how much of the agent's work shows and which tool calls get a line, where the status line sits and the
 // facts it says, and the battery among them. Kept once for every profile, so the section sits at the top beside the agent's, whose
 // settings each profile keeps for itself

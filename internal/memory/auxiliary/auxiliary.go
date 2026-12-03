@@ -18,6 +18,6 @@ func (tasks) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: memoryconfig.RewriteTask, Title: "Memory search", About: "The model that makes a message a question for memory",
 		Order: 66, Timeout: memoryconfig.RewriteTimeout, Critical: true, Effort: "none", Settings: []config.Setting{
 			{Key: memoryconfig.RewriteEnabled, Title: "Rewrite messages", About: "Make each message a question about you before memory is searched.",
-				Help: "Past the time limit, or with no good question, memory is searched with the message itself.", Default: true},
+				Help: "Past the time limit, or with no good question, memory is searched with the message itself.", Default: false},
 		}}}
 }

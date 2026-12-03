@@ -59,6 +59,8 @@ message Board {
   // Id of the project its new tasks are linked to, empty for none, and its title
   string project = 11;
   string project_title = 12;
+  // Folders its workers change without asking when a task names none
+  repeated string writable = 13;
 }
 
 // A project of this computer, a named group of folders its tasks work in
@@ -93,6 +95,8 @@ message SaveBoardRequest {
   bool use = 9;
   // Project by its id, slug or name; empty or none for none
   optional string project = 10;
+  // The board's default Writable folders; unset keeps them
+  Folders writable = 11;
 }
 
 message UseBoardRequest {
@@ -154,6 +158,8 @@ message Row {
   google.protobuf.Timestamp until = 26;
   // Title of the project the task is linked to, its id when the project is gone, empty for none
   string project = 27;
+  // Folders its worker changes without asking, besides the session's folder
+  repeated string writable = 28;
 }
 
 message TasksRequest {
@@ -289,6 +295,8 @@ message SaveRequest {
   string session = 12;
   // For a new task: the project to link it to by its id, none for none, the board's own when empty
   string project = 13;
+  // Folders its worker changes without asking; unset keeps them
+  Folders writable = 14;
 }
 
 message MoveRequest {
@@ -386,4 +394,9 @@ message CommandResponse {
   bool ok = 1;
   // What they answered, or why they did not run
   string output = 2;
+}
+
+// Folders a job changes without asking
+message Folders {
+  repeated string folders = 1;
 }

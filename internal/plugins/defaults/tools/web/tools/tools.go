@@ -22,7 +22,7 @@ import (
 
 const toolset = "web"
 
-// Names of the web tools, which the views of the chat name too
+// Names of the web tools, which the views in a window name too
 const (
 	Search  = "web_search"
 	Extract = "web_extract"

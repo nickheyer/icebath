@@ -104,18 +104,21 @@ func (s *sheet) share(share *roomsv1.Share) entry {
 func (s *sheet) shareWith() tea.Cmd {
 	r := s.r
 	hub := s.hub
-	hub.Busy("Reading the peers…")
+	hub.Busy("Reading the peers...")
 	return tui.Call(hub, func() (*roomsv1.PeersResponse, error) {
 		return r.d.service.Peers(r.d.kit.Env.Ctx, &roomsv1.PeersRequest{Room: r.id})
 	}, func(known *roomsv1.PeersResponse) tea.Cmd {
 		hub.Quiet()
 		var choices []tui.Choice
+		// Peers that keep no key, which a room can't sync with
+		keyless := map[string]bool{}
 		for _, peer := range known.GetPeers() {
 			if slices.ContainsFunc(known.GetShares(), func(share *roomsv1.Share) bool {
 				return share.GetPeer() == peer.GetName() && !share.GetRemoving()
 			}) {
 				continue
 			}
+			keyless[peer.GetName()] = !peer.GetKeyed()
 			detail := "The icebath at " + peer.GetUrl()
 			if !peer.GetKeyed() {
 				detail = "Keeps no key, so the room can't sync with it. Give it one in /peers set " + peer.GetName() + " --key."
@@ -132,7 +135,10 @@ func (s *sheet) shareWith() tea.Cmd {
 		flow := r.d.kit.Flow(hub, "Share "+name)
 		intro := "Share " + name + " with a peer of this profile. It keeps a copy its people read and act on."
 		return flow.PickVerb(intro, choices, "", "Share", func(choice tui.Choice) tea.Cmd {
-			return act(r.d, hub, "Sharing…", func(ctx context.Context) (*roomsv1.ShareResponse, error) {
+			if keyless[choice.ID] {
+				return hub.Fail(choice.ID + " keeps no key, so the room can't sync with it. Give it one in /peers set " + choice.ID + " --key.")
+			}
+			return act(r.d, hub, "Sharing...", func(ctx context.Context) (*roomsv1.ShareResponse, error) {
 				return r.d.service.Share(ctx, &roomsv1.ShareRequest{Room: r.id, Peer: choice.ID})
 			}, func(*roomsv1.ShareResponse) string {
 				return "Shared " + name + " with " + choice.ID + ". It syncs within a second."
@@ -148,7 +154,7 @@ func (s *sheet) unshare(share *roomsv1.Share) tea.Cmd {
 	question := cards.Question{Text: "Stop sharing " + name + " with " + peer + "? It drops its copy at the next sync.", Verb: "Unshare",
 		Deletes: true}
 	s.list.Confirm(question, func() tea.Cmd {
-		return act(r.d, s.hub, "Unsharing…", func(ctx context.Context) (*roomsv1.UnshareResponse, error) {
+		return act(r.d, s.hub, "Unsharing...", func(ctx context.Context) (*roomsv1.UnshareResponse, error) {
 			return r.d.service.Unshare(ctx, &roomsv1.UnshareRequest{Room: r.id, Peer: peer, Profile: share.GetProfile()})
 		}, func(*roomsv1.UnshareResponse) string {
 			return "Stopped sharing " + name + " with " + peer + "."
@@ -165,13 +171,13 @@ func (s *sheet) promote() tea.Cmd {
 	}
 	name := r.Title()
 	home := cmp.Or(r.found.GetHome(), r.found.GetAuthority())
-	field := cards.Field{Label: "Why", Placeholder: home + " is gone", Help: "Why the room is continued here, which its log keeps"}
+	field := cards.Field{Label: "Why", Help: "The room's log keeps it."}
 	return r.d.kit.Ask(s.hub, "Continue "+name+" here", field, "Next", func(text string) tea.Cmd {
 		reason := strings.TrimSpace(text)
 		question := cards.Question{Text: "Continue " + name + " here? This icebath hosts it from now on and " + home + " gives it up " +
 			"as soon as it learns of it.", Verb: "Continue"}
 		s.list.Confirm(question, func() tea.Cmd {
-			return act(r.d, s.hub, "Continuing the room here…", func(ctx context.Context) (*roomsv1.PromoteResponse, error) {
+			return act(r.d, s.hub, "Continuing the room here...", func(ctx context.Context) (*roomsv1.PromoteResponse, error) {
 				return r.d.service.Promote(ctx, &roomsv1.PromoteRequest{Room: r.id, Reason: reason})
 			}, func(done *roomsv1.PromoteResponse) string {
 				said := name + " is hosted here from now on."
@@ -193,7 +199,7 @@ func (s *sheet) promote() tea.Cmd {
 func (s *sheet) replica() tea.Cmd {
 	r := s.r
 	hub := s.hub
-	hub.Busy("Reading the copy…")
+	hub.Busy("Reading the copy...")
 	return tui.Call(hub, func() (*roomsv1.ReplicaStateResponse, error) {
 		return r.d.service.ReplicaState(r.d.kit.Env.Ctx, &roomsv1.ReplicaStateRequest{Room: r.id})
 	}, func(got *roomsv1.ReplicaStateResponse) tea.Cmd {
@@ -231,7 +237,7 @@ func (s *sheet) replica() tea.Cmd {
 func (s *sheet) work() tea.Cmd {
 	r := s.r
 	hub := s.hub
-	hub.Busy("Reading the hosts of the room…")
+	hub.Busy("Reading the hosts of the room...")
 	return tui.Call(hub, func() (*roomsv1.WorkResponse, error) {
 		return r.d.service.Work(r.d.kit.Env.Ctx, &roomsv1.WorkRequest{Room: r.id})
 	}, func(got *roomsv1.WorkResponse) tea.Cmd {

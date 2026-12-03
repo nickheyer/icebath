@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,7 +136,7 @@ func (r *registrant) imageSwitch(cfg *config.Config) *terminal.Switch {
 	if docker.program == "" {
 		return nil
 	}
-	image := cmp.Or(strings.TrimSpace(cfg.GetString(dockerconfig.Image)), sandbox.Image)
+	image := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
 	current, containers := r.pendingSwitch(cfg, docker, image, false)
 	if current == "" {
 		return nil
@@ -243,10 +242,10 @@ func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termin
 	} else {
 		checks = append(checks, terminal.Check{OK: true, Label: "Daemon", State: "Running"})
 	}
-	image := cmp.Or(strings.TrimSpace(cfg.GetString(dockerconfig.Image)), sandbox.Image)
+	image := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
 	if current, containers := r.pendingSwitch(cfg, found, image, recent); current != "" {
 		// The image of the settings is said as they write it
-		told := cmp.Or(terminal.Written(cfg, dockerconfig.Image), sandbox.Image)
+		told := terminal.Written(cfg, dockerconfig.Image)
 		checks = append(checks, terminal.Check{Label: "Switch", State: "Waiting", Detail: fmt.Sprintf("%s still run %s, but the image "+
 			"is now %s.", strings.Join(containers, ", "), current, told), Fix: fmt.Sprintf("Set Image to %s to move them, keeping the "+
 			"files in /root and /workspace, or to %s to keep the old image.", told, current), Setting: dockerconfig.Image})
@@ -313,9 +312,9 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 		}
 		return err
 	}
-	image := cmp.Or(strings.TrimSpace(cfg.GetString(dockerconfig.Image)), sandbox.Image)
+	image := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
 	// The image as the settings write it, what the lines and a failure say of it
-	told := cmp.Or(terminal.Written(cfg, dockerconfig.Image), sandbox.Image)
+	told := terminal.Written(cfg, dockerconfig.Image)
 	if sandbox.Default(image) {
 		built := false
 		err := sandbox.Ensure(ctx, docker.program, docker.env, image, func(line string, headline bool) {

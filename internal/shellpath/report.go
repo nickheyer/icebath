@@ -54,6 +54,27 @@ type Item struct {
 	Repairs bool
 	// Name of the row, the same from one look to the next, which a finding of the doctor is keyed by
 	Key string
+	// Files lists every file the row's setup writes. UserPath means the Windows user PATH.
+	Files []string
+}
+
+// UserPath is the Windows user PATH's registry value. Setup writes it like a file.
+const UserPath = `HKEY_CURRENT_USER\Environment\Path`
+
+// Files returns every file the setup writes for the repairable rows, each once.
+func (r Report) Files() []string {
+	var out []string
+	for _, it := range r.Items {
+		if !it.Repairs {
+			continue
+		}
+		for _, file := range it.Files {
+			if !slices.ContainsFunc(out, func(have string) bool { return sameFolder(have, file) }) {
+				out = append(out, file)
+			}
+		}
+	}
+	return out
 }
 
 // How the shells of this computer find icebath and the commands of the profiles
@@ -157,7 +178,7 @@ func (s *ShellPath) Report(ctx context.Context) Report {
 	add := func(it Item) { r.Items = append(r.Items, it) }
 	in := l.in
 	if in.Program == "" {
-		add(Item{Group: GroupIcebath, Title: "Program", Value: "Unknown", State: Bad, Key: "program",
+		add(Item{Group: GroupIcebath, Title: "Program", State: Bad, Key: "program",
 			Detail: "This computer does not say where the program of icebath is, so nothing can put it on PATH."})
 		return r
 	}
@@ -181,11 +202,21 @@ func (s *ShellPath) Report(ctx context.Context) Report {
 // What the PATH of this process finds as icebath, the other icebaths it holds, and the command of the install in its folder
 func (s *ShellPath) command(l look, add func(Item)) {
 	in := l.in
+	// The command and the lines or the user PATH that put its folder on PATH
+	var files []string
+	if l.launcher != "" && !l.stewarded && !runs(l.launcher, in.Program) {
+		files = append(files, l.launcher)
+	}
+	files = append(files, pathFiles(l, l.folder())...)
 	switch {
 	case len(l.commands) == 0:
-		add(Item{Group: GroupIcebath, Title: "On PATH", Value: "Not found", State: Bad, Repairs: true, Key: "missing",
-			Detail: "No folder of the PATH holds an icebath, so a shell does not run it by its name.",
-			Fix:    "Set up puts the command of icebath in " + l.folder() + " and that folder on the PATH of your shells."})
+		item := Item{Group: GroupIcebath, Title: "On PATH", Value: "Not found", State: Bad, Key: "missing",
+			Detail: "No folder of the PATH holds an icebath, so a shell does not run it by its name."}
+		if len(files) > 0 {
+			item.Repairs, item.Files = true, files
+			item.Fix = "Set up puts the command of icebath in " + l.folder() + " and that folder on the PATH of your shells."
+		}
+		add(item)
 	case runs(l.commands[0], in.Program):
 		add(Item{Group: GroupIcebath, Title: "On PATH", Value: l.commands[0], State: Good, Key: "found",
 			Detail: "The icebath a shell finds first runs this program."})
@@ -193,8 +224,8 @@ func (s *ShellPath) command(l look, add func(Item)) {
 		other := install.Leads(l.commands[0])
 		item := Item{Group: GroupIcebath, Title: "On PATH", Value: l.commands[0] + " → " + other, State: Warn, Key: "other",
 			Detail: "The icebath a shell finds first runs another program than this one."}
-		if !slices.ContainsFunc(l.commands, func(cmd string) bool { return runs(cmd, in.Program) }) || runtime.GOOS != "windows" {
-			item.Repairs = true
+		if len(files) > 0 && (!slices.ContainsFunc(l.commands, func(cmd string) bool { return runs(cmd, in.Program) }) || runtime.GOOS != "windows") {
+			item.Repairs, item.Files = true, files
 			item.Fix = "Set up puts " + l.folder() + " ahead of it on the PATH of your shells; remove " + other + " if you no longer want it."
 		} else {
 			item.Fix = "Remove " + other + ", or put " + l.folder() + " ahead of " + filepath.Dir(l.commands[0]) + " on PATH."
@@ -215,17 +246,20 @@ func (s *ShellPath) command(l look, add func(Item)) {
 	switch {
 	case err != nil:
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Bad, Repairs: true, Key: "command",
-			Detail: "There is no command icebath in " + l.bin + ".", Fix: "Set up makes it, leading to " + in.Program + "."})
+			Detail: "There is no command icebath in " + l.bin + ".", Fix: "Set up makes it, leading to " + in.Program + ".",
+			Files: []string{l.launcher}})
 	case runs(l.launcher, in.Program):
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Good, Key: "command", Detail: "It runs this program."})
 	case info.Mode()&os.ModeSymlink != 0 && !fsx.Exists(l.launcher):
 		target, _ := os.Readlink(l.launcher)
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Bad, Repairs: true, Key: "command",
-			Detail: "It leads to " + target + ", which is gone.", Fix: "Set up makes it lead to " + in.Program + "."})
+			Detail: "It leads to " + target + ", which is gone.", Fix: "Set up makes it lead to " + in.Program + ".",
+			Files: []string{l.launcher}})
 	default:
 		other := install.Leads(l.launcher)
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher + " → " + other, State: Warn, Repairs: true, Key: "command",
-			Detail: "It runs another program than this one.", Fix: "Set up makes it lead to " + in.Program + " when " + other + " is an icebath."})
+			Detail: "It runs another program than this one.", Fix: "Set up makes it lead to " + in.Program + " when " + other + " is an icebath.",
+			Files: []string{l.launcher}})
 	}
 }
 
@@ -258,19 +292,59 @@ func (s *ShellPath) userPath(l look, add func(Item)) {
 	}
 	add(Item{Group: GroupShells, Title: "User PATH", Value: dir, State: Bad, Repairs: true, Key: "userpath",
 		Detail: "The user PATH does not hold the folder of the program, so a new terminal does not find icebath.",
-		Fix:    "Set up puts it first on the user PATH and tells Windows, so terminals opened next find it."})
+		Fix:    "Set up puts it first on the user PATH and tells Windows, so terminals opened next find it.", Files: []string{UserPath}})
+}
+
+// pathFiles returns the files putOnPath writes to put the folder on PATH, UserPath on Windows.
+func pathFiles(l look, dir string) []string {
+	if runtime.GOOS == "windows" {
+		if onUserPath(dir) {
+			return nil
+		}
+		return []string{UserPath}
+	}
+	if termuxBin(dir) {
+		return nil
+	}
+	if everyone(dir) {
+		if onPath(l.base, dir) || install.SetsPath(install.ProfileScript, dir, "") || !fsx.IsDir(filepath.Dir(install.ProfileScript)) {
+			return nil
+		}
+		return []string{install.ProfileScript}
+	}
+	var out []string
+	for _, shell := range install.Shells {
+		if shell.Used(l.home, l.login) && install.PathLine(shell, dir, l.home) != "" {
+			out = append(out, shell.Finds(dir, l.home, l.base).Lacking...)
+		}
+	}
+	return out
+}
+
+// everyone reports whether root puts the folder on PATH for every sign-in, through the /etc/profile.d script.
+func everyone(dir string) bool {
+	return os.Getuid() == 0 && sameFolder(dir, install.Bin(true))
 }
 
 // Each family of shells the person uses: whether a new shell of it finds the folder of the command, and the lines icebath added whose
 // folder is gone
 func (s *ShellPath) shells(l look, add func(Item)) {
 	dir := l.folder()
+	// Root puts the shared commands folder on PATH through one script, in place of each shell's startup files
+	if files := pathFiles(l, dir); everyone(dir) && len(files) > 0 {
+		add(Item{Group: GroupShells, Title: "Every sign-in", Value: install.ProfileScript, State: Bad, Repairs: true, Key: "profile.d",
+			Detail: "No sign-in puts " + dir + " on PATH.", Fix: "Set up adds the line that puts it on PATH to " + install.ProfileScript + ".",
+			Files: files})
+	}
 	for _, shell := range install.Shells {
 		if !shell.Used(l.home, l.login) {
 			continue
 		}
 		found := shell.Finds(dir, l.home, l.base)
 		key := "shell:" + string(shell)
+		lined := install.PathLine(shell, dir, l.home) != ""
+		writes := lined && !everyone(dir) && !termuxBin(dir)
+		item := Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(tildes(found.Lacking), ", "), Key: key, Repairs: writes}
 		switch {
 		case found.Finds() && len(found.Setting) > 0:
 			how := "a line you wrote"
@@ -279,24 +353,43 @@ func (s *ShellPath) shells(l look, add func(Item)) {
 			}
 			add(Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(tildes(found.Setting), ", "), State: Good, Key: key,
 				Detail: "A new " + shell.Title() + " finds " + fsx.Tilde(dir) + " through " + how + "."})
+			continue
 		case found.Finds():
 			add(Item{Group: GroupShells, Title: shell.Title(), Value: "The PATH it starts with", State: Good, Key: key,
 				Detail: "A new " + shell.Title() + " finds " + fsx.Tilde(dir) + " on the PATH it starts with."})
+			continue
 		case len(found.Setting) > 0:
-			add(Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(tildes(found.Lacking), ", "), State: Warn, Repairs: true,
-				Key: key, Detail: "Some shells of " + shell.Title() + " find " + fsx.Tilde(dir) + ", and those that read " +
-					strs.And(tildes(found.Lacking)) + " do not.", Fix: "Set up adds the line that puts it on PATH there."})
+			item.State = Warn
+			item.Detail = "Some shells of " + shell.Title() + " find " + fsx.Tilde(dir) + ", and those that read " +
+				strs.And(tildes(found.Lacking)) + " do not."
+			item.Fix = "Set up adds the line that puts it on PATH there."
 		default:
-			add(Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(tildes(found.Lacking), ", "), State: Bad, Repairs: true,
-				Key: key, Detail: "A new " + shell.Title() + " does not find " + fsx.Tilde(dir) + ".",
-				Fix: "Set up adds the line that puts it on PATH to " + strs.And(tildes(found.Lacking)) + "."})
+			item.State = Bad
+			item.Detail = "A new " + shell.Title() + " does not find " + fsx.Tilde(dir) + "."
+			item.Fix = "Set up adds the line that puts it on PATH to " + strs.And(tildes(found.Lacking)) + "."
 		}
+		switch {
+		case writes:
+			item.Files = found.Lacking
+		case !lined:
+			item.Fix = "Put " + fsx.Tilde(dir) + " on its PATH yourself, as a startup file can't hold its name."
+		default:
+			item.Fix = ""
+		}
+		add(item)
 	}
 	for _, gone := range staleLines(l.home) {
 		add(Item{Group: GroupShells, Title: "Line of a folder that is gone", Value: fsx.Tilde(gone.rc), State: Warn, Repairs: true,
 			Key: "stale:" + gone.rc + ":" + gone.dir, Detail: "A line icebath added puts " + gone.dir + " on PATH, and that folder is gone.",
-			Fix: "Set up takes the line out, or makes the folder again when it is the folder of this icebath's command."})
+			Fix:   "Set up takes the line out, or makes the folder again when it is the folder of this icebath's command.",
+			Files: []string{gone.rc}})
 	}
+}
+
+// termuxBin reports whether the folder is Termux's bin folder, which every Termux shell has on PATH.
+func termuxBin(dir string) bool {
+	prefix := proc.TermuxPrefix()
+	return prefix != "" && sameFolder(dir, filepath.Join(prefix, "bin"))
 }
 
 // Paths as a person reads them, the home written ~
@@ -349,13 +442,16 @@ func (s *ShellPath) aliases(l look, add func(Item)) {
 			Detail: path}
 		switch {
 		case !s.config.Exists(name):
-			item.State, item.Repairs = Warn, true
+			item.State, item.Repairs, item.Files = Warn, true, []string{path}
 			item.Detail = "It opens the profile " + name + ", which is gone."
 			item.Fix = "Set up removes " + fsx.Tilde(path) + "."
 		case !found:
-			item.State, item.Repairs = Warn, true
+			item.State = Warn
 			item.Detail = "Its folder " + fsx.Tilde(dir) + " is not on the PATH of your shells, so it runs only by its whole path."
-			item.Fix = "Set up puts " + fsx.Tilde(dir) + " on PATH."
+			if files := pathFiles(l, dir); len(files) > 0 {
+				item.Repairs, item.Files = true, files
+				item.Fix = "Set up puts " + fsx.Tilde(dir) + " on PATH."
+			}
 		}
 		add(item)
 	}
@@ -392,8 +488,14 @@ func (s *ShellPath) completions(l look, add func(Item)) {
 				Detail: "Pressing tab completes the commands, flags and arguments of icebath."})
 			continue
 		}
+		files := []string{c.Path}
+		for _, rc := range c.RC {
+			if !slices.Contains(install.ShellLines(rc), c.Line) {
+				files = append(files, rc)
+			}
+		}
 		add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: fsx.Tilde(c.Path), State: Note, Repairs: true, Key: key,
-			Detail: "The completions of icebath are not written for " + c.Shell.Title() + ".", Fix: "Set up writes them."})
+			Detail: "The completions of icebath are not written for " + c.Shell.Title() + ".", Fix: "Set up writes them.", Files: files})
 	}
 }
 

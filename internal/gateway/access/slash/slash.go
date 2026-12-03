@@ -48,7 +48,8 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 		return nil, err
 	}
 	cfg := c.config.In(session.GetProfile())
-	source := strings.ToLower(strings.TrimSpace(session.GetSource()))
+	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	source := sessions.Surface(session)
 	if access.Local(source) {
 		if named == "" {
 			return cfg, nil

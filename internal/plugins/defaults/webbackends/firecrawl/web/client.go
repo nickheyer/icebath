@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Firecrawl's cloud, called when no address of a self hosted instance is set
-const cloud = "https://api.firecrawl.dev"
+// cloud is Firecrawl's cloud address.
+const cloud = firecrawlconfig.Cloud
 
 // Longest a call to Firecrawl may take, and a scrape it is asked to give up after
 const timeout = 60 * time.Second

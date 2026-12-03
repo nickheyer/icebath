@@ -7,6 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
@@ -52,6 +53,10 @@ func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 		{Key: agentconfig.ReasoningEffort, Title: "Reasoning effort", Default: ""},
 		{Key: agentconfig.BusyInputMode, Title: "Enter while busy", Default: agentconfig.BusySteer},
 	}}})
+	// The effort of a session is the one its model's row of Reasoning by model sets before the profile's, so the agent reads the route of
+	// the session as every agent can: with the registries of the providers, their wires, their accounts and their models, none connected here
+	providers := &provider.Registry{}
+	catalog := models.New(cfg, providers)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +64,7 @@ func TestChoicesOfTheChatAreSaidAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cfg.Close() })
-	// The effort of a session is the one its model's row of Reasoning by model sets before the profile's, so the agent reads the route of
-	// the session as every agent can: with the registries of the providers, their wires and their accounts, none connected here
-	a := &Agent{config: cfg, providers: &provider.Registry{}, transports: &transport.Registry{}, credentials: &credentials.Registry{}}
+	a := &Agent{config: cfg, providers: providers, transports: &transport.Registry{}, credentials: &credentials.Registry{}, models: &catalog.Registry}
 	r := &run{profile: "default"}
 	if a.shownBusy(r) != agentconfig.BusyTitle(agentconfig.BusySteer) {
 		t.Fatalf("the default is said as %q", a.shownBusy(r))

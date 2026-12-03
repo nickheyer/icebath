@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -220,14 +219,14 @@ func (t *trail) line(def tools.Def, arguments string) string {
 	}
 	head := def.Sign() + " " + strs.Filled(name, "Tool")
 	verbose := t.mode == gatewayconfig.ProgressVerbose
-	// A line of a call shows the preview length the profile sets, the built-in one where it sets none
-	most := cmp.Or(t.subjects, gatewayconfig.PreviewBuiltIn)
+	// A preview length of 0 shows the whole call.
+	most := t.subjects
 	if def.Icon == tools.IconShell {
 		if command := strings.TrimRightFunc(argument(arguments, def.Subject), unicode.IsSpace); strings.TrimSpace(command) != "" {
 			if !verbose {
 				first, _, more := strings.Cut(command, "\n")
 				switch {
-				case len([]rune(first)) > most:
+				case most > 0 && len([]rune(first)) > most:
 					first = strs.Fit(first, most, "...")
 				case more:
 					first += " ..."
@@ -252,7 +251,10 @@ func (t *trail) line(def tools.Def, arguments string) string {
 	if subject == "" {
 		return head + "..."
 	}
-	return head + ": \"" + strs.Fit(subject, most, "...") + "\""
+	if most > 0 {
+		subject = strs.Fit(subject, most, "...")
+	}
+	return head + ": \"" + subject + "\""
 }
 
 // The text of the argument of the name a call was called with as it was given, empty where it gave none; the first argument that is text

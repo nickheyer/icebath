@@ -23,7 +23,6 @@ import (
 func (s *service) guard() {
 	s.config.Guard(providerconfig.Key, config.Guard{Check: s.checkProvider, Write: s.writeProvider, Rename: s.renameProvider})
 	s.config.Guard(modelsconfig.Overrides, config.Guard{Check: s.checkLimits, Write: s.writeLimits, Rename: s.renameLimits})
-	s.config.Guard(modelsconfig.CatalogExcluded, config.Guard{Check: s.checkHidden})
 	s.config.Guard(modelsconfig.CatalogProviders, config.Guard{Check: s.checkCatalogs})
 }
 
@@ -313,10 +312,11 @@ func (s *service) checkModel(ctx context.Context, cfg *config.Config, instance p
 	if read = strings.TrimSpace(read); read == "" {
 		return fmt.Errorf("The model %s reads as nothing, as what it names is empty.", model)
 	}
-	if _, _, err := s.credentials.Ready(instance, s.transports.Factories()); err != nil {
+	if _, err := s.credentials.View(instance, "", "", s.transports.Factories()); err != nil {
 		return nil
 	}
-	route, err := s.credentials.Route(instance, read)
+	// Reading the provider's list asks it, so the check goes out as a request does
+	route, err := s.credentials.Route(ctx, instance, read, nil)
 	if err != nil {
 		return nil
 	}
@@ -344,19 +344,33 @@ func (s *service) setDefaultModel(ctx context.Context, cfg *config.Config, insta
 	return instance.Settings.Set(providerconfig.DefaultModel, model)
 }
 
-// Models of the provider the model list offers, each checked as /model checks one; none offers every model it lists
+// Models of the provider the model list offers, each checked as /model checks one; none offers every model it lists. A list holding
+// NoModels offers none and keeps the models after it for when the provider is listed again
 func (s *service) setModels(ctx context.Context, cfg *config.Config, instance provider.Instance, value any) error {
 	var models []string
 	items, _ := value.([]any)
+	if list, ok := value.([]string); ok {
+		for _, item := range list {
+			items = append(items, item)
+		}
+	}
+	none := false
 	for _, item := range items {
 		model, _ := item.(string)
 		if model = strings.TrimSpace(model); model == "" || slices.Contains(models, model) {
+			continue
+		}
+		if model == providerconfig.NoModels {
+			none = true
 			continue
 		}
 		if err := s.checkModel(ctx, cfg, instance, model); err != nil {
 			return err
 		}
 		models = append(models, model)
+	}
+	if none {
+		models = append([]string{providerconfig.NoModels}, models...)
 	}
 	if len(models) == 0 {
 		return instance.Settings.Set(providerconfig.Models, nil)
@@ -517,23 +531,6 @@ func checkField(field string, value any) error {
 		}
 	default:
 		return fmt.Errorf("%s is not something a limit sets. A limit sets %s.", field, strings.Join(overrideFields, ", "))
-	}
-	return nil
-}
-
-// Why the providers the model list hides can't be kept: one that is no provider of the profile
-func (s *service) checkHidden(cfg *config.Config, _ string, value any) error {
-	items, _ := value.([]any)
-	if list, ok := value.([]string); ok {
-		for _, item := range list {
-			items = append(items, item)
-		}
-	}
-	for _, item := range items {
-		name, _ := item.(string)
-		if instance, ok := s.providers.Instance(cfg, strings.TrimSpace(name)); !ok || instance.ID != strings.ToLower(strings.TrimSpace(name)) {
-			return fmt.Errorf("The profile has no provider named %s to leave out of the model list.", name)
-		}
 	}
 	return nil
 }

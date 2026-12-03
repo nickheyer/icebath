@@ -32,7 +32,7 @@ const Accounts = "onepassword-account"
 // Where the 1Password command-line tool is installed from
 const Docs = "https://developer.1password.com/docs/cli/get-started/"
 
-// 1Password as a source of website logins for the vault
+// 1Password as a source of website accounts for the vault
 var (
 	VaultKey      = vaultconfig.Key + "." + Name
 	VaultEnabled  = VaultKey + ".enabled"

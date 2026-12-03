@@ -14,7 +14,6 @@ import (
 	dockerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
 )
 
 // What one container is made with, read from the profile's settings
@@ -75,7 +74,7 @@ func readOptions(cfg *config.Config, task string) (*options, error) {
 		terminal.Written(cfg, terminalconfig.ContainerMemory) + "m", "size=" + terminal.Written(cfg, terminalconfig.ContainerDisk) + "m"})
 	words.Text(cfg, terminalconfig.Cwd)
 	o := &options{
-		image:      cmp.Or(words.Text(cfg, dockerconfig.Image), sandbox.Image),
+		image:      words.Text(cfg, dockerconfig.Image),
 		pinned:     pinned(cfg),
 		cpu:        resources.CPU,
 		memory:     resources.Memory,
@@ -114,84 +113,60 @@ func pinned(cfg *config.Config) bool {
 	return source != config.FromDefault
 }
 
-// Text items of a list setting: the list kept in the file, or the JSON list or the words its variable holds. Words, when given, learn
-// each item as the settings write it
+// Text items of a list setting as they read for use: the list kept in the file, or the JSON list its variable holds or the items its text
+// splits into by the setting's Split. Words, when given, learn each item as the settings write it. A value that is no list is refused as
+// the settings write it, so no container is made on the default in its place; an item that is no text is left out and said so in the log,
+// as it is written
 func list(cfg *config.Config, key string, words terminal.Said) ([]string, error) {
-	used, err := items(cfg, key, cfg.Get(key), true)
-	if err != nil || words == nil {
-		return used, err
+	if err := untaken(cfg, key); err != nil {
+		return nil, err
 	}
-	written, _ := items(cfg, key, cfg.Written(key), false)
-	words.Add(used, written)
-	return used, nil
-}
-
-// Text items of a value of the list setting under the key, an item that is no text left out and said so in the log where warn says
-func items(cfg *config.Config, key string, value any, warn bool) ([]string, error) {
-	var held []any
-	switch value := value.(type) {
-	case nil:
-		return nil, nil
-	case []string:
-		return value, nil
-	case []any:
-		held = value
-	case string:
-		text := strings.TrimSpace(value)
-		if !strings.HasPrefix(text, "[") {
-			return strings.Fields(text), nil
-		}
-		if err := json.Unmarshal([]byte(text), &held); err != nil {
-			return nil, malformed(cfg, key)
-		}
-	default:
-		return nil, malformed(cfg, key)
-	}
-	var out []string
+	held := cfg.Items(key)
 	for _, item := range held {
-		text, ok := item.(string)
-		if !ok {
-			// An item that is no text is never one a reference stands in, so it is said as it is written
-			if warn {
-				log.Warn().Str("entry", fmt.Sprint(item)).Msg("Ignoring non-string " + key + " entry")
-			}
-			continue
+		if _, isText := item.Raw.(string); !isText && item.Raw != nil {
+			log.Warn().Str("entry", fmt.Sprint(item.Raw)).Msg("Ignoring non-string " + key + " entry")
 		}
-		out = append(out, text)
 	}
-	return out, nil
+	if words == nil {
+		words = terminal.Said{}
+	}
+	return words.Items(held), nil
 }
 
-// Table setting as names and values: the table kept in the file, each name as it is written, or the JSON object its variable holds
+// Table setting as names and values: the table kept in the file, each name as it is written, or the JSON object its variable holds. A
+// value that is no table is refused as the settings write it, so no container is made on the default in its place
 func table(cfg *config.Config, key string) (map[string]any, error) {
-	switch value := cfg.Get(key).(type) {
-	case nil:
-		return map[string]any{}, nil
-	case map[string]any:
-		return value, nil
-	case string:
-		out := map[string]any{}
-		if strings.TrimSpace(value) == "" {
-			return out, nil
-		}
-		if err := json.Unmarshal([]byte(value), &out); err != nil {
-			return nil, malformed(cfg, key)
-		}
-		return out, nil
-	default:
-		return nil, malformed(cfg, key)
+	if err := untaken(cfg, key); err != nil {
+		return nil, err
 	}
+	if value, ok := cfg.Get(key).(map[string]any); ok {
+		return value, nil
+	}
+	return map[string]any{}, nil
 }
 
-// Refusal of a list or table setting whose value is neither, naming it by its title and saying its value as the settings write it, never
-// with the value of a variable it names
+// Refusal of a list or table setting whose source holds a value the setting can't take, nil for one it takes. A blank text holds nothing,
+// so the setting's empty default stands for it
+func untaken(cfg *config.Config, key string) error {
+	_, setting, ok := cfg.Setting(key)
+	if !ok || !cfg.Untaken(setting) {
+		return nil
+	}
+	if text, isText := cfg.Deciding(setting).(string); isText && strings.TrimSpace(text) == "" {
+		return nil
+	}
+	return malformed(cfg, key)
+}
+
+// Refusal of a list or table setting whose value is neither, naming it by its title and saying its value as the source that holds it
+// writes it, never with the value of a variable it names
 func malformed(cfg *config.Config, key string) error {
-	title := key
-	if _, setting, ok := cfg.Setting(key); ok && setting.Title != "" {
-		title = setting.Title
+	title, held := key, cfg.Written(key)
+	if _, setting, ok := cfg.Setting(key); ok {
+		title, held = cmp.Or(setting.Title, key), cfg.Deciding(setting)
 	}
 	return fmt.Errorf("%s is set to %q, which is not a list or a table. Change it on the Docker page of /sandbox.", title,
-		fmt.Sprint(cfg.Written(key)))
+		fmt.Sprint(held))
 }
 
 // Forwarded variable names that are variable names, once each, one that is not said in the log as the settings write it

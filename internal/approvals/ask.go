@@ -317,7 +317,7 @@ func (a *Approvals) await(ctx context.Context, c Context, p Prompt) outcome {
 }
 
 // Waits on the prompt as await does, handing queued its id once it waits in the session, before anyone can answer it, so what else asks
-// it, such as a transport beside the chat, answers it by that id; never called for a prompt that waits on an identical one instead
+// it, such as a transport beside the session, answers it by that id; never called for a prompt that waits on an identical one instead
 func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued func(id string)) outcome {
 	limit := timeout(c.Config)
 	for {
@@ -575,7 +575,7 @@ func kindAsked(noun string) string {
 
 // The transport approvals.transport names for an approval of the kind: whether one is picked for it at all, the transport, nil while the
 // profile has none of that name, its name as the setting writes it, every ${NAME} kept, which the log names, and whether a failure of it
-// falls back to the chat. None is picked for a kind the profile keeps to the chat
+// falls back to the session. None is picked for a kind the profile keeps to the session
 func (a *Approvals) picked(c Context, kind string) (bool, *Transport, string, bool) {
 	name := strings.ToLower(strings.TrimSpace(c.Config.GetString(approvalsconfig.Transport)))
 	if name == "" || name == approvalsconfig.Builtin || !slices.Contains(c.Config.GetStringSlice(approvalsconfig.TransportKinds), kind) {
@@ -624,7 +624,7 @@ func (a *Approvals) tellSettled(transport Transport, request Request, settlement
 const settleWait = 30 * time.Second
 
 // What became of a prompt sent through the chosen transport: not chosen, an answer and who gave it, or why it failed and whether to fall
-// back to the chat
+// back to the session
 type sent struct {
 	chosen   bool
 	choice   string
@@ -636,7 +636,7 @@ type sent struct {
 	name string
 }
 
-// Shows the prompt through the transport approvals.transport names in place of the chat, when it names one for an approval of the kind
+// Shows the prompt through the transport approvals.transport names in place of the session, when it names one for an approval of the kind
 func (a *Approvals) send(ctx context.Context, c Context, p Prompt, kind string) sent {
 	chosen, transport, written, fallback := a.picked(c, kind)
 	if !chosen {
@@ -692,7 +692,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 	p.ID = strs.Random(16)
 	request, err := newRequest(c, p, "transport:"+transport.Name, kind, transportLasts(c.Config))
 	if err != nil {
-		log.Warn().Msg("Could not build redacted plugin approval request, so the prompt is asked in the chat alone")
+		log.Warn().Msg("Could not build redacted plugin approval request, so the prompt is asked in the session alone")
 		a.tellTransported(written, "error")
 		return a.await(ctx, c, p)
 	}
@@ -724,7 +724,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 	if <-took {
 		return out
 	}
-	settlement := Settlement{How: SettledElsewhere, Choice: out.choice, Where: cmp.Or(out.by, "the chat")}
+	settlement := Settlement{How: SettledElsewhere, Choice: out.choice, Where: cmp.Or(out.by, "the session")}
 	switch {
 	case out.cancelled != "":
 		settlement = Settlement{How: SettledWithdrawn}
@@ -803,7 +803,7 @@ func (a *Approvals) invoke(ctx context.Context, transport Transport, request Req
 	return got.decision, ""
 }
 
-// Answer of a transport and who gave it: the choice, else nothing to fall back to the chat, else the refusal
+// Answer of a transport and who gave it: the choice, else nothing to fall back to the session, else the refusal
 func (a *Approvals) transported(c Context, s sent, noun string) (string, string, *refusal) {
 	if !s.chosen {
 		return "", "", nil
@@ -813,7 +813,7 @@ func (a *Approvals) transported(c Context, s sent, noun string) (string, string,
 	}
 	if s.fallback {
 		log.Warn().Str("transport", s.name).Str("failure", s.failure).
-			Msg("Approval transport failed, so the chat asks instead as the fallback says")
+			Msg("Approval transport failed, so the session asks instead as the fallback says")
 		return "", "", nil
 	}
 	message := fmt.Sprintf("BLOCKED: Selected approval transport failed (%s). The user has NOT consented to this %s. Do NOT retry this %s "+

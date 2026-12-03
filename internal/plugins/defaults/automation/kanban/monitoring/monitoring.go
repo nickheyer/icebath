@@ -33,6 +33,10 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				var out []monitoring.Point
 				for _, each := range listed {
+					// Opening the default board makes it, and a measure never makes a board
+					if !m.boards.Made(each.Slug) {
+						continue
+					}
 					store, err := m.boards.Open(each.Slug)
 					if err != nil {
 						continue

@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1/botdesktopv1connect"
 	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1/computerusev1connect"
@@ -157,7 +155,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Profile a command acts for: the one its --profile names, else the one -p picked for icebath, else the one in use
-func named(cmd *cobra.Command, flag string) string {
-	return cmp.Or(flag, picked.Picked(cmd.Context()))
+// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// comes from, the one -p picked
+func named(_ *cobra.Command, flag string) string {
+	return flag
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Host of Telegram's own Bot API
@@ -39,7 +38,7 @@ type dialer = func(ctx context.Context, network, address string) (net.Conn, erro
 // address of the files without it gets the token at its end. Files are read from beside the calls, as Telegram's own API keeps them,
 // where the settings name no address for them
 func addresses(api, files, token string) (string, string) {
-	api = strings.TrimRight(strs.Filled(strings.TrimSpace(api), telegramconfig.DefaultBaseURL), "/")
+	api = strings.TrimRight(strings.TrimSpace(api), "/")
 	mark := telegramconfig.TokenMark
 	var base, beside string
 	switch {

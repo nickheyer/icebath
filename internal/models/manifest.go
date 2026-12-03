@@ -46,18 +46,19 @@ type ManifestModel struct {
 }
 
 // Catalog of the profile: a fresh copy kept on disk as it is, a stale one while a refresh runs in the background, else fetched now, the
-// shipped one when none of that works; empty while the online catalog is turned off
+// shipped one when none of that works
 func (m *Models) manifest(cfg *config.Config, refresh bool) map[string]any {
-	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
-		return map[string]any{}
-	}
 	s := m.of(cfg)
+	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
+		// Nothing is fetched while it is off, so the copy on disk or the shipped one serves
+		if kept, at := s.readManifest(); kept != nil {
+			return s.holdManifest(kept, at)
+		}
+		return shipped()
+	}
 	// Asked at the address the setting comes to, and told of as it writes it
 	address := strings.TrimSpace(cfg.GetString(modelsconfig.CatalogURL))
-	shown := strings.TrimSpace(cast.ToString(cfg.Written(modelsconfig.CatalogURL)))
-	if address == "" {
-		address, shown = modelsconfig.DefaultCatalogURL, modelsconfig.DefaultCatalogURL
-	}
+	shown := cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(modelsconfig.CatalogURL))), address)
 	ttl := m.RefreshInterval(cfg)
 	kept, at := s.readManifest()
 	if !refresh && kept != nil {
@@ -203,9 +204,6 @@ func (m *Models) CatalogSources(cfg *config.Config) []CatalogSource {
 	}
 	address := strings.TrimSpace(cfg.GetString(modelsconfig.CatalogURL))
 	shown := strings.TrimSpace(cast.ToString(cfg.Written(modelsconfig.CatalogURL)))
-	if address == "" {
-		address, shown = modelsconfig.DefaultCatalogURL, modelsconfig.DefaultCatalogURL
-	}
 	out := []CatalogSource{{Address: address, Shown: cmp.Or(shown, address), Set: address != modelsconfig.DefaultCatalogURL}}
 	providers, _ := cfg.Get(modelsconfig.CatalogProviders).(map[string]any)
 	written, _ := cfg.Written(modelsconfig.CatalogProviders).(map[string]any)
@@ -313,7 +311,7 @@ func block(manifest map[string]any, kind string) map[string]any {
 
 // Models the online catalog lists for the kind, from the catalog its models.catalog.providers entry names first; nil when it lists none
 func (m *Models) Manifest(cfg *config.Config, kind string, refresh bool) []ManifestModel {
-	b := m.override(cfg, kind)
+	b := m.override(cfg, kind, refresh)
 	if b == nil {
 		b = block(m.manifest(cfg, refresh), kind)
 	}
@@ -335,26 +333,32 @@ func manifestModels(b map[string]any) []ManifestModel {
 	return out
 }
 
-// Block of a catalog a provider's own entry of models.catalog.providers points at, nil when it names none or it can't be read
-func (m *Models) override(cfg *config.Config, kind string) map[string]any {
+// Address of the catalog a kind's own entry of models.catalog.providers points at, read and as written; empty when it names none
+func overrideAddress(cfg *config.Config, kind string) (string, string) {
 	if !cfg.GetBool(modelsconfig.CatalogEnabled) {
-		return nil
+		return "", ""
 	}
 	providers, _ := cfg.Get(modelsconfig.CatalogProviders).(map[string]any)
 	entry, _ := providers[kind].(map[string]any)
-	target := strings.TrimSpace(text(entry["url"]))
+	written, _ := cfg.Written(modelsconfig.CatalogProviders).(map[string]any)
+	writtenEntry, _ := written[kind].(map[string]any)
+	return strings.TrimSpace(text(entry["url"])), strings.TrimSpace(text(writtenEntry["url"]))
+}
+
+// Block of a catalog a kind's own entry of models.catalog.providers points at, read again once it is older than the refresh interval or
+// when refresh asks; nil when it names none or it can't be read
+func (m *Models) override(cfg *config.Config, kind string, refresh bool) map[string]any {
+	target, shown := overrideAddress(cfg, kind)
 	if target == "" {
 		return nil
 	}
-	written, _ := cfg.Written(modelsconfig.CatalogProviders).(map[string]any)
-	writtenEntry, _ := written[kind].(map[string]any)
-	shown := strings.TrimSpace(text(writtenEntry["url"]))
 	s := m.of(cfg)
 	s.mu.Lock()
+	held, ok := s.overrides[target]
 	waiting := time.Now().Before(s.manifestRetry["override:"+target])
 	s.mu.Unlock()
-	if waiting {
-		return nil
+	if ok && !refresh && time.Since(held.at) < m.RefreshInterval(cfg) || waiting {
+		return block(held.data, kind)
 	}
 	data := s.getManifest(cfg.Getenv, target, shown)
 	s.mu.Lock()
@@ -362,18 +366,52 @@ func (m *Models) override(cfg *config.Config, kind string) map[string]any {
 		s.manifestRetry["override:"+target] = time.Now().Add(manifestRetry)
 	} else {
 		delete(s.manifestRetry, "override:"+target)
+		s.overrides[target] = heldManifest{data: data, at: time.Now()}
 	}
 	s.mu.Unlock()
+	if data == nil {
+		return block(held.data, kind)
+	}
 	return block(data, kind)
 }
 
-// Model the online catalog labels the kind's default, from what is held or kept, the shipped catalog else; nothing is fetched
+// Block of a kind's own catalog as last read, nothing fetched; nil when none was read
+func (m *Models) heldOverride(cfg *config.Config, kind string) map[string]any {
+	target, _ := overrideAddress(cfg, kind)
+	if target == "" {
+		return nil
+	}
+	s := m.of(cfg)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return block(s.overrides[target].data, kind)
+}
+
+// Models the kind's catalog curates, in its order: its own catalog's block first, else the online catalog's, else what its plugin
+// curates; the list every kind's model list and default model start from
+func (m *Models) KindList(cfg *config.Config, spec provider.Spec, refresh bool) []string {
+	var ids []string
+	for _, model := range m.Manifest(cfg, spec.Name, refresh) {
+		ids = append(ids, model.ID)
+	}
+	if len(ids) > 0 {
+		return ids
+	}
+	if len(spec.StaticModels) > 0 {
+		return slices.Clone(spec.StaticModels)
+	}
+	return slices.Clone(spec.FallbackModels)
+}
+
+// Model the catalog labels the kind's default: its own catalog's block first, then the online catalog from what is held or kept, the
+// shipped catalog else; nothing is fetched
 func (m *Models) ManifestDefault(cfg *config.Config, kind string) string {
 	s := m.of(cfg)
 	s.mu.Lock()
 	held := s.manifest
 	s.mu.Unlock()
 	for _, source := range []func() map[string]any{
+		func() map[string]any { return m.heldOverride(cfg, kind) },
 		func() map[string]any { return held },
 		func() map[string]any { kept, _ := s.readManifest(); return kept },
 		shipped,
@@ -387,9 +425,9 @@ func (m *Models) ManifestDefault(cfg *config.Config, kind string) string {
 	return ""
 }
 
-// How long a fetched online catalog is used before it is fetched again, at least a minute as the setting's bound keeps it
+// RefreshInterval returns Keep lists for, at least a minute.
 func (m *Models) RefreshInterval(cfg *config.Config) time.Duration {
-	return cfg.GetDuration(modelsconfig.CatalogTTL)
+	return cfg.GetDuration(modelsconfig.KeptFor)
 }
 
 // Fetches the online catalog again now, the addresses that failed asked again too; false while it is turned off

@@ -49,6 +49,8 @@ type Process struct {
 
 // What a process announces of itself
 type Announce struct {
+	// Key of the record, the same as the key of the process's record in its settings folder; one is made when empty
+	Key      string
 	Purpose  Purpose
 	Settings string
 	Profile  string
@@ -56,7 +58,7 @@ type Announce struct {
 	Started func(pid int) (int64, bool)
 }
 
-// Pause between the looks of a process at the asks made of it
+// askPoll is the pause between looks at the asks while one is in hand, and where the system tells of no changes.
 const askPoll = time.Second
 
 // Folder of what every icebath of this user shares whatever settings folder each uses: the user's cache folder, else one of the system's
@@ -184,9 +186,12 @@ func Present(announce Announce, busy func() string, end func()) (*Presence, erro
 	if announce.Started != nil {
 		p.self.Start, _ = announce.Started(p.self.PID)
 	}
-	var suffix [4]byte
-	rand.Read(suffix[:])
-	p.self.key = strconv.Itoa(p.self.PID) + "-" + hex.EncodeToString(suffix[:])
+	p.self.key = announce.Key
+	if p.self.key == "" {
+		var suffix [4]byte
+		rand.Read(suffix[:])
+		p.self.key = strconv.Itoa(p.self.PID) + "-" + hex.EncodeToString(suffix[:])
+	}
 	release, free, err := fsx.TryLock(lockPath(p.self.key))
 	if err == nil && !free {
 		err = errors.New("its lock is held by another process")
@@ -215,6 +220,20 @@ func (p *Presence) save() error {
 		return err
 	}
 	return fsx.Write(recordPath(p.self.key), data, 0o600)
+}
+
+// Rewrites the record with the profile the process's window is on now
+func (p *Presence) SetProfile(profile string) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.release == nil {
+		return nil
+	}
+	p.self.Profile = profile
+	return p.save()
 }
 
 // This process as the record has it
@@ -274,17 +293,43 @@ func (p *Presence) tell(told Told) {
 	p.change = make(chan struct{})
 }
 
-// Looks at the asks made of the icebath processes every little while and answers those that name this process, until Close
+// watch answers the asks that name this process, until Close.
+// It reads the asks when the system reports a change in their folder (fsx.Watch), which happens when an ask is made, settled or removed.
+// It also reads them every askPoll while it has answered an ask that is still open, because this process's own work and the asker's
+// life can change without a change to the ask's file.
+// It also looks every askPoll unless the watch is trusted (fsx.Watch.Trusted), for example on a share, and until the watch has passed
+// its proof in this process. That look is one stat on the folder, and it reads the asks only when the folder's version changed or
+// changed too recently to show a further change (fsx.Settled).
 func (p *Presence) watch() {
 	defer close(p.done)
-	tick := time.NewTicker(askPoll)
-	defer tick.Stop()
+	watch := fsx.NewWatch(asksDir())
+	defer watch.Close()
+	seen, trusted, told := "", true, false
 	for {
-		p.answer()
+		if stamp, settled := fsx.Settled(asksDir()); told || stamp != seen || !trusted || len(p.answered) > 0 {
+			seen, trusted = stamp, settled
+			p.answer()
+		}
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if len(p.answered) > 0 || !watch.Trusted() {
+			timer = time.NewTimer(askPoll)
+			tick = timer.C
+		}
+		told = false
+		stopped := false
 		select {
 		case <-p.stop:
+			stopped = true
+		case <-watch.Changed():
+			told = true
+		case <-tick:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if stopped {
 			return
-		case <-tick.C:
 		}
 	}
 }

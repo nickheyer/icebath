@@ -68,7 +68,7 @@ func pickShell(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		}
 		return ask.Done(map[string]string{key: strconv.Quote(value)})
 	}
-	hub.Busy("Reading the shells of this computer…")
+	hub.Busy("Reading the shells of this computer...")
 	return tui.Async(func() func() tea.Cmd {
 		found := shells()
 		return func() tea.Cmd {
@@ -81,12 +81,12 @@ func pickShell(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 				choices = append(choices, tui.Choice{ID: path, Title: filepath.Base(path), Detail: path})
 			}
 			choices = append(choices, tui.Choice{ID: typeShell, Title: "Type the command", Detail: "A shell this list lacks, or one with options"})
-			return kit.PickFrom(hub, cmp.Or(ask.Title, "Shell"), ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+			return kit.PickAsked(hub, ask, cmp.Or(ask.Title, "Shell"), ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeShell {
 					return keep(choice.ID)
 				}
 				field := cards.Field{Label: "Shell", Value: current, Path: cards.PathProgram,
-					Help: "The command that starts the shell, with what it is handed, such as /usr/bin/fish --login."}
+					Help: "The command that starts the shell, with its arguments."}
 				return kit.Ask(hub, "Shell", field, "Save", func(text string) tea.Cmd { return keep(strings.TrimSpace(text)) })
 			})
 		}

@@ -190,7 +190,7 @@ func (s *subscriptions) act(sub *mcpv1.EventSubscription, action string) tea.Cmd
 
 // Sends the change of a subscription or of an approval for good, and shows the subscriptions it answers with
 func (s *subscriptions) send(request *mcpv1.EventActionRequest) tea.Cmd {
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.EventActionResponse, error) {
 		return s.service.EventAction(context.WithoutCancel(s.kit.Env.Ctx), request)
 	}, func(response *mcpv1.EventActionResponse) tea.Cmd {

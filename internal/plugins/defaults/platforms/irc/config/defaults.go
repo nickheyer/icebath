@@ -14,11 +14,11 @@ var Shape = access.Shape{Env: "IRC", Groups: true, Mentions: true, Bots: true,
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: Server, Title: "Server", About: "The server of the IRC network.", Help: "Such as irc.libera.chat.", Default: "",
+		{Key: Server, Title: "Server", About: "The server of the IRC network.", Default: "",
 			Env: []string{"IRC_SERVER"}},
 		{Key: Nickname, Title: "Nick", About: "The nick that the agent goes by.", Default: "", Env: []string{"IRC_NICKNAME"}},
 		{Key: Channels, Title: "Channels", About: "The channels that are joined once connected.",
-			Help: "Each starts with a hash, such as #icebath.", Default: []string{}, Entry: &config.Entry{Noun: "channel"},
+			Help: "Each starts with a hash.", Default: []string{}, Entry: &config.Entry{Noun: "channel"},
 			Env: []string{"IRC_CHANNEL"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "IRC", gatewayconfig.Has{Reactions: true})...)

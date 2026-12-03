@@ -146,6 +146,13 @@ func (f *fake) socket(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.sockets++
 	f.mu.Unlock()
+	// A connection takes one writer at a time: the events and the pongs go out under one lock
+	var writing sync.Mutex
+	write := func(out frame) {
+		writing.Lock()
+		defer writing.Unlock()
+		conn.WriteMessage(websocket.BinaryMessage, out.encode())
+	}
 	go func() {
 		id := 0
 		for event := range f.events {
@@ -153,8 +160,8 @@ func (f *fake) socket(w http.ResponseWriter, r *http.Request) {
 			name := "m" + string(rune('0'+id))
 			half := len(event) / 2
 			for seq, part := range [][]byte{event[:half], event[half:]} {
-				conn.WriteMessage(websocket.BinaryMessage, frame{seq: uint64(id), service: 7, method: data, payload: part, headers: [][2]string{
-					{"type", "event"}, {"message_id", name}, {"sum", "2"}, {"seq", string(rune('0' + seq))}}}.encode())
+				write(frame{seq: uint64(id), service: 7, method: data, payload: part, headers: [][2]string{
+					{"type", "event"}, {"message_id", name}, {"sum", "2"}, {"seq", string(rune('0' + seq))}}})
 			}
 		}
 	}()
@@ -172,7 +179,7 @@ func (f *fake) socket(w http.ResponseWriter, r *http.Request) {
 			case f.pinged <- struct{}{}:
 			default:
 			}
-			conn.WriteMessage(websocket.BinaryMessage, frame{service: 7, method: control, headers: [][2]string{{"type", "pong"}}}.encode())
+			write(frame{service: 7, method: control, headers: [][2]string{{"type", "pong"}}})
 			continue
 		}
 		f.answers <- got

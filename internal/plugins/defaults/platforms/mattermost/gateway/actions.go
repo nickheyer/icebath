@@ -85,10 +85,7 @@ func actionsOf(cfg *config.Config) string {
 
 // Path of the address the bot's own port takes the posts of the server at
 func pathOf(cfg *config.Config) string {
-	if path := strings.TrimSpace(cfg.GetString(mattermostconfig.ActionsPath)); strings.HasPrefix(path, "/") {
-		return path
-	}
-	return mattermostconfig.DefaultActionsPath
+	return strings.TrimSpace(cfg.GetString(mattermostconfig.ActionsPath))
 }
 
 func (b *bot) actions() string {

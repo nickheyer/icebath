@@ -190,13 +190,8 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 		return true, err
 	}
 	expires, _ := state["expires_at_ms"].(float64)
-	for _, field := range [][2]any{{anthropicconfig.Token, state["access_token"]}, {anthropicconfig.RefreshToken, state["refresh_token"]},
-		{anthropicconfig.TokenExpires, int64(expires)}} {
-		if err := account.Fields.Set(field[0].(string), field[1]); err != nil {
-			return true, err
-		}
-	}
-	return true, nil
+	return true, account.Rewrite(map[string]any{anthropicconfig.Token: state["access_token"], anthropicconfig.RefreshToken: state["refresh_token"],
+		anthropicconfig.TokenExpires: int64(expires)})
 }
 
 // Error of a sign-in that ended without a token

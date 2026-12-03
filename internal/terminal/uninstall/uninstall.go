@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
@@ -23,18 +23,19 @@ func Register(host *uninstall.Uninstall, tm *terminal.Terminal) {
 	host.Register(left{terminal: tm})
 }
 
-// The long lived programs icebath started that still run, such as a background process kept after its session, a language server or an
-// extension's program, as the ledger of the settings folder records them: they go with the program, and with the data of the profile they
-// were started for. The processes of icebath itself in the ledger are the install's to stop
+// The long-lived programs icebath started that still run, such as a background process kept after its session, a language server or an
+// extension's program, as the records of the icebath processes of the settings folder keep them: they go with the program, and with the
+// data of the profile they were started for
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	out := sandboxes(cfg)
-	for _, entry := range terminal.Ledger(cfg) {
-		if entry.Icebath() {
-			continue
+	for _, child := range terminal.Children(cfg) {
+		profile := ""
+		if cfg.Exists(child.Profile) {
+			profile = child.Profile
 		}
-		out = append(out, uninstall.Leftover{Title: "Program icebath started", Where: fmt.Sprintf("%s, process %d", strs.Clip(entry.Argv, 80),
-			entry.Pid), Part: uninstall.Program | uninstall.Data, Profile: profileOf(cfg, entry.Profile), Runs: true,
-			Remove: func(context.Context) error { return l.end(cfg, entry) }})
+		out = append(out, uninstall.Leftover{Title: "Program started by icebath", Where: fmt.Sprintf("%s, process %d", strs.Clip(child.Argv, 80),
+			child.PID), Part: uninstall.Program | uninstall.Data, Profile: profile, Runs: true,
+			Remove: func(context.Context) error { return l.end(cfg, child) }})
 	}
 	return out
 }
@@ -49,11 +50,11 @@ func sandboxes(cfg *config.Config) []uninstall.Leftover {
 	var dirs []string
 	of := map[string][]string{}
 	for _, name := range names {
-		dir := strings.TrimSpace(cfg.In(name).GetString(terminalconfig.SandboxDir))
+		dir := cfg.In(name).GetPath(terminalconfig.SandboxDir)
 		if dir == "" {
 			continue
 		}
-		dir = filepath.Clean(fsx.ExpandHome(dir))
+		dir = filepath.Clean(dir)
 		if !filepath.IsAbs(dir) || !fsx.IsDir(dir) || fsx.Within(fsx.Resolved(dir), fsx.Resolved(cfg.Dir())) {
 			continue
 		}
@@ -73,26 +74,14 @@ func sandboxes(cfg *config.Config) []uninstall.Leftover {
 	return out
 }
 
-// Profile whose folder the program was started for, empty for one of no profile of the settings folder
-func profileOf(cfg *config.Config, folder string) string {
-	if folder == "" || !fsx.Within(folder, filepath.Join(cfg.Dir(), "profiles")) {
-		return ""
-	}
-	name := filepath.Base(folder)
-	if !config.Named(name) {
-		return ""
-	}
-	return name
-}
-
 // Ends the program and its tree once its start time proves it is still the one recorded
-func (l left) end(cfg *config.Config, entry terminal.LedgerEntry) error {
-	if !entry.Running() {
+func (l left) end(cfg *config.Config, child running.Child) error {
+	if !terminal.ChildRunning(child) {
 		return nil
 	}
-	l.terminal.Terminate(cfg, entry.Pid, entry.Start, true)
-	if entry.Running() {
-		return fmt.Errorf("Process %d did not end.", entry.Pid)
+	l.terminal.Terminate(cfg, child.PID, child.Start, true)
+	if terminal.ChildRunning(child) {
+		return fmt.Errorf("Process %d did not stop.", child.PID)
 	}
 	return nil
 }

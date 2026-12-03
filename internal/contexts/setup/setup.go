@@ -8,7 +8,7 @@ import (
 
 type blank struct{}
 
-// Registers what the blank slate does of long chats: none is shortened by a summary of what came before
+// Registers what the blank slate does of long sessions: none is shortened by a summary of what came before
 func Register(host *setup.Setup) {
 	host.Register(blank{})
 }
@@ -16,5 +16,5 @@ func Register(host *setup.Setup) {
 func (blank) Steps(*config.Config) []setup.Step { return nil }
 
 func (blank) Blank(*config.Config) []setup.Blank {
-	return []setup.Blank{{Key: contextsconfig.Enabled, To: false, Title: "Long chats shortened", Said: "off"}}
+	return []setup.Blank{{Key: contextsconfig.Enabled, To: false, Title: "Long sessions shortened", Said: "off"}}
 }

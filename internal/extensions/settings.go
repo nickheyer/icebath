@@ -2,6 +2,7 @@ package extensions
 
 import (
 	"cmp"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -63,8 +64,19 @@ func setting(extension string, spec SettingSpec) config.Setting {
 		decode(spec.Default, &n)
 		s.Default = n
 	case "list":
+		s.Split, _ = config.SplitNamed(spec.Split)
 		items := []string{}
-		decode(spec.Default, (*words)(&items))
+		// A default written as one text splits as the list does, as the same text written for the setting would
+		if spec.Default.Kind == yaml.ScalarNode && spec.Default.Tag != "!!null" {
+			listed, _ := s.Listed(spec.Default.Value)
+			for _, item := range listed {
+				if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+					items = append(items, strings.TrimSpace(text))
+				}
+			}
+		} else {
+			decode(spec.Default, (*words)(&items))
+		}
 		if items == nil {
 			items = []string{}
 		}
@@ -87,6 +99,17 @@ func setting(extension string, spec SettingSpec) config.Setting {
 		s.Options = func() []config.Option { return options }
 	}
 	return s
+}
+
+// A value given for a setting an extension declares, as the settings read one: a list written as one text is the items its Split splits
+// the text into, and any other value is as it is given
+func asDeclared(declared config.Setting, value any) any {
+	if text, isText := value.(string); isText && declared.Kind() == config.List {
+		if items, ok := declared.Listed(text); ok {
+			return items
+		}
+	}
+	return value
 }
 
 // Reads a default the manifest gave into the value of its kind, leaving the zero value for none or one of another kind

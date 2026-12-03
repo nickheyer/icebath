@@ -30,7 +30,7 @@ func naming(t *testing.T) (*config.Config, *provider.Provider, string) {
 	cfg := config.New(dir)
 	p := provider.New(cfg)
 	p.Register(specs{})
-	modelsconfig.Register(cfg, func(values *config.Config) []config.Option { return p.Options(values)() }, providerconfig.PickProvider)
+	modelsconfig.Register(cfg, providerconfig.PickProvider)
 	contextsconfig.Register(cfg, func(*config.Config) []config.Option { return nil })
 	cfg.Register(config.Sections{{Key: "picks", Title: "Picks", Settings: []config.Setting{
 		{Key: "picks.provider", Title: "Provider", Default: "", Picks: providerconfig.PickProvider},
@@ -281,7 +281,7 @@ func TestShownAsWritten(t *testing.T) {
 	// A route of the provider connects to the address read for use and shows the one written
 	creds := credentials.New()
 	creds.Register(credentials.Keyed{Provider: "acme", Variables: []string{"ICEBATH_TEST_ACME_KEY"}})
-	route, err := creds.Route(instance, "")
+	route, err := creds.Route(context.Background(), instance, "", nil)
 	if err != nil || route.BaseURL != "https://acme.example/v1" || route.Shown() != "https://${ACME_HOST}/v1" {
 		t.Fatalf("the route goes to %q, shown as %q: %v", route.BaseURL, route.Shown(), err)
 	}
@@ -291,8 +291,9 @@ func TestWritesKeepReferences(t *testing.T) {
 	cfg, p, path := naming(t)
 	t.Setenv("ACME_HOST", "acme.example")
 	t.Setenv("ACME_SOURCE", "ACME_OLD_KEY")
+	t.Setenv("ACME_PICKED", "a1")
 	filed(t, cfg, path, "providers:\n  acme:\n    type: acme\n    ignored:\n      - ${ACME_SOURCE}\n      - OTHER_KEY\n  other:\n    type: acme\n"+
-		"models:\n  catalog:\n    excluded_providers:\n      - ${ACME_HIDDEN}\n")
+		"    models:\n      - ${ACME_PICKED}\n")
 	// The address is checked as it reads and kept as written
 	if err := p.SetAddress(cfg, "acme", "https://${ACME_HOST}/v2/"); err != nil {
 		t.Fatal(err)
@@ -328,18 +329,18 @@ func TestWritesKeepReferences(t *testing.T) {
 	if got := ignored(); !slices.Equal(got, []string{"OTHER_KEY", "NEW_KEY"}) {
 		t.Fatalf("taken again, the list holds %v", got)
 	}
-	// So are the providers the model list leaves out
-	excluded := func() []string { return cast.ToStringSlice(cfg.Stored(modelsconfig.CatalogExcluded)) }
+	// So are the models a provider keeps while the model list leaves it out
+	offered := func() []string { return cast.ToStringSlice(cfg.Stored("providers.other.models")) }
 	if err := p.SetOffered(cfg, "other", false); err != nil {
 		t.Fatal(err)
 	}
-	if got := excluded(); !slices.Equal(got, []string{"${ACME_HIDDEN}", "other"}) {
+	if got := offered(); !slices.Equal(got, []string{providerconfig.NoModels, "${ACME_PICKED}"}) {
 		t.Fatalf("left out of the list: %v", got)
 	}
 	if err := p.SetOffered(cfg, "other", true); err != nil {
 		t.Fatal(err)
 	}
-	if got := excluded(); !slices.Equal(got, []string{"${ACME_HIDDEN}"}) {
+	if got := offered(); !slices.Equal(got, []string{"${ACME_PICKED}"}) {
 		t.Fatalf("offered again: %v", got)
 	}
 }

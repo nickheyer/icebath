@@ -4,6 +4,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
 type specs struct{}
@@ -21,10 +22,8 @@ func (specs) Specs() []provider.Spec {
 		BaseURLEnv:         bedrockconfig.BaseURLEnv,
 		Mode:               provider.ModeBedrockConverse,
 		Auth:               provider.AuthAWSSigV4,
-		AuthType:           provider.AuthTypeAWSSDK,
 		Aliases:            []string{"aws", "aws-bedrock", "amazon-bedrock", "amazon"},
 		DefaultModel:       bedrockconfig.DefaultModel,
-		HealthCheck:        true,
 		VisionToolMessages: true,
 		StaticModels:       []string{"us.anthropic.claude-sonnet-5", "us.anthropic.claude-opus-5-5", "us.anthropic.claude-sonnet-4-6", "us.anthropic.claude-opus-4-6-v1", "us.anthropic.claude-haiku-4-5-20251001-v1:0", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", "openai.gpt-6-astra", "openai.gpt-6.1-sol", "openai.gpt-6-sol", "openai.gpt-6-luna", "openai.gpt-5.5", "openai.gpt-5.6-sol", "openai.gpt-5.6-terra", "openai.gpt-5.6-luna", "us.amazon.nova-pro-v1:0", "us.amazon.nova-lite-v1:0", "us.amazon.nova-micro-v1:0", "deepseek.v3.2", "us.meta.llama4-maverick-17b-instruct-v1:0", "us.meta.llama4-scout-17b-instruct-v1:0"},
 		ProbeAlways:        true,
@@ -38,9 +37,6 @@ func (specs) Specs() []provider.Spec {
 		Settings: []config.Setting{
 			{Key: bedrockconfig.Region, Title: "AWS region", About: "Which AWS region requests are signed for and sent to.",
 				Help: "Pick the region where your account has the models turned on.", Default: "", Options: regions},
-			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "Which profile of your AWS settings icebath signs in with.",
-				Help: "The profiles are those of the AWS settings files the profile's environment names, ~/.aws/config and ~/.aws/credentials " +
-					"when it names none.", Default: "", OptionsOf: profiles},
 			{Key: bedrockconfig.FIPS, Title: "FIPS hosts", About: "Whether every call to AWS goes to a host whose TLS is validated against FIPS 140.",
 				Help: "From AWS settings follows AWS_USE_FIPS_ENDPOINT, then use_fips_endpoint of the AWS profile. A region with no FIPS host " +
 					"is refused, never sent to another host.", Default: "", Advanced: true, Options: config.Options(
@@ -66,5 +62,10 @@ func (specs) Specs() []provider.Spec {
 					config.Option{Value: "enabled", Title: "On", About: "Report why the guardrail acted"},
 					config.Option{Value: "enabled_full", Title: "Full", About: "Report why the guardrail acted, in full detail"})},
 		},
+		// An account is a Bedrock key or a profile of the AWS settings, so two AWS identities are two accounts of one provider
+		Account: []config.Setting{providerconfig.APIKey(),
+			{Key: bedrockconfig.Profile, Title: "AWS profile", About: "Which profile of your AWS settings this account signs in with.",
+				Help: "The profiles are those of the AWS settings files the profile's environment names, ~/.aws/config and ~/.aws/credentials " +
+					"when it names none.", Default: "", Custom: true, OptionsOf: profiles}},
 	}}
 }

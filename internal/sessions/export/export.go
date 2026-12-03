@@ -91,7 +91,10 @@ func record(t *sessionsv1.Transcript) map[string]any {
 	s := t.GetSession()
 	usage, peer := s.GetUsage(), s.GetPeer()
 	out := map[string]any{
-		"id": s.GetId(), "profile_name": s.GetProfile(), "source": s.GetSource(), "created_source": strs.Nullable(s.GetCreatedSource()),
+		"id": s.GetId(), "profile_name": s.GetProfile(), "source": s.GetSource(), "surface": strs.Nullable(s.GetSurface()),
+		"relation": strs.Nullable(s.GetRelation()), "conversation_id": strs.Nullable(s.GetConversationId()), "account": strs.Nullable(s.GetAccount()),
+		"effort": strs.Nullable(s.GetEffort()), "speed": strs.Nullable(s.GetSpeed()), "route_from": strs.Nullable(s.GetRouteFrom()),
+		"subagent_id": strs.Nullable(s.GetSubagentId()), "transcript_path": strs.Nullable(s.GetTranscriptPath()),
 		"user_id": strs.Nullable(peer.GetUserId()), "session_key": strs.Nullable(peer.GetSessionKey()), "chat_id": strs.Nullable(peer.GetChatId()),
 		"chat_type": strs.Nullable(peer.GetChatType()), "thread_id": strs.Nullable(peer.GetThreadId()), "display_name": strs.Nullable(peer.GetDisplayName()),
 		"origin_json": strs.Nullable(peer.GetOrigin()), "model": strs.Nullable(s.GetModel()), "model_config": strs.Nullable(s.GetModelConfig()),
@@ -106,9 +109,6 @@ func record(t *sessionsv1.Transcript) map[string]any {
 		"last_activity_at": seconds(s.GetUpdated()), "last_activity_description": strs.Nullable(s.GetActivity()), "rewind_count": s.GetRewinds(),
 		"archived": s.GetArchived(), "auto_archived": s.GetAutoArchived(), "pinned": s.GetPinned(), "hidden": s.GetHidden(), "yolo": s.GetYolo(),
 		"last_read_at": seconds(s.GetRead()), "last_active": seconds(s.GetUpdated()),
-	}
-	if s.GetBranchedFrom() != "" {
-		out["_branched_from"] = s.GetBranchedFrom()
 	}
 	// Tools the system prompt was built with, which a trajectory names and a repair of prompts checks it by
 	if len(t.GetTools()) > 0 {

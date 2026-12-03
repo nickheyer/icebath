@@ -22,7 +22,7 @@ func Register(cfg *config.Config, services func() []config.Option) {
 				Help: "A service that can't delete a paste is asked to drop it after this many whole days.", Default: 6 * time.Hour,
 				Min: config.Bound(10 * time.Minute), Max: config.Bound(30 * 24 * time.Hour)},
 			{Key: Services, Title: "Paste services", About: "The services a report is uploaded to, the next tried when one fails.",
-				Help: "Those not listed are tried after the listed ones.", Default: []string{}, Zero: "All in order", Options: services,
+				Help: "Those not listed are tried after the listed ones.", Default: []string{}, Empty: true, Options: services,
 				Ordered: true, Advanced: true},
 			{Key: Timeout, Title: "Upload time", About: "How long one upload may take before the next service is tried.",
 				Default: 30 * time.Second, Min: config.Bound(time.Second), Max: config.Bound(5 * time.Minute), Advanced: true},

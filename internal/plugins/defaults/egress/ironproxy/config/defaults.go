@@ -1,6 +1,8 @@
 package config
 
 import (
+	"slices"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
@@ -30,8 +32,8 @@ func Register(cfg *config.Config) {
 			{Key: ExtraHosts, Title: "Sites", About: "Sites beyond the built-in ones that sandboxes may reach through the proxy.",
 				Help: "A change takes effect when the proxy is set up again.", Default: []string{}, Entry: &config.Entry{Noun: "site"}, Advanced: true},
 			{Key: DenyCIDRs, Title: "Blocked", About: "Network ranges that the proxy never connects to.",
-				Default: []string{}, Help: "A list you save, even an empty one, replaces the built-in private ranges. A change takes effect when the proxy is set up again.",
-				Zero: "Private ranges", Entry: &config.Entry{Noun: "network range"}, Advanced: true},
+				Default: slices.Clone(DefaultDeny), Help: "A change takes effect when the proxy is set up again.",
+				Entry: &config.Entry{Noun: "network range"}, Advanced: true},
 		},
 	}})
 }

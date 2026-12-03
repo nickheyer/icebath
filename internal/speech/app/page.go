@@ -82,7 +82,7 @@ func (p *page) open(target string) tea.Cmd {
 			case row.part != "":
 				return []string{partAbout[row.part]}
 			case row.record:
-				return []string{"The key that starts and stops a recording in a chat."}
+				return []string{"The key that starts and stops a recording in a session."}
 			}
 			return []string{"Settings of voice input that few people change."}
 		},
@@ -186,15 +186,14 @@ func (p *page) voiceCells(row voiceRow) []string {
 	case row.part != "":
 		return []string{partTitle[row.part], opens, p.partState(row.part)}
 	case row.record:
-		key := p.kit.Env.Keys.DisplayAll(RecordAction)
-		if key == "" {
-			key = render.Warm("No key", t)
-		}
-		mark := ""
+		key := p.kit.Env.Keys.Reach(RecordAction)
 		if !p.kit.Env.Keys.AtDefault(RecordAction) {
-			mark = render.Cool("●", t)
+			if key != "" {
+				key += render.Dim(" · ", t)
+			}
+			key += render.Dim("changed", t)
 		}
-		return []string{"Record key", mark, key}
+		return []string{"Record key", "", key}
 	}
 	return p.advancedRow(speechconfig.Voice, switches...)
 }
@@ -286,7 +285,7 @@ func (p *page) reach(target string) tea.Cmd {
 		return tea.Batch(open, p.landWake(p.wakeList))
 	case AtInput:
 		p.selectRow(func(row voiceRow) bool { return row.setting.GetKey() == speechconfig.Input })
-		if key := p.kit.Env.Keys.Display(RecordAction); key != "" {
+		if key := p.kit.Env.Keys.Reach(RecordAction); key != "" {
 			return p.hub.Say("Turn on Input to talk with "+key+".", cards.NoteInfo)
 		}
 		return p.hub.Say("Turn on Input, and give the record key a key to talk with.", cards.NoteInfo)

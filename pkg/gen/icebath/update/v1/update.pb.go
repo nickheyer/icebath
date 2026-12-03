@@ -2037,7 +2037,7 @@ type WatchResponse struct {
 	Text    string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	Update  string `protobuf:"bytes,4,opt,name=update,proto3" json:"update,omitempty"`
-	// Deadline it speaks of, such as when this window closes
+	// Deadline it speaks of, such as when this terminal closes
 	Until         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields

@@ -85,7 +85,6 @@ type Pipeline struct {
 	speech  *speech.Speech
 	graphs  *msgraph.Registry
 	helpers Helpers
-	learned *auxiliary.State
 
 	mu     sync.Mutex
 	counts map[string]*Counts
@@ -97,7 +96,7 @@ type Pipeline struct {
 }
 
 func New(cfg *config.Config, host *runner.Runner, voices *speech.Speech, graphs *msgraph.Registry, helpers Helpers) *Pipeline {
-	return &Pipeline{config: cfg, host: host, speech: voices, graphs: graphs, helpers: helpers, learned: auxiliary.NewState(),
+	return &Pipeline{config: cfg, host: host, speech: voices, graphs: graphs, helpers: helpers,
 		counts: map[string]*Counts{}, busy: map[string]bool{}, wake: make(chan struct{}, 1)}
 }
 
@@ -357,7 +356,7 @@ func (p *Pipeline) run(ctx context.Context, cfg *config.Config, job *Job, state 
 		return err
 	}
 	aux := &auxiliary.Client{Tasks: p.helpers.Tasks, Config: cfg, Providers: p.helpers.Providers, Transports: p.helpers.Transports,
-		Credentials: p.helpers.Credentials, State: p.learned}
+		Credentials: p.helpers.Credentials}
 	summary, err := summarize(ctx, aux, meeting, text, found)
 	if err != nil {
 		return err

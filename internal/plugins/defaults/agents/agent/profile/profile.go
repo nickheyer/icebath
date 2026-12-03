@@ -11,11 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// What the agent renames of its own as a profile is renamed: the runs of its sessions; and why the profile can't move or go now, a reply
-// being written on it
+// What the agent moves of its own as a profile is renamed: the runs of its sessions; why the profile can't move or go now, a reply being
+// written on it; and the letting go of its sessions of the profile before the profile's folder moves or goes
 type Agent interface {
-	Rename(old, renamed string) error
+	Move(old, renamed string) ([]string, error)
 	Holds(profile string) string
+	StopProfile(profile string) error
+	DeleteProfile(profile string) error
 	Pinnable(settings *config.Config, provider string) string
 }
 
@@ -30,17 +32,23 @@ func Register(registry *profile.Registry, cfg *config.Config, agent Agent) {
 	registry.Register(registrant{config: cfg, agent: agent})
 }
 
-// The agent keeps nothing in a profile's folder or under its name that a deleted profile leaves; its sessions go with the session store's
-func (registrant) Delete(string) error {
-	return nil
+// The agent keeps nothing in a profile's folder or under its name that a deleted profile leaves: its sessions go with the session store's,
+// and its runs of them are let go of
+func (r registrant) Delete(named string) error {
+	return r.agent.DeleteProfile(named)
 }
 
-func (r registrant) Rename(old, renamed string) error {
-	return r.agent.Rename(old, renamed)
+func (r registrant) Move(old, renamed string) ([]string, error) {
+	return r.agent.Move(old, renamed)
 }
 
 func (r registrant) Holds(named string) string {
 	return r.agent.Holds(named)
+}
+
+// Lets go of the sessions of the profile this process runs before its folder moves, goes or is written over
+func (r registrant) Stop(named string) error {
+	return r.agent.StopProfile(named)
 }
 
 // The model and provider the profile runs with as its settings write them, every ${NAME} kept: what the list of profiles shows of it

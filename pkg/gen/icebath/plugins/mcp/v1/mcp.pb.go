@@ -2696,7 +2696,7 @@ type CallbackRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Pasted string                 `protobuf:"bytes,2,opt,name=pasted,proto3" json:"pasted,omitempty"`
-	// Profile the sign-in is of, the window's when empty
+	// Profile the sign-in is of, the terminal's when empty
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2792,7 +2792,7 @@ func (*CallbackResponse) Descriptor() ([]byte, []int) {
 type CancelLoginRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile the sign-in is of, the window's when empty
+	// Profile the sign-in is of, the terminal's when empty
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3354,7 +3354,7 @@ type RespondRequest struct {
 	Answers []*TargetAnswer        `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty"`
 	// Continue: settle with the targets as they stand
 	Settle bool `protobuf:"varint,3,opt,name=settle,proto3" json:"settle,omitempty"`
-	// Profile the operation is of, the window's when empty
+	// Profile the operation is of, the terminal's when empty
 	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3457,7 +3457,7 @@ func (*RespondResponse) Descriptor() ([]byte, []int) {
 type WakeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Profile the operation is of, the window's when empty
+	// Profile the operation is of, the terminal's when empty
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3547,7 +3547,7 @@ type RetryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Names []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
-	// Profile the operation is of, the window's when empty
+	// Profile the operation is of, the terminal's when empty
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

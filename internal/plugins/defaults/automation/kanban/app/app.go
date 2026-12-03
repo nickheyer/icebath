@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	kanbanv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1/kanbanv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -27,9 +28,6 @@ import (
 
 // Screen of the task board
 const Screen = "kanban"
-
-// Screen of the sessions list, which opens a session by its id in the chat in front
-const sessionsScreen = "sessions"
 
 const boardContext = "kanban"
 
@@ -74,28 +72,28 @@ func Register(registry *app.Registry) {
 }
 
 func (screens) Screens(conn *connect.Client) []tui.Screen {
-	service := kanbanv1connect.NewKanbanServiceClient(conn)
+	service, skills := kanbanv1connect.NewKanbanServiceClient(conn), skillsv1connect.NewSkillsServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupAutomation,
 		Order:   59,
 		Title:   "Kanban",
 		Short:   "The shared task board: add, move, assign and close tasks",
 		Slash:   []string{"kanban"},
 		Aliases: []string{"board"},
-		Usage:   "[@profile] [events|<command> …]",
+		Usage:   "[@profile] [events|<command> ...]",
 		Actions: kanbanKeys,
 		Where:   map[string]string{boardContext: "the task board"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
-			p := &page{kit: kit, service: service, profile: name, chat: front(kit), moves: map[string][]*kanbanv1.Move{},
+			p := &page{kit: kit, service: service, skills: skills, profile: name, chat: front(kit), moves: map[string][]*kanbanv1.Move{},
 				learning: map[string]bool{}}
 			return p.open(rest)
 		},
 	}}
 }
 
-// Session of the chat in front as the screen opens, which follows the tasks made from it; empty when no chat is open
+// Session of the window in front as the screen opens, which follows the tasks made from it; empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -107,9 +105,11 @@ func front(kit *tui.Kit) string {
 type page struct {
 	kit     *tui.Kit
 	service kanbanv1connect.KanbanServiceClient
+	// skills lists the skills for a new task.
+	skills skillsv1connect.SkillsServiceClient
 	// Profile the screen was opened on, the one in use when empty
 	profile string
-	// Session of the chat in front as the screen opened, which follows the tasks made here; empty for none
+	// Session of the window in front as the screen opened, which follows the tasks made here; empty for none
 	chat string
 	hub  *cards.Hub
 	list *cards.List
@@ -180,7 +180,7 @@ func (p *page) open(argument string) tea.Cmd {
 				// The spinner along the bottom tells of the first read
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "No tasks on "+p.name()+". "+p.kit.Env.Keys.Display("hub.add")+" adds one.")
+			return tui.Waiting(p.loaded, p.err, "No tasks on "+p.name()+". "+p.kit.Env.Keys.Reach("hub.add")+" adds one.")
 		},
 		// The board back on top is read at once when a read passed it by while it was covered
 		OnFocus: func(*cards.List) tea.Cmd {
@@ -216,7 +216,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the board…")
+	p.hub.Busy("Reading the board...")
 	var then func() tea.Cmd
 	switch words := strings.TrimSpace(argument); words {
 	case "":
@@ -285,7 +285,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the board again as the person asked, saying so along the bottom until the newest read asked answers
 func (p *page) reread() tea.Cmd {
-	p.hub.Busy("Reading the board…")
+	p.hub.Busy("Reading the board...")
 	asked := 0
 	cmd := p.load(func() tea.Cmd {
 		if asked == p.asked {
@@ -716,7 +716,7 @@ func (p *page) hints(i int) []wm.Hint {
 
 // Reads the task whole, then does what is given with it, the moves of its status kept
 func (p *page) read(id string, then func(read *kanbanv1.TaskResponse) tea.Cmd) tea.Cmd {
-	p.hub.Busy("Reading the task…")
+	p.hub.Busy("Reading the task...")
 	return tui.Call(p.hub, func() (*kanbanv1.TaskResponse, error) {
 		return p.service.Task(p.kit.Env.Ctx, &kanbanv1.TaskRequest{Profile: p.profile, Board: p.board, Id: id})
 	}, func(read *kanbanv1.TaskResponse) tea.Cmd {
@@ -739,7 +739,7 @@ func (p *page) change(on wm.Card, busy string, call func() (*kanbanv1.TaskRespon
 func (p *page) sent(form *cards.Form, on wm.Card, call func() (*kanbanv1.TaskResponse, error),
 	said func(changed *kanbanv1.TaskResponse) string) tea.Cmd {
 	form.SetBusy(true)
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Async(func() func() tea.Cmd {
 		changed, err := call()
 		return func() tea.Cmd {
@@ -787,7 +787,7 @@ func told(said, more string) string {
 func (p *page) command(words, board string) tea.Cmd {
 	first, _, _ := strings.Cut(strings.TrimSpace(words), " ")
 	title := "/kanban " + first
-	p.hub.Busy("Running " + title + "…")
+	p.hub.Busy("Running " + title + "...")
 	return tui.Call(p.hub, func() (*kanbanv1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &kanbanv1.CommandRequest{Profile: p.profile, Board: board, Words: words, Session: p.chat})
 	}, func(ran *kanbanv1.CommandResponse) tea.Cmd {

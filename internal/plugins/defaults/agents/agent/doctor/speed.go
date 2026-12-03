@@ -11,8 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Whether the speed new chats ask for can be had: a word that names no speed, a speed on a model whose provider has no such tier for it,
-// which sends every request at normal speed, Slow, which the profile's chats never take on its word alone, a Fast window of zero, which
+// Whether the speed new sessions ask for can be had: a word that names no speed, a speed on a model whose provider has no such tier for it,
+// which sends every request at normal speed, Slow, which the profile's sessions never take on its word alone, a Fast window of zero, which
 // keeps automatic and first reply speed from ever being fast; Speed of the subagents on the model they run on; and each model whose
 // provider refused the faster tier for the account in a session open now
 func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
@@ -26,8 +26,8 @@ func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			"in /settings agent."})
 	case tier == "":
 	case tier == "flex":
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Speed is Slow, which a chat takes only when it chooses it itself, so new " +
-			"chats go at normal speed", Key: "slow", Fix: "Type /fast slow in a chat that can wait, or set Slow as the speed of a job, a batch, " +
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Speed is Slow, which a session takes only when it chooses it itself, so new " +
+			"sessions go at normal speed", Key: "slow", Fix: "Type /fast slow in a session that can wait, or set Slow as the speed of a job, a batch, " +
 			"the subagents or a helper model, which take it on their own."})
 	default:
 		asked := tier
@@ -41,7 +41,7 @@ func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 				"Microsoft Foundry for the models each serves at one. Pick such a model with /model, or set Speed to Normal."})
 		}
 		if provider.BoundedTier(tier) && cfg.GetDuration(agentconfig.FastWindow) <= 0 {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Fast window is zero, so " + agentconfig.SpeedTitle(word) +
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Fast window is zero, so " + provider.SpeedTitle(word) +
 				" speed is never fast", Key: "window", Fix: "Give Fast window a length in /settings agent, or set Speed to Normal."})
 		}
 	}
@@ -59,7 +59,7 @@ func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			Fix: "Ask the provider for fast mode capacity on the account, or set Speed to Normal."})
 	}
 	if len(out) == 0 && tier != "" {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The model of new chats is asked for the faster tier as Speed says"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The model of new sessions is asked for the faster tier as Speed says"})
 	}
 	return out, nil
 }

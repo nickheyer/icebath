@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 				Help: "A command asked to run longer goes to the background instead.", Default: 10 * time.Minute,
 				Env: []string{"TERMINAL_MAX_FOREGROUND_TIMEOUT"}},
 			{Key: EnvironmentHint, Title: "Note", About: "Text about your computer that the agent reads with where commands run.",
-				Help: "Such as the programs installed or what the computer is for.", Default: "", Apply: config.NewSessions},
+				Default: "", Empty: true, Apply: config.NewSessions},
 		},
 	}, {
 		Key:    Windows,
@@ -36,7 +36,7 @@ func Register(cfg *config.Config) {
 		Into:   config.GeneralKey,
 		Settings: []config.Setting{
 			{Key: Shell, Title: "Shell", About: "The shell that a terminal window runs.", Help: "The command that starts it, with what it is handed.",
-				Default: "", Zero: "Your usual shell", Picks: PickShell},
+				Default: "", Empty: true, Picks: PickShell},
 			{Key: Scrollback, Title: "Scrollback", About: "How many lines a terminal window keeps above the screen.", Default: cards.DefaultScrollback,
 				Counts: "lines", Least: config.Num(0)},
 		},

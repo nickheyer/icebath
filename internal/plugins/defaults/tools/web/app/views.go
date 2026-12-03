@@ -144,7 +144,7 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	failed := 0
 	shown := &toolsapp.Shown{}
 	for _, got := range r.Results {
-		name := render.Heading(strs.Filled(plain(got.Title), plain(got.URL), "Untitled page"), look)
+		name := render.Heading(strs.Filled(plain(got.Title), plain(got.URL)), look)
 		if got.Error != "" {
 			failed++
 			shown.Rows = append(shown.Rows, name, "  "+render.Bad(strs.Full(plain(got.Error)), look))

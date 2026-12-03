@@ -636,7 +636,7 @@ func packed(r *extensions.PackReview) string {
 			case s.Problem != "":
 				fmt.Fprintf(&out, "- ✗ %s of %s: %s\n", s.Title, s.Extension, s.Problem)
 			case s.Kept:
-				fmt.Fprintf(&out, "- %s of %s stays %s, your own value\n", s.Title, s.Extension, s.From)
+				fmt.Fprintf(&out, "- %s of %s: %s (yours)\n", s.Title, s.Extension, s.From)
 			default:
 				fmt.Fprintf(&out, "- %s of %s: %s → %s\n", s.Title, s.Extension, s.From, s.To)
 			}

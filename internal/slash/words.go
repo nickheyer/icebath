@@ -194,7 +194,7 @@ func Wrong(command, usage, why string) error {
 	return errors.New(usageMark + " /" + command + " usage: " + usage + "\n" + why)
 }
 
-// What a command answers of its words: what they said, or a usage error as the answer itself, shown as it is so a chat reads what the
+// What a command answers of its words: what they said, or a usage error as the answer itself, shown as it is so a session reads what the
 // command takes rather than a refusal
 func Answered(said string, err error) (string, error) {
 	if err != nil && strings.HasPrefix(err.Error(), usageMark) {

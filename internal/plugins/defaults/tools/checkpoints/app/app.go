@@ -72,7 +72,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	return []tui.Screen{
 		{
 			ID:      "rollback",
-			Group:   tui.GroupSessions,
+			Group:   tui.GroupAbilities,
 			Order:   30,
 			Title:   "Rollback",
 			Short:   "Restore files from a checkpoint",
@@ -108,16 +108,16 @@ type clients struct {
 // Said with the settings of checkpoints opened, when /rollback finds them off
 const turnOn = "Checkpoints are off, so none were saved. Turn on Save to have the agent save one before it changes your files."
 
-// Lists, diffs or restores the checkpoints of the session the focused chat shows
+// Lists, diffs or restores the checkpoints of the session the focused window shows
 func (c *clients) rollback(kit *tui.Kit, argument string) tea.Cmd {
 	shown, chat := kit.Focused().(tui.Sessioned)
 	if !chat {
-		return wm.Notify("Focus a chat first. Rollback restores the files of the chat in focus.", wm.Info)
+		return wm.Notify("Focus a session first. Rollback restores the files of the session in focus.", wm.Info)
 	}
 	session := shown.Session()
-	// A chat nothing was sent in has no session, so nothing of it was saved
+	// A new window nothing was sent in has no session, so nothing of it was saved
 	if session == "" {
-		return wm.Notify("This chat has no checkpoints yet. Send a message first.", wm.Info)
+		return wm.Notify("This session has no checkpoints yet. Send a message first.", wm.Info)
 	}
 	r := &rollback{clients: c, kit: kit, session: session, profile: shown.Profile(), titles: map[string]string{}}
 	words := strings.Fields(argument)
@@ -288,7 +288,7 @@ func (r *rollback) open(then func() tea.Cmd) tea.Cmd {
 			"checkpoints.file": func(_ *cards.List, i int) tea.Cmd {
 				number := strconv.Itoa(i + 1)
 				return r.kit.Ask(r.hub, "Restore one file from checkpoint "+number, cards.Field{Label: "File",
-					Help: "The path of the file inside " + r.state.GetDirectory() + ", such as src/main.go."}, "Restore",
+					Help: "The path of the file inside " + r.state.GetDirectory() + "."}, "Restore",
 					func(file string) tea.Cmd { return r.restore(r.hub, number, file, false) })
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd { return r.reread() },
@@ -315,7 +315,7 @@ func (r *rollback) reread() tea.Cmd {
 	if r.hub.Waiting() {
 		return r.load(nil)
 	}
-	r.busy(r.hub, "Reading the checkpoints…")
+	r.busy(r.hub, "Reading the checkpoints...")
 	mine := r.noted
 	return r.read(nil, func() {
 		if r.noted == mine && r.hub.Waiting() {
@@ -483,7 +483,7 @@ func (r *rollback) diff(hub *cards.Hub, checkpoint string) tea.Cmd {
 	if command {
 		hub, opened = r.waiting("checkpoints:diff", title, doing)
 	} else {
-		r.busy(hub, doing+"…")
+		r.busy(hub, doing+"...")
 	}
 	return tea.Batch(opened, tui.Async(func() func() tea.Cmd {
 		if command {
@@ -655,7 +655,7 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 	if command {
 		hub, opened = r.waiting("checkpoints:restored:"+r.session, doing, doing)
 	} else {
-		r.busy(hub, doing+"…")
+		r.busy(hub, doing+"...")
 	}
 	return tea.Batch(opened, tui.Async(func() func() tea.Cmd {
 		ctx := r.kit.Env.Ctx
@@ -972,7 +972,7 @@ func (s *storage) reread() tea.Cmd {
 	if s.hub.Waiting() {
 		return s.load()
 	}
-	s.busy("Reading the checkpoint storage…")
+	s.busy("Reading the checkpoint storage...")
 	mine := s.noted
 	return s.read(func() {
 		if s.noted == mine && s.hub.Waiting() {
@@ -1117,7 +1117,7 @@ func failures(failed int32) string {
 
 // Deletes the archives of what the checkpoint folder held before checkpoints had a store of their own
 func (s *storage) clearLegacy() tea.Cmd {
-	s.busy("Deleting the old archives…")
+	s.busy("Deleting the old archives...")
 	name := s.state.GetProfile()
 	return tui.Call(s.hub, func() (*checkpointsv1.ClearLegacyResponse, error) {
 		return s.checkpoints.ClearLegacy(s.kit.Env.Ctx, &checkpointsv1.ClearLegacyRequest{Profile: name})
@@ -1132,7 +1132,7 @@ func (s *storage) clearLegacy() tea.Cmd {
 
 // Deletes every checkpoint of the profile
 func (s *storage) clear() tea.Cmd {
-	s.busy("Deleting every checkpoint…")
+	s.busy("Deleting every checkpoint...")
 	name := s.state.GetProfile()
 	return tui.Call(s.hub, func() (*checkpointsv1.ClearResponse, error) {
 		return s.checkpoints.Clear(s.kit.Env.Ctx, &checkpointsv1.ClearRequest{Profile: name})
@@ -1143,7 +1143,7 @@ func (s *storage) clear() tea.Cmd {
 
 // Deletes the checkpoints of one project whose folder is gone, and no other
 func (s *storage) drop(project *checkpointsv1.Project) tea.Cmd {
-	s.busy("Deleting the checkpoints of " + folder(project) + "…")
+	s.busy("Deleting the checkpoints of " + folder(project) + "...")
 	request := &checkpointsv1.PruneRequest{Orphans: true, AllowListed: true, Allow: []string{project.GetHash()}, Profile: s.state.GetProfile()}
 	return tui.Call(s.hub, func() (*checkpointsv1.PruneResponse, error) {
 		return s.checkpoints.Prune(s.kit.Env.Ctx, request)
@@ -1209,8 +1209,8 @@ func (s *storage) prune() tea.Cmd {
 // gone named go too
 func (s *storage) ages(flow *tui.Flow, orphans []*checkpointsv1.Project) tea.Cmd {
 	fields := []cards.Field{
-		number("days", s.keep, s.days, "Days after a project's last checkpoint, such as 7."),
-		number("size", s.limit, s.megabytes, "The most MB that all checkpoints may take, such as 500."),
+		number("days", s.keep, s.days, "Days after a project's last checkpoint."),
+		number("size", s.limit, s.megabytes, "The most MB that all checkpoints may take."),
 	}
 	return flow.Ask("How old may checkpoints get, and how much disk may they take?", fields, "Prune", func(values map[string]string) tea.Cmd {
 		days, _ := strconv.Atoi(strings.TrimSpace(values["days"]))
@@ -1219,14 +1219,9 @@ func (s *storage) ages(flow *tui.Flow, orphans []*checkpointsv1.Project) tea.Cmd
 	})
 }
 
-// Field of a whole number a prune starts from an option with: the option's title, its value, and under it what to type, that it starts at
-// the setting, and what 0 means in the option's own words
+// Field of a whole number a prune starts from an option with: the option's title, its value, and under it what to type
 func number(id string, option *configv1.Setting, value int, what string) cards.Field {
-	help := what + " It starts at your setting."
-	if zero := option.GetZero(); zero != "" {
-		help += "\n" + cmp.Or(strings.TrimSpace(option.GetZeroValue()), "0") + " means: " + zero + "."
-	}
-	return cards.Field{ID: id, Label: option.GetTitle(), Kind: cards.FieldNumber, Value: strconv.Itoa(value), Help: help, Check: func(text string) string {
+	return cards.Field{ID: id, Label: option.GetTitle(), Kind: cards.FieldNumber, Value: strconv.Itoa(value), Help: what, Check: func(text string) string {
 		if n, err := strconv.Atoi(strings.TrimSpace(text)); err != nil || n < 0 {
 			return "Type a whole number, 0 or more."
 		}
@@ -1265,8 +1260,7 @@ func (s *storage) confirm(flow *tui.Flow, request *checkpointsv1.PruneRequest) t
 		}
 	}
 	if what == "" {
-		return tea.Batch(end, s.hub.Say("Nothing to prune: "+s.keep.GetTitle()+" is "+s.keep.GetZero()+" and "+s.limit.GetTitle()+" is "+
-			s.limit.GetZero()+".", cards.NoteInfo))
+		return tea.Batch(end, s.hub.Say("Nothing to prune.", cards.NoteInfo))
 	}
 	s.list.Confirm(cards.Question{Text: "Delete " + what + "? You can't roll back to them after this.", Verb: "Prune", Deletes: true},
 		func() tea.Cmd { return s.run(request) })
@@ -1275,7 +1269,7 @@ func (s *storage) confirm(flow *tui.Flow, request *checkpointsv1.PruneRequest) t
 
 // Runs a cleanup and says what it deleted and freed
 func (s *storage) run(request *checkpointsv1.PruneRequest) tea.Cmd {
-	s.busy("Pruning checkpoints…")
+	s.busy("Pruning checkpoints...")
 	return tui.Call(s.hub, func() (*checkpointsv1.PruneResponse, error) {
 		return s.checkpoints.Prune(s.kit.Env.Ctx, request)
 	}, func(pruned *checkpointsv1.PruneResponse) tea.Cmd {

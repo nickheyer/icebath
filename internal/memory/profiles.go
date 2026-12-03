@@ -12,9 +12,9 @@ func (m *Memory) Stop(profile string) error {
 	return m.forget(profile)
 }
 
-// Forgets the service open under the old name, opened again under the new one on its next use
-func (m *Memory) Rename(old, _ string) error {
-	return m.forget(old)
+// Closes the service open under the old name; it opens again under the new name on its next use
+func (m *Memory) Move(old, _ string) ([]string, error) {
+	return nil, m.forget(old)
 }
 
 func (m *Memory) forget(profile string) error {

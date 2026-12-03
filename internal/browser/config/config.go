@@ -44,6 +44,9 @@ const (
 const (
 	Local      = "local"
 	LocalTitle = "Local"
+	// Auto opens pages in a cloud browser with a held key, or on this computer without one
+	Auto      = "auto"
+	AutoTitle = "Automatic"
 )
 
 // Kinds of the pickers of the browser: where pages open, the browser program, and the profile of your own browser the agent copies

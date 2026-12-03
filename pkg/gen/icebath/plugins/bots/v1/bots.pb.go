@@ -39,15 +39,15 @@ type Bot struct {
 	Description string `protobuf:"bytes,7,opt,name=description,proto3" json:"description,omitempty"`
 	// The bot of the profile the peer stands for, which the peer's name alone addresses
 	Own bool `protobuf:"varint,8,opt,name=own,proto3" json:"own,omitempty"`
-	// Its Bot Chat is told who its teammates are and may message them
+	// Its Bot Session is told who its teammates are and may message them
 	Teammate bool `protobuf:"varint,9,opt,name=teammate,proto3" json:"teammate,omitempty"`
-	// Its Bot Chat, unset before it has one and for a bot of a peer
+	// Its Bot Session, unset before it has one and for a bot of a peer
 	Chat *Chat `protobuf:"bytes,10,opt,name=chat,proto3" json:"chat,omitempty"`
 	// How its messages stand, unset for a bot of a peer
 	Standing *Standing `protobuf:"bytes,11,opt,name=standing,proto3" json:"standing,omitempty"`
 	// The bot of the profile the request names
 	Self bool `protobuf:"varint,12,opt,name=self,proto3" json:"self,omitempty"`
-	// The newest session of its profile a person picks from, its Bot Chat aside, unset for none and for a bot of a peer
+	// The newest session of its profile a person picks from, its Bot Session aside, unset for none and for a bot of a peer
 	Newest        *Chat `protobuf:"bytes,13,opt,name=newest,proto3" json:"newest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -174,7 +174,7 @@ func (x *Bot) GetNewest() *Chat {
 	return nil
 }
 
-// The Bot Chat of a bot
+// The Bot Session of a bot
 type Chat struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -184,7 +184,7 @@ type Chat struct {
 	Messages int64 `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
 	// A reply runs in it, or a message waits for one
 	Busy bool `protobuf:"varint,4,opt,name=busy,proto3" json:"busy,omitempty"`
-	// Newest message of it on one line, filled by Bot alone for a Bot Chat; the start of its first message for the newest session
+	// Newest message of it on one line, filled by Bot alone for a Bot Session; the start of its first message for the newest session
 	Preview string `protobuf:"bytes,5,opt,name=preview,proto3" json:"preview,omitempty"`
 	// Title of the session
 	Title         string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
@@ -267,7 +267,7 @@ func (x *Chat) GetTitle() string {
 // How the messages of a bot stand
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Messages waiting for its Bot Chat, and being answered there
+	// Messages waiting for its Bot Session, and being answered there
 	Queued  int32 `protobuf:"varint,1,opt,name=queued,proto3" json:"queued,omitempty"`
 	Running int32 `protobuf:"varint,2,opt,name=running,proto3" json:"running,omitempty"`
 	// Until when its loop guard refuses the messages of bots, unset while it does not
@@ -1105,7 +1105,7 @@ func (x *ChatRequest) GetBot() string {
 type ChatResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Profile the Bot Chat runs on
+	// Profile the Bot Session runs on
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1209,7 +1209,7 @@ func (x *FreshRequest) GetBot() string {
 
 type FreshResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It had a Bot Chat, which was put aside
+	// It had a Bot Session, which was put aside
 	Existed       bool `protobuf:"varint,1,opt,name=existed,proto3" json:"existed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1905,7 +1905,7 @@ func (x *UnpauseResponse) GetPaused() bool {
 type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session of the chat in front, whose profile the words run for
+	// Session of the window in front, whose profile the words run for
 	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	Words         string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
 	unknownFields protoimpl.UnknownFields

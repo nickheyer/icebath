@@ -123,8 +123,8 @@ var declared = map[string]declaration{
 		`{"decision": "rewrite", "command_name": "other", "raw_args": "words"} runs that command in its place.`}},
 	PostCompaction: {example: Compacted{Session: exampleSession, Kind: "summarize", Reason: "turn_start_threshold", Before: sampleInt(180000),
 		After: sampleInt(42000), Removed: sampleInt(120), Count: sampleInt(1)}},
-	LoginExhausted: {example: Benched{Provider: "anthropic", Login: Login{ID: "work", Name: "work"}, Resets: new(int64(1780312500)),
-		Reason: "rate_limit_exceeded", Ready: []Login{{ID: "home", Name: "home"}}}},
+	AccountExhausted: {example: Benched{Provider: "anthropic", Account: Account{ID: "work", Name: "work"}, Resets: new(int64(1780312500)),
+		Reason: "rate_limit_exceeded", Ready: []Account{{ID: "home", Name: "home"}}}},
 	CronIncident: {example: JobIncident{Profile: "default", Job: "job-3", Name: "Morning digest", ID: "inc-1", State: "detected", Kind: "timeout",
 		Error: "The run did not end within 10 minutes.", Failures: 3, First: exampleAt - 7200, Last: exampleAt}},
 }

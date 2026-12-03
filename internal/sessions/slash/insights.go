@@ -32,7 +32,7 @@ const insightsGuide = "/insights shows what your sessions came to lately: sessio
 	"as /insights 7 telegram. --days and --source say the same."
 
 // /insights in a chat app: what the sessions of the profile came to over the last days, those of one place alone when a word names it,
-// as a short report a chat reads
+// as a short report a session reads
 func (c commands) insights(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.insighted(ctx, call))
 }
@@ -83,7 +83,7 @@ func (c commands) insighted(ctx context.Context, call *slash.Call) (string, erro
 	return reported(report), nil
 }
 
-// The report as a chat reads it: what the sessions came to, their cost said whole, then the models, places, tools and skills used most,
+// The report as a session reads it: what the sessions came to, their cost said whole, then the models, places, tools and skills used most,
 // the busiest day and hour and the best streak
 func reported(r insights.Report) string {
 	scope := "the last " + strs.Count(r.Days, "day")

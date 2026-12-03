@@ -21,9 +21,9 @@ func Register(cfg *config.Config) {
 			{Key: Style, Title: "Style", About: "Which colors and borders this app draws with.", Default: theme.DefaultName,
 				Picks: PickStyle, Slash: "style"},
 			{Key: Direction, Title: "Direction", About: "Whether this app is drawn right to left for a language written so.",
-				Help: "Keep it left to right in a terminal that turns right to left text around by itself.", Default: "",
+				Help: "Keep it left to right in a terminal that turns right to left text around by itself.", Default: DirectionAuto,
 				Options: config.Options(
-					config.Option{Value: "", Title: "Automatic", About: "Right to left for Arabic and the other languages written so"},
+					config.Option{Value: DirectionAuto, Title: "Automatic", About: "Right to left for Arabic and the other languages written so"},
 					config.Option{Value: LeftToRight, Title: "Left to right", About: "Always, whatever the language"},
 				)},
 			{Key: Indicator, Title: "Busy indicator", About: "Symbols of the spinners shown while something works.",
@@ -37,8 +37,8 @@ func Register(cfg *config.Config) {
 					"the front.",
 				Options: config.Options(
 					config.Option{Value: ModeAuto, Title: "Like the terminal", About: "The light style on a light terminal, the style on a dark one"},
-					config.Option{Value: ModeLight, Title: "Light", About: "The light style always"},
-					config.Option{Value: ModeDark, Title: "Dark", About: "The style always"},
+					config.Option{Value: ModeLight, Title: "Light"},
+					config.Option{Value: ModeDark, Title: "Dark"},
 				)},
 			{Key: Light, Title: "Light style", About: "The style this app wears on a light background.", Default: LightDefault,
 				Picks: PickStyle},
@@ -59,7 +59,7 @@ func Register(cfg *config.Config) {
 				Help: "Turn this on when alt shortcuts do nothing in your Mac terminal.", Default: false, Slash: "keys"},
 			{Key: LeaderWait, Title: "Leader wait", About: "How long the keys after the leader key wait to be pressed.",
 				Help:    "The leader is ctrl+x until you change it in Shortcuts. Esc closes the keys after it at any time.",
-				Default: time.Duration(0), Zero: "Until a key", Min: config.Bound(0), Max: config.Bound(time.Minute), Unit: time.Millisecond,
+				Default: time.Duration(0), Empty: true, Min: config.Bound(0), Max: config.Bound(time.Minute), Unit: time.Millisecond,
 				Slash: "keys"},
 			{Key: Keys, Title: "Shortcuts", About: "Shortcuts you changed from their defaults.", Default: map[string]any{}, Internal: true,
 				Slash: "keys",
@@ -82,7 +82,8 @@ func Register(cfg *config.Config) {
 			{Key: FrameLogFloor, Title: "Threshold", About: "Frames drawn faster than this stay out of the log.", Help: "Zero logs every frame.",
 				Default: 2 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0), Advanced: true,
 				Apply: config.Restart, Env: []string{"ICEBATH_TUI_FRAME_THRESHOLD"}},
-			{Key: FrameLogFile, Title: "File", About: "The file the log is written to.", Zero: "A new one in the logs folder of the profile each run",
+			{Key: FrameLogFile, Title: "File", About: "The file the log is written to.", Empty: true,
+				Help:    "Empty writes a new file in the profile's logs folder each run.",
 				Default: "", Path: &config.Path{Kind: config.PathFile}, Advanced: true,
 				Apply: config.Restart, Env: []string{"ICEBATH_TUI_FRAME_FILE"}},
 		},
@@ -99,7 +100,7 @@ func Register(cfg *config.Config) {
 				Options: func() []config.Option {
 					return []config.Option{
 						{Value: wm.MouseAll, Title: "Every move", About: "Hover, clicks, drags and the wheel"},
-						{Value: wm.MouseClicks, Title: "Clicks and the wheel", About: "Clicks, drags and the wheel, no hover"},
+						{Value: wm.MouseClicks, Title: "Clicks and wheel", About: "Clicks, drags and the wheel, no hover"},
 						{Value: wm.MouseOff, Title: "Off", About: "The terminal keeps the mouse to itself"},
 					}
 				},

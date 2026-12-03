@@ -408,6 +408,11 @@ func (e *Engine) spawn(ctx context.Context, cfg *config.Config, pick Pick, tell 
 		e.terminal.Terminate(cfg, r.PID, r.Start, true)
 		return Record{}, err
 	}
+	// A supervisor in this process looks at the new record at once, even with no file watch
+	select {
+	case e.spawned <- struct{}{}:
+	default:
+	}
 	terminal.RegisterChild(cfg, r.PID, Purpose)
 	log.Info().Int("pid", r.PID).Int("port", port).Str("backend", pick.Backend.Name).Msg("The local model server started")
 	deadline := time.Now().Add(startWait)

@@ -5,7 +5,6 @@ package botdesktop
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -80,6 +79,8 @@ type Desktop struct {
 	seen     map[string]mark
 	watching bool
 	lastIdle time.Time
+	// files watches the files of the watched screens, nil until the first watch
+	files *fsx.Watch
 	// What the launcher of each watched profile's screen was last told of the idle stop, by name
 	told map[string]telling
 	// Watch streams told of every change, by id
@@ -137,52 +138,86 @@ func (d *Desktop) leased(cfg *config.Config, l Lease) {
 	d.mu.Lock()
 	m := d.seen[cfg.Profile()]
 	m.epoch, m.leaseKnown = l.Epoch, true
-	m.lease = modified(leasePath(cfg))
+	m.lease, m.leaseSettled = fsx.Settled(leasePath(cfg))
 	d.seen[cfg.Profile()] = m
 	d.mu.Unlock()
 	d.tell(cfg, Event{Kind: Leased, Lease: l})
 }
 
-// What the watch last saw of a profile: the times of its published variables, launcher record and lease, whether its launcher lived, and
-// the lease epoch
+// What the watch last saw of a profile: the versions of its published variables, launcher record and lease (fsx.Settled), whether the
+// first two and the lease were settled, as a file changed a moment ago may change again without its version moving, whether its launcher
+// lived, the lease epoch, and what the screen was last read to be
 type mark struct {
-	env, launcher, lease time.Time
-	alive                bool
-	epoch                int64
-	leaseKnown, known    bool
+	env, launcher, lease    string
+	settled, leaseSettled   bool
+	alive                   bool
+	epoch                   int64
+	leaseKnown, known, read bool
+	running                 bool
+	display                 string
 }
 
-func modified(path string) time.Time {
-	st, err := os.Stat(path)
-	if err != nil {
-		return time.Time{}
-	}
-	return st.ModTime()
-}
-
-// How often the watch looks, how often it stops screens idle past their limit, and how long after the watch last told a screen's launcher
-// of the idle stop the launcher leaves that stop to it
+// How often the watch looks while a screen runs, how often it stops screens idle past their limit, and how long after the watch last told a
+// screen's launcher of the idle stop the launcher leaves that stop to it
 const (
 	watchEvery = 500 * time.Millisecond
 	idleEvery  = 30 * time.Second
 	watchedFor = 3 * idleEvery
 )
 
-// Watches the profile's screen from now, the watch started once for every profile
+// watch watches the profile's screen from now, the watch started once for every profile. It looks as the system tells that a file of a
+// watched screen changed (fsx.Watch), and every watchEvery while a screen runs, as its launcher may end with no file changing.
 func (d *Desktop) watch(cfg *config.Config) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.watched[cfg.Profile()] = cfg
 	if d.watching {
+		d.files.Set(d.watchedFiles()...)
 		return
 	}
 	d.watching = true
+	d.files = fsx.NewWatch(d.watchedFiles()...)
+	files := d.files
 	go func() {
 		for {
 			d.pass()
-			time.Sleep(watchEvery)
+			var timer *time.Timer
+			var tick <-chan time.Time
+			if d.running() || !files.Works() {
+				timer = time.NewTimer(watchEvery)
+				tick = timer.C
+			}
+			select {
+			case <-files.Changed():
+			case <-tick:
+			}
+			if timer != nil {
+				timer.Stop()
+			}
 		}
 	}()
+}
+
+// watchedFiles returns each watched screen's files that change when it starts, stops or is leased, with d.mu held.
+func (d *Desktop) watchedFiles() []string {
+	var out []string
+	for _, cfg := range d.watched {
+		dir := StateDir(cfg)
+		out = append(out, filepath.Join(dir, "env"), filepath.Join(dir, "launcher.pid"), leasePath(cfg))
+	}
+	return out
+}
+
+// running reports whether the last pass found a watched screen whose launcher runs.
+func (d *Desktop) running() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, m := range d.seen {
+		if m.alive {
+			return true
+		}
+	}
+	return false
 }
 
 // One look at every watched screen: a lease that moved, a screen started or stopped outside this process or whose launcher died, the idle
@@ -213,14 +248,19 @@ func (d *Desktop) pass() {
 func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 	dir := StateDir(cfg)
 	_, alive := live(cfg)
-	now := mark{env: modified(filepath.Join(dir, "env")), launcher: modified(filepath.Join(dir, "launcher.pid")), lease: modified(leasePath(cfg)),
-		alive: alive, known: true}
+	env, envSettled := fsx.Settled(filepath.Join(dir, "env"))
+	launcher, launcherSettled := fsx.Settled(filepath.Join(dir, "launcher.pid"))
+	lease, leaseSettled := fsx.Settled(leasePath(cfg))
+	now := mark{env: env, launcher: launcher, lease: lease, settled: envSettled && launcherSettled, leaseSettled: leaseSettled, alive: alive,
+		known: true}
 	d.mu.Lock()
 	before := d.seen[cfg.Profile()]
 	now.epoch, now.leaseKnown = before.epoch, before.leaseKnown
+	now.read, now.running, now.display = before.read, before.running, before.display
 	d.seen[cfg.Profile()] = now
 	d.mu.Unlock()
-	if !now.lease.Equal(before.lease) {
+	// A file changed a moment ago is read again at each look until it settles, as a change right after it may keep its version
+	if now.lease != before.lease || !now.leaseSettled || !before.leaseSettled {
 		l := d.Lease(cfg)
 		d.mu.Lock()
 		m := d.seen[cfg.Profile()]
@@ -232,7 +272,8 @@ func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 			d.tell(cfg, Event{Kind: Leased, Lease: l})
 		}
 	}
-	if !before.known || now.env.Equal(before.env) && now.launcher.Equal(before.launcher) && now.alive == before.alive {
+	moved := now.env != before.env || now.launcher != before.launcher || now.alive != before.alive
+	if !before.known || !moved && now.settled && before.settled {
 		return
 	}
 	published, err := d.Published(ctx, cfg)
@@ -240,7 +281,18 @@ func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Bot Desktop watch: status unreadable")
 		return
 	}
-	d.tell(cfg, Event{Kind: Runtime, Running: published["DISPLAY"] != "", Display: published["DISPLAY"], Lease: d.Lease(cfg)})
+	running, display := published["DISPLAY"] != "", published["DISPLAY"]
+	d.mu.Lock()
+	m := d.seen[cfg.Profile()]
+	same := m.read && m.running == running && m.display == display
+	m.read, m.running, m.display = true, running, display
+	d.seen[cfg.Profile()] = m
+	d.mu.Unlock()
+	// A read again of files that did not move tells only what differs from what was read before
+	if !moved && same {
+		return
+	}
+	d.tell(cfg, Event{Kind: Runtime, Running: running, Display: display, Lease: d.Lease(cfg)})
 }
 
 // One line telling the agent of its screen: running on a display with who holds it, or no longer running; empty for a running screen

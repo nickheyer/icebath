@@ -2,9 +2,7 @@ package config
 
 const (
 	Key = "security"
-	// The profile is audited on its own as a server starts
-	Startup = Key + ".audit_on_start"
-	// How often a running server audits the profile again, only at its start for zero
+	// Interval is how often a server audits the profile, from its start. Zero never audits on its own.
 	Interval = Key + ".audit_interval"
 	// Least severity of a finding the person is told of without opening the audit, or never
 	Notify = Key + ".notify"

@@ -10,22 +10,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long after a change of a file its size and time of change may still not tell it from a change right after it, as a file system may
-// keep the time of change to the second or two
-const settling = 2 * time.Second
-
-// What tells whether a file was written since it was read: the file as it stood just before it was read, and when it was read
+// What tells whether a file was written since it was read: its version just before it was read (fsx.Settled), kept only from a settled
+// file, as one changed a moment ago may change again without its version moving, and when it was read
 type stamp struct {
-	file os.FileInfo
-	read time.Time
-}
-
-// Whether the file is the one read and unchanged since: the same file of the same size and time of change, read long enough after that
-// change that no later one could keep its time. A file read within that time, or before its time of change as a clock set back has it, is
-// read again
-func (s stamp) same(info os.FileInfo) bool {
-	return s.file != nil && os.SameFile(s.file, info) && info.Size() == s.file.Size() && info.ModTime().Equal(s.file.ModTime()) &&
-		s.read.Sub(s.file.ModTime()) >= settling
+	version string
+	read    time.Time
 }
 
 // Most files whose readings one memo keeps
@@ -46,19 +35,19 @@ type keptFile[T any] struct {
 // What read makes of the file at the path, made again only once the file changed since; read runs each time for a file that is not there,
 // saying what that is, and a failure of read is never kept
 func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
-	info, err := os.Stat(path)
-	if err != nil {
+	version, settled := fsx.Settled(path)
+	if version == "" {
 		return read()
 	}
 	k.mu.Lock()
 	found, ok := k.files[path]
 	k.mu.Unlock()
-	if ok && found.stamp.same(info) {
+	if ok && settled && found.stamp.version == version {
 		return found.value, nil
 	}
 	at := time.Now()
 	value, err := read()
-	if err != nil {
+	if err != nil || !settled {
 		return value, err
 	}
 	k.mu.Lock()
@@ -75,7 +64,7 @@ func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 		}
 		delete(k.files, oldest)
 	}
-	k.files[path] = keptFile[T]{stamp: stamp{file: info, read: at}, value: value}
+	k.files[path] = keptFile[T]{stamp: stamp{version: version, read: at}, value: value}
 	return value, nil
 }
 

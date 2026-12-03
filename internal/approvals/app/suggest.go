@@ -35,16 +35,16 @@ func (p *page) suggest() tea.Cmd {
 	t := p.kit.Env.Theme
 	days, least, most := readDays, readLeast, readAtMost
 	readings := []reading{
-		{"History", "How far back your approvals are read.", "A number of days, such as 90. 0 reads every approval so far.", 0, &days,
+		{"History", "How far back your approvals are read.", "A number of days. 0 reads every approval so far.", 0, &days,
 			func(n int) string {
 				if n == 0 {
 					return "Every approval"
 				}
 				return strs.Count(n, "day")
 			}},
-		{"Threshold", "How many times you approved a command before it is suggested.", "A number of times, such as 2.", 1, &least,
+		{"Threshold", "How many times you approved a command before it is suggested.", "A number of times.", 1, &least,
 			func(n int) string { return strs.Count(n, "approval") }},
-		{"Limit", "The most commands suggested at once.", "A number of commands, such as 20.", 1, &most,
+		{"Limit", "The most commands suggested at once.", "A number of commands.", 1, &most,
 			func(n int) string { return strs.Count(n, "suggestion") }},
 	}
 	var (
@@ -100,7 +100,7 @@ func (p *page) suggest() tea.Cmd {
 	}
 	// Reads the suggestions again at the person's asking, the hub saying so while the suggestions shown are those read before
 	load := func() tea.Cmd {
-		p.hub.Busy("Reading your approval history…")
+		p.hub.Busy("Reading your approval history...")
 		cmd := read()
 		told = asked
 		return cmd
@@ -197,7 +197,7 @@ func (p *page) suggest() tea.Cmd {
 				pattern := proposal.GetPattern()
 				l.Confirm(cards.Question{Text: "Let " + pattern + " run without asking? The agent then runs it each time without a question.",
 					Verb: "Allow"}, func() tea.Cmd {
-					p.hub.Busy("Saving…")
+					p.hub.Busy("Saving...")
 					return tui.Call(p.hub, func() (*approvalsv1.AllowResponse, error) {
 						return p.service.Allow(p.kit.Env.Ctx, &approvalsv1.AllowRequest{Profile: p.profile, Patterns: []string{pattern}})
 					}, func(response *approvalsv1.AllowResponse) tea.Cmd {

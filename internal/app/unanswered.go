@@ -8,6 +8,7 @@ import (
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/pkg/calls"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -36,7 +37,7 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	defer a.unask(answer)
 	// A call that changes something is said to have perhaps been done already, so asking it again is the person's choice made knowing that
 	text := timed.Said()
-	if key := kit.Env.Keys.Display("open." + askAgainScreen); key != "" {
+	if key := kit.Env.Keys.Reach("open." + askAgainScreen); key != "" {
 		text += " " + key + " asks again."
 	}
 	// Handed to the UI loop from a goroutine of its own, so a call made on that loop waits out its answer rather than the loop itself
@@ -87,8 +88,8 @@ func (a *App) askAgain() {
 // The screen whose key asks again what the server did not answer in time, ready while a call waits on the person
 func (a *App) againScreen() tui.Screen {
 	return tui.Screen{ID: askAgainScreen, Title: "Ask again", Short: "Ask the server again for what it did not answer in time",
-		Keys:  []string{"f5"},
-		Ready: func(*tui.Kit) bool { return a.unanswered() },
+		Actions: []keys.Action{keys.Leading("", "open."+askAgainScreen, "ask again", "Ask the server again for what it did not answer in time", "W")},
+		Ready:   func(*tui.Kit) bool { return a.unanswered() },
 		Open: func(*tui.Kit, string) tea.Cmd {
 			a.askAgain()
 			return nil

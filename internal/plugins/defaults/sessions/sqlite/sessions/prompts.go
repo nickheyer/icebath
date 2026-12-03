@@ -24,10 +24,11 @@ const (
 )
 
 func (s *store) SystemPrompt(ctx context.Context, id string) (string, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return "", err
 	}
+	defer done()
 	return systemPrompt(ctx, db, id)
 }
 
@@ -59,6 +60,9 @@ func offeredTools(ctx context.Context, q querier, id string) ([]string, error) {
 
 func (s *store) SetSystemPrompt(ctx context.Context, id, prompt string, tools []string) error {
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, id, true); err != nil {
+			return err
+		}
 		return storePrompt(ctx, tx, id, prompt, tools)
 	})
 	if err == nil {
@@ -96,10 +100,11 @@ func storePrompt(ctx context.Context, q querier, id, prompt string, tools []stri
 }
 
 func (s *store) PromptEpoch(ctx context.Context, id string) (int64, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return 0, err
 	}
+	defer done()
 	var epoch sql.NullInt64
 	err = db.QueryRowContext(ctx, `SELECT MAX(CAST(value AS INTEGER)) FROM state_meta WHERE key IN (?, ? || COALESCE((SELECT profile FROM sessions
 		WHERE id = ?), ''))`, refreshSession+id, refreshProfile, id).Scan(&epoch)
@@ -132,10 +137,41 @@ func (s *store) askRebuild(ctx context.Context, key, condition string, args []an
 }
 
 func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPromptsRequest, expected func(tools []string) []string) (*sessionsv1.RepairPromptsResponse, error) {
-	db, err := s.read(ctx)
+	out, err := s.findPrompts(ctx, request, expected)
+	if err != nil || out.GetEmpty() || !request.GetApply() || len(out.GetFindings()) == 0 {
+		return out, err
+	}
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		out.Cleared = nil
+		for _, finding := range out.GetFindings() {
+			// The prompt of a session another live process runs is left to that process, which rebuilds it once asked to
+			if err := s.check(ctx, tx, finding.GetId(), false); err != nil {
+				if errors.As(err, new(*sessions.Elsewhere)) {
+					continue
+				}
+				return err
+			}
+			if err := storePrompt(ctx, tx, finding.GetId(), "", nil); err != nil {
+				return err
+			}
+			out.Cleared = append(out.Cleared, finding.GetId())
+		}
+		return nil
+	})
+	if err == nil {
+		s.changed(out.GetCleared()...)
+	}
+	return out, err
+}
+
+// Stored prompts missing the guidance the tools they were built with call for, of the session the request names, else of every session of
+// its profile, else of every session
+func (s *store) findPrompts(ctx context.Context, request *sessionsv1.RepairPromptsRequest, expected func(tools []string) []string) (*sessionsv1.RepairPromptsResponse, error) {
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	out := &sessionsv1.RepairPromptsResponse{SessionId: request.GetSessionId()}
 	if id := request.GetSessionId(); id != "" {
 		prompt, err := systemPrompt(ctx, db, id)
@@ -189,21 +225,5 @@ func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPro
 			return nil, err
 		}
 	}
-	if !request.GetApply() || len(out.GetFindings()) == 0 {
-		return out, nil
-	}
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		out.Cleared = nil
-		for _, finding := range out.GetFindings() {
-			if err := storePrompt(ctx, tx, finding.GetId(), "", nil); err != nil {
-				return err
-			}
-			out.Cleared = append(out.Cleared, finding.GetId())
-		}
-		return nil
-	})
-	if err == nil {
-		s.changed(out.GetCleared()...)
-	}
-	return out, err
+	return out, nil
 }

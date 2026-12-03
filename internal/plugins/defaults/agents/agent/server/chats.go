@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"mime"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -109,14 +111,14 @@ func (c Chats) Retract(ctx context.Context, session, id string, reworded map[str
 			if s.from == fromPerson && s.of == nil && s.platform == id {
 				s.dropped = true
 				r.steering = slices.DeleteFunc(r.steering, func(other *steer) bool { return other == s })
-				a.settleQueued(s.admission, "removed")
+				a.settleAdmission(r, s.admission)
 			}
 		}
 		r.queue = slices.DeleteFunc(r.queue, func(q queued) bool {
 			if q.platform != id {
 				return false
 			}
-			a.settleQueued(q.admission, "removed")
+			a.settleAdmission(r, q.admission)
 			q.ticket.end(turnEnd{stopped: true})
 			return true
 		})
@@ -129,6 +131,10 @@ func (c Chats) Retract(ctx context.Context, session, id string, reworded map[str
 	store, err := a.store()
 	if err != nil {
 		return err
+	}
+	if r != nil {
+		r.writing.Lock()
+		defer r.writing.Unlock()
 	}
 	changed, err := store.Retract(ctx, session, id, retracted, reworded)
 	if err != nil || r == nil {
@@ -398,28 +404,52 @@ func (c Chats) Answer(_ context.Context, session, set, question string, values [
 // Ends the session a chat leaves for the next: its reply stops, it ends for the reason given as its hooks know it, what they have to say
 // is told in the next, and on_session_reset hears of both
 func (c Chats) Leave(ctx context.Context, left, next, reason string) error {
-	a := c.Agent
+	return c.Agent.leaveFor(ctx, left, next, reason, hooks.StopNewSession)
+}
+
+// Takes the session up in this process for a chat app to go on in it, refused with *sessions.Elsewhere while another icebath runs it
+func (c Chats) Hold(_ context.Context, session string) error {
+	_, err := c.Agent.run(session)
+	return err
+}
+
+// Lets go of the session this process runs once the command running in it has told its note, so another icebath may take it up; its
+// windows go on viewing it. Nothing for a session not run here
+func (c Chats) Release(_ context.Context, session string) error {
+	if r := c.Agent.here(session); r != nil {
+		r.released.Store(true)
+	}
+	return nil
+}
+
+// Lets go of the session this process runs now, so another icebath or a window may take it up; nothing for a session not run here
+func (c Chats) Drop(_ context.Context, session string) error {
+	if r := c.Agent.here(session); r != nil {
+		c.Agent.close(r, "")
+	}
+	return nil
+}
+
+// Ends the session left for the next for the boundary reason given: in this process when it runs the session, its reply stopped and the
+// session let go of, else in the store when no other process runs it; one another process runs is that process's to end. Its hooks hear
+// it end, what they have to say is told in the next, and on_session_reset hears of both
+func (a *Agent) leaveFor(ctx context.Context, left, next, reason, stop string) error {
 	r, err := a.run(next)
 	if err != nil {
 		return err
 	}
-	messages := a.endSession(ctx, left, reason, next)
-	r.mu.Lock()
-	for _, message := range messages {
-		a.notify(r, message)
+	for _, message := range a.endSession(ctx, left, reason, next) {
+		a.tell(r, message)
 	}
-	r.mu.Unlock()
-	a.mu.Lock()
-	old := a.runs[left]
-	a.mu.Unlock()
-	if old != nil {
+	if old := a.here(left); old != nil {
 		old.mu.Lock()
-		old.halts(hooks.StopNewSession)
+		old.halts(stop)
 		old.mu.Unlock()
-		a.close(old, reason, 0)
+		a.close(old, reason)
 	} else if store, err := a.store(); err != nil {
 		return err
-	} else if err := store.End(context.WithoutCancel(ctx), left, reason); err != nil {
+	} else if err := store.End(context.WithoutCancel(ctx), left, reason); err != nil && !errors.As(err, new(*sessions.Elsewhere)) &&
+		!errors.Is(err, sessions.ErrNotFound) {
 		return err
 	}
 	session, settings, err := a.stored(ctx, next)

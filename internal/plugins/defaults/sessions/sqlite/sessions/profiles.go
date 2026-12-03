@@ -18,7 +18,7 @@ func namespace(name string) string {
 	return sessions.ChatNamespace(name)
 }
 
-// Removes what the chat apps keep of a profile's chats, its routes and the failures of their cleanup, and the beats of backends serving it
+// Removes what the chat apps keep of a profile's chats: its routes and the failures of their cleanup
 func purgeIdentity(ctx context.Context, tx *sql.Tx, name string) error {
 	ns := namespace(name)
 	for _, statement := range []string{
@@ -29,8 +29,7 @@ func purgeIdentity(ctx context.Context, tx *sql.Tx, name string) error {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM backend_heartbeats WHERE profile = ?`, name)
-	return err
+	return nil
 }
 
 // Key with the namespace of the old profile changed to the new one's, the same key when it lies in no such namespace
@@ -63,14 +62,18 @@ func rekeyJSON(text, old, renamed, oldNS, newNS string) string {
 	return string(data)
 }
 
-// Moves every session of a profile, the keys of its chats, its routes and the beats of backends serving it to its new name, at once; refused
-// when the new name already holds a session title or a route the move would collide with
+// Moves every session of a profile, the keys of its chats and its routes to its new name, at once; refused when the new name already holds a
+// session title or a route the move would collide with
 func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 	if old == renamed {
 		return nil
 	}
 	oldNS, newNS := namespace(old), namespace(renamed)
 	err := s.write(ctx, func(tx *sql.Tx) error {
+		// No session another live process runs is moved from under it
+		if err := s.checkProfile(ctx, tx, old); err != nil {
+			return err
+		}
 		var title string
 		err := tx.QueryRowContext(ctx, `SELECT a.title FROM sessions a JOIN sessions b ON b.profile = ? AND b.title = a.title WHERE a.profile = ? AND
 			a.title IS NOT NULL LIMIT 1`, renamed, old).Scan(&title)
@@ -90,13 +93,8 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 		if err != sql.ErrNoRows {
 			return err
 		}
-		for _, statement := range []string{
-			`UPDATE sessions SET profile = ? WHERE profile = ?`,
-			`UPDATE backend_heartbeats SET profile = ? WHERE profile = ?`,
-		} {
-			if _, err := tx.ExecContext(ctx, statement, renamed, old); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET profile = ? WHERE profile = ?`, renamed, old); err != nil {
+			return err
 		}
 		// Folders the sessions worked in that lay in the profile's folder are in its new one now
 		oldDir, newDir := s.config.ProfileDir(old), s.config.ProfileDir(renamed)
@@ -104,6 +102,21 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 		for _, column := range []string{"cwd", "git_repo_root"} {
 			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE sessions SET %[1]s = ? || substr(%[1]s, ?) WHERE profile = ? AND (%[1]s = ? OR
 				substr(%[1]s, 1, ?) = ?)`, column), newDir, width+1, renamed, oldDir, width+1, oldDir+string(filepath.Separator)); err != nil {
+				return err
+			}
+		}
+		// A session moved to another profile keeps the key of its chat, which is changed too: none another live process runs is changed
+		// under it
+		elsewhere, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE profile <> ? AND substr(session_key, 1, ?) = ?`, renamed, len(oldNS), oldNS)
+		if err != nil {
+			return err
+		}
+		keyed, err := collect(elsewhere)
+		if err != nil {
+			return err
+		}
+		for _, id := range keyed {
+			if err := s.check(ctx, tx, id, false); err != nil {
 				return err
 			}
 		}
@@ -135,6 +148,10 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 			return err
 		}
 		for id, origin := range origins {
+			// A session of another profile whose chat names this one is checked too: none another live process runs is changed under it
+			if err := s.check(ctx, tx, id, false); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET origin_json = ? WHERE id = ?`, origin, id); err != nil {
 				return err
 			}

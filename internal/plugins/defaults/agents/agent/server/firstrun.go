@@ -18,13 +18,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The model new chats of the profile answer with as it would be routed now, read from what is kept alone: nothing renewed, probed or
+// The model new sessions of the profile answer with as it would be routed now, read from what is kept alone: nothing renewed, probed or
 // written, so the first run looks at it without sending anything anywhere
 func (a *Agent) NewChats(cfg *config.Config) (provider.Instance, provider.Route, error) {
-	return a.routeModelBy(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model), a.credentials.Peek)
+	return a.routeModelBy(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model), a.looking())
 }
 
-// What a try of the model new chats answer with came to
+// What a try of the model new sessions answer with came to
 type Tried struct {
 	Instance provider.Instance
 	Route    provider.Route
@@ -37,7 +37,7 @@ type Tried struct {
 	Usage *provider.Usage
 }
 
-// Asks the model new chats of the profile answer with for one word and waits for the whole reply, as a try the person asked for: how long
+// Asks the model new sessions of the profile answer with for one word and waits for the whole reply, as a try the person asked for: how long
 // it took, the model that served it and the tokens it took, which the cost of the try is made of
 func (a *Agent) TryNewChats(ctx context.Context, cfg *config.Config) (Tried, error) {
 	instance, route, err := a.routeModel(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model))

@@ -256,9 +256,9 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	p.asks++
 	at := p.asks
 	p.request, p.reading = request, true
-	busy := "Reading how this install stands…"
+	busy := "Reading how this install stands..."
 	if request.GetDepth() == statusv1.Depth_DEPTH_DEEP {
-		busy = "Asking services how they answer…"
+		busy = "Asking services how they answer..."
 	}
 	p.hub.Busy(busy)
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {

@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -134,20 +133,17 @@ func (d *Diagnostics) Close() error {
 	return nil
 }
 
-// Folder the dumps go to: the one Dump folder names, else the heapdumps folder of the settings folder
+// Folder the dumps go to, as Dump folder names it
 func (d *Diagnostics) Folder() string {
-	if folder := strings.TrimSpace(d.config.GetString(diagnosticsconfig.DumpFolder)); folder != "" {
-		return filepath.Clean(fsx.ExpandHome(folder))
-	}
-	return filepath.Join(d.config.Dir(), diagnosticsconfig.Heapdumps)
+	return d.config.GetPath(diagnosticsconfig.DumpFolder)
 }
 
-// Tells the person on the profile of the process something once, where the sessions were handed over
+// Shows a notice about the whole process, such as low memory, on every profile
 func (d *Diagnostics) say(text string) {
 	d.mu.Lock()
 	tell := d.tell
 	d.mu.Unlock()
 	if tell != nil {
-		tell(d.config.Profile(), text)
+		tell("", text)
 	}
 }

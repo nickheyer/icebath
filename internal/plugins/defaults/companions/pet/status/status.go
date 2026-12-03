@@ -76,7 +76,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			rows = append(rows, installedRow)
 		}
 		rows = append(rows, status.Row{Label: "Folder", Value: r.pets.Dir()}, status.Row{Label: "Index", Value: store.IndexOf(cfg)})
-		hatchRow := status.Row{Label: "Hatches", Value: "None"}
+		hatchRow := status.Row{Label: "Hatches"}
 		for _, it := range r.hatches.List(cfg.Profile()) {
 			if it.Ended() {
 				continue
@@ -90,10 +90,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			}
 			hatchRow.Rows = append(hatchRow.Rows, row)
 		}
+		// The row shows only while a hatch runs, since an empty value would be a stand-in.
 		if len(hatchRow.Rows) > 0 {
 			hatchRow.Value = strs.Number(float64(len(hatchRow.Rows))) + " under way"
+			rows = append(rows, hatchRow)
 		}
-		rows = append(rows, hatchRow)
 	}
 	return []status.Section{{Name: "pet", Title: "Pet", Order: 850, Rows: rows}}
 }

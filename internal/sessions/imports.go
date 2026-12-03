@@ -221,7 +221,7 @@ func (f *Imported) Settle() {
 		out = append(out, m)
 	}
 	if len(out) > 0 && out[0].GetRole() != sessionsv1.Role_ROLE_USER {
-		out = append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "(imported conversation begins with an assistant reply)"}}, out...)
+		out = append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "(imported session begins with an assistant reply)"}}, out...)
 	}
 	f.Messages = out
 	if f.Title == "" {

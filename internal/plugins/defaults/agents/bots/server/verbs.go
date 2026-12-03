@@ -27,10 +27,10 @@ const peerWait = time.Minute
 // Messages of a bot its page shows when the caller names no count
 const shown = 20
 
-// Most characters of the preview of the newest message of a Bot Chat
+// Most characters of the preview of the newest message of a Bot Session
 const previewChars = 80
 
-// The bots as the screens, the chats, the HTTP API and other icebaths reach them: each verb on the roster, the relay and the messages
+// The bots as the screens, /bots, the HTTP API and other icebaths reach them: each verb on the roster, the relay and the messages
 type Verbs struct {
 	config *config.Config
 	store  *mail.Store
@@ -47,14 +47,14 @@ type From struct {
 	Scoped           bool
 }
 
-// A bot as a list and a page give it: with its Bot Chat, how its messages stand and what its profile works on now
+// A bot as a list and a page give it: with its Bot Session, how its messages stand and what its profile works on now
 type Listed struct {
 	Bot roster.Bot
-	// Its Bot Chat, nil before it has one and for a bot of a peer
+	// Its Bot Session, nil before it has one and for a bot of a peer
 	Chat *sessionsv1.Session
-	// A reply runs in its Bot Chat, or a message waits for one
+	// A reply runs in its Bot Session, or a message waits for one
 	Busy bool
-	// Newest message of its Bot Chat on one line, given by a page alone
+	// Newest message of its Bot Session on one line, given by a page alone
 	Preview string
 	// The newest session of its profile a person picks from, nil for none and for a bot of a peer
 	Newest   *sessionsv1.Session
@@ -131,7 +131,7 @@ func (v *Verbs) named(ctx context.Context, from From, words string) (roster.Bot,
 	return found, nil
 }
 
-// The bots of this icebath, then those of the peers of the profile that asks, each with its Bot Chat and how its messages stand; the peers
+// The bots of this icebath, then those of the peers of the profile that asks, each with its Bot Session and how its messages stand; the peers
 // whose bots could not be read; and the profiles of this icebath that are no bot
 func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unreached, []string, error) {
 	local, err := v.bots.Local()
@@ -160,7 +160,7 @@ func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unrea
 	return out, unreached, others, nil
 }
 
-// The bot with its Bot Chat, how its messages stand and what its profile runs now; the newest message of its Bot Chat too when asked
+// The bot with its Bot Session, how its messages stand and what its profile runs now; the newest message of its Bot Session too when asked
 func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview bool) (Listed, error) {
 	out := Listed{Bot: bot, Self: bot.Profile != "" && bot.Profile == v.settings(from).Profile()}
 	if bot.Peer != "" {
@@ -271,7 +271,7 @@ func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) 
 	return listed, existed, err
 }
 
-// Takes the bot of this icebath off the roster: its profile and its Bot Chat stay, and its teammates no longer hear of it
+// Takes the bot of this icebath off the roster: its profile and its Bot Session stay, and its teammates no longer hear of it
 func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -285,7 +285,7 @@ func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot
 	return bot, nil
 }
 
-// The Bot Chat of the bot of this icebath, made when it has none
+// The Bot Session of the bot of this icebath, made when it has none
 func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, *sessionsv1.Session, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -295,7 +295,7 @@ func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, 
 	return bot, chat, err
 }
 
-// Puts the Bot Chat of the bot of this icebath aside, so its next message starts a new one; whether it had one
+// Puts the Bot Session of the bot of this icebath aside, so its next message starts a new one; whether it had one
 func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
 	if err != nil {
@@ -305,7 +305,7 @@ func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot,
 	return bot, had, err
 }
 
-// Sends what the person wrote to the bot, as a message the bot answers in its Bot Chat as though it was typed there; under the id given,
+// Sends what the person wrote to the bot, as a message the bot answers in its Bot Session as though it was typed there; under the id given,
 // whose message is given again when it was sent before. Waits for its answer as long as asked, ten minutes at most
 func (v *Verbs) Send(ctx context.Context, from From, words, text, id string, wait time.Duration) (mail.Delivery, bool, error) {
 	text = strings.TrimSpace(text)
@@ -402,7 +402,7 @@ func (v *Verbs) Resend(ctx context.Context, from From, id string) (mail.Delivery
 	return sent, err
 }
 
-// Lets the messages of bots into the Bot Chat of the bot of this icebath again before the pause of its loop guard is over; whether one
+// Lets the messages of bots into the Bot Session of the bot of this icebath again before the pause of its loop guard is over; whether one
 // held
 func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)

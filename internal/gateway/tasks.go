@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -115,24 +114,13 @@ func (g *Gateway) cardText(ctx context.Context, f *follow, tasks []Task) {
 	g.showLines(ctx, f, t, false)
 }
 
-// The card the reply under way shows its tool calls on: one of the connection where it shows cards of tasks, the profile asks for them,
-// the person did not turn tool progress of the app off themselves, and the reply is one the chat hears; else one that stands for none
+// carded returns the card a reply shows its tool calls on, where the app's Task cards switch is on and the chat hears the reply.
+// Otherwise it returns a card that stands for none. Task cards is its own switch, read by its value alone.
 func (g *Gateway) carded(f *follow) *card {
 	link, r := f.link, f.route
 	cfg, name := link.Config, link.Platform.Name
 	if !cfg.GetBool(gatewayconfig.TaskCards(name)) {
 		return &card{}
-	}
-	// Tool progress given off, for the app or for every app, holds the card back too, the default of the app does not
-	if gatewayconfig.ShownText(cfg, name, gatewayconfig.LeafProgress) == gatewayconfig.ProgressOff {
-		if _, setting, known := cfg.Setting(gatewayconfig.Progress(name)); known {
-			_, every, _ := cfg.Setting(gatewayconfig.Every(gatewayconfig.LeafProgress))
-			own, _ := cfg.Source(setting)
-			all, _ := cfg.Source(every)
-			if own != config.FromDefault || all != config.FromDefault {
-				return &card{}
-			}
-		}
 	}
 	r.mu.Lock()
 	quiet, chat := r.Quiet, r.Chat

@@ -24,7 +24,8 @@ const (
 )
 
 // Slot of one account's reading: the provider of the profile, the account and the address
-type usageKey struct{ provider, identity, base string }
+// Slot of a reading: the provider, the account it is of, the credential outside the accounts for none, and the address
+type usageKey struct{ provider, account, base string }
 
 type usageSlot struct {
 	reading *provider.AccountUsage
@@ -35,8 +36,9 @@ type usageSlot struct {
 	inflight bool
 }
 
-func (m *Models) usageSlot(provider, identity, base string) usageKey {
-	return usageKey{strings.ToLower(strings.TrimSpace(provider)), strings.TrimSpace(identity), strings.TrimRight(strings.TrimSpace(base), "/")}
+// Slot of the readings of the route's account
+func (m *Models) usageSlot(route provider.Route) usageKey {
+	return usageKey{strings.ToLower(strings.TrimSpace(route.Provider)), strings.TrimSpace(route.Account), strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")}
 }
 
 // Whether the route's kind can say what its accounts may still spend
@@ -70,29 +72,24 @@ func (m *Models) Usage(ctx context.Context, cfg *config.Config, route provider.R
 	return reading
 }
 
-// Lands a reading in the slots of its route and of its account, never over a fresher one nor with one that has no windows
+// Lands a reading in the slot of its route's account, never over a fresher one nor with one that has no windows
 func (m *Models) remember(cfg *config.Config, route provider.Route, reading *provider.AccountUsage, started time.Time) {
 	if reading == nil || len(reading.Windows) == 0 {
 		return
 	}
-	keys := []usageKey{m.usageSlot(route.Provider, "", route.BaseURL)}
-	if reading.Identity != "" {
-		keys = append(keys, m.usageSlot(route.Provider, reading.Identity, ""))
-	}
+	key := m.usageSlot(route)
 	s := m.of(cfg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, key := range keys {
-		slot := s.usage[key]
-		if slot == nil {
-			slot = &usageSlot{}
-			s.usage[key] = slot
-		}
-		if slot.reading != nil && slot.started.After(started) {
-			continue
-		}
-		slot.reading, slot.started = reading, started
+	slot := s.usage[key]
+	if slot == nil {
+		slot = &usageSlot{}
+		s.usage[key] = slot
 	}
+	if slot.reading != nil && slot.started.After(started) {
+		return
+	}
+	slot.reading, slot.started = reading, started
 }
 
 // Reading remembered for the route, nil when none landed
@@ -100,7 +97,7 @@ func (m *Models) CachedUsage(cfg *config.Config, route provider.Route) *provider
 	s := m.of(cfg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if slot := s.usage[m.usageSlot(route.Provider, "", route.BaseURL)]; slot != nil {
+	if slot := s.usage[m.usageSlot(route)]; slot != nil {
 		return slot.reading
 	}
 	return nil
@@ -123,7 +120,7 @@ func (m *Models) RefreshUsage(ctx context.Context, cfg *config.Config, routes []
 		if !m.HasUsage(route) {
 			continue
 		}
-		key := m.usageSlot(route.Provider, "", route.BaseURL)
+		key := m.usageSlot(route)
 		s.mu.Lock()
 		slot := s.usage[key]
 		if slot == nil {

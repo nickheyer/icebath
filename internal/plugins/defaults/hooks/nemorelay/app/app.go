@@ -57,7 +57,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	service := nemorelayv1connect.NewNemoRelayServiceClient(conn)
 	return []tui.Screen{{
 		ID:      Screen,
-		Group:   tui.GroupSessions,
+		Group:   tui.GroupMore,
 		Order:   75,
 		Title:   "NeMo Relay",
 		Short:   "Your NeMo Relay plugins on what the agent does",
@@ -140,7 +140,7 @@ func (p *page) lines(w int) []string {
 	wrap := func(text string) []string { return strings.Split(render.Wrap(text, width), "\n") }
 	switch {
 	case !p.loaded:
-		return []string{cards.Spinning("Reading how NeMo Relay stands…", p.asked, t)}
+		return []string{cards.Spinning("Reading how NeMo Relay stands...", p.asked, t)}
 	case p.err != nil && p.standing == nil:
 		return wrap(render.Bad("How NeMo Relay stands could not be read. "+tui.Reason(p.err), t))
 	}
@@ -356,7 +356,7 @@ func (p *page) changed(on bool) tea.Cmd {
 
 // Opens the plugins file in the person's editor, then saves what they leave once NeMo Relay reads it without an error
 func (p *page) edit() tea.Cmd {
-	p.hub.Busy("Reading the plugins file…")
+	p.hub.Busy("Reading the plugins file...")
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {
 		return p.service.Plugins(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 	}, func(got *nemorelayv1.PluginsResponse) tea.Cmd {
@@ -376,7 +376,7 @@ func (p *page) edit() tea.Cmd {
 
 // Saves the plugins file once NeMo Relay reads it without an error, saying what it found
 func (p *page) save(text string) tea.Cmd {
-	p.hub.Busy("Saving the plugins file…")
+	p.hub.Busy("Saving the plugins file...")
 	return tui.Call(p.hub, func() (*nemorelayv1.PluginsResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &nemorelayv1.SaveRequest{Profile: p.profile, Text: text})
 	}, func(saved *nemorelayv1.PluginsResponse) tea.Cmd {
@@ -421,7 +421,7 @@ func (p *page) keep() tea.Cmd {
 
 // Starts the runtime again
 func (p *page) restart() tea.Cmd {
-	p.hub.Busy("Starting NeMo Relay again…")
+	p.hub.Busy("Starting NeMo Relay again...")
 	return tui.Call(p.hub, func() (*nemorelayv1.StatusResponse, error) {
 		return p.service.Restart(p.kit.Env.Ctx, &nemorelayv1.ProfileRequest{Profile: p.profile})
 	}, func(restarted *nemorelayv1.StatusResponse) tea.Cmd {

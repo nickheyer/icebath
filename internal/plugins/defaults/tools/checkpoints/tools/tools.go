@@ -24,6 +24,8 @@ type registrant struct {
 	taken map[string]map[string]string
 	// Project and snapshot of each running shell command that may change files, by call
 	commands map[string]command
+	// priming marks each project with a first snapshot running in the background.
+	priming map[string]bool
 }
 
 type command struct {
@@ -32,7 +34,8 @@ type command struct {
 
 // Registers the snapshots before tool calls; what forgets a session, once it is done
 func Register(registry *tools.Registry, host *terminal.Terminal) func(session string) {
-	r := &registrant{tools: registry, terminal: host, taken: map[string]map[string]string{}, commands: map[string]command{}}
+	r := &registrant{tools: registry, terminal: host, taken: map[string]map[string]string{}, commands: map[string]command{},
+		priming: map[string]bool{}}
 	registry.Register(r)
 	return r.forget
 }
@@ -114,12 +117,29 @@ func (r *registrant) take(session string, store *checkpoints.Store, dir, reason 
 	return sha
 }
 
+// prime takes a project's first snapshot in the background, so a later snapshot on the turn's path is incremental.
+// The first one runs git add over the whole project, which takes seconds on a large repository.
+func (r *registrant) prime(store *checkpoints.Store, project string) {
+	if project == "" || store.Primed(project) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.priming[project] {
+		return
+	}
+	r.priming[project] = true
+	go store.Take(project, "Before the first change of a session")
+}
+
 // A call is about to run: the projects of the files it writes are snapshotted, and the folder of a shell command that changes files
 func (r *registrant) Dispatched(call *tools.Call) {
 	store := r.store(call)
 	if store == nil {
 		return
 	}
+	// Any call, a read included, starts the first snapshot of the session's project before a change needs it
+	r.prime(store, store.Project(r.resolve(call, ".")))
 	if call.Name == "terminal" {
 		text, _ := call.Args["command"].(string)
 		if !changes(text) {

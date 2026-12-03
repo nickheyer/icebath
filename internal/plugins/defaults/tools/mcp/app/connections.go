@@ -238,12 +238,12 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	t := c.kit.Env.Theme
 	answer := func(status string, env map[string]string, settle bool) tea.Cmd {
 		var answers []*mcpv1.TargetAnswer
-		busy := "Going on…"
+		busy := "Going on..."
 		if target != nil && !settle {
 			answers = append(answers, &mcpv1.TargetAnswer{Name: target.GetName(), Status: status, Env: env})
-			busy = "Skipping " + target.GetName() + "…"
+			busy = "Skipping " + target.GetName() + "..."
 			if status == "approved" {
-				busy = "Connecting " + target.GetName() + "…"
+				busy = "Connecting " + target.GetName() + "..."
 			}
 		}
 		id := op.GetId()
@@ -279,7 +279,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		return cards.NewPage(c.kit.Env, spec), subject
 	}
 	if target == nil {
-		return page("finishing", func() []string { return []string{cards.Spinning("Finishing…", since, c.kit.Env.Theme)} }, nil, nil, true)
+		return page("finishing", func() []string { return []string{cards.Spinning("Finishing...", since, c.kit.Env.Theme)} }, nil, nil, true)
 	}
 	name := target.GetName()
 	subject := name + ":" + target.GetState() + ":" + target.GetConnectUrl()
@@ -295,10 +295,10 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	skip := func(*cards.Page) tea.Cmd { return answer("skipped", nil, false) }
 	wake := func(*cards.Page) tea.Cmd {
 		id := op.GetId()
-		card.hub.Busy("Checking " + name + " again…")
+		card.hub.Busy("Checking " + name + " again...")
 		return tui.Call(card.hub, func() (*mcpv1.WakeResponse, error) {
 			return c.service.Wake(c.kit.Env.Ctx, &mcpv1.WakeRequest{Id: id, Profile: card.profile})
-		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Say("Checking "+name+" again…", cards.NoteInfo) })
+		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Say("Checking "+name+" again...", cards.NoteInfo) })
 	}
 	link := strings.TrimSpace(target.GetConnectUrl())
 	switch {
@@ -318,7 +318,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		}, []wm.Hint{{Action: "mcp.connection.retry"}, {Action: "mcp.connection.skip"}}, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.retry": func(*cards.Page) tea.Cmd {
 				id := op.GetId()
-				card.hub.Busy("Trying " + name + " again…")
+				card.hub.Busy("Trying " + name + " again...")
 				return tui.Call(card.hub, func() (*mcpv1.RetryResponse, error) {
 					return c.service.Retry(c.kit.Env.Ctx, &mcpv1.RetryRequest{Id: id, Names: []string{name}, Profile: card.profile})
 				}, func(*mcpv1.RetryResponse) tea.Cmd {
@@ -345,7 +345,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		return view, subject
 	case target.GetState() == "initiated":
 		return page(subject, func() []string {
-			return append(notes(), cards.Spinning("Connecting "+name+"…", since, c.kit.Env.Theme))
+			return append(notes(), cards.Spinning("Connecting "+name+"...", since, c.kit.Env.Theme))
 		}, []wm.Hint{{Action: "mcp.connection.wake"}, {Action: "mcp.connection.skip"}}, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.wake": wake,
 			"mcp.connection.skip": skip,
@@ -358,9 +358,6 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 			kind = cards.FieldSecret
 		}
 		help := cmp.Or(strs.Full(spec.GetPrompt()), "The value "+name+" asks for.")
-		if !spec.GetRequired() {
-			help = strings.TrimSpace(help + "\nLeave empty to go without it.")
-		}
 		fields = append(fields, cards.Field{ID: spec.GetName(), Label: spec.GetName(), Kind: kind, Value: spec.GetDefault(), Required: spec.GetRequired(),
 			Help: help})
 	}

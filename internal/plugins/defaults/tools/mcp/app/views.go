@@ -17,7 +17,7 @@ import (
 // Words a settled operation's head ends with, by how it settled
 var settledWords = map[string]string{"continue": "the agent went on", "deadline": "time ran out", "interrupt": "it was stopped"}
 
-// How the chat shows the MCP tools: the tools of the servers by the content of their results, its pictures drawn; manage_connections its
+// How a window shows the MCP tools: the tools of the servers by the content of their results, its pictures drawn; manage_connections its
 // action and servers on its line and each server's outcome under it
 type results struct{}
 

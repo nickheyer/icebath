@@ -109,11 +109,7 @@ func trustCell(skill *skillsv1.HubSkill, official string) string {
 	if skill.GetSource() == "official" {
 		return official
 	}
-	trust := skill.GetTrust()
-	if trust == "" {
-		return "Unknown"
-	}
-	return strs.Capital(trust)
+	return strs.Capital(skill.GetTrust())
 }
 
 func hubCommands(service skillsv1connect.SkillsServiceClient) []*cobra.Command {

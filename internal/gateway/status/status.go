@@ -123,15 +123,20 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 		row.Notes = append(row.Notes, "Fill in what it needs in /chatapps "+name+".")
 		return row
 	}
-	switch app.State {
-	case gateway.Connected:
+	switch {
+	case app.Needs != "":
+		row.Value, row.Mark = "Needs "+app.Needs, status.Warn
+	case app.Remedy != nil:
+		row.Value, row.Mark = app.Remedy.State, status.Warn
+		row.Notes = append(row.Notes, "Fix it in /chatapps "+name+".")
+	case app.State == gateway.Connected:
 		row.Value, row.Mark = "Connected", status.Good
 		if who := strs.Filled(app.Identity.Name, app.Identity.ID); who != "" {
 			row.Value += " as " + who
 		}
-	case gateway.Connecting:
+	case app.State == gateway.Connecting:
 		row.Value = "Connecting"
-	case gateway.Failed:
+	case app.State == gateway.Failed:
 		row.Value, row.Mark = "Failed", status.Bad
 		if !app.Next.IsZero() {
 			row.Value += ", tried again at " + app.Next.Local().Format(time.TimeOnly)
@@ -151,7 +156,7 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	if !app.Since.IsZero() {
 		row.Rows = append(row.Rows, status.Row{Label: "Since", Value: app.Since.Local().Format(time.DateTime)})
 	}
-	home := status.Row{Label: "Home chat", Value: "None", Mark: status.Off}
+	home := status.Row{Label: "Home chat", Mark: status.Off}
 	if chat := cfg.GetString(gatewayconfig.Home(name)); chat != "" {
 		home = status.Row{Label: "Home chat", Value: chat}
 	}

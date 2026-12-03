@@ -1,4 +1,4 @@
-// Bitwarden Password Manager as a source of website logins for the vault, read through the bw program once unlocked
+// Bitwarden Password Manager as a source of website accounts for the vault, read through the bw program once unlocked
 package vault
 
 import (
@@ -126,7 +126,7 @@ func (m manager) run(ctx context.Context, session string, args ...string) (strin
 	return out.Stdout, nil
 }
 
-// Every login with an address, those set to never match left out
+// Every account with an address, those set to never match left out
 func (m manager) Items(ctx context.Context, session string) ([]vault.Item, error) {
 	text, err := m.run(ctx, session, "list", "items")
 	if err != nil {

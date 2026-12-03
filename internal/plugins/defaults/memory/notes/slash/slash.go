@@ -1,4 +1,4 @@
-// /refine: a review of the conversation the user asks for, of memory and the skills, with a focus of theirs
+// /refine: a review of the session the user asks for, of memory and the skills, with a focus of theirs
 package slash
 
 import (
@@ -27,7 +27,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{
 		Name:  "refine",
 		Usage: "[focus]",
-		Help:  "Review this conversation now and save lessons to memory and skills",
+		Help:  "Review this session now and save lessons to memory and skills",
 		Run:   c.refine,
 	}}
 }
@@ -44,7 +44,7 @@ func (c commands) refine(ctx context.Context, call *slash.Call) (string, error) 
 		return "", err
 	}
 	if len(conversation) == 0 {
-		return "", errors.New("Nothing to refine yet. The conversation is empty.")
+		return "", errors.New("Nothing to refine yet. The session is empty.")
 	}
 	scope := review.Both
 	if len(memory.StoreOf(call.Config).On()) == 0 {
@@ -56,9 +56,9 @@ func (c commands) refine(ctx context.Context, call *slash.Call) (string, error) 
 	case err != nil:
 		return "", err
 	case !started:
-		return "A review of this conversation is already running. You are told what it saved when it ends.", nil
+		return "A review of this session is already running. You are told what it saved when it ends.", nil
 	case focus != "":
-		return fmt.Sprintf("Reviewing this conversation, focused on “%s”. You are told what it saved when it ends.", focus), nil
+		return fmt.Sprintf("Reviewing this session, focused on “%s”. You are told what it saved when it ends.", focus), nil
 	}
-	return "Reviewing this conversation. You are told what it saved when it ends.", nil
+	return "Reviewing this session. You are told what it saved when it ends.", nil
 }

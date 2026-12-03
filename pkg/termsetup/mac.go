@@ -45,7 +45,7 @@ func throughCopy(sys System, domain string, commands []string, gives []string) [
 	return []Change{
 		{Run: []string{"defaults", "export", domain, copied}},
 		{Run: append(edit, copied), Gives: gives},
-		{Run: []string{"defaults", "import", domain, copied}},
+		{Run: []string{"defaults", "import", domain, copied}, Edits: plistOf(sys, domain)},
 		{Path: copied},
 	}
 }

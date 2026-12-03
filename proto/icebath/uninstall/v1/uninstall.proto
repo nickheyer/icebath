@@ -3,7 +3,8 @@ syntax = "proto3";
 package icebath.uninstall.v1;
 
 // Removing icebath from the computer the server runs on: what an uninstall would stop, remove and leave there, and the uninstall itself,
-// confirmed by the name of the computer typed. Only a window of icebath reaches it, in the server's own process or with the server's password
+// confirmed by the name of the computer typed. Only a terminal of icebath reaches it, in the server's own process or with the server's
+// password
 service UninstallService {
   // What an uninstall of the scope would stop and remove and what it would leave and why, changing nothing
   rpc Plan(PlanRequest) returns (PlanResponse);
@@ -42,7 +43,7 @@ message Item {
 
 message PlanRequest {
   Scope scope = 1;
-  // Process of the window that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
+  // Process of the terminal that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
   // computer
   int64 pid = 2;
   int64 start = 3;
@@ -54,7 +55,7 @@ message PlanResponse {
   // Name of the computer the uninstall is of, empty for one that has none, and the word a person types to confirm the uninstall
   string computer = 2;
   string confirm = 3;
-  // The window that asked runs in the server's own process
+  // The terminal that asked runs in the server's own process
   bool here = 4;
   // Every profile, the default one first
   repeated string profiles = 5;
@@ -65,7 +66,7 @@ message RunRequest {
   Scope scope = 1;
   // The word typed to confirm the uninstall
   string confirm = 2;
-  // Process of the window that asks, with its start time, which the uninstall spares until the window closed when it runs on the same
+  // Process of the terminal that asks, with its start time, which the uninstall spares until the terminal closed when it runs on the same
   // computer
   int64 pid = 3;
   int64 start = 4;
@@ -90,7 +91,7 @@ message Account {
   string later = 3;
   // The server ends now that it told the account
   bool ends = 4;
-  // The window that asked runs in the server's own process, which ends as the window closes
+  // The terminal that asked runs in the server's own process, which ends as the terminal closes
   bool here = 5;
   // Words for the person once it ended, such as how to install icebath again
   repeated string notes = 6;

@@ -26,10 +26,12 @@ import (
 // Always-deny pattern the command matches under any of its spellings, as the person wrote it, every ${NAME} kept, so that what says which
 // rule blocked it never shows the value of a variable: matched as it reads for use, empty when none matches
 func (r *reader) userDeny(cfg *config.Config, command string) string {
-	var rules []item
+	// Each glob a rule reads as, beside the rule as it is written
+	type glob struct{ pattern, written string }
+	var rules []glob
 	for _, rule := range items(cfg, approvalsconfig.Deny) {
-		if rule.used = strings.TrimSpace(rule.used); rule.used != "" {
-			rules = append(rules, rule)
+		for _, used := range uses(rule) {
+			rules = append(rules, glob{pattern: strings.ToLower(used), written: strings.TrimSpace(rule.Written)})
 		}
 	}
 	if len(rules) == 0 {
@@ -38,8 +40,8 @@ func (r *reader) userDeny(cfg *config.Config, command string) string {
 	for _, variant := range r.denyVariants(command) {
 		candidate := strings.ToLower(strings.TrimSpace(variant))
 		for _, rule := range rules {
-			if tools.Glob(candidate, strings.ToLower(rule.used)) {
-				return strings.TrimSpace(rule.written)
+			if tools.Glob(candidate, rule.pattern) {
+				return rule.written
 			}
 		}
 	}
@@ -308,9 +310,10 @@ func allowlisted(cfg *config.Config, command string) bool {
 		return false
 	}
 	for _, entry := range items(cfg, approvalsconfig.Allowlist) {
-		pattern := strings.TrimSpace(entry.used)
-		if pattern != "" && (command == pattern || strings.ContainsAny(pattern, "*?[") && tools.Glob(command, pattern)) {
-			return true
+		for _, pattern := range uses(entry) {
+			if command == pattern || strings.ContainsAny(pattern, "*?[") && tools.Glob(command, pattern) {
+				return true
+			}
 		}
 	}
 	return false

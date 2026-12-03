@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -118,10 +118,9 @@ func Which(name, path string) string {
 	return found
 }
 
-// What a program said of its version, with the size and modification time of its file then
+// What a program said of its version, with the version of its file taken before it was asked (fsx.Settled)
 type said struct {
-	size int64
-	mod  time.Time
+	file string
 	text string
 }
 
@@ -132,25 +131,26 @@ var versions = struct {
 }{held: map[string]said{}}
 
 // First line of what the program says of its version, "version unknown" when it says nothing or fails. A program run with the variables
-// of this machine alone says the same of the same file, so what it said is kept until its file changes
+// of this machine alone says the same of the same file, so what it said is kept until its file changes; a file changed a moment ago is
+// asked on each call, as a change right after it may keep its version, and what it said then is not kept
 func Version(ctx context.Context, binary string, env map[string]string) string {
-	info, err := os.Stat(binary)
-	keep := env == nil && err == nil
-	if keep {
+	file, settled := fsx.Settled(binary)
+	keep := env == nil && file != ""
+	if keep && settled {
 		versions.mu.Lock()
 		held, ok := versions.held[binary]
 		versions.mu.Unlock()
-		if ok && held.size == info.Size() && held.mod.Equal(info.ModTime()) {
+		if ok && held.file == file {
 			return held.text
 		}
 	}
 	text := askVersion(ctx, binary, env)
-	if keep && text != "version unknown" {
+	if keep && settled && text != "version unknown" {
 		versions.mu.Lock()
 		if len(versions.held) >= versionsKept {
 			clear(versions.held)
 		}
-		versions.held[binary] = said{size: info.Size(), mod: info.ModTime(), text: text}
+		versions.held[binary] = said{file: file, text: text}
 		versions.mu.Unlock()
 	}
 	return text

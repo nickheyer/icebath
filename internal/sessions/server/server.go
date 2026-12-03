@@ -146,14 +146,18 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 	if err != nil {
 		return nil, err
 	}
-	// A session continues only one of its own profile
+	// A session comes only from one of its own profile, as a fork or spawned from it
 	if parent := request.GetParentId(); parent != "" {
 		if _, err := s.own(ctx, store, profile, parent); err != nil {
 			return nil, err
 		}
+		if relation := request.GetRelation(); relation != sessions.RelationFork && relation != sessions.RelationSpawned {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "A session made from another is a fork or spawned from it.")
+		}
 	}
+	// A session a window started to run without asking runs so, kept as its own
 	session, err := store.Create(ctx, &sessionsv1.Session{Directory: request.GetDirectory(), Profile: profile, Source: request.GetSource(),
-		Title: request.GetTitle(), ParentId: request.GetParentId()})
+		Title: request.GetTitle(), ParentId: request.GetParentId(), Relation: request.GetRelation(), Yolo: server.Yolo(ctx)})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -224,6 +228,9 @@ func (s *service) Rename(ctx context.Context, request *sessionsv1.RenameRequest)
 	if _, err := s.own(ctx, store, request.GetProfile(), request.GetId()); err != nil {
 		return nil, err
 	}
+	if err := s.sessions.Guard(ctx, request.GetId()); err != nil {
+		return nil, err
+	}
 	title, err := store.SetTitle(ctx, request.GetId(), request.GetTitle(), sessions.TitleUser)
 	if err != nil {
 		return nil, failure(err)
@@ -237,6 +244,9 @@ func (s *service) Delete(ctx context.Context, request *sessionsv1.DeleteRequest)
 		return nil, err
 	}
 	if _, err := s.own(ctx, store, request.GetProfile(), request.GetId()); err != nil {
+		return nil, err
+	}
+	if err := s.sessions.Guard(ctx, request.GetId()); err != nil {
 		return nil, err
 	}
 	ids, err := store.Delete(ctx, request.GetId())
@@ -255,6 +265,9 @@ func (s *service) Mark(ctx context.Context, request *sessionsv1.MarkRequest) (*s
 		return nil, err
 	}
 	if _, err := s.own(ctx, store, request.GetProfile(), request.GetId()); err != nil {
+		return nil, err
+	}
+	if err := s.sessions.Guard(ctx, request.GetId()); err != nil {
 		return nil, err
 	}
 	session, err := store.Mark(ctx, request)
@@ -381,7 +394,8 @@ func (s *service) Import(ctx context.Context, request *sessionsv1.ImportRequest)
 	}
 	response := &sessionsv1.ImportResponse{}
 	if len(transcripts) > 0 {
-		if response, err = store.Import(ctx, transcripts); err != nil {
+		// Each transcript names its profile already, as the loop above set it
+		if response, err = store.Import(ctx, "", transcripts); err != nil {
 			return nil, failure(err)
 		}
 	}
@@ -459,7 +473,7 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 	return stream.Send(&sessionsv1.SaveResponse{Done: true})
 }
 
-// Every importer the plugins offer, with the folder each reads on this computer for the profile named, else the window's, else the one in use
+// Every importer the plugins offer, with the folder each reads on this computer for the profile named, else the terminal's, else the one in use
 func (s *service) Importers(ctx context.Context, request *sessionsv1.ImportersRequest) (*sessionsv1.ImportersResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -477,7 +491,7 @@ func described(importer sessions.Importer, cfg *config.Config) *sessionsv1.Impor
 	return &sessionsv1.Importer{Name: importer.Name, Title: importer.Title, Folder: importer.Root(cfg.Getenv)}
 }
 
-// Conversations of the importer in the folder it reads for the profile named, else the window's, else the one in use
+// Conversations of the importer in the folder it reads for the profile named, else the terminal's, else the one in use
 func (s *service) Importable(ctx context.Context, request *sessionsv1.ImportableRequest) (*sessionsv1.ImportableResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -682,6 +696,26 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	if err != nil {
 		return nil, err
 	}
+	// An archive that takes the sessions a live process runs takes those this server runs: one another window holds is not marked from
+	// under that window, so the rest are named
+	if filter.GetIncludeOwned() && !request.GetDryRun() {
+		planned, err := store.Archive(ctx, filter, true)
+		if err != nil {
+			return nil, failure(err)
+		}
+		var ids []string
+		for _, session := range planned.GetSessions() {
+			if s.sessions.Guard(ctx, session.GetId()) == nil {
+				ids = append(ids, session.GetId())
+			}
+		}
+		if len(ids) == 0 {
+			planned.Sessions = nil
+			return planned, nil
+		}
+		filter = proto.Clone(filter).(*sessionsv1.Filter)
+		filter.Ids = ids
+	}
 	response, err := store.Archive(ctx, filter, request.GetDryRun())
 	return response, failure(err)
 }
@@ -842,6 +876,9 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 	if err != nil {
 		return nil, err
 	}
+	if err := s.sessions.Guard(ctx, session.GetId()); err != nil {
+		return nil, err
+	}
 	discarded, err := store.Discard(ctx, session.GetId(), request.GetAdmissions())
 	if err != nil {
 		return nil, failure(err)
@@ -849,14 +886,15 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 	return &sessionsv1.DiscardResponse{SessionId: session.GetId(), Discarded: discarded}, nil
 }
 
-// What there is to tell the window or the command: what every profile is told and what the profile named, else the window's, is, never
-// another profile's
+// What there is to tell the terminal or the command that the terminal has not read yet: what every profile is told and what the profile
+// named, else the terminal's, is, never another profile's. Each terminal reads each notice once; a command, which names no terminal, reads
+// them all
 func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesRequest) (*sessionsv1.NoticesResponse, error) {
 	profile, err := s.profile(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	return &sessionsv1.NoticesResponse{Notices: s.sessions.Notices(profile)}, nil
+	return &sessionsv1.NoticesResponse{Notices: s.sessions.Read(profile, server.WindowID(ctx))}, nil
 }
 
 // What the sessions of the profile named, else of the one in use, came to over the days asked for, those of the place asked for alone
@@ -900,7 +938,7 @@ func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream 
 	}
 }
 
-// Changes of the sessions a buffered watcher hears of, as many as a watch of the store itself holds before it drops one
+// Changes of the sessions a buffered watcher holds, as many as a watch of the store itself, before they fold into one of every session
 const watchBuffer = 64
 
 // One watch of a store that every watcher of it shares, each change read once for all of them however many watch
@@ -955,11 +993,26 @@ func (s *service) relay(ctx context.Context, store sessions.Store, h *hub, chang
 			owners := owned(ctx, store, ids)
 			s.watching.Lock()
 			for w := range h.watchers {
-				if heard, ours := watched(ids, owners, w.profile); ours {
+				heard, ours := watched(ids, owners, w.profile)
+				if !ours {
+					continue
+				}
+				select {
+				case w.changes <- heard:
+					continue
+				default:
+				}
+				// A watcher that fell behind is told that anything may have changed in place of what it has yet to read
+				for drained := false; !drained; {
 					select {
-					case w.changes <- heard:
+					case <-w.changes:
 					default:
+						drained = true
 					}
+				}
+				select {
+				case w.changes <- nil:
+				default:
 				}
 			}
 			s.watching.Unlock()

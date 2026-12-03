@@ -561,8 +561,8 @@ func (c *brokered) check(result map[string]any) error {
 		return nil
 	}
 	message := noUsableAccount
-	if d, ok := result["error_description"]; ok {
-		message = fmt.Sprint(firstNonEmpty(d, "None"))
+	if d := firstNonEmpty(result["error_description"]); d != nil {
+		message = fmt.Sprint(d)
 	}
 	if c.opts.inChain {
 		return &unavailable{message}
@@ -1011,7 +1011,7 @@ func (app *public) brokerSilent(ctx context.Context, accountID string, scopes []
 		return nil, err
 	}
 	if failure != nil {
-		if rerr := redirectError(failure, "None"); rerr != nil {
+		if rerr := redirectError(failure, app.client); rerr != nil {
 			return nil, rerr
 		}
 		log.Debug().Msgf("read_account_by_id() error: %v", brokerError(failure))

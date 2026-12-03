@@ -91,13 +91,13 @@ func TestEveryEventIsHeardOnItsPoint(t *testing.T) {
 		ReactionAdded:    {"gateway_platform_event"},
 		ReactionRemoved:  {"gateway_platform_event"},
 		SessionCompress:  {"post_compaction"},
-		LoginExhausted:   {"on_login_exhausted"},
+		AccountExhausted: {"on_account_exhausted"},
 		"command:model":  {"pre_command"},
 		"command:*":      {"pre_command"},
 		"agent:*":        {"pre_llm_call", "pre_api_request", "post_llm_call"},
 		"reaction:*":     {"gateway_platform_event"},
 		"gateway:*":      {"on_gateway_startup"},
-		"login:*":        {"on_login_exhausted"},
+		"account:*":      {"on_account_exhausted"},
 		"post_tool_call": {"post_tool_call"},
 	}
 	for name, points := range cases {
@@ -203,7 +203,7 @@ func TestFiringsOfPointsAreTheirEvents(t *testing.T) {
 		{"gateway_platform_event", map[string]any{"event_type": "edited"}, ""},
 		{"on_session_finalize", nil, SessionEnd},
 		{"post_compaction", nil, SessionCompress},
-		{"on_login_exhausted", nil, LoginExhausted},
+		{"on_account_exhausted", nil, AccountExhausted},
 		{"post_tool_call", nil, ""},
 	}
 	for _, c := range cases {

@@ -304,23 +304,20 @@ func (h *Secrets) Ordered(cfg *config.Config) []Source {
 	var order []Source
 	var unknown []string
 	placed := map[string]bool{}
-	// A name no store has is said as the order writes it: the item at its place, or the whole order where it reads as other items
-	read, written := cfg.GetStringSlice(secretsconfig.Sources), cast.ToStringSlice(cfg.Written(secretsconfig.Sources))
-	for i, name := range read {
-		name = strings.TrimSpace(name)
-		source, ok := named[name]
-		switch {
-		case !ok:
-			said := strings.Join(written, " ")
-			if len(written) == len(read) {
-				said = strings.TrimSpace(written[i])
+	// A name no store has is said as the order writes the item it reads from, every ${NAME} kept
+	for _, item := range cfg.Items(secretsconfig.Sources) {
+		for _, name := range item.Used {
+			name = strings.TrimSpace(name)
+			source, ok := named[name]
+			switch {
+			case !ok:
+				if said := strings.TrimSpace(item.Written); !slices.Contains(unknown, said) {
+					unknown = append(unknown, said)
+				}
+			case !placed[name]:
+				placed[name] = true
+				order = append(order, source)
 			}
-			if !slices.Contains(unknown, said) {
-				unknown = append(unknown, said)
-			}
-		case !placed[name]:
-			placed[name] = true
-			order = append(order, source)
 		}
 	}
 	if len(unknown) > 0 {
@@ -402,7 +399,7 @@ func Expand(cfg *config.Config, text string) string {
 	return cast.ToString(cfg.Plain().Expanded(text))
 }
 
-// Longest a fetch of the store may take for the profile
+// timeout returns the store's Timeout setting. A store without one gets FetchTimeout.
 func (h *Secrets) timeout(cfg *config.Config, name string) time.Duration {
 	seconds, err := cast.ToFloat64E(cfg.Get(secretsconfig.Of(name, secretsconfig.Timeout)))
 	if err != nil || seconds <= 0 {

@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,9 +49,6 @@ func (r registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Address of the Daytona API when neither the setting nor the profile's environment names one
-const standardURL = "https://app.daytona.io/api"
-
 // Daytona account of a profile, from its own settings and environment: its API key, else a JWT with the organization it acts for
 type account struct {
 	key, jwt, organization string
@@ -81,11 +77,10 @@ func newClient(cfg *config.Config) (*daytona.Client, error) {
 	env := httpx.Env(cfg.Getenv)
 	polling := cfg.Getenv("DAYTONA_USE_DEPRECATED_POLLING") == "true" || httpx.Proxied(env) || httpx.Roots(env) != nil
 	return daytona.NewClientWithConfig(&types.DaytonaConfig{
-		APIKey:         a.key,
-		JWTToken:       a.jwt,
-		OrganizationID: a.organization,
-		APIUrl: cmp.Or(strings.TrimSpace(cfg.GetString(daytonaconfig.APIURL)), strings.TrimSpace(cfg.Getenv("DAYTONA_SERVER_URL")),
-			standardURL),
+		APIKey:               a.key,
+		JWTToken:             a.jwt,
+		OrganizationID:       a.organization,
+		APIUrl:               strings.TrimSpace(cfg.GetString(daytonaconfig.APIURL)),
 		Target:               strings.TrimSpace(cfg.GetString(daytonaconfig.Target)),
 		UseDeprecatedPolling: &polling,
 		HTTPClient:           httpx.Client(env, requestTimeout),
@@ -97,7 +92,7 @@ const requestTimeout = 60 * time.Second
 
 // Image a sandbox is made from: icebath's own sandbox as a Dockerfile Daytona builds, any other name as it is
 func image(cfg *config.Config) any {
-	name := cmp.Or(strings.TrimSpace(cfg.GetString(daytonaconfig.Image)), sandbox.Image)
+	name := strings.TrimSpace(cfg.GetString(daytonaconfig.Image))
 	if sandbox.Default(name) {
 		return daytona.FromDockerfile(sandbox.Dockerfile)
 	}

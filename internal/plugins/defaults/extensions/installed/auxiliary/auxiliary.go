@@ -42,13 +42,12 @@ type tasks struct {
 	credentials *credentials.Registry
 	sessions    *sessions.Registry
 	models      *models.Registry
-	learned     *auxiliary.State
 }
 
 func Register(registry *auxiliary.Registry, kinds *extensions.Registry, providers *provider.Registry, transports *transport.Registry,
 	accounts *credentials.Registry, stores *sessions.Registry, catalog *models.Registry, checks *doctor.Registry) {
 	t := &tasks{host: kinds.Host(), registry: registry, providers: providers, transports: transports, credentials: accounts, sessions: stores,
-		models: catalog, learned: auxiliary.NewState()}
+		models: catalog}
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "helper task", Spec: &protocolv1.AuxiliaryTask{}}},
 		Serve: []extensions.Answer{{Request: &protocolv1.RunTask{}, Name: "run_task", Grant: "models", Noun: "answers of your helper models",
 			Trust: "Asks the profile's helper models questions, which spend the tokens of the providers they run on.", Starts: true,
@@ -208,7 +207,7 @@ func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.M
 		call.Reasoning = &effort
 	}
 	client := &auxiliary.Client{Tasks: t.registry, Config: asker.Config, Providers: t.providers, Transports: t.transports,
-		Credentials: t.credentials, State: t.learned, Scope: session}
+		Credentials: t.credentials, Scope: session}
 	// A call for a session shares the provider's caches as the session's own requests do, under the first session of its chain of summaries
 	if session != "" {
 		if store, err := t.sessions.Of(asker.Config); err == nil {

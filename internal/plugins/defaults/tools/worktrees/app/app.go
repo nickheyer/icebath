@@ -69,7 +69,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The worktrees of the focused chat's repository in a list
+// The worktrees of the focused session's repository in a list
 type worktree struct {
 	kit      *tui.Kit
 	service  worktreesv1connect.WorktreeServiceClient
@@ -80,7 +80,7 @@ type worktree struct {
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// Folder the session works in, else the window's, read once
+	// Folder the session works in, else the terminal's, read once
 	cwd   string
 	audit *worktreesv1.AuditResponse
 	// Whether the folder is in a git repository, known once it was checked
@@ -273,7 +273,7 @@ func (w *worktree) empty() string {
 	case !w.repo:
 		return "This folder is not inside a git repository, so it has no worktrees."
 	}
-	return "No worktrees yet. " + w.kit.Env.Keys.Display("hub.add") + " adds one and moves this session into it."
+	return "No worktrees yet. " + w.kit.Env.Keys.Reach("hub.add") + " adds one and moves this session into it."
 }
 
 // Line above the rows while the worktrees could not be read again and the rows are those the list held before
@@ -297,7 +297,7 @@ func (w *worktree) reread() tea.Cmd {
 	if w.hub.Waiting() {
 		return w.load(nil, nil)
 	}
-	w.busy("Reading the worktrees…")
+	w.busy("Reading the worktrees...")
 	mine := w.noted
 	return w.read(nil, nil, func() {
 		if w.noted == mine && w.hub.Waiting() {
@@ -387,7 +387,7 @@ func (w *worktree) detail(e entry) []string {
 func (w *worktree) load(first tea.Cmd, then func() tea.Cmd) tea.Cmd { return w.read(first, then, nil) }
 
 // Checks the folder, then reads its worktrees; first runs before the read when given, settled on the UI loop once the read answered
-// whatever came of it, then after it once the worktrees are in. The folder read before, else the window's to fall back on, is taken on the
+// whatever came of it, then after it once the worktrees are in. The folder read before, else the terminal's to fall back on, is taken on the
 // UI loop as the read starts
 func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.Cmd {
 	cwd, window := w.cwd, w.kit.Env.WorkDir()
@@ -441,7 +441,7 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 	}))
 }
 
-// Folder the session works in, else the window's as the read started, read off the UI loop
+// Folder the session works in, else the terminal's as the read started, read off the UI loop
 func (w *worktree) folder(window string) string {
 	if w.session != "" {
 		// The session alone is asked for, as reading it whole reads every message of it
@@ -496,7 +496,7 @@ func (w *worktree) listed() tea.Cmd {
 	if !w.repo {
 		return nil
 	}
-	w.busy("Reading the worktrees as git lists them…")
+	w.busy("Reading the worktrees as git lists them...")
 	cwd := w.cwd
 	return tui.Call(w.hub, func() (*worktreesv1.ListResponse, error) {
 		return w.service.List(w.kit.Env.Ctx, &worktreesv1.ListRequest{Directory: cwd})
@@ -516,7 +516,7 @@ func (w *worktree) ask() tea.Cmd {
 		Title: "Add a worktree",
 		Intro: []string{"Make a worktree of " + w.audit.GetRepo() + " on a branch of its own, and move this session into it."},
 		Fields: []cards.Field{{ID: "name", Label: "Name",
-			Help: "The name of the worktree and of its branch, such as fix-login.\nLeft empty, icebath makes one up."}},
+			Help: "The name of the worktree and of its branch."}},
 		Submit: "Add",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			return tea.Batch(w.hub.Close(form), w.create(strings.TrimSpace(values["name"])))
@@ -525,10 +525,10 @@ func (w *worktree) ask() tea.Cmd {
 	return w.hub.Push(form)
 }
 
-// Makes a worktree of the session's repository and moves the session and the window into it; a worktree the session could not enter is
+// Makes a worktree of the session's repository and moves the session and the terminal into it; a worktree the session could not enter is
 // settled again. What happened is paged
 func (w *worktree) create(name string) tea.Cmd {
-	w.busy("Making the worktree…")
+	w.busy("Making the worktree...")
 	cwd := w.cwd
 	return tui.Async(func() func() tea.Cmd {
 		ctx := w.kit.Env.Ctx
@@ -575,7 +575,7 @@ func (w *worktree) create(name string) tea.Cmd {
 			w.trees.Made(tree)
 			path := tree.GetPath()
 			if err := w.kit.Move(path); err != nil {
-				lines = append(lines, "", "This window could not move into "+path+". "+strs.Full(err.Error()))
+				lines = append(lines, "", "This terminal could not move into "+path+". "+strs.Full(err.Error()))
 			}
 			return tea.Batch(w.page("Add a worktree", lines), w.hub.Done("This session now works in the worktree "+filepath.Base(path)+"."), w.load(nil, nil))
 		}
@@ -584,7 +584,7 @@ func (w *worktree) create(name string) tea.Cmd {
 
 // Makes an archived worktree again, then reads the worktrees again
 func (w *worktree) restore(archive *worktreesv1.Archive) tea.Cmd {
-	w.busy("Restoring " + archive.GetName() + "…")
+	w.busy("Restoring " + archive.GetName() + "...")
 	request := &worktreesv1.RestoreRequest{Directory: w.cwd, Name: archive.GetName()}
 	return tui.Call(w.hub, func() (*worktreesv1.RestoreResponse, error) {
 		return w.service.Restore(w.kit.Env.Ctx, request)
@@ -604,7 +604,7 @@ func (w *worktree) restore(archive *worktreesv1.Archive) tea.Cmd {
 	})
 }
 
-// Deletes the worktrees and merged branches of the session's repository that hold no work, never the worktree the window works in, or
+// Deletes the worktrees and merged branches of the session's repository that hold no work, never the worktree the terminal works in, or
 // says what it would. What happened is paged
 func (w *worktree) prune(dryRun bool) tea.Cmd {
 	request := &worktreesv1.PruneRequest{Directory: w.cwd, DryRun: dryRun, Profile: w.profile}
@@ -612,9 +612,9 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 		request.Keep = active.GetPath()
 	}
 	if dryRun {
-		w.busy("Working out what a prune would delete…")
+		w.busy("Working out what a prune would delete...")
 	} else {
-		w.busy("Pruning…")
+		w.busy("Pruning...")
 	}
 	return tui.Async(func() func() tea.Cmd {
 		pruned, err := w.service.Prune(w.kit.Env.Ctx, request)

@@ -148,7 +148,7 @@ func (r *registrant) folder(call *tools.Call, staging string) string {
 		return staging
 	}
 	candidates := []string{r.host.Folder(cfg, call.SessionID), call.Env.Cwd}
-	if configured := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); !terminal.Placeholder(configured) {
+	if configured := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); configured != "" {
 		candidates = append(candidates, fsx.ExpandHome(configured))
 	}
 	for _, candidate := range candidates {

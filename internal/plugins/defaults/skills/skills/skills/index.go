@@ -129,25 +129,24 @@ func (r *run) loadIndex(ctx context.Context) *index {
 	return r.hub.shippedIndex()
 }
 
-// An index decoded from a profile's cache file, with the size and time of the file it was read from
+// An index decoded from a profile's cache file, with the version of the file it was read from (fsx.Settled)
 type keptIndex struct {
-	file string
-	size int64
-	mod  time.Time
-	idx  *index
+	file    string
+	version string
+	idx     *index
 }
 
-// The index the cache file holds, decoded once while the file's size and time stay; nil when it can't be read or holds no index. One
-// file's index is kept, the one read last
+// The index the cache file holds, decoded once while the file keeps its version, and on each read while it changed a moment ago; nil when
+// it can't be read or holds no index. One file's index is kept, the one read last
 func (h *Hub) indexFile(file string) *index {
-	info, err := os.Stat(file)
-	if err != nil {
+	version, settled := fsx.Settled(file)
+	if version == "" {
 		return nil
 	}
 	h.listing.Lock()
 	known := h.cachedIndex
 	h.listing.Unlock()
-	if known != nil && known.file == file && known.size == info.Size() && known.mod.Equal(info.ModTime()) {
+	if known != nil && settled && known.file == file && known.version == version {
 		return known.idx
 	}
 	data, err := os.ReadFile(file)
@@ -155,9 +154,9 @@ func (h *Hub) indexFile(file string) *index {
 		return nil
 	}
 	idx := decodeIndex(data)
-	if idx != nil {
+	if idx != nil && settled {
 		h.listing.Lock()
-		h.cachedIndex = &keptIndex{file: file, size: info.Size(), mod: info.ModTime(), idx: idx}
+		h.cachedIndex = &keptIndex{file: file, version: version, idx: idx}
 		h.listing.Unlock()
 	}
 	return idx

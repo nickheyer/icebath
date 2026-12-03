@@ -71,7 +71,6 @@ type Meet struct {
 	host    *runner.Runner
 	peers   *peers.Peers
 	helpers Helpers
-	learned *auxiliary.State
 	chats   *gateway.Registry
 
 	mu sync.Mutex
@@ -102,7 +101,7 @@ type running struct {
 }
 
 func New(cfg *config.Config, web *browser.Browser, voices *speech.Speech, host *runner.Runner, others *peers.Peers, helpers Helpers) *Meet {
-	return &Meet{config: cfg, browser: web, speech: voices, host: host, peers: others, helpers: helpers, learned: auxiliary.NewState(),
+	return &Meet{config: cfg, browser: web, speech: voices, host: host, peers: others, helpers: helpers,
 		bots: map[string]*running{}, summarizing: map[string]bool{}, signins: map[string]string{}, counts: map[string]*Counts{}}
 }
 
@@ -191,7 +190,7 @@ func (m *Meet) Join(cfg *config.Config, joining Invite) (Status, string, error) 
 		duration = 0
 	}
 	ask := Ask{ID: codeOf(address) + "-" + time.Now().UTC().Format("20060102T150405"), URL: address, Mode: mode,
-		Name:   cmp.Or(strings.TrimSpace(joining.Name), strings.TrimSpace(cfg.GetString(meetconfig.Name)), meetconfig.DefaultName),
+		Name:   cmp.Or(strings.TrimSpace(joining.Name), strings.TrimSpace(cfg.GetString(meetconfig.Name))),
 		Headed: cfg.GetBool(meetconfig.Headed), Summary: cfg.GetBool(meetconfig.Summary), Duration: duration,
 		Deliver: strings.TrimSpace(joining.Deliver), Session: joining.Session, Asked: time.Now()}
 	if joining.Headed != nil {

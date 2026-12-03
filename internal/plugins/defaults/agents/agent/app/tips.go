@@ -16,15 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
-// Least a tool call runs before the chat tips that /verbose gives fewer tool lines, alpha's half minute
+// Least a tool call runs before the window tips that /verbose gives fewer tool lines, alpha's half minute
 const longTool = 30 * time.Second
 
 // The tip of a long tool, said once in the profile
 const progressTip = "Tip: that tool ran for a while, and every tool call gets a line. /verbose goes on to fewer lines: new, then off, then " +
 	"verbose. This tip shows once."
 
-// Tells the tip of a long tool once in the profile, as alpha's chat does: as a tool call that ran half a minute or more ends while every
-// tool call gets a line, a line under it says /verbose gives fewer. Kept as told in Tips told before it shows, so no other window or chat
+// Tells the tip of a long tool once in the profile, as alpha's session window does: as a tool call that ran half a minute or more ends while every
+// tool call gets a line, a line under it says /verbose gives fewer. Kept as told in Tips told before it shows, so no other window or terminal
 // tells it again
 func (c *chat) tipLongTool(response *agentv1.WatchResponse, replay bool) tea.Cmd {
 	message := response.GetMessage()

@@ -36,7 +36,7 @@ import (
 // at most, more again once it is encrypted; most bytes of the content of an event sent, past which its HTML is left out; and how many
 // of the events, marks and threads of the account are remembered
 const (
-	messageLimit = 15000
+	messageLimit = matrixconfig.MessageLimit
 	contentLimit = 45000
 	ownKept      = 2048
 )
@@ -65,13 +65,8 @@ func Register(registry *gateway.Registry) {
 		Limit:       messageLimit,
 		Measure:     func(text string) int { return len(text) },
 		// The profile may hold messages to less, never to more than an event of Matrix takes
-		LimitOf: func(cfg *config.Config) int {
-			if most := cfg.GetInt(matrixconfig.Longest); most > 0 {
-				return min(most, messageLimit)
-			}
-			return messageLimit
-		},
-		Hint: hint,
+		LimitOf: func(cfg *config.Config) int { return cfg.GetInt(matrixconfig.Longest) },
+		Hint:    hint,
 		HintOf: func(cfg *config.Config) string {
 			if cfg.GetBool(matrixconfig.RoomMentions) {
 				return hint + roomHint

@@ -87,17 +87,14 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		value, _ := own.Values[key].(string)
 		return value
 	}
-	// The model that answers is the one the session is held to, else the one of its profile; it is shown as the settings write it, the
-	// session's own as it keeps it
-	name, model := kept(agentconfig.Provider), kept(agentconfig.Model)
-	shown, about := model, name
-	if model == "" {
-		name, model = cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model)
-		shown, about = writtenText(cfg, agentconfig.Model), writtenText(cfg, agentconfig.Provider)
-		if instance, route, err := a.routeModel(cfg, "", name, model); err == nil {
-			name, model = instance.ID, cmp.Or(route.Model, model)
-			shown, about = shownModel(cfg, instance, agentconfig.Model, model), instance.ID
-		}
+	// The model that answers is the one of the session's settings: one chosen for it, else the one it was fixed with when it first ran, else
+	// for a session that has not run yet the one of its profile; it is shown as the settings write it
+	settings := cfg.In(session.GetProfile()).With(own.Layer())
+	name, model := settings.GetString(agentconfig.Provider), settings.GetString(agentconfig.Model)
+	shown, about := writtenText(settings, agentconfig.Model), writtenText(settings, agentconfig.Provider)
+	if instance, route, err := a.routeModel(settings, "", name, model); err == nil {
+		name, model = instance.ID, cmp.Or(route.Model, model)
+		shown, about = shownModel(settings, instance, agentconfig.Model, model), instance.ID
 	}
 	// Each choice holds the session to the model of the provider it was offered for
 	held := map[string][2]string{}
@@ -114,16 +111,16 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 			return note, a.keepOwn(ctx, r, values)
 		}}
 	for _, instance := range a.providers.Instances(cfg) {
-		if _, _, err := a.credentials.Ready(instance, a.transports.Factories()); err != nil {
+		// A provider whose accounts can't take a request now is no choice, read as kept, nothing renewed
+		route, err := a.looking()(instance, "")
+		if err != nil {
 			continue
 		}
 		// The models picked for the provider, each titled as its settings write it, else those it offers as its list was last read
 		ids, titles := instance.Models, instance.Listed
 		if len(ids) == 0 {
-			if route, err := a.credentials.Route(instance, ""); err == nil {
-				ids = a.models.Host().Catalog(a.ctx, cfg, route, false).IDs
-				titles = ids
-			}
+			ids = a.models.Host().Catalog(a.ctx, cfg, route, false).IDs
+			titles = ids
 		}
 		for i, offered := range ids[:min(len(ids), offeredLimit)] {
 			value := modelChoice(instance.ID, offered)
@@ -141,7 +138,7 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		picking.Choices = append([]acp.Choice{{Value: picking.Value, Title: cmp.Or(shown, model), About: cmp.Or(about, name)}}, picking.Choices...)
 	}
 	thinking := acp.Option{ID: effortOption, Title: "Reasoning effort", Kind: acp.Thought, Value: effortDefault,
-		Choices: []acp.Choice{{Value: effortDefault, Title: "Default", About: "As hard as the profile says"}},
+		Choices: []acp.Choice{{Value: effortDefault, Title: "Follow the profile", About: "As hard as the profile says"}},
 		Set: func(ctx context.Context, value string) (string, error) {
 			_, err := a.SetEffort(ctx, id, value, value == effortDefault)
 			return "", err

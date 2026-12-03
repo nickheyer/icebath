@@ -153,7 +153,7 @@ func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 		return nil
 	}
 	run := func(event string) tea.Cmd {
-		p.hub.Busy("Running " + f.GetCommand() + "…")
+		p.hub.Busy("Running " + f.GetCommand() + "...")
 		return tui.Call(p.hub, func() (*hooksv1.TestResponse, error) {
 			return p.service.TestFolder(p.kit.Env.Ctx, &hooksv1.TestFolderRequest{Profile: p.profile, Name: f.GetName(), Event: event})
 		}, func(response *hooksv1.TestResponse) tea.Cmd {

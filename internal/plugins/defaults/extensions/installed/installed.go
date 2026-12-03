@@ -1,5 +1,5 @@
 // Package installed hands what the extensions of each profile register to the registries the plugins compiled into icebath fill: tools
-// and how the chat shows their calls, slash commands, hooks, prompt sections, @ reference prefixes, skills, MCP servers, web backends,
+// and how a window shows their calls, slash commands, hooks, prompt sections, @ reference prefixes, skills, MCP servers, web backends,
 // secret stores, picture and video services, speech, chat apps, the scheduled jobs their manifests offer, the memory services the agent
 // remembers with, the engines that keep long sessions within the model's limit, kinds of model provider, ways to sign in to providers,
 // password managers of the autofill vault, places the agent's commands run, browsers, ways the agent's subagents run, ways approvals are

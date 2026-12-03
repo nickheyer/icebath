@@ -39,7 +39,7 @@ func (c catalog) Models(ctx context.Context, cfg *config.Config, route provider.
 	for _, item := range items {
 		row, _ := item.(map[string]any)
 		if id, present := row["id"]; present {
-			if name := scalar(id); strings.HasPrefix(name, c.prefix) {
+			if name := scalar(id); name != "" && strings.HasPrefix(name, c.prefix) {
 				ids = append(ids, name)
 			}
 		}
@@ -58,7 +58,7 @@ func target(base string) string {
 func scalar(value any) string {
 	switch v := value.(type) {
 	case nil:
-		return "None"
+		return ""
 	case string:
 		return v
 	case bool:

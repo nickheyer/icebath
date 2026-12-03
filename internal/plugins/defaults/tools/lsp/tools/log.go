@@ -24,6 +24,7 @@ const (
 	announceSkipped
 	announceExcluded
 	announceUntrusted
+	announceOffer
 	announceKinds
 )
 
@@ -59,6 +60,22 @@ func (m *Manager) unwarn(key string) {
 
 func (m *Manager) emit(server string, level zerolog.Level, message string) {
 	m.logf(level, "lsp[%s] %s", server, message)
+}
+
+// once reports true the first time the kind's key comes, and false after.
+func (m *Manager) once(kind int, key [2]string) bool {
+	m.announce.mu.Lock()
+	defer m.announce.mu.Unlock()
+	bucket := m.announce.said[kind]
+	if bucket[key] {
+		return false
+	}
+	if len(bucket) >= announceCap {
+		bucket = map[[2]string]bool{}
+		m.announce.said[kind] = bucket
+	}
+	bucket[key] = true
+	return true
 }
 
 // Says first at the level the first time the key comes, repeat at debug after

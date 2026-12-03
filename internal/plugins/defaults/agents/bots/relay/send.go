@@ -15,7 +15,7 @@ const MostWait = 10 * time.Minute
 
 // The delivery of a message the author writes to the bot: under a new id, sent to the bot of this icebath, or to the bot of the peer, which
 // words it on its side; a message of a bot of this icebath or of a peer put under its name and handle, one of a person of another icebath
-// under where it came from, and one of a person of this icebath as it is written, as though typed in the Bot Chat
+// under where it came from, and one of a person of this icebath as it is written, as though typed in the Bot Session
 func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	m := mail.Mail{ID: mail.NewID(), Author: from, Category: mail.Message, Message: message, Text: message}
 	if to.Peer != "" {
@@ -43,7 +43,7 @@ func Sender(from mail.Author) string {
 	return from.Handle + " on an icebath this profile does not know"
 }
 
-// Admits the delivery under its queue wait and the loop guard of the Bot Chat it goes into, and has the relay take it up at once: the
+// Admits the delivery under its queue wait and the loop guard of the Bot Session it goes into, and has the relay take it up at once: the
 // delivery as it stands, and whether it was kept already under its id
 func (r *Relay) Send(ctx context.Context, m mail.Mail) (mail.Delivery, bool, error) {
 	if m.ID == "" {

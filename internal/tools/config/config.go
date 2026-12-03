@@ -14,7 +14,7 @@ const (
 	InlineDiffs = Key + ".inline_diffs"
 	// Pictures tools made or looked at drawn in the transcript, and how
 	InlineImages = Key + ".inline_images"
-	// Largest result of an MCP tool kept in the chat before it is saved to a file
+	// Largest result of an MCP tool kept in the session before it is saved to a file
 	BudgetMCPResult = Key + ".budget.mcp_result_size_chars"
 	// Whether the agent asks before it changes a file, and when
 	EditApproval = Key + ".edit_approval"
@@ -64,9 +64,7 @@ const (
 	SearchOff  = "off"
 )
 
-// Ways tools.edit_approval asks about changes to files: never, before each one, only outside the folder the session works in and the
-// folders for temporary files, or only for the files that are always asked about once any are: those under a folder of git or of SSH
-// and those named as the files that hold keys are
+// EditsOff, EditsAsk, EditsWorkspace and EditsSession are the tools.edit_approval values.
 const (
 	EditsOff       = "off"
 	EditsAsk       = "ask"

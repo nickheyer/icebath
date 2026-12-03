@@ -11,7 +11,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -30,21 +29,21 @@ type sections struct{}
 func (sections) Sections(values *config.Config) []config.Section {
 	stored, _ := values.Stored(lspconfig.Servers).(map[string]any)
 	var out []config.Section
-	add := func(id, program, about string, added bool) {
+	add := func(id, about string, added bool) {
 		key := lspconfig.Servers + "." + id
 		out = append(out, config.Section{Key: key, Parent: lspconfig.Key, Title: id, About: about, Order: (len(out) + 1) * 10,
-			Settings: lspconfig.Fields(key, program, added)})
+			Settings: lspconfig.Fields(key, added)})
 	}
 	for _, id := range slices.Sorted(maps.Keys(stored)) {
 		// Its fields read by their keys, which answer to them in any case while these sections are made
 		server := values.View(lspconfig.Servers).View(id)
 		if _, ok := stored[id].(map[string]any); ok && added(id, server.Stored(lspconfig.Extensions)) {
 			about, _ := server.Stored(lspconfig.Description).(string)
-			add(id, id, strs.Filled(about, "A language server you added"), true)
+			add(id, strs.Filled(about, "A language server you added"), true)
 		}
 	}
 	for _, srv := range builtins {
-		add(srv.id, binOf(recipeKey(srv.id)), srv.about, false)
+		add(srv.id, srv.about, false)
 	}
 	return out
 }
@@ -399,25 +398,10 @@ func (m *Manager) Trust(cfg *config.Config) ([]string, error) {
 	return roots, addTrusted(cfg, roots)
 }
 
-// Adds folders to the trusted folders setting, the one list of them: the list as it is written stays as it is, every reference in it, and
-// each folder it does not trust yet, by its text or by the folder an item of it comes to, is added after it; a setting that holds no list
-// is replaced by the folders
+// Adds folders to the trusted folders setting, the one list of them, as tools.Trust adds them: the list as it is written stays as it is,
+// every reference in it, and each folder it does not trust yet is added after it
 func addTrusted(cfg *config.Config, roots []string) error {
-	written, _ := cfg.Written(toolsconfig.TrustedWorkspaces).([]any)
-	used, ok := tools.TrustedFolders(cfg)
-	if !ok {
-		written = nil
-	}
-	list := slices.Clone(written)
-	for _, root := range roots {
-		if !slices.Contains(used, root) && !slices.Contains(list, any(root)) {
-			list = append(list, root)
-		}
-	}
-	if len(list) == len(written) {
-		return nil
-	}
-	return cfg.Change(toolsconfig.TrustedWorkspaces, list)
+	return tools.Trust(cfg, roots...)
 }
 
 func anyList(values []string) []any {

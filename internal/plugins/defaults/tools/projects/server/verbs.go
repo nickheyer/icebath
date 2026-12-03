@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /projects as chats and the screen run them: each verb on the projects of this computer, as the profile and the session they
+// The words of /projects as sessions and the screen run them: each verb on the projects of this computer, as the profile and the session they
 // come from
 type Verbs struct {
 	config   *config.Config
@@ -36,8 +36,8 @@ type From struct {
 	Cwd string
 	// A person a chat app limits to some of its commands, who runs only the verbs that read
 	Limited bool
-	// Typed in a chat through /projects rather than on the Projects screen: they bring into a project only folders inside the folder the
-	// chat's session works in
+	// Typed in a session through /projects rather than on the Projects screen: they bring into a project only folders inside the folder
+	// the session works in
 	Chat bool
 }
 
@@ -200,7 +200,7 @@ func (v *Verbs) folder(ctx context.Context, cfg *config.Config, from From) (stri
 }
 
 // Moves the session of the words to work in another folder, as /cd does: a relative folder read in the one it works in, and from a chat
-// only into a folder inside that one or of a project. With no folder named, says the one it works in
+// app only into a folder inside that one or of a project. With no folder named, says the one it works in
 func (v *Verbs) Cd(ctx context.Context, from From, text string) (string, error) {
 	cfg, err := v.config.Of(strings.TrimSpace(from.Profile))
 	if err != nil {
@@ -238,11 +238,11 @@ func (v *Verbs) enter(ctx context.Context, cfg *config.Config, id string, projec
 		return v.projects.Enter(ctx, cfg, id, project)
 	}
 	switch {
-	case session.GetSource() == acp.Source:
+	case sessions.Surface(session) == acp.Source:
 		return projects.Entered{}, fmt.Errorf("A code editor shows this session and names the folder it works in, so it stays in %s. "+
 			"Open %s in the editor to work in the project %s.", fsx.Tilde(session.GetDirectory()), fsx.Tilde(project.Main()),
 			project.Title())
-	case session.GetDelegatedFrom() != "":
+	case session.GetSource() == sessions.SourceSubagent:
 		return projects.Entered{}, fmt.Errorf("This session works for another session, in the folder that session gave it, so it stays "+
 			"in %s. Move that session into the project %s instead.", fsx.Tilde(session.GetDirectory()), project.Title())
 	}
@@ -286,8 +286,8 @@ func expanded(text string) string {
 	return text
 }
 
-// Folder of this computer the word names, made whole in the folder relative folders of the words are read in. Words typed in a chat bring
-// into a project only a folder inside the folder the chat's session works in, its links followed; a folder a project holds already, named
+// Folder of this computer the word names, made whole in the folder relative folders of the words are read in. Words typed in a session bring
+// into a project only a folder inside the folder the session works in, its links followed; a folder a project holds already, named
 // to take it out, make it the main one or label it, reaches nothing new, and so does any folder named on the Projects screen
 func (v *Verbs) path(c *call, text string, brings bool) (string, error) {
 	if strings.TrimSpace(text) == "" {
@@ -304,7 +304,7 @@ func (v *Verbs) path(c *call, text string, brings bool) (string, error) {
 	case !c.from.Chat || !brings:
 		return path, nil
 	case base == "":
-		return "", errors.New("This chat works in no folder, so /projects brings no folder of this computer into a project from it. Name " +
+		return "", errors.New("This session works in no folder, so /projects brings no folder of this computer into a project from it. Name " +
 			"the folder on the Projects screen of the terminal app.")
 	}
 	if real := fsx.Resolved(path); !fsx.Within(real, fsx.Resolved(base)) {
@@ -312,7 +312,7 @@ func (v *Verbs) path(c *call, text string, brings bool) (string, error) {
 		if real != path {
 			named += ", which leads to " + fsx.Tilde(real) + ","
 		}
-		return "", fmt.Errorf("From a chat, /projects brings into a project only folders inside the folder the chat works in, %s, and %s "+
+		return "", fmt.Errorf("From a session, /projects brings into a project only folders inside the folder the session works in, %s, and %s "+
 			"is outside it. Name the folder on the Projects screen of the terminal app.", fsx.Tilde(base), named)
 	}
 	return path, nil
@@ -364,7 +364,7 @@ func unused(profile string, err error) string {
 	return fmt.Sprintf("New sessions of %s still start where they did. %s", profile, strs.Full(reason(err)))
 }
 
-// Where new sessions start while the main folder of the project they are to start in is gone from this computer; empty while it is there
+// gone returns where new sessions start when the project's main folder is missing, else empty.
 func gone(project projects.Project) string {
 	if fsx.IsDir(project.Main()) {
 		return ""

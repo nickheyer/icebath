@@ -24,14 +24,25 @@ type Services struct {
 
 func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) {
 	registry.Register(&Services{providers: providers, creds: creds,
-		ids:    generation.Catalogs[map[string]bool]{Fresh: idsTTL, Retry: generation.Retry},
-		rows:   generation.Catalogs[[]generation.Model]{Fresh: rowsTTL, Retry: generation.Retry},
-		videos: generation.Catalogs[[]map[string]any]{Fresh: videoCatalogTTL, Retry: generation.Retry}})
+		ids:    generation.Catalogs[map[string]bool]{Retry: generation.Retry},
+		rows:   generation.Catalogs[[]generation.Model]{Retry: generation.Retry},
+		videos: generation.Catalogs[[]map[string]any]{Retry: generation.Retry}})
 }
 
-// Key and address of the profile's OpenRouter provider or OpenRouter key, false when there is neither
-func (s *Services) route(cfg *config.Config) (provider.Route, bool) {
-	route, ok := s.creds.Kind(s.providers, cfg, openrouterprovider.Name)
+// Key and address of the profile's OpenRouter provider, added the first time an OpenRouter key is found for it; false when there is
+// neither
+func (s *Services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
+	route, ok := s.creds.Kind(ctx, s.providers, cfg, openrouterprovider.Name)
+	return s.shaped(route, ok)
+}
+
+// The profile's OpenRouter provider read as it is kept, for the lists of models: nothing renewed or added
+func (s *Services) view(cfg *config.Config) (provider.Route, bool) {
+	return s.shaped(s.creds.KindView(s.providers, cfg, openrouterprovider.Name))
+}
+
+// The route with OpenRouter's own address when it names none
+func (s *Services) shaped(route provider.Route, ok bool) (provider.Route, bool) {
 	if !ok {
 		return provider.Route{}, false
 	}
@@ -39,7 +50,7 @@ func (s *Services) route(cfg *config.Config) (provider.Route, bool) {
 	if route.BaseURL == "" {
 		route.BaseURL = openrouterprovider.BaseURL
 	}
-	route.Provider, route.Spec = openrouterprovider.Name, openrouterprovider.Name
+	route.Spec = openrouterprovider.Name
 	return route, true
 }
 
@@ -48,8 +59,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 		Name:  openrouterconfig.Name,
 		Title: "OpenRouter",
 		Ready: func(cfg *config.Config) bool {
-			_, ok := s.creds.GlanceKind(s.providers, cfg, openrouterprovider.Name)
-			return ok
+			return s.creds.Offers(s.providers, cfg, openrouterprovider.Name)
 		},
 		Setup: generation.Setup{Badge: "paid", Prompt: "OpenRouter API key", Link: "https://openrouter.ai/keys",
 			Providers: []string{openrouterprovider.Name}},

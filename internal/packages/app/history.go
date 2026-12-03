@@ -79,7 +79,7 @@ func (p *page) history() tea.Cmd {
 			"hub.use": func(_ *cards.List, i int) tea.Cmd { return p.run(runs[i]) },
 		},
 	})
-	p.hub.Busy("Reading the past runs…")
+	p.hub.Busy("Reading the past runs...")
 	read := tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.History(p.kit.Env.Ctx, &packagesv1.HistoryRequest{Profile: p.profile})
 		return func() tea.Cmd {
@@ -180,7 +180,7 @@ func (p *page) log(name, path string) tea.Cmd {
 			},
 		},
 	})
-	p.hub.Busy("Reading the log…")
+	p.hub.Busy("Reading the log...")
 	read := tui.Async(func() func() tea.Cmd {
 		reply, err := p.service.Log(p.kit.Env.Ctx, &packagesv1.LogRequest{Profile: p.profile, Path: path})
 		return func() tea.Cmd {

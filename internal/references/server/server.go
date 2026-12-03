@@ -43,7 +43,7 @@ func (s *service) Complete(ctx context.Context, request *referencesv1.CompleteRe
 	if id := request.GetSessionId(); id != "" {
 		if store, err := s.sessions.Current(); err == nil {
 			if session, err := store.Get(ctx, id); err == nil && session.GetProfile() == cfg.Profile() {
-				ask.Folder, ask.Surface = cmp.Or(session.GetDirectory(), ask.Folder), session.GetSource()
+				ask.Folder, ask.Surface = cmp.Or(session.GetDirectory(), ask.Folder), sessions.Surface(session)
 			}
 		}
 	}

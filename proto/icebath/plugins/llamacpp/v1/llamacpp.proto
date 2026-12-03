@@ -26,9 +26,9 @@ service LocalModelsService {
   rpc Install(InstallRequest) returns (JobResponse);
   // Downloads a model of the catalog, or a build of a repository of Hugging Face
   rpc Download(DownloadRequest) returns (JobResponse);
-  // Makes a model the one of new chats: the engine and the model brought where they are missing, the server started and the model loaded
+  // Makes a model the one of new sessions: the engine and the model brought where they are missing, the server started and the model loaded
   rpc Use(ModelRequest) returns (JobResponse);
-  // Makes a model on disk the one of new chats, starting nothing
+  // Makes a model on disk the one of new sessions, starting nothing
   rpc Choose(ModelRequest) returns (ActionResponse);
   // Checks the files of a model against the sha256 they were downloaded with
   rpc Check(ModelRequest) returns (JobResponse);
@@ -194,7 +194,7 @@ message OverviewResponse {
   int64 free = 18;
   // The server starts by itself when a session asks for a local model
   bool enabled = 19;
-  // Model of new chats where it is a local one
+  // Model of new sessions where it is a local one
   string primary = 20;
   repeated Job jobs = 21;
   // Why the supervision of the server is not well, empty when it is

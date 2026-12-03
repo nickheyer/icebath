@@ -67,7 +67,7 @@ func (tb Toolbar) key(id string) string {
 	if tb.Keys == nil {
 		return ""
 	}
-	return tb.Keys.Display(id)
+	return tb.Keys.Reach(id)
 }
 
 // Cells a button takes, its key included when keyed

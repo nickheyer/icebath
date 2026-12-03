@@ -289,10 +289,15 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 		// The voice messages among them are of the kind the app plays as one, as those of a reply posted whole are
 		spoken, drop := g.voiceNotes(ctx, link, spoken, true)
 		defer drop()
-		named, drop := g.voiceNotes(ctx, link, files, false)
+		// What the chat is told it has of the files is the files as they were before any of their bytes were read to be sent, and each
+		// file of this computer goes as the copy of its bytes that was checked, never the file itself, the copies let go once they went
+		before := sentFilesOf(link.Config, files)
+		sealed := g.sealFiles(link.Config, files, nil)
+		defer g.unseal(link.Config, sealed, false)
+		named, drop := g.voiceNotes(ctx, link, sealed.files, false)
 		defer drop()
 		// What the reply named for each file posted, nothing for the voice messages it was read aloud into
-		return g.rest(ctx, f, id, append(spoken, named...), append(make([]File, len(spoken)), files...), role)
+		return g.rest(ctx, f, id, append(spoken, named...), append(make([]File, len(spoken)), files...), sealed.withheld, before, role)
 	}
 	// An app that shows Markdown itself puts a reply its own markup would lose some of in place of the first message that showed it,
 	// whole, and the others that showed it go
@@ -305,7 +310,7 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 			link.Log().Warn().Str("chat", chat.ID).Err(err).
 				Msg("A reply shown as Markdown may not have reached its chat, so it is posted again later")
 			s.clear(ctx, conn, chat)
-			r.late()
+			link.late(r)
 			return true
 		case done:
 			if deleter, ok := conn.(Deleter); ok {
@@ -336,8 +341,10 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 
 // Posts what of a reply the messages that showed it do not hold, its files, each saying what the reply is of the session's doing, and
 // keeps that the chat was sent the message and which files it has. Named holds what the reply named for each of the files, none for a
-// voice message the reply was read aloud into. Called while the chat's posting is held
-func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []File, role string) bool {
+// voice message the reply was read aloud into. Withheld says why a file held back as its copy was made does not go, by the path named, and
+// before is the files named as they were before any of their bytes were read to be sent. Called while the chat's posting is held
+func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []File, withheld map[string]string, before sentFiles,
+	role string) bool {
 	link, r := f.link, f.route
 	conn, err := link.connection()
 	if err != nil {
@@ -355,6 +362,11 @@ func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []
 	}
 	var delivered []File
 	for _, bundle := range link.Platform.bundles(files) {
+		// A file held back as its copy was made goes alone in its message, which tells why in its place
+		if why, ok := withheld[bundle[0].Path]; ok && len(bundle) == 1 {
+			refused(bundle[0], errors.New(why))
+			continue
+		}
 		_, err := conn.Send(ctx, chat, Outgoing{Files: bundle, Role: role})
 		if err == nil {
 			delivered = append(delivered, reachedOf(bundle, files, named)...)
@@ -373,7 +385,7 @@ func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []
 		}
 	}
 	// The chat has the files now, which an answer there that names one bare does not send again while it is as it was
-	g.remember(ctx, link, chat, delivered, false)
+	g.remember(ctx, link, chat, before.reached(delivered))
 	if chat.Thread != "" && chat.Kind != Direct {
 		g.access.Engage(ctx, link.Config, link.Platform.Name, chat.ID, chat.Thread)
 	}

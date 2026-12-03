@@ -19,7 +19,7 @@ import (
 // Owner slash repository, as GitHub spells it
 var repository = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
-// Variables that hold the profile's GitHub login, handed to gh alone
+// Variables that hold the profile's GitHub account, handed to gh alone
 var githubTokens = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
 // Longest gh may take to post a comment
@@ -43,7 +43,7 @@ func (t targets) checkPullRequest(_ *config.Config, rest string) error {
 	return err
 }
 
-// Posts the result as a comment on the pull request through gh, signed in with the profile's own GitHub login
+// Posts the result as a comment on the pull request through gh, signed in with the profile's own GitHub account
 func (t targets) github(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	repo, number, err := pullRequest(rest)
 	if err != nil {

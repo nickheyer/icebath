@@ -19,12 +19,15 @@ import (
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/speech/voice"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
@@ -41,6 +44,8 @@ type service struct {
 	config   *config.Config
 	speech   *speech.Speech
 	profiles *profile.Profiles
+	// approvals asks the session's person before a voice action installs a program, as a tool's install asks
+	approvals *approvals.Approvals
 
 	mu sync.Mutex
 	// Live transcriptions by id
@@ -56,8 +61,8 @@ type live struct {
 	ended    sync.Once
 }
 
-func Register(srv *server.Server, cfg *config.Config, sp *speech.Speech, pr *profile.Profiles) {
-	srv.Register(&service{config: cfg, speech: sp, profiles: pr, lives: map[string]*live{}})
+func Register(srv *server.Server, cfg *config.Config, sp *speech.Speech, pr *profile.Profiles, ap *approvals.Approvals) {
+	srv.Register(&service{config: cfg, speech: sp, profiles: pr, approvals: ap, lives: map[string]*live{}})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -70,7 +75,7 @@ func (s *service) job(ctx context.Context, name string) (*speech.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.speech.Job(cfg), nil
+	return s.speech.Job(cfg).For(ctx), nil
 }
 
 // Speech of the profile a request names, as job finds it, for one reading of how its services stand
@@ -88,11 +93,7 @@ func (s *service) Voice(ctx context.Context, request *speechv1.VoiceRequest) (*s
 		return nil, err
 	}
 	cfg := job.Config
-	// A beep volume outside 0 to 1 gives way to the default
 	volume := job.Float(speechconfig.BeepVolume)
-	if volume < 0 || volume > 1 {
-		volume = speechconfig.DefaultBeepVolume
-	}
 	mode := &speechv1.Mode{
 		Input: cfg.GetBool(speechconfig.Input), Speak: cfg.GetBool(speechconfig.SpeakReplies), SubmitMode: cfg.GetString(speechconfig.SubmitMode), BargeIn: cfg.GetBool(speechconfig.BargeIn), BargeInGrace: job.Config.GetDuration(speechconfig.BargeInGrace).Seconds(),
 		BargeInMultiplier: job.Float(speechconfig.BargeInMultiplier), Beep: cfg.GetBool(speechconfig.Beep), BeepVolume: volume,
@@ -187,8 +188,30 @@ func (s *service) enrolled() []*speechv1.Phrase {
 	return out
 }
 
+// asking returns a voice action's job, which asks the session's approvals before it installs a program, as a tool's install asks.
+// The returned Install gets the first program that was refused.
+func (s *service) asking(ctx context.Context, name, session string) (context.Context, *speech.Job, *speechv1.Install, error) {
+	cfg, err := server.Profile(ctx, s.config, name)
+	if err != nil {
+		return ctx, nil, nil, err
+	}
+	refused := &speechv1.Install{}
+	ctx = packages.WithConsent(ctx, func(ctx context.Context, program, about string) error {
+		err := errors.New("Install " + program + " in /programs.")
+		if session != "" && s.approvals != nil {
+			err = s.approvals.Gate(ctx, approvals.Context{Session: session, Config: cfg, Source: "tui"},
+				tools.Gate{Key: "install:" + program, Description: "Install " + program, Target: about})
+		}
+		if err != nil && refused.GetProgram() == "" {
+			refused.Program, refused.About = program, about
+		}
+		return err
+	})
+	return ctx, s.speech.Job(cfg).For(ctx), refused, nil
+}
+
 func (s *service) Speak(ctx context.Context, request *speechv1.SpeakRequest, out speechv1connect.SpeechServiceSpeakServerStream) error {
-	job, err := s.job(ctx, request.GetProfile())
+	ctx, job, refused, err := s.asking(ctx, request.GetProfile(), request.GetSession())
 	if err != nil {
 		return err
 	}
@@ -208,7 +231,12 @@ func (s *service) Speak(ctx context.Context, request *speechv1.SpeakRequest, out
 			return nil
 		},
 	}
-	if err := job.Speak(ctx, request.GetText(), request.GetLive(), sink); err != nil {
+	err = job.Speak(ctx, request.GetText(), request.GetLive(), sink)
+	// A refused install turns voice off in the app
+	if refused.GetProgram() != "" {
+		return out.Send(&speechv1.Audio{Part: &speechv1.Audio_Install{Install: refused}})
+	}
+	if err != nil {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	return nil
@@ -220,7 +248,7 @@ func transcript(t speech.Transcript) *speechv1.Transcript {
 }
 
 func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRequest) (*speechv1.Transcript, error) {
-	job, err := s.job(ctx, request.GetProfile())
+	ctx, job, refused, err := s.asking(ctx, request.GetProfile(), request.GetSession())
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +271,12 @@ func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRe
 	if err := os.WriteFile(path, request.GetAudio(), 0o600); err != nil {
 		return nil, err
 	}
-	return transcript(job.Recording(ctx, path)), nil
+	heard := transcript(job.Recording(ctx, path))
+	// A refused install turns voice off in the app
+	if refused.GetProgram() != "" {
+		heard.Install = refused
+	}
+	return heard, nil
 }
 
 func (s *service) Listen(ctx context.Context, request *speechv1.ListenRequest, out speechv1connect.SpeechServiceListenServerStream) error {
@@ -493,7 +526,7 @@ func (s *service) detail(job *speech.Job, row *speechv1.Service, given speech.Se
 			held = field.DefaultValue()
 		}
 		described := &configv1.Setting{Key: field.Key, Title: field.Title, Description: field.About, Help: field.Help, Kind: kinds[field.Kind()],
-			Zero: field.Zero, Counts: field.Counts, Bounds: field.Bounds(), Need: field.Need, Shown: field.Say(held)}
+			Empty: field.Empty, Counts: field.Counts, Bounds: field.Takes(), Need: field.Need, Shown: field.Say(held)}
 		if field.Options != nil {
 			for _, option := range field.Options() {
 				described.Options = append(described.Options, &configv1.Option{Value: option.Value, Title: option.Title, Description: option.About})

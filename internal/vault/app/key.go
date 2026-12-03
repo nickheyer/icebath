@@ -142,7 +142,7 @@ func (p *page) moveQuestion(to string) cards.Question {
 
 // Moves the vault key, saying where it is now
 func (p *page) moveKey(to string) tea.Cmd {
-	return p.change("Moving the vault key…", func() (string, error) {
+	return p.change("Moving the vault key...", func() (string, error) {
 		key, err := p.service.MoveKey(p.kit.Env.Ctx, &vaultv1.MoveKeyRequest{Profile: p.profile, To: to})
 		switch {
 		case err != nil:

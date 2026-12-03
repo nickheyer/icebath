@@ -49,7 +49,8 @@ func Mouse(word, now string) (string, bool) {
 	return next, true
 }
 
-// Where the status line of a chat sits: as dials on the bar at the top of the window, on the bottom edge of the chat's own frame, or nowhere
+// Where the status line of a window sits: as dials on the bar at the top of the terminal, on the bottom edge of the window's own frame, or
+// nowhere
 const (
 	StatusTop    = "top"
 	StatusBottom = "bottom"
@@ -78,7 +79,7 @@ func StatusBar(word, now string) (string, bool) {
 	return now, false
 }
 
-// How close the transcript of a chat is set: a blank row between its parts and inside them, between its parts alone, or none at all
+// How close the transcript of a window is set: a blank row between its parts and inside them, between its parts alone, or none at all
 const (
 	DensityComfortable = "comfortable"
 	DensityCompact     = "compact"
@@ -151,9 +152,11 @@ const (
 	FoldHidden = "hidden"
 	FoldFolded = "folded"
 	FoldOpen   = "open"
+	// FoldDetail folds the parts by the detail level.
+	FoldDetail = "detail"
 )
 
-// Word after /detail that keeps the level to the chat it was typed in rather than the profile's settings
+// Word after /detail that keeps the level to the session it was typed in rather than the profile's settings
 const SessionScope = "--session"
 
 // What a detail level sets: the tool lines, how reasoning shows, and whether calls and their results open
@@ -186,7 +189,7 @@ func Level(parts Preset) string {
 	return DetailCustom
 }
 
-// Level and scope the words after /detail ask for: a level by its name, or none to say the one in force, and --session for this chat alone,
+// Level and scope the words after /detail ask for: a level by its name, or none to say the one in force, and --session for this session alone,
 // in either order; false for any other word or a second level
 func Detail(words string) (level string, session, ok bool) {
 	for _, word := range strings.Fields(strings.ToLower(words)) {

@@ -69,6 +69,43 @@ func (v View) Replace(value any) error {
 	return v.config.write(v.within, v.prefix, value)
 }
 
+// Refusal of a Merge into a table the file no longer holds
+var ErrGone = errors.New("config: the table is gone")
+
+// Sets the fields of the table under the prefix, nil taking one out, every other field as the file holds it at the moment of the write:
+// the file is held from before the table is read until it is written, so no other write of the table, here or in another process, lands
+// between them. ErrGone when the table is not there
+func (v View) Merge(fields map[string]any) error {
+	if v.config == nil || v.bare {
+		return errors.New("config: nothing to keep under " + v.prefix)
+	}
+	joined, end := v.config.together()
+	defer end()
+	store, err := joined.store(v.prefix)
+	if err != nil {
+		return err
+	}
+	if _, err := joined.holding(store); err != nil {
+		return err
+	}
+	stored, _ := joined.Stored(v.prefix).(map[string]any)
+	if stored == nil {
+		return ErrGone
+	}
+	entry := make(map[string]any, len(stored)+len(fields))
+	for name, value := range stored {
+		entry[name] = value
+	}
+	for name, value := range fields {
+		if value == nil {
+			delete(entry, name)
+		} else {
+			entry[name] = value
+		}
+	}
+	return joined.write(v.within, v.prefix, entry)
+}
+
 // Gives the entry under the key the name to, the last part of the key put in its place, as a person asks for it: through the guard that
 // owns the key, which checks it and may make the rename itself, else checked under its new name by the guard's Check and made as Move makes
 // it. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the settings as they are
@@ -86,7 +123,7 @@ func (c *Config) Rename(key, to string) error {
 				return err
 			}
 		case guard.Check != nil:
-			if err := guard.Check(c, key[:strings.LastIndex(key, ".")+1]+to, c.Get(key)); err != nil {
+			if err := guard.Check(c, key[:strings.LastIndex(key, ".")+1]+to, c.Raw(key)); err != nil {
 				return err
 			}
 		}
@@ -131,6 +168,11 @@ func (c *Config) Move(key, to string) error {
 	if err != nil {
 		return err
 	}
+	release, err := c.holding(store)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return store.rename(path, to, look.schema())
 }
 

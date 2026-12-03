@@ -41,7 +41,6 @@ type helpers struct {
 	credentials *credentials.Registry
 	models      *models.Models
 	sessions    *sessions.Registry
-	learned     *auxiliary.State
 }
 
 // The questions extensions ask the profile's helper models, for a manifest whose requests name models: the helper tasks they run on,
@@ -50,8 +49,7 @@ type helpers struct {
 func Register(host *extensions.Extensions, ax *auxiliary.Auxiliary, providers *provider.Registry, transports *transport.Registry,
 	accounts *credentials.Registry, catalog *models.Models, stores *sessions.Registry) {
 	ax.Register(tasks{})
-	h := helpers{tasks: &ax.Registry, providers: providers, transports: transports, credentials: accounts, models: catalog, sessions: stores,
-		learned: auxiliary.NewState()}
+	h := helpers{tasks: &ax.Registry, providers: providers, transports: transports, credentials: accounts, models: catalog, sessions: stores}
 	host.Register(extensions.Parts{Serve: []extensions.Answer{{Request: &protocolv1.Complete{}, Name: "complete", Grant: "models",
 		Noun:   "answers of your helper models",
 		Trust:  "Asks the profile's helper models questions, which spend the tokens of the providers they run on.",
@@ -89,7 +87,7 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 		return nil, err
 	}
 	client := &auxiliary.Client{Tasks: h.tasks, Config: asker.Config, Providers: h.providers, Transports: h.transports,
-		Credentials: h.credentials, State: h.learned, Scope: session}
+		Credentials: h.credentials, Scope: session}
 	// A call for a session shares the provider's caches as the session's own requests do, under the first session of its chain of summaries
 	if session != "" {
 		if store, err := h.sessions.Of(asker.Config); err == nil {

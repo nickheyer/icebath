@@ -138,12 +138,12 @@ func (s Standing) Hindrance() string {
 	return service.Title + " can't make " + noun + " until its account is connected."
 }
 
-// Uses the service of the name for things of the kind, the model it has kept as it was; the first service that is ready for no name. A
-// name no service of the kind has is refused in a person's words
+// Uses the service of the name for things of the kind, the model it has kept as it was; Automatic for auto, and for no name, which a
+// reset of the setting writes. A name no service of the kind has is refused in a person's words
 func (r *Registry) Choose(cfg *config.Config, kind Kind, name string) error {
 	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" {
-		return cfg.Set(kind.choice(), nil)
+	if name == "" || name == generationconfig.Auto {
+		return cfg.Set(kind.choice(), generationconfig.Auto)
 	}
 	if _, ok := r.Service(cfg, kind, name); !ok {
 		return fmt.Errorf("No %s service is called %s.", kind, name)
@@ -187,7 +187,8 @@ func (r *Registry) guard(cfg *config.Config) {
 				return true, r.Choose(cfg, kind, name)
 			}
 			used, _ := cfg.Expanded(name).(string)
-			if _, ok := r.Service(cfg, kind, strings.ToLower(strings.TrimSpace(used))); !ok {
+			used = strings.ToLower(strings.TrimSpace(used))
+			if _, ok := r.Service(cfg, kind, used); !ok && used != generationconfig.Auto {
 				return true, fmt.Errorf("No %s service is called %s.", kind, strings.TrimSpace(name))
 			}
 			return true, cfg.Set(key, name)

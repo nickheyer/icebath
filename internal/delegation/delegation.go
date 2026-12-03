@@ -35,14 +35,9 @@ type Task struct {
 
 // Where one task's subagent runs; every field left empty takes what the agent that delegated runs on
 type Route struct {
-	Model    string
+	Model string
+	// Provider of the profile, by its id
 	Provider string
-	// Endpoint of its own and its key and request format, for a model served outside the profile's providers
-	BaseURL string
-	// BaseURL as the settings it was read from write it, every ${NAME} kept, which is what is shown of it; empty when it is as BaseURL
-	Address string
-	APIKey  string
-	APIMode string
 	// Fields added to every request of the subagent
 	RequestOverrides map[string]any
 	// How hard it thinks, none turning reasoning off
@@ -50,18 +45,14 @@ type Route struct {
 	// Speed tier its requests ask for, such as fast, the task refused where the model on its route has none
 	ServiceTier string
 	// Speed its requests ask for where ServiceTier names none, such as the one the subagent settings give: normal speed where the model on
-	// its route has no such tier; empty for the speed of the chat that started it
+	// its route has no such tier; empty for the speed of the session that started it
 	Speed string
-	// Models it falls back to, each provider:model; nil takes delegation.fallback_providers, empty none
+	// Fallback models as provider:model, where nil takes the Fallbacks choice and empty means none
 	Fallbacks []string
 	// Profile whose own main model, keys, reasoning and fallbacks it runs on
 	Profile string
 	// Name of the route in the results, such as the name of a pool
 	Label string
-	// Program that answers for the subagent in place of a model server, one that speaks the Agent Client Protocol on its standard
-	// streams, and the arguments it is started with. Only what picks routes names one, never the tasks a model writes
-	Command string
-	Args    []string
 	// The backend runs the subagent its own way, such as on another agent program or a fleet of machines it reaches: the subagent runs
 	// on the provider route the run names, every field above left aside; nil for a subagent of the agent of icebath
 	Runs *Run
@@ -76,10 +67,15 @@ type Run struct {
 	Title   string
 }
 
-// The provider route a subagent the backend runs its own way runs on, its address shown as the run's title
+// The route a subagent the backend runs its own way runs on: no provider of the profile, its address shown as the run's title
 func (r Run) Route() provider.Route {
-	return provider.Route{Provider: r.Title, Spec: string(r.Mode), Model: r.Model, BaseURL: r.Address, Mode: r.Mode, Auth: provider.AuthNone,
-		Address: provider.Written{As: r.Title, Read: r.Address}}
+	return provider.Route{Model: r.Model, BaseURL: r.Address, Mode: r.Mode, Auth: provider.AuthNone, Address: provider.Written{As: r.Title, Read: r.Address}}
+}
+
+// The provider a subagent the backend runs its own way stands on, for what names where a session runs: none of the profile, shown by the
+// run's title
+func (r Run) Instance() provider.Instance {
+	return provider.Instance{Spec: provider.Spec{DisplayName: r.Title, Mode: r.Mode}, Address: provider.Written{As: r.Title, Read: r.Address}, Known: true}
 }
 
 // Parameter a backend adds to the tasks of delegate_task
@@ -127,7 +123,7 @@ func (b Backend) Settings(cfg *config.Config) map[string]any {
 
 // Task fields delegate_task owns, which no backend may declare as its own
 var Reserved = map[string]bool{"goal": true, "context": true, "index": true, "output_schema": true, "images": true, "group": true, "role": true,
-	"toolsets": true, "acp_command": true, "acp_args": true, "provider": true, "model": true, "base_url": true, "api_key": true, "api_mode": true}
+	"toolsets": true, "provider": true, "model": true}
 
 var parameterName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 

@@ -31,8 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often an icebath whose agents another icebath of this computer takes the requests of looks to listen at their address itself, and
-// how long a server that stops gets to end the requests under way
+// takeEvery pauses after a failed take, and closeWait bounds a stopping server.
 const (
 	takeEvery = 5 * time.Second
 	closeWait = 5 * time.Second
@@ -57,8 +56,7 @@ type seat struct {
 	Key     string `json:"key,omitempty"`
 }
 
-// The agents served at one host and port, each under a path of its own. This icebath listens at the address, or another of this computer
-// does and hands this one the requests of its agents through an inbox of this one, which looks every little while to listen itself
+// exchange serves agents at one address, listening there or taking requests through an inbox.
 type exchange struct {
 	owner *Agents
 	// Address as it was asked for, and as it was taken, which names the port picked when the one asked for was zero
@@ -80,7 +78,7 @@ type exchange struct {
 	// What the icebath that listens hands requests to while another does: the server, its address and the key it takes
 	inbox    *http.Server
 	box, key string
-	// Ends the looks to listen at the address
+	// Ends the wait to listen at the address
 	stop context.CancelFunc
 }
 
@@ -240,8 +238,7 @@ func (e *exchange) listen() error {
 	return nil
 }
 
-// Opens the inbox that the icebath listening at the address hands the requests of the agents served here to, and starts looking every
-// little while to listen at the address itself. The exchange new
+// lodge opens an inbox for requests passed on, and waits to listen at the address.
 func (e *exchange) lodge() error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -270,33 +267,39 @@ func (e *exchange) inboxed(w http.ResponseWriter, r *http.Request) {
 	e.ServeHTTP(w, r)
 }
 
-// Looks every little while to listen at the address, until this icebath does or no longer serves there
+// keep waits in the system for the address lock, then listens there itself.
 func (e *exchange) keep(ctx context.Context) {
-	ticker := time.NewTicker(takeEvery)
-	defer ticker.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if e.take() {
+		release, err := fsx.AwaitLock(ctx, filepath.Join(e.shared, "listener.lock"))
+		switch {
+		case err == nil:
+			// take releases the lock again if the wait was called off
+			if e.take(ctx, release) {
 				return
 			}
+		case ctx.Err() != nil:
+			return
+		default:
+			log.Debug().Str("address", e.said).Err(e.failed(e.said, err)).Msg("A2A could not wait for the address another icebath listens at")
+		}
+		// A failed wait or listen is tried again after a pause
+		pause := time.NewTimer(takeEvery)
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return
+		case <-pause.C:
 		}
 	}
 }
 
-// Listens at the address once no other icebath of this computer does, the requests of the agents served here then taken without the
-// inbox; whether this icebath listens now
-func (e *exchange) take() bool {
+// take listens at the address with its lock held, and says whether this icebath listens.
+func (e *exchange) take(ctx context.Context, release func()) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.listener != nil {
+	if e.listener != nil || ctx.Err() != nil {
+		release()
 		return true
-	}
-	release, free, err := fsx.TryLock(filepath.Join(e.shared, "listener.lock"))
-	if err != nil || !free {
-		return false
 	}
 	if err := e.listen(); err != nil {
 		release()
@@ -392,8 +395,7 @@ func (e *exchange) leave(a *agent) {
 	}
 }
 
-// Stops serving at the address: the looks to listen there end, the server and the inbox stop once the requests under way end or after a
-// few seconds, and the locks of the address are let go of
+// close ends the wait, the server and the inbox, and releases the address locks.
 func (e *exchange) close() {
 	e.mu.Lock()
 	if e.stop != nil {

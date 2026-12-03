@@ -148,10 +148,9 @@ func (s sections) Sections(values *config.Config) []config.Section {
 				{Key: secretsconfig.Of(name, secretsconfig.Override), Title: "Replace", About: "Replace values that your shell or keys file already set.",
 					Default: false},
 				{Key: secretsconfig.Of(name, secretsconfig.Timeout), Title: "Timeout", About: "How long loading may take before icebath goes on without it.",
-					Default: 2 * time.Minute, Zero: "2 minutes", Advanced: true},
-				{Key: secretsconfig.Of(name, asked), Title: "Variables", About: "The variables loaded from " + title + ".",
-					Help: "Leave it empty to load every variable it holds.", Default: []string{}, Entry: &config.Entry{Noun: "variable"},
-					Advanced: true},
+					Default: 2 * time.Minute, Min: config.Bound(time.Second), DefaultBelow: true, Advanced: true},
+				{Key: secretsconfig.Of(name, asked), Title: "Variables", About: "The variables loaded from " + title + ".", Default: []string{},
+					Empty: true, Entry: &config.Entry{Noun: "variable"}, Advanced: true},
 			}})
 	}
 	return out

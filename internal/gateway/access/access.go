@@ -31,11 +31,11 @@ const (
 	Channel = "channel"
 )
 
-// Origins of the sessions a person works in at this computer: the app, icebath chat at a terminal with one question or many, and a code
-// editor of theirs. A session of a subagent, of a schedule, of a chat app or of a program that names an origin of its own is none of them
+// Surfaces a person works in at this computer: the app, icebath chat at a terminal with one question or many, and a code editor of
+// theirs. A session a subagent, a schedule, a chat app or a program that names a surface of its own has now is none of them
 var local = []string{"", "tui", "cli", "oneshot", "local", "desktop", "acp"}
 
-// Whether a session of the origin is one a person works in at this computer, so a command typed in it is theirs rather than a chat app's
+// Whether a session the surface has is one a person works in at this computer, so a command typed in it is theirs rather than a chat app's
 func Local(source string) bool {
 	return slices.Contains(local, strings.ToLower(strings.TrimSpace(source)))
 }

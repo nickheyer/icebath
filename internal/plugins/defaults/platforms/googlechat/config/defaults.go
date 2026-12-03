@@ -19,8 +19,9 @@ func Register(cfg *config.Config) {
 		{Key: Subscription, Title: "Subscription", About: "The Pub/Sub subscription that Google puts what people write into.",
 			Help: "Its whole name, as projects/my-project/subscriptions/my-subscription, or its short name with Project set.", Default: "",
 			Env: []string{"GOOGLE_CHAT_SUBSCRIPTION_NAME", "GOOGLE_CHAT_SUBSCRIPTION"}},
-		{Key: Project, Title: "Project", About: "The Google Cloud project that the subscription is in.", Default: "",
-			Zero: "The service account's", Env: []string{"GOOGLE_CHAT_PROJECT_ID", "GOOGLE_CLOUD_PROJECT"}},
+		{Key: Project, Title: "Project", About: "The Google Cloud project that the subscription is in.",
+			Help: "Empty takes the project of the service account.", Default: "", Empty: true,
+			Env: []string{"GOOGLE_CHAT_PROJECT_ID", "GOOGLE_CLOUD_PROJECT"}},
 	}
 	// Google Chat shows no sign of writing of its own, so a message of these words stands for one until the reply takes its place
 	settings = append(settings, gatewayconfig.Common(Name, "Google Chat", gatewayconfig.Has{Words: true,
@@ -34,12 +35,12 @@ func Register(cfg *config.Config) {
 			Env: []string{"GOOGLE_CHAT_OAUTH_CLIENT_SECRET"}},
 		config.Setting{Key: EventsAudience, Title: "Posted for", About: "Who Google's posts are meant for, when it posts rather than queues.",
 			Help: "For a Chat app set to an HTTP endpoint: the address of the endpoint, or the number of the project, whichever the app " +
-				"is set to name.", Default: "", Zero: "Google posts nothing", Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_AUDIENCE"},
+				"is set to name.", Default: "", Empty: true, Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_AUDIENCE"},
 			Advanced: true},
 		config.Setting{Key: EventsListen, Title: "Webhook port", About: "The address and port of this computer that takes Google's posts.",
 			Help: "Google reaches only public addresses over https, so a tunnel or a proxy forwards to this one. With none, the API " +
 				"takes the posts at /api/platforms/googlechat/events.",
-			Default: "127.0.0.1:8649", Zero: "None", Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_LISTEN"}, Advanced: true},
+			Default: "127.0.0.1:8649", Empty: true, Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_LISTEN"}, Advanced: true},
 		config.Setting{Key: EventsPath, Title: "Webhook path", About: "The path of the address that Google posts to.",
 			Default: "/googlechat/events", Starts: []string{"/"}, Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_PATH"}, Advanced: true},
 		config.Setting{Key: EventsSigner, Title: "Posted by", About: "The service account that Google signs its posts as.",

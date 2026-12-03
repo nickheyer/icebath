@@ -345,8 +345,8 @@ func fallbackNote(failure string) string {
 
 // What the Local State file of a browser's user data folder says of its profiles, read when the file had the size and time kept
 type localState struct {
-	size int64
-	mod  time.Time
+	// Version of the file it was read from (fsx.Settled)
+	version string
 	// Profile folder the browser used last, empty when the file names none or does not read whole
 	last string
 	// Name the browser shows for each profile folder the file lists
@@ -362,17 +362,18 @@ var localStates = struct {
 // Most Local State files kept at once, more than the folders every browser may keep its data in
 const localStatesKept = 16
 
-// What the Local State file of the user data folder says, read again only when its size or time moved; nothing when it can't be read
+// What the Local State file of the user data folder says, read again only when its version moved, and on each read while the browser
+// changed it a moment ago; nothing when it can't be read
 func readLocalState(src string) localState {
 	path := filepath.Join(src, "Local State")
-	info, err := os.Stat(path)
-	if err != nil {
+	version, settled := fsx.Settled(path)
+	if version == "" {
 		return localState{}
 	}
 	localStates.mu.Lock()
 	kept, ok := localStates.read[path]
 	localStates.mu.Unlock()
-	if ok && kept.size == info.Size() && kept.mod.Equal(info.ModTime()) {
+	if ok && settled && kept.version == version {
 		return kept
 	}
 	raw, err := os.ReadFile(path)
@@ -380,7 +381,7 @@ func readLocalState(src string) localState {
 		return localState{}
 	}
 	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
-	state := localState{size: info.Size(), mod: info.ModTime(), names: map[string]string{}}
+	state := localState{version: version, names: map[string]string{}}
 	var used struct {
 		Profile struct {
 			LastUsed any `json:"last_used"`
@@ -399,6 +400,9 @@ func readLocalState(src string) localState {
 	json.Unmarshal(raw, &listed)
 	for folder, entry := range listed.Profile.Cache {
 		state.names[folder] = entry.Name
+	}
+	if !settled {
+		return state
 	}
 	localStates.mu.Lock()
 	if _, known := localStates.read[path]; !known && len(localStates.read) >= localStatesKept {
@@ -849,11 +853,11 @@ func dropSingletons(dst string) {
 func (r *registrant) snapshot(cfg *config.Config, browser string) (string, string) {
 	src := realDataDir(browser)
 	if src == "" || !fsx.IsDir(src) {
-		shown := "None"
+		where := ""
 		if src != "" {
-			shown = strconv.Quote(src)
+			where = " at " + strconv.Quote(src)
 		}
-		return "", "profile directory for '" + browser + "' was not found (" + shown + "). Launch that browser at least once, or ask the " +
+		return "", "profile directory for '" + browser + "' was not found" + where + ". Launch that browser at least once, or ask the " +
 			"user to turn off Profile in /browser."
 	}
 	source, failure := sourceProfile(cfg, src)
@@ -872,7 +876,7 @@ func (r *registrant) snapshot(cfg *config.Config, browser string) (string, strin
 		if sameSource {
 			dropSingletons(dst)
 			log.Info().
-				Msgf("real-profile: %s holds its profile lock, so the last snapshot in %s is reused (logins as of that copy)", browser, dst)
+				Msgf("real-profile: %s holds its profile lock, so the last snapshot in %s is reused (sign-ins as of that copy)", browser, dst)
 			return dst, ""
 		}
 		return "", lockedError(cfg, browser)

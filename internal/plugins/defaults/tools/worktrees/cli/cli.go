@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	worktreesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -122,11 +120,7 @@ func words(code string) string {
 	if text, ok := said[code]; ok {
 		return text
 	}
-	text := strings.ReplaceAll(code, "-", " ")
-	if text == "" {
-		return "Unknown"
-	}
-	return strs.Capital(text)
+	return strs.Capital(strings.ReplaceAll(code, "-", " "))
 }
 
 func printJSON(out io.Writer, value any) error {
@@ -162,8 +156,7 @@ func treesJSON(records []*worktreesv1.TreeRecord) []treeJSON {
 // Prints the audit of the trees under .worktrees, the trees registered elsewhere, the branches and the archives, as a table or JSON
 func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, c *common) error {
 	out := cmd.OutOrStdout()
-	audit, err := service.Audit(cmd.Context(), &worktreesv1.AuditRequest{Directory: c.directory(), OlderThan: c.olderThan(cmd),
-		Profile: picked.Picked(cmd.Context())})
+	audit, err := service.Audit(cmd.Context(), &worktreesv1.AuditRequest{Directory: c.directory(), OlderThan: c.olderThan(cmd)})
 	if err != nil {
 		return refused(cmd, err)
 	}
@@ -218,15 +211,15 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 		con.Say(strs.Count(len(archives), "archived worktree") + ". /worktree brings one back.")
 		var rows [][]string
 		for _, a := range archives {
-			age := "Unknown"
+			age := ""
 			if a.GetCreated() != nil {
 				age = strs.Rounded(time.Since(a.GetCreated().AsTime()))
 			}
-			why := cmp.Or(a.GetReason(), "Unknown")
+			why := a.GetReason()
 			if n := len(a.GetSkipped()); n > 0 {
-				why += ". " + strs.Count(n, "large untracked file") + " not saved"
+				why = strings.TrimPrefix(why+". ", ". ") + strs.Count(n, "large untracked file") + " not saved"
 			}
-			rows = append(rows, []string{a.GetName(), age, cmp.Or(a.GetBranch(), "No branch"), why})
+			rows = append(rows, []string{a.GetName(), age, a.GetBranch(), why})
 		}
 		con.Table([]string{"Archive", "Age", "Branch", "Why"}, rows)
 		con.Blank()
@@ -268,7 +261,7 @@ func list(cmd *cobra.Command, service worktreesv1connect.WorktreeServiceClient, 
 			} else if e.GetLocked() {
 				state = "Locked"
 			}
-			rows = append(rows, []string{e.GetPath(), cmp.Or(e.GetBranch(), "No branch"), state})
+			rows = append(rows, []string{e.GetPath(), e.GetBranch(), state})
 			stale = stale || e.GetMissing() && !e.GetLocked()
 		}
 		con.Table([]string{"Folder", "Branch", "State"}, rows)
@@ -330,7 +323,7 @@ func prune(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out, con := cmd.OutOrStdout(), cli.NewConsole(cmd)
 			response, err := service.Prune(cmd.Context(), &worktreesv1.PruneRequest{Directory: c.directory(), DryRun: dry, OlderThan: c.olderThan(cmd),
-				TreesOnly: treesOnly, BranchesOnly: branchesOnly, Sweep: true, Profile: picked.Picked(cmd.Context())})
+				TreesOnly: treesOnly, BranchesOnly: branchesOnly, Sweep: true})
 			if err != nil {
 				return refused(cmd, err)
 			}

@@ -1,7 +1,6 @@
 package credentials
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -94,7 +93,7 @@ func Register(registry *credentials.Registry, cfg *config.Config) {
 
 // Name the exchange of the account's GitHub token is kept by: the account's profile, then a hash of the token
 func (s *source) id(account credentials.Account, githubToken string) string {
-	return cmp.Or(account.Fields.Profile(), s.config.Profile()) + "/" + fingerprint(githubToken)
+	return account.Fields.Profile() + "/" + fingerprint(githubToken)
 }
 
 // File of the profile its exchanged tokens are kept in across runs, by a hash of the GitHub token each was exchanged for

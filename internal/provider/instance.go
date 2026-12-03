@@ -31,9 +31,11 @@ type Instance struct {
 	Known bool
 	// Models picked for it, every one it lists when empty
 	Models []string
+	// The model list offers none of its models, as its Models setting says with NoModels
+	Hidden bool
 	// Its address and default model as the person wrote them, every ${NAME} kept, each beside what Spec reads it as for use; and the models
-	// picked for it as written, item by item with Models: what is shown of it and what a change of them starts from. Its title is only
-	// ever shown, so Spec holds it as written
+	// picked for it as written, item by item with Models, or for a hidden provider NoModels and the models kept for when it is listed
+	// again: what is shown of it and what a change of them starts from. Its title is only ever shown, so Spec holds it as written
 	Address, Model Written
 	Listed         []string
 	// Account in use, empty while it has none: the one the profile holds it to, else the first the way it chooses would take. The name of
@@ -141,22 +143,26 @@ func (r *Registry) First(cfg *config.Config, kind string) (Instance, bool) {
 	return found[0], true
 }
 
-// Provider of the profile with the name, or the first of the kind with it as a name or alias
-func (r *Registry) Instance(cfg *config.Config, name string) (Instance, bool) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	if config.Named(name) && providers(cfg).View(name).Exists() {
-		return r.instance(cfg, cfg.Reading(), name), true
+// Provider of the profile with the id. Settings and sessions name a provider by its id alone
+func (r *Registry) Instance(cfg *config.Config, id string) (Instance, bool) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if !config.Named(id) || !providers(cfg).View(id).Exists() {
+		return Instance{}, false
 	}
-	spec, ok := r.Spec(name)
+	return r.instance(cfg, cfg.Reading(), id), true
+}
+
+// Provider of the profile a person's typed text names: its id, else the first provider of the kind the text names or is an alias of.
+// What takes typed text keeps the id this gives, never the text
+func (r *Registry) Named(cfg *config.Config, text string) (Instance, bool) {
+	if instance, ok := r.Instance(cfg, text); ok {
+		return instance, true
+	}
+	spec, ok := r.Spec(text)
 	if !ok {
 		return Instance{}, false
 	}
-	for _, instance := range r.Instances(cfg) {
-		if instance.Spec.Name == spec.Name {
-			return instance, true
-		}
-	}
-	return Instance{}, false
+	return r.First(cfg, spec.Name)
 }
 
 // Provider of the profile with the key, its settings read through the reading of the profile and kept as the settings given
@@ -164,7 +170,7 @@ func (r *Registry) instance(cfg, reading *config.Config, id string) Instance {
 	settings := providers(cfg).View(id).Within()
 	read := providers(reading).View(id).Within()
 	kind, _ := read.Stored(providerconfig.Type).(string)
-	spec, known := r.exact(kind)
+	spec, known := r.named(kind)
 	if !known {
 		spec = Spec{Name: kind}
 	}
@@ -182,6 +188,9 @@ func (r *Registry) instance(cfg, reading *config.Config, id string) Instance {
 	}
 	instance := Instance{ID: id, Spec: spec, Known: known, Models: read.GetStringSlice(providerconfig.Models), Address: address, Model: model,
 		Listed: cast.ToStringSlice(read.Written(providerconfig.Models)), Own: own, Settings: settings}
+	if slices.Contains(instance.Models, providerconfig.NoModels) {
+		instance.Models, instance.Hidden = nil, true
+	}
 	accounts := read.View(providerconfig.Accounts)
 	instance.Accounts = ordered(accounts)
 	instance.Account = read.GetString(providerconfig.Account)
@@ -206,11 +215,6 @@ func ordered(accounts config.View) []string {
 		return cmp.Compare(accounts.View(a).GetInt(providerconfig.Priority), accounts.View(b).GetInt(providerconfig.Priority))
 	})
 	return names
-}
-
-// Spec of the kind with exactly the name
-func (r *Registry) exact(name string) (Spec, bool) {
-	return r.named(name)
 }
 
 // Values a setting naming a provider of the profile of cfg may take, read each time they are shown
@@ -260,7 +264,7 @@ func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Ins
 }
 
 // Fields an account keeps beside its credential, which connecting it again leaves as they are
-var standing = []string{providerconfig.Title, providerconfig.Priority, providerconfig.InRotation, providerconfig.Requests, providerconfig.Used}
+var standing = []string{providerconfig.Title, providerconfig.Priority, providerconfig.InRotation}
 
 // Keeps a credential in an account of the provider, written whole with the provider in one write so that no account stands without the
 // credential that makes it one. The account named takes it in place of the credential it kept and of the limits it ran into, its title,
@@ -419,9 +423,10 @@ func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (R
 	return removed, err
 }
 
-// Removes an account of the provider, with everything it keeps, in one write with the provider's choice of account: the one in use from
-// then on is the first left whose credential still works. The variable it read its key from is cleared from the profile's .env too, unless
-// another account reads it; then every setting and everything else that named the account is cleared
+// Removes an account of the provider, with everything it keeps, in one write with the provider's choice of account: a provider that always
+// used it tries every account in order again, or takes turns when some of the accounts left take turns. The variable it read its key from
+// is cleared from the profile's .env too, unless another account reads it; then every setting and everything else that named the account
+// is cleared
 func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, name string) (Removed, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -429,14 +434,15 @@ func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, na
 	}
 	linked := strings.TrimSpace(instance.AccountFields(name).GetString(providerconfig.KeyEnv))
 	err := r.rewrite(instance, func(kept map[string]any) error {
-		delete(table(kept, providerconfig.Accounts), name)
+		accounts := table(kept, providerconfig.Accounts)
+		delete(accounts, name)
 		if kept[providerconfig.Account] != name {
 			return nil
 		}
 		delete(kept, providerconfig.Account)
-		for _, other := range instance.Accounts {
-			if status, _ := instance.AccountFields(other).Get(providerconfig.Status).(map[string]any); other != name && status["state"] != "dead" {
-				kept[providerconfig.Account] = other
+		for other := range accounts {
+			if marked, _ := table(accounts, other)[providerconfig.InRotation].(bool); marked {
+				kept[providerconfig.Account] = providerconfig.Rotation
 				break
 			}
 		}
@@ -787,8 +793,8 @@ func (s Spec) Keyed() bool {
 }
 
 // A provider of the profile as the settings file keeps it, read without looking through any section, as sections made of the profile's
-// providers are: its key, the kind it is of with that kind's spec, the name it is shown by, and the model used when no other is picked, the
-// one written for it, else the first model it offers, else the one its kind starts with
+// providers are: its key, the kind it is of with that kind's spec, the name it is shown by, and the model written for it, else the one its
+// kind starts with, else the first of the kind's own models, as the one default-model rule starts
 type Kept struct {
 	ID, Kind, Label, Model string
 	Spec                   Spec
@@ -801,13 +807,14 @@ func (r *Registry) Kept(values *config.Config) []Kept {
 	for _, id := range all.Names() {
 		settings := all.View(id)
 		kind, _ := settings.Stored(providerconfig.Type).(string)
-		spec, _ := r.exact(kind)
+		spec, _ := r.named(kind)
 		title, _ := settings.Stored(providerconfig.Title).(string)
 		model, _ := settings.Stored(providerconfig.DefaultModel).(string)
-		if offered, _ := settings.Stored(providerconfig.Models).([]any); strings.TrimSpace(model) == "" && len(offered) > 0 {
-			model, _ = offered[0].(string)
+		first := ""
+		if len(spec.StaticModels) > 0 {
+			first = spec.StaticModels[0]
 		}
-		kept = append(kept, Kept{ID: id, Kind: kind, Label: shown(spec, id, title), Model: cmp.Or(strings.TrimSpace(model), spec.DefaultModel),
+		kept = append(kept, Kept{ID: id, Kind: kind, Label: shown(spec, id, title), Model: cmp.Or(strings.TrimSpace(model), spec.DefaultModel, first),
 			Spec: spec})
 	}
 	slices.SortStableFunc(kept, func(a, b Kept) int {

@@ -92,7 +92,7 @@ func (l *Loops) Heartbeat(ctx context.Context, cfg *config.Config, session, argu
 }
 
 // Sets a loop on the session in place of the one it had: on the interval, at its own pace for none, for the runs given, none for no end,
-// until the condition holds when one is given. Its first wakeup goes at once. What the chat is told of it
+// until the condition holds when one is given. Its first wakeup goes at once. What the session is told of it
 func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string, interval time.Duration, prompt string, times int,
 	until string) (string, error) {
 	if err := l.owned(ctx, cfg, session); err != nil {
@@ -126,7 +126,7 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 	}
 	lines := []string{"The loop is set, " + loop.cadence() + ": " + loop.Prompt}
 	if replacing {
-		lines = append(lines, "It takes the place of the loop this chat had.")
+		lines = append(lines, "It takes the place of the loop this session had.")
 	}
 	if raised {
 		lines = append(lines, "The interval was raised to the shortest a loop takes, "+
@@ -146,11 +146,11 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 	if loop.Until != "" {
 		lines = append(lines, "It ends once this holds: "+loop.Until+".")
 	}
-	lines = append(lines, "The first wakeup goes once the chat is idle. /loop status, /loop pause, /loop resume and /loop stop control it.")
+	lines = append(lines, "The first wakeup goes once the session is idle. /loop status, /loop pause, /loop resume and /loop stop control it.")
 	return strings.Join(lines, "\n"), nil
 }
 
-// Sets a heartbeat on the session in place of the one it had, coming back each time the chat sits idle for the interval. What the chat is
+// Sets a heartbeat on the session in place of the one it had, coming back each time the session sits idle for the interval. What the session is
 // told of it
 func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session string, interval time.Duration, prompt string) (string, error) {
 	if err := l.owned(ctx, cfg, session); err != nil {
@@ -173,9 +173,9 @@ func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session st
 	if err != nil {
 		return "", err
 	}
-	said := "The heartbeat is set. It comes back each time the chat sits idle for " + strs.Span(interval) + ", with: " + beat.Prompt
+	said := "The heartbeat is set. It comes back each time the session sits idle for " + strs.Span(interval) + ", with: " + beat.Prompt
 	if replacing {
-		said += "\nIt takes the place of the heartbeat this chat had."
+		said += "\nIt takes the place of the heartbeat this session had."
 	}
 	return said, nil
 }

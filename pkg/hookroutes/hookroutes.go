@@ -26,7 +26,7 @@ type Route struct {
 	// What a webhook of the name has, as its fields write it
 	Description, Kind, Secret, Scheme, Prompt, Deliver, CronJob, Script, Filters, CoalesceKey string
 	Unsigned, DeliverOnly, Restricted, Enabled, ResourceData                                  bool
-	Events, Skills, Toolsets, Resources, Changes                                              []string
+	Events, Skills, Toolsets, Resources, Changes, Writable                                    []string
 	CoalesceWindow, CoalesceMaxWait                                                           float64
 	// The secret came from the shared one, the route setting none of its own
 	Shared bool
@@ -73,7 +73,7 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		r.Unsigned, r.DeliverOnly, r.Restricted = read.truth("unsigned", false), read.truth("deliver_only", false), read.truth("restricted", false)
 		r.Enabled, r.ResourceData = read.truth("enabled", true), read.truth("resource_data", false)
 		r.Events, r.Skills, r.Toolsets = read.list("events"), read.list("skills"), read.list("toolsets")
-		r.Resources, r.Changes = read.list("resources"), read.list("changes")
+		r.Resources, r.Changes, r.Writable = read.list("resources"), read.list("changes"), read.list("writable")
 		r.CoalesceWindow, r.CoalesceMaxWait = read.number("coalesce_window"), read.number("coalesce_max_wait")
 		// alpha's coalesce block, key, window_seconds and max_wait_seconds, taken where the route writes it so
 		if block, ok := fields["coalesce"].(map[string]any); ok {

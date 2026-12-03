@@ -11,9 +11,9 @@ service ReferencesService {
 }
 
 message CompleteRequest {
-  // Profile the session runs on, the one of the window for none
+  // Profile the session runs on, the one of the terminal for none
   string profile = 1;
-  // Session the prompt is of, empty for a chat whose session is not made yet
+  // Session the prompt is of, empty for a window whose session is not made yet
   string session_id = 2;
   // Word typed, from its @ to the cursor, such as @file:src/ma
   string word = 3;

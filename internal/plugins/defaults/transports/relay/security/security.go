@@ -34,8 +34,9 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 		out = append(out, security.Finding{Key: "remote", Severity: security.High, Title: "Other computers reach the relay of your sign-ins",
 			About: "The relay takes requests at " + standing.Address + ", which other computers reach, and its keys cross the network " +
 				"without TLS, so anyone who sees one uses your providers' subscriptions as you.",
-			Fix:     "Set Address under Relay to 127.0.0.1:8645 and turn Other computers off, and reach it from elsewhere through a tunnel of TLS.",
-			Repairs: "Sets Address under Relay to 127.0.0.1:8645 and turns Other computers off.",
+			Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + " and turn Other computers off, and reach it from elsewhere " +
+				"through a tunnel of TLS.",
+			Repairs: "Sets Address under Relay to " + relayconfig.DefaultAddress + " and turns Other computers off.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(relayconfig.Address, relayconfig.DefaultAddress); err != nil {
 					return "", err

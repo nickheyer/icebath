@@ -25,7 +25,7 @@ var questionKeys = []keys.Action{
 	{ID: "agent.question.type", Context: questionContext, Label: "type answer", Doc: "Type your own answer in the message box", Default: []string{"o"}},
 }
 
-// Questions the agent waits on, asked in the chat in place of the prompt: one question open at a time among the others, its choices picked
+// Questions the agent waits on, asked in the window in place of the prompt: one question open at a time among the others, its choices picked
 // with the arrows and enter or their number, an answer of one's own typed in the prompt
 type inquiry struct {
 	chat   *chat
@@ -65,7 +65,7 @@ func (q *inquiry) Contexts() []string        { return []string{questionContext} 
 func (q *inquiry) ClosesItself() bool        { return true }
 func (q *inquiry) FitIn(w, h int) (int, int) { return w, min(len(q.lines(w)), h) }
 
-// Where the questions stand over everything, their chat open nowhere: they came up by themselves, so they hold their answer keys back a
+// Where the questions stand over everything, their window open nowhere: they came up by themselves, so they hold their answer keys back a
 // moment after they appear and while typing goes on, they stay through a click elsewhere until answered, and the wheel turned beside them
 // scrolls the window under the pointer, as alpha's prompts do
 func (q *inquiry) Guarded() bool     { return true }
@@ -355,6 +355,10 @@ func (q *inquiry) View(w, h int) string {
 // Shows the questions the agent waits on in place of the prompt, keeping the one in view as answers come in, and takes them away once settled
 func (c *chat) inquire() tea.Cmd {
 	set := c.log.questions
+	// A window that may not write its session answers nothing for it: the terminal that runs the session asks there
+	if c.readOnly() {
+		set = nil
+	}
 	if set == nil && c.typing != nil {
 		c.typing, c.composer.Hint = nil, c.hint()
 	}
@@ -404,15 +408,18 @@ func (c *chat) untype() tea.Cmd {
 
 // Locks an answer to one question, none skipping it
 func (c *chat) respond(set, question string, values []string) tea.Cmd {
+	if c.readOnly() {
+		return nil
+	}
 	id, on := c.id, c.on()
-	sending := c.await("Sending your answer…")
+	sending := c.await("Sending your answer...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := c.desk.agents.Answer(c.kit.Env.Ctx, &agentv1.AnswerRequest{SessionId: id, Id: set, QuestionId: question, Answer: &agentv1.Answer{Values: values},
 			Profile: on})
 		return func() tea.Cmd {
 			sending()
 			if err != nil {
-				c.log.note("**Your answer was not sent.** " + tui.Reason(err))
+				c.log.note(failed("Your answer was not sent.", err))
 			}
 			return nil
 		}
@@ -421,14 +428,17 @@ func (c *chat) respond(set, question string, values []string) tea.Cmd {
 
 // Dismisses the questions, the answers locked so far kept
 func (c *chat) dismiss(set string) tea.Cmd {
+	if c.readOnly() {
+		return nil
+	}
 	id, on := c.id, c.on()
-	dismissing := c.await("Dismissing the questions…")
+	dismissing := c.await("Dismissing the questions...")
 	return tui.Async(func() func() tea.Cmd {
 		_, err := c.desk.agents.Dismiss(c.kit.Env.Ctx, &agentv1.DismissRequest{SessionId: id, Id: set, Profile: on})
 		return func() tea.Cmd {
 			dismissing()
 			if err != nil {
-				c.log.note("**The questions are still open.** " + tui.Reason(err))
+				c.log.note(failed("The questions are still open.", err))
 			}
 			return nil
 		}

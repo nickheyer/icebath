@@ -25,7 +25,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after the command as words of a chat, for who typed them where: a person a chat app limits only reads, and what writes
+// Runs the words after the command as words typed in a session, for who typed them where: a person a chat app limits only reads, and what writes
 // over what icebath keeps runs only in a session of the terminal app at this computer. A usage error is the answer itself
 func (c commands) run(command string) func(ctx context.Context, call *slash.Call) (string, error) {
 	return func(ctx context.Context, call *slash.Call) (string, error) {

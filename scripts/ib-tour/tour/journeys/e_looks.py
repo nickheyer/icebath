@@ -1,12 +1,9 @@
-"""How the app looks: every style it can wear, on a chat, on a dialog and on the palette."""
-
 from . import journey
 from ..explore import row_name
 from ..world import LIVED
 
 
 def choices(trip, slash):
-    """Names of the rows the picker a slash command opens lists, in order."""
     trip.app.clear()
     trip.app.slash(slash)
     names = []
@@ -29,7 +26,6 @@ def choices(trip, slash):
 
 
 def choose(trip, slash, index):
-    """Takes the row at the index of the picker a slash command opens."""
     trip.app.clear()
     trip.app.slash(slash)
     trip.session.press("home")
@@ -47,12 +43,33 @@ def styles(trip):
     for index, name in enumerate(choices(trip, "/style")):
         choose(trip, "/style", index)
         trip.did(f"/style, choose {name}")
-        trip.shot(f"{name} chat", f"A chat in the style {name}", calm=True)
+        trip.shot(f"{name} session", f"A session in the style {name}", calm=True)
         trip.slash("/settings")
         trip.shot(f"{name} dialog", f"A dialog in the style {name}")
         trip.app.clear()
-        trip.session.press("alt+space")
+        trip.session.press("ctrl+g")
         trip.app.look()
-        trip.did("alt+space")
+        trip.did("ctrl+g")
         trip.shot(f"{name} palette", f"The palette in the style {name}")
         trip.app.clear()
+
+
+@journey("setting inputs", "settings", base=LIVED)
+def inputs(trip):
+    trip.app.clear()
+    trip.slash("/settings Start at")
+    trip.shot("found", "Settings found by their words")
+    if trip.row("Start at"):
+        trip.press("enter")
+        trip.shot("share", "A share opens in percent, its value selected")
+        trip.type("60")
+        trip.shot("share typed", "A key typed replaces the value selected")
+        trip.press("esc")
+    trip.app.clear()
+    trip.slash("/settings Fallback models")
+    if trip.row("Fallback models"):
+        trip.press("enter")
+        trip.shot("list", "A list setting opens the list control")
+        trip.press("enter")
+        trip.shot("list add", "Adding an item picks it with the picker of its kind")
+    trip.app.clear()

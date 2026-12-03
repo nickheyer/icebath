@@ -23,12 +23,12 @@ func Register(registry *slash.Slash, cfg *config.Config, l *languages.Languages,
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "language", Usage: "[language|auto]", Help: "Choose the language icebath speaks in this chat",
+	return []slash.Command{{Name: "language", Usage: "[language|auto]", Help: "Choose the language icebath speaks in this session",
 		Run: c.language}}
 }
 
-// /language in a chat: alone, the language the chat speaks and those there are; with a language, the chat speaks it from then on, its
-// session keeping the choice; auto has it follow the profile and the person again
+// /language alone shows the session's language and the ones there are; with a language the session speaks it from then on; auto has it
+// follow the profile and the person again
 func (c commands) language(ctx context.Context, call *slash.Call) (string, error) {
 	said, cfg := lang.Of(ctx), call.Config
 	value := strings.TrimSpace(call.Argument)
@@ -37,7 +37,7 @@ func (c commands) language(ctx context.Context, call *slash.Call) (string, error
 		for _, id := range c.languages.Ids(cfg) {
 			names = append(names, c.languages.Language(cfg, id).Endonym()+" "+id)
 		}
-		return said.T("This chat speaks %s. The languages are %s. Type /language and one of them to change it, or /language auto to "+
+		return said.T("This session speaks %s. The languages are %s. Type /language and one of them to change it, or /language auto to "+
 			"follow the profile.", said.Endonym(), said.List(names...)), nil
 	}
 	store, err := c.sessions.Current()
@@ -48,21 +48,20 @@ func (c commands) language(ctx context.Context, call *slash.Call) (string, error
 	if err != nil {
 		return "", err
 	}
-	overrides := sessions.OverridesOf(session)
 	if strings.EqualFold(value, "auto") || strings.EqualFold(value, "automatic") {
-		if err := store.Update(ctx, call.SessionID, overrides.Merge(map[string]any{languagesconfig.Use: nil}, nil).Change()); err != nil {
+		if _, err := store.Configure(ctx, call.SessionID, map[string]any{languagesconfig.Use: nil}, nil, false); err != nil {
 			return "", err
 		}
 		spoken := c.languages.For(c.config.In(session.GetProfile()))
-		return spoken.T("This chat follows the language of the profile again: %s.", spoken.Endonym()), nil
+		return spoken.T("This session follows the language of the profile again: %s.", spoken.Endonym()), nil
 	}
 	id, ok := c.languages.Resolve(cfg, value)
 	if !ok {
 		return "", lang.Errorf("icebath has no language %s. Type /language to see those it has.", value)
 	}
-	if err := store.Update(ctx, call.SessionID, overrides.Merge(map[string]any{languagesconfig.Use: id}, nil).Change()); err != nil {
+	if _, err := store.Configure(ctx, call.SessionID, map[string]any{languagesconfig.Use: id}, nil, false); err != nil {
 		return "", err
 	}
 	spoken := c.languages.Language(cfg, id)
-	return spoken.T("This chat speaks %s from now on.", spoken.Endonym()), nil
+	return spoken.T("This session speaks %s from now on.", spoken.Endonym()), nil
 }

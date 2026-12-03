@@ -188,7 +188,7 @@ func (c *compressor) abort(skipped int, scan handoffScan) bool {
 	}
 	c.dropped, c.fallbackUsed, c.aborted = 0, false, true
 	class, message := "summary_generation_aborted", "Summary generation failed — aborting compression (compression.abort_on_summary_failure=true). %s "+
-		"preserved unchanged. Conversation is frozen until the next /compress or /new."
+		"preserved unchanged. The session is frozen until the next /compress or /new."
 	if terminal != nil {
 		class, message = terminal.class, terminal.message
 	}

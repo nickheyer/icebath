@@ -45,11 +45,11 @@ func positive(v any) (int, bool) {
 	return n, ok && n > 0
 }
 
-// Text of a value as Python prints it
+// show writes a value the way Python prints it, and a missing value as empty text.
 func show(v any) string {
 	switch t := v.(type) {
 	case nil:
-		return "None"
+		return ""
 	case string:
 		return t
 	case bool:

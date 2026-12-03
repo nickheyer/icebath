@@ -111,7 +111,7 @@ func (p *page) webhookState(webhook *hooksv1.Webhook) []string {
 	case webhook.GetSigned():
 		lines = []string{said + ", each signed with your secret."}
 	case webhook.GetUnsigned() != "":
-		lines = []string{said + ".", render.Warm("Its posts are not signed, because "+webhook.GetUnsigned()+".", t)}
+		lines = []string{render.Warm("It posts nothing, because "+webhook.GetUnsigned()+". Set it in the profile's .env.", t)}
 	default:
 		lines = []string{said + ". Its posts are not signed."}
 	}
@@ -146,7 +146,7 @@ func (p *page) testWebhook(key string) tea.Cmd {
 	if webhook == nil {
 		return nil
 	}
-	p.hub.Busy("Posting a sample to " + webhook.GetUrl() + "…")
+	p.hub.Busy("Posting a sample to " + webhook.GetUrl() + "...")
 	return tui.Call(p.hub, func() (*hooksv1.TestWebhookResponse, error) {
 		return p.service.TestWebhook(p.kit.Env.Ctx, &hooksv1.TestWebhookRequest{Profile: p.profile, Key: key})
 	}, func(response *hooksv1.TestWebhookResponse) tea.Cmd {

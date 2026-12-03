@@ -128,7 +128,7 @@ func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
 		case refusal != "":
 			refuse(fmt.Sprintf("%s was not sent: %s", named, refusal))
 		default:
-			if refusal = g.Unsendable(cfg, path); refusal != "" {
+			if refusal = g.barred(cfg, path); refusal != "" {
 				refuse(fmt.Sprintf("%s was not sent: %s", named, refusal))
 				break
 			}
@@ -200,13 +200,36 @@ type progress struct {
 	// What the message was posted with above and below its text, such as the model's thinking and the line that says what answered
 	Above string `json:"above,omitempty"`
 	Below string `json:"below,omitempty"`
+	// The copies of the files of this computer the post sends, checked as they were made, by the path of the file the reply named, which a
+	// later try sends in place of making them again
+	Copies map[string]string `json:"copies,omitempty"`
 }
 
 // Posts the Markdown as post does, each message saying what it is of the session's doing: its answer, something written on the way to
 // one, or something told beside the reply, and carrying the people its words call. What reached the chat in an earlier try is left out,
 // and how far this one got is given back, so a post that fails partway goes on later where it stopped. The messages after the first
-// quote the message answered as the app's quoting setting says, and a post that starts a thread, such as one in a forum, goes on in it
+// quote the message answered as the app's quoting setting says, and a post that starts a thread, such as one in a forum, goes on in it.
+// Each file of this computer goes as the copy of its bytes that was checked (sealFiles), never the file itself; the copies go once the post
+// is done or failed for good, and a post an earlier try of which is taken up again keeps them for its next try
 func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown string, how sending, spoken ...File) (Sent, progress, error) {
+	text, named := g.media(link.Config, markdown)
+	// What the chat is told it has of the files is the files as they were before any of their bytes were read to be sent
+	before := sentFilesOf(link.Config, named)
+	sealed := g.sealFiles(link.Config, named, how.from.Copies)
+	how.from.Copies = sealed.copies
+	sent, made, err := g.postSealed(ctx, link, chat, text, named, sealed, before, how, spoken...)
+	var refusal *Refusal
+	keep := err != nil && !errors.As(err, &refusal) && how.from.Message != 0
+	g.unseal(link.Config, sealed, keep)
+	if !keep {
+		made.Copies = nil
+	}
+	return sent, made, err
+}
+
+// Posts the text and the files of a reply as posts does, the files as sealFiles made them
+func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text string, named []File, sealed sealedFiles, before sentFiles,
+	how sending, spoken ...File) (Sent, progress, error) {
 	made := how.from
 	conn, err := link.connection()
 	if err != nil {
@@ -217,11 +240,10 @@ func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown str
 	if made.Thread != "" && chat.Thread == "" {
 		chat.Thread = made.Thread
 	}
-	text, named := g.media(link.Config, markdown)
 	// The voice messages among what is sent are of the kind the app plays as one, a reply read aloud being one whatever it was read into
 	spoken, drop := g.voiceNotes(ctx, link, spoken, true)
 	defer drop()
-	files, drop := g.voiceNotes(ctx, link, named, false)
+	files, drop := g.voiceNotes(ctx, link, sealed.files, false)
 	defer drop()
 	parts := link.split(text)
 	calls := g.calls(ctx, link, chat, text)
@@ -338,6 +360,12 @@ func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown str
 		if i < made.Files {
 			continue
 		}
+		// A file held back as its copy was made goes alone in its message, which tells why in its place
+		if why, ok := sealed.withheld[bundle[0].Path]; ok && len(bundle) == 1 {
+			refused(bundle[0], Refuse(errors.New(why)))
+			made.Files = i + 1
+			continue
+		}
 		switch err := send(Outgoing{Files: bundle, Reply: quote()}); {
 		case err == nil:
 			delivered = append(delivered, reachedOf(bundle, files, named)...)
@@ -362,7 +390,7 @@ func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown str
 	// The chat has the files now, which an answer there that names one bare does not send again while it is as it was; one person alone
 	// having them is not the chat
 	if !how.private {
-		g.remember(ctx, link, place, delivered, false)
+		g.remember(ctx, link, place, before.reached(delivered))
 	}
 	return sent, made, nil
 }

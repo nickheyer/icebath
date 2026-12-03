@@ -225,9 +225,6 @@ func (p *page) storeCells(name string, r storeRow) []string {
 	case setup:
 		return []string{"Set up", opens, ""}
 	case variables:
-		if len(source.GetBindings()) == 0 {
-			return []string{"Variables", opens, "None"}
-		}
 		return []string{"Variables", opens, strs.Count(len(source.GetBindings()), "variable")}
 	case fetch:
 		return []string{"Fetch now", "", ""}
@@ -340,7 +337,7 @@ func (p *page) fetched(source *secretsv1.Source) []string {
 // Fetches every store again, saying what this store set
 func (p *page) fetchNow(source *secretsv1.Source) tea.Cmd {
 	name, label := source.GetName(), source.GetLabel()
-	p.hub.Busy("Fetching from " + label + "…")
+	p.hub.Busy("Fetching from " + label + "...")
 	return tui.Call(p.hub, func() (*secretsv1.SourcesResponse, error) {
 		return p.service.Reload(p.kit.Env.Ctx, &secretsv1.ReloadRequest{Profile: p.profile})
 	}, func(response *secretsv1.SourcesResponse) tea.Cmd {
@@ -457,7 +454,7 @@ func (p *page) previewPage(source *secretsv1.Source) tea.Cmd {
 		Hints:   func(*cards.List, int) []wm.Hint { return []wm.Hint{{Action: "hub.use", Label: "fetch"}} },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Fetching from " + label + "…")
+				p.hub.Busy("Fetching from " + label + "...")
 				return tui.Call(p.hub, func() (*secretsv1.PreviewResponse, error) {
 					return p.service.Preview(p.kit.Env.Ctx, &secretsv1.PreviewRequest{Profile: p.profile, Name: name, Apply: true})
 				}, func(done *secretsv1.PreviewResponse) tea.Cmd {

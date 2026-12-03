@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"go.yaml.in/yaml/v3"
 
@@ -19,27 +18,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folders every new profile has from the start
-var layout = []string{"memories", "sessions", "skills", "styles", "logs", "plans", "workspace", "cron", "home"}
+// Folders every new profile has from the start: those read before anything writes them, such as the home its commands start in. Every other
+// folder is made by the feature that writes it, as it first writes
+var layout = []string{"memories", "skills", "styles", "logs", "home"}
 
 // Files a clone of a profile's settings copies when the source has them
 var cloneFiles = []string{"config.yaml", ".env", "SOUL.md", "memories/MEMORY.md", "memories/USER.md"}
 
 // Entries at the top of a profile a full clone never copies: its history and what it keeps of its runs
-var history = map[string]bool{"state.db": true, "state.db-wal": true, "state.db-shm": true, "sessions": true, "backups": true, "state-snapshots": true,
-	"checkpoints": true, "cron": true, "webhooks": true, "loops": true, "runs": true, "webapp": true}
+var history = map[string]bool{"state.db": true, "state.db-wal": true, "state.db-shm": true, "shell-output": true, "backups": true,
+	"state-snapshots": true, "checkpoints": true, "cron": true, "webhooks": true, "loops": true, "runs": true, "webapp": true}
 
-// Files a full clone drops so the copy never attaches to what the source runs
-var runtimeFiles = []string{"gateway.pid", "gateway_state.json", "processes.json", "bot-desktop/launcher.pid", "bot-desktop/env", "bot-desktop/rfb.sock",
+// Files and folders a full clone drops so the copy never attaches to what the source runs
+var runtimeFiles = []string{"gateway.pid", "gateway_state.json", "jobs", "bot-desktop/launcher.pid", "bot-desktop/env", "bot-desktop/rfb.sock",
 	"bot-desktop/lease.json", "bot-desktop/lease.lock", "bot-desktop/browser-profile/DevToolsActivePort", "bot-desktop/browser-profile/SingletonLock",
 	"bot-desktop/browser-profile/SingletonCookie", "bot-desktop/browser-profile/SingletonSocket"}
 
 // File in a profile's folder that keeps bundled skills out of it
 const noSkillsMarker = ".no-bundled-skills"
-
-// What a new profile's .env starts as
-const placeholderEnv = "# Per-profile secrets for this icebath profile.\n# API keys and tokens set here override the shell environment.\n" +
-	"# Behavioral settings belong in config.yaml, not here.\n"
 
 // Everything a create can be asked for, the zero value a fresh profile taking the keys, sign-ins and model of the profile it is made from
 type Request struct {
@@ -112,21 +108,9 @@ func refuseRequest(r Request) error {
 	return nil
 }
 
-// Lock of the creates of one name, held while its staging folder is in use
-func (p *Profiles) creating(name string) func() {
-	p.mu.Lock()
-	lock := p.making[name]
-	if lock == nil {
-		lock = &sync.Mutex{}
-		p.making[name] = lock
-	}
-	p.mu.Unlock()
-	lock.Lock()
-	return lock.Unlock
-}
-
 // Makes a profile in a hidden staging folder published with one rename, then has every feature do its part for it; only the make itself
-// fails it, what a feature could not do coming back as a warning
+// fails it, what a feature could not do coming back as a warning. Every act on profiles of every process waits for it, so no two makes of
+// one name and no rename to that name meet
 func (p *Profiles) Create(r Request) (Made, error) {
 	if err := refuseRequest(r); err != nil {
 		return Made{}, err
@@ -138,14 +122,27 @@ func (p *Profiles) Create(r Request) (Made, error) {
 	if canon == Default {
 		return Made{}, &ValueError{fmt.Sprintf("There is a profile named default already, the built-in one in %s. Pick another name.", p.Dir(Default))}
 	}
-	defer p.creating(canon)()
+	var made Made
+	check := func() error {
+		if fsx.Lexists(p.Dir(canon)) {
+			return taken(canon)
+		}
+		return nil
+	}
+	_, err = p.act(actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
+		made, err = p.create(canon, r)
+		return true, err
+	})
+	return made, err
+}
+
+// Makes the profile of the canonical name as Create says, under the act that holds every other act off
+func (p *Profiles) create(canon string, r Request) (Made, error) {
 	dir := p.Dir(canon)
-	if fsx.Lexists(dir) {
-		return Made{}, taken(canon)
-	}
 	if r.Launch == "" {
-		r.Launch = p.Active()
+		r.Launch = p.Start()
 	}
+	var err error
 	cloning := r.Clone || r.From != "" || r.All
 	label, sourceDir := r.Launch, ""
 	if cloning {
@@ -352,7 +349,7 @@ func cloneAll(source, dest string, bare bool) error {
 		}
 	}
 	for _, stale := range runtimeFiles {
-		if err := os.Remove(filepath.Join(dest, filepath.FromSlash(stale))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(filepath.Join(dest, filepath.FromSlash(stale))); err != nil {
 			return err
 		}
 	}
@@ -427,7 +424,7 @@ func finish(dir string, r Request) error {
 			return err
 		}
 	}
-	if err := seedFile(filepath.Join(dir, ".env"), placeholderEnv, 0o600); err != nil {
+	if err := seedFile(filepath.Join(dir, ".env"), "", 0o600); err != nil {
 		return err
 	}
 	if fsx.IsFile(filepath.Join(dir, "config.yaml")) {

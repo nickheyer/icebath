@@ -108,11 +108,11 @@ message Mode {
   double silence_duration = 12;
   // Level under which audio counts as silence
   int32 silence_threshold = 13;
-  // Phrases that end a voice chat when said alone, lower case
+  // Phrases that end voice mode when said alone, lower case
   repeated string stop_phrases = 14;
   // Soft blips play while the agent works
   bool thinking_sound = 15;
-  // Transcripts show in the chat before they are sent
+  // Transcripts show in the session before they are sent
   bool echo_transcripts = 16;
 }
 
@@ -192,6 +192,8 @@ message SpeakRequest {
   string text = 2;
   // PCM while it is made when the voice streams
   bool live = 3;
+  // Session whose approvals ask before a missing program installs
+  string session = 4;
 }
 
 // One part of the speech: the start of a clip, then its bytes
@@ -199,6 +201,8 @@ message Audio {
   oneof part {
     Clip clip = 1;
     bytes data = 2;
+    // A program the person did not let the speech install
+    Install install = 3;
   }
 }
 
@@ -209,12 +213,22 @@ message Clip {
   int32 rate = 2;
 }
 
+// A program the person did not let a voice action install, which turns voice off in the app
+message Install {
+  // Name of the program, as Programs and PackageService.Install know it
+  string program = 1;
+  // What it is and its download size, for the question
+  string about = 2;
+}
+
 message TranscribeRequest {
   string profile = 1;
   // The recording's bytes
   bytes audio = 2;
   // Its file extension, such as wav or aac
   string format = 3;
+  // Session whose approvals ask before a missing program installs
+  string session = 4;
 }
 
 message Transcript {
@@ -231,6 +245,8 @@ message Transcript {
   int32 segments = 7;
   // Why nothing claimed the configured recognizer
   string kind = 8;
+  // A program the person did not let the recognition install
+  Install install = 9;
 }
 
 message ListenRequest {
@@ -272,7 +288,7 @@ message FeedReply {}
 
 message LeaseRequest {
   string profile = 1;
-  // Name of the lease, such as the window that holds it
+  // Name of the lease, such as the terminal that holds it
   string lease = 2;
   // Takes the lease, else drops it
   bool active = 3;

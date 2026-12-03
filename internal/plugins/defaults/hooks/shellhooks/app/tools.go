@@ -198,13 +198,24 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	if len(ask.First) > 0 && ask.First[0].Title != "" {
 		every = ask.First[0].Title
 	}
+	var list *cards.List
+	var emptying func()
 	keep := func(next string) tea.Cmd {
 		pattern = next
+		emptying()
 		value := "null"
 		if next != "" {
 			value = strconv.Quote(next)
 		}
 		return ask.Done(map[string]string{ask.Key: value})
+	}
+	// While the pattern lists tools, the empty key picks every tool, like the first row.
+	emptying = func() {
+		if pattern == "" {
+			hub.Empties(nil, nil)
+			return
+		}
+		hub.Empties(list, func() tea.Cmd { return tea.Batch(hub.Close(list), keep("")) })
 	}
 	var shown ticks
 	// Makes what the list shows again once the tools read, the pattern or the look changed since it was made, the pattern compiled once
@@ -241,7 +252,6 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		}
 		return shown.listed[i-2]
 	}
-	var list *cards.List
 	list = cards.NewList(kit.Env, cards.ListSpec{
 		Title:   cmp.Or(ask.Title, "Tools"),
 		Key:     "pick:tools:" + ask.Key,
@@ -249,7 +259,6 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     true,
-		Search:  "Search tools",
 		Intro:   func() []string { return shown.intro },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		// The rows are made again only once the tools, the pattern or the look changed, and handed back as the very rows while they did not
@@ -316,9 +325,11 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	list.ToggleDetail()
 	_, _, read := t.state()
 	if !read {
-		hub.Busy("Reading the tools…")
+		hub.Busy("Reading the tools...")
 	}
-	return tea.Batch(hub.Push(list), t.load(kit, ask.Profile, func(err error) tea.Cmd {
+	pushed := hub.Push(list)
+	emptying()
+	return tea.Batch(pushed, t.load(kit, ask.Profile, func(err error) tea.Cmd {
 		list.Refresh()
 		switch {
 		case read:
@@ -353,7 +364,7 @@ func (t *tools) typed(kit *tui.Kit, hub *cards.Hub, pattern string, keep func(ne
 			return "This is not a pattern of tool names. Join names with |, such as terminal|write_file."
 		}
 		return ""
-	}, Help: "Tool names joined by |, such as terminal|write_file, or a pattern such as web_.*.\nLeave empty for every tool."}
+	}, Help: "Tool names joined by |, or a pattern."}
 	var form *cards.Form
 	form = cards.NewForm(kit.Env, cards.FormSpec{Title: "Tools", Fields: []cards.Field{field}, Submit: "Save",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {

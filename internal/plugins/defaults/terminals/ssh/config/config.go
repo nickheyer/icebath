@@ -4,7 +4,7 @@ import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".ssh"
-	// Machine commands run on, and the account they log in as
+	// Machine commands run on, and the account they sign in as
 	Host = Key + ".host"
 	User = Key + ".user"
 	Port = Key + ".port"

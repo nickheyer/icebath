@@ -58,7 +58,7 @@ func onPath(program string) bool {
 }
 
 // Puts the pages of the PDF the words name, the first 25 for none, in at the cursor: rendered as images with poppler for a model that takes
-// them, the rendering said page by page beside the spinner of the chat, and the next pages named when more are left; as their text through
+// them, the rendering said page by page beside the spinner of the window, and the next pages named when more are left; as their text through
 // @file for a model that takes none, or where poppler is missing. What came of it is said after the command echoed, or as a notice for a
 // PDF dropped on the terminal
 func (c *chat) pages(path, spec, echo string) tea.Cmd {
@@ -71,13 +71,13 @@ func (c *chat) pages(path, spec, echo string) tea.Cmd {
 		return wm.Notify(words, level)
 	}
 	if state := c.log.state; state != nil && !state.GetImages() {
-		return c.pagesAsText(path, spec, "The model of this chat takes no images, so ", tell)
+		return c.pagesAsText(path, spec, "The model of this session takes no images, so ", tell)
 	}
 	if missing := pdfpages.Lacks(onPath); missing != nil {
 		return c.pagesAsText(path, spec, missing.Error()+" "+missing.Remedy()+" Meanwhile ", tell)
 	}
 	revision, ctx := c.composer.Revision(), c.kit.Env.Ctx
-	reading := c.await("Reading " + name + "…")
+	reading := c.await("Reading " + name + "...")
 	return tui.Async(func() func() tea.Cmd {
 		total, err := pdfpages.Info(ctx, pdfpages.Run, path)
 		first, last := 0, 0
@@ -94,9 +94,9 @@ func (c *chat) pages(path, spec, echo string) tea.Cmd {
 				c.kit.ApplyTo(c, func() tea.Cmd {
 					reading()
 					if page < last {
-						reading = c.await(fmt.Sprintf("Rendering page %d of %s, %d of %d…", page+1, name, page+2-first, last-first+1))
+						reading = c.await(fmt.Sprintf("Rendering page %d of %s, %d of %d...", page+1, name, page+2-first, last-first+1))
 					} else {
-						reading = c.await("Attaching the pages of " + name + "…")
+						reading = c.await("Attaching the pages of " + name + "...")
 					}
 					return nil
 				})

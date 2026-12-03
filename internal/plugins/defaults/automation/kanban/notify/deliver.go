@@ -192,7 +192,7 @@ func (n *Notifier) woken(ctx context.Context, cfg *config.Config, sub board.Subs
 			return "", err
 		case found.GetProfile() != sub.Profile:
 			return "", nil
-		case sub.Place != board.PlaceSession && (found.GetSource() != sub.Place || found.GetPeer().GetChatId() != sub.Chat ||
+		case sub.Place != board.PlaceSession && (sessions.Surface(found) != sub.Place || found.GetPeer().GetChatId() != sub.Chat ||
 			found.GetPeer().GetThreadId() != sub.Thread):
 			return "", nil
 		}

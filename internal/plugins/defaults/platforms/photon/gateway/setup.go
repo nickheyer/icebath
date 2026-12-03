@@ -95,12 +95,12 @@ func (b *bridge) remember(held enrolment) {
 
 // Address of Photon's dashboard
 func (b *bridge) dashboard() string {
-	return strings.TrimRight(strs.Filled(b.link.Config.GetString(photonconfig.DashboardHost), photonconfig.DefaultDashboardHost), "/")
+	return strings.TrimRight(b.link.Config.GetString(photonconfig.DashboardHost), "/")
 }
 
 // Address of Photon's messaging service
 func (b *bridge) spectrum() string {
-	return strings.TrimRight(strs.Filled(b.link.Config.GetString(photonconfig.SpectrumHost), photonconfig.DefaultSpectrumHost), "/")
+	return strings.TrimRight(b.link.Config.GetString(photonconfig.SpectrumHost), "/")
 }
 
 // What Photon hands out for signing in on another screen
@@ -301,7 +301,7 @@ func (b *bridge) setUp(ctx context.Context, code deviceCode) error {
 	if err != nil {
 		return err
 	}
-	name := strs.Filled(strings.TrimSpace(b.link.Config.GetString(photonconfig.ProjectName)), photonconfig.DefaultProjectName)
+	name := strings.TrimSpace(b.link.Config.GetString(photonconfig.ProjectName))
 	var raw json.RawMessage
 	if err := b.asDashboard(ctx, token, http.MethodGet, "/api/projects", nil, &raw); err != nil {
 		return errors.New("Photon would not list your projects. " + strs.Full(err.Error()))

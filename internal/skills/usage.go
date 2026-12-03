@@ -109,12 +109,12 @@ func hold(ctx context.Context, path string) (context.Context, func(), error) {
 }
 
 // Every record of the profile's skills, by name, each a copy the caller may change; none when there is no file. The file is decoded again
-// only once its identity, size, time or mode moved
+// only once its version moved, and on each look while it changed a moment ago
 func (s *Scope) Usage() (map[string]*Record, error) {
 	file := s.usageFile()
-	info, statErr := os.Stat(file)
+	version, settled := fsx.Settled(file)
 	known, ok, generation := recall(kept, &kept.usage, file)
-	if statErr == nil && ok && sameFile(known.info, info) {
+	if settled && version != "" && ok && known.version == version {
 		return known.copies(), nil
 	}
 	out := map[string]*Record{}
@@ -138,8 +138,8 @@ func (s *Scope) Usage() (map[string]*Record, error) {
 		}
 	}
 	// Kept unless a write of the records came since the look at the file, which moves the generation
-	if statErr == nil {
-		keep(kept, &kept.usage, generation, file, usageFile{info: info, records: records})
+	if settled && version != "" {
+		keep(kept, &kept.usage, generation, file, usageFile{version: version, records: records})
 	}
 	return out, nil
 }

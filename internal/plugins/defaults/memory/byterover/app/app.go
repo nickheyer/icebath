@@ -1,4 +1,4 @@
-// How the chat shows the tools of ByteRover: what a search found folded under how long it is, a save as saved, and the status brv gives
+// How a window shows the tools of ByteRover: what a search found folded under how long it is, a save as saved, and the status brv gives
 // under its first line
 package app
 

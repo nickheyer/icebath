@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		Order:  40,
 		Settings: []config.Setting{
 			{Key: Path, Title: "Bundled", About: "The folder that the skills icebath comes with are copied from.",
-				Default: "", Zero: "Built-in copy",
+				Help: "Empty uses the copy built into icebath.", Default: "", Empty: true,
 				Env: []string{"ICEBATH_BUNDLED_SKILLS"}, Path: &config.Path{Kind: config.PathFolder, Exists: true}, Advanced: true},
 		},
 	}})

@@ -101,7 +101,7 @@ func (s *screen) bundles() tea.Cmd {
 func (s *screen) addBundle(list *cards.List) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Add a bundle")
 	name := cards.Field{ID: "name", Label: "Name", Check: func(typed string) string { return s.bundleName(typed, nil) },
-		Help: "Its slash command is the name in lower case with dashes, such as web-research for /web-research."}
+		Help: "Its slash command is the name in lower case with dashes."}
 	ticked := map[string]bool{}
 	return f.Ask("", []cards.Field{name}, "Next", func(values map[string]string) tea.Cmd {
 		named := strings.TrimSpace(values["name"])
@@ -144,7 +144,7 @@ func slug(name string) string {
 // in hand
 func (s *screen) saveBundle(request *skillsv1.SaveBundleRequest, told string, then func() tea.Cmd, after func()) tea.Cmd {
 	request.Scope = s.scope()
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*skillsv1.SaveBundleResponse, error) {
 		return s.service.SaveBundle(s.kit.Env.Ctx, request)
 	}, func(*skillsv1.SaveBundleResponse) tea.Cmd {
@@ -189,7 +189,6 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search skills",
 		Intro:   func() []string { return []string{intro} },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
@@ -309,7 +308,7 @@ func (s *screen) bundleView(name string) *cards.List {
 		Primary: "hub.use",
 		Intro: func() []string {
 			if b := s.bundle(*at); b != nil {
-				return []string{"Type /" + b.GetSlug() + " in a chat to load its skills at once.", render.Dim("Its file is "+b.GetPath()+".", t)}
+				return []string{"Type /" + b.GetSlug() + " in a session to load its skills at once.", render.Dim("Its file is "+b.GetPath()+".", t)}
 			}
 			return nil
 		},
@@ -376,17 +375,9 @@ func (s *screen) bundleCells(b *skillsv1.Bundle, field string) []string {
 	case "skills":
 		return []string{"Skills", render.Dim(t.Glyphs.Forward, t), strs.And(b.GetSkills())}
 	case "description":
-		return []string{"Description", "", nonEmpty(b.GetDescription())}
+		return []string{"Description", "", strs.Line(b.GetDescription())}
 	}
-	return []string{"Instruction", "", nonEmpty(b.GetInstruction())}
-}
-
-// Text a row shows, Not set for none
-func nonEmpty(text string) string {
-	if strings.TrimSpace(text) == "" {
-		return "Not set"
-	}
-	return strs.Line(text)
+	return []string{"Instruction", "", strs.Line(b.GetInstruction())}
 }
 
 // Changes a field of a bundle: its skills ticked, each tick kept at once; its description or instruction typed
@@ -416,13 +407,13 @@ func (s *screen) changeBundle(name, field string) tea.Cmd {
 		}))
 	case "description":
 		input := cards.Field{ID: "text", Label: "Description", Value: b.GetDescription(), Select: true,
-			Help: "What it is for, shown beside its slash command, such as Look things up on the web.\nLeave empty for none."}
+			Help: "What it is for, shown beside its slash command."}
 		return s.typedField("Description", input, func(text string) tea.Cmd {
 			return keep(func(r *skillsv1.SaveBundleRequest) { r.Description = text }, "Saved the description of /"+b.GetSlug()+".", nil)
 		})
 	}
 	input := cards.Field{ID: "text", Label: "Instruction", Value: b.GetInstruction(), Select: true,
-		Help: "What the agent is told along with the skills, such as Cite every source you use.\nLeave empty for none."}
+		Help: "What the agent is told along with the skills."}
 	return s.typedField("Instruction", input, func(text string) tea.Cmd {
 		return keep(func(r *skillsv1.SaveBundleRequest) { r.Instruction = text }, "Saved the instruction of /"+b.GetSlug()+".", nil)
 	})
@@ -446,14 +437,14 @@ func (s *screen) renameBundle(page *cards.List, at *string) tea.Cmd {
 		return nil
 	}
 	field := cards.Field{Label: "Name", Value: b.GetName(), Select: true, Check: func(typed string) string { return s.bundleName(typed, b) },
-		Help: "Its slash command is the name in lower case with dashes, such as web-research for /web-research."}
+		Help: "Its slash command is the name in lower case with dashes."}
 	return s.kit.Ask(s.hub, "Rename /"+b.GetSlug(), field, "Rename", func(name string) tea.Cmd {
 		if name == b.GetName() {
 			return nil
 		}
 		// A name of the same slash command is the same file, so it is written over and nothing is taken away
 		same := slug(name) == b.GetSlug()
-		s.hub.Busy("Saving…")
+		s.hub.Busy("Saving...")
 		scope := s.scope()
 		save := &skillsv1.SaveBundleRequest{Scope: scope, Name: name, Skills: b.GetSkills(), Description: b.GetDescription(),
 			Instruction: b.GetInstruction(), Overwrite: same}
@@ -498,7 +489,7 @@ func (s *screen) removeBundle(l *cards.List, b *skillsv1.Bundle) tea.Cmd {
 	}
 	l.Confirm(cards.Question{Text: "Remove /" + b.GetSlug() + "? Its slash command goes away, and its skills stay.", Verb: "Remove", Deletes: true},
 		func() tea.Cmd {
-			s.hub.Busy("Removing /" + b.GetSlug() + "…")
+			s.hub.Busy("Removing /" + b.GetSlug() + "...")
 			request := &skillsv1.DeleteBundleRequest{Scope: s.scope(), Name: b.GetName()}
 			return tui.Call(s.hub, func() (*skillsv1.DeleteBundleResponse, error) {
 				return s.service.DeleteBundle(s.kit.Env.Ctx, request)

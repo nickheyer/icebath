@@ -36,7 +36,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if ask.Depth == status.Brief {
 			return nil
 		}
-		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "Hook folders", Value: "None", Mark: status.Off,
+		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "Hook folders", Value: strs.Count(0, "folder"), Mark: status.Off,
 			Notes: []string{"A folder with a HOOK.yaml dropped in " + strings.Join(hooks.Roots(cfg), " or ") + " runs once you allow it."}}}}}
 	}
 	runs := r.shell.Runs(cfg)

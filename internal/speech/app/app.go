@@ -117,7 +117,7 @@ type page struct {
 // while a change waits on it says why in place of the wait
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	ctx := p.kit.Env.Ctx
-	key := p.kit.Env.Keys.Display(RecordAction)
+	key := p.kit.Env.Keys.Reach(RecordAction)
 	p.reads++
 	asked := p.reads
 	waiting := 2
@@ -183,7 +183,7 @@ func (p *page) watch(view *cards.List) {
 
 // Saves values of settings by key, a nil value putting the default back, then says the note and reads the page again
 func (p *page) write(note string, values map[string]any) tea.Cmd {
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (bool, error) {
 		ctx := p.kit.Env.Ctx
 		for key, value := range values {

@@ -14,6 +14,8 @@ import (
 // kept in api key settings, the providers that read it, and what holds back the accounts it is the key of
 type Lifecycle struct {
 	Providers *provider.Registry
+	// What keeps the states of the accounts, whose limits a new key clears
+	Credentials *Registry
 }
 
 // After the variable was saved over the value it held: copies of the old value in api key settings take the new one, the providers that
@@ -30,11 +32,11 @@ func (l Lifecycle) Saved(cfg *config.Config, name, old, value string) error {
 			return err
 		}
 	}
-	if old == value {
+	if old == value || l.Credentials == nil {
 		return nil
 	}
 	for _, account := range l.keyedBy(cfg, name) {
-		if _, err := Reset(account); err != nil {
+		if _, err := l.Credentials.Reset(account); err != nil {
 			return err
 		}
 	}

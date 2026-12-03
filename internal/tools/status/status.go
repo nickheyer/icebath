@@ -61,7 +61,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if !cfg.GetBool(toolsconfig.RedactSecrets) {
 		redaction.Value, redaction.Mark = "Shown to the model as they are", status.Warn
 	}
-	edits := status.Row{Label: "Edit approval", Value: strs.Filled(cfg.GetString(toolsconfig.EditApproval), toolsconfig.EditsOff)}
+	edits := status.Row{Label: "Edit approval", Value: cfg.GetString(toolsconfig.EditApproval)}
 	for _, option := range toolsconfig.Edits() {
 		if option.Value == edits.Value {
 			edits.Value = option.Title + ": " + strs.Lower(option.About)

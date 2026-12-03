@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,9 +11,13 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	acpserver "github.com/nickheyer/icebath/v2/internal/acp/server"
@@ -149,6 +154,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/languages"
 	languagesapp "github.com/nickheyer/icebath/v2/internal/languages/app"
 	languagesbackup "github.com/nickheyer/icebath/v2/internal/languages/backup"
+	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
 	languagesdoctor "github.com/nickheyer/icebath/v2/internal/languages/doctor"
 	languagesprompt "github.com/nickheyer/icebath/v2/internal/languages/prompt"
 	languagessecurity "github.com/nickheyer/icebath/v2/internal/languages/security"
@@ -297,6 +303,7 @@ import (
 	runnerserver "github.com/nickheyer/icebath/v2/internal/runner/server"
 	runnerslash "github.com/nickheyer/icebath/v2/internal/runner/slash"
 	runnerstatus "github.com/nickheyer/icebath/v2/internal/runner/status"
+	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	secretsapp "github.com/nickheyer/icebath/v2/internal/secrets/app"
 	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
@@ -441,17 +448,31 @@ import (
 	webstatus "github.com/nickheyer/icebath/v2/internal/web/status"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesbackup "github.com/nickheyer/icebath/v2/internal/worktrees/backup"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/tui"
 	uilang "github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
 func main() {
-	// The program runs off the first thread of the process, which takes up the processes orphaned below it: those of the container whose
-	// first process this is, or those of a server that made itself their reaper
+	// Runs off the first thread of the process, which takes up the processes orphaned below it
 	proc.Main(func() {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		context.AfterFunc(ctx, stop) // a second signal kills
+		signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+		if !signal.Ignored(syscall.SIGHUP) {
+			signals = append(signals, syscall.SIGHUP)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), signals...)
+		context.AfterFunc(ctx, func() {
+			stop()
+			secondSignal(signals)
+		})
 		if err := run(ctx, os.Args[1:]); err != nil {
 			// A command that printed its own failure ends with the status it names and no line of its own
 			code := 1
@@ -467,6 +488,22 @@ func main() {
 			os.Exit(code)
 		}
 	})
+}
+
+// Has a second stop signal end the process as the signal does by default, once the records the log holds for the secrets of their profile
+// are written
+func secondSignal(signals []os.Signal) {
+	second := make(chan os.Signal, 1)
+	signal.Notify(second, signals...)
+	go func() {
+		got := <-second
+		logs.Spill()
+		signal.Reset(signals...)
+		if self, err := os.FindProcess(os.Getpid()); err == nil && self.Signal(got) == nil {
+			time.Sleep(time.Second)
+		}
+		os.Exit(1)
+	}()
 }
 
 // The lines a failure of the run is said in, one for each error it holds: a server's refusal without the name of its code, as the app
@@ -498,6 +535,7 @@ type asked struct {
 	boot    profile.Boot
 	picked  string
 	by      string
+	yolo    bool
 }
 
 // icebath as one process makes it: every host made and every feature registered into them, and nothing started
@@ -533,7 +571,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	picked, by := profile.Chosen(flag, pinned)
 	// Under sudo the profile may be one only the user who ran sudo has, whose folder the run then works in
-	if name := cmp.Or(picked, profile.Opening(dir)); name != "" {
+	name := picked
+	if name == "" {
+		name = profile.Opening(dir)
+	}
+	if name != "" {
 		if sudo := profile.SudoHome(dir, name); sudo != "" {
 			dir, picked = sudo, name
 		}
@@ -542,17 +584,19 @@ func run(ctx context.Context, args []string) error {
 	if len(args) > 0 && (args[0] == "-z" || args[0] == "--oneshot" || strings.HasPrefix(args[0], "--oneshot=") || strings.HasPrefix(args[0], "-z=")) {
 		args = append([]string{"chat"}, args...)
 	}
-	// --yolo runs every session of this process without asking, as ICEBATH_YOLO_MODE does
+	// Sessions this terminal starts run without asking; the window's requests carry it, and no child process inherits it
+	yolo := config.Yes(os.Getenv("ICEBATH_YOLO_MODE"))
 	if i, end := slices.Index(args, "--yolo"), slices.Index(args, "--"); i >= 0 && (end < 0 || i < end) {
 		args = slices.Delete(slices.Clone(args), i, i+1)
-		os.Setenv("ICEBATH_YOLO_MODE", "1")
+		yolo = true
 	}
 
 	// What ends this process as a stop signal would end it, once an uninstall took the program or the data of every profile, or the memory
 	// watch reached its last level
 	ctx, end := context.WithCancel(ctx)
 	defer end()
-	return compose(ctx, end, config.New(dir)).start(asked{args: args, dir: dir, serving: serving, boot: boot, picked: picked, by: by})
+	return compose(ctx, end, config.New(dir)).start(asked{args: args, dir: dir, serving: serving, boot: boot, picked: picked, by: by,
+		yolo: yolo})
 }
 
 // Makes icebath as one process runs it, over the settings of its folder: every host, each wired to those it counts on, and every feature
@@ -580,6 +624,10 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	st := state.New(cfg)
 	pr.Register(st)
 	srv := server.New(cfg)
+	// This process's record in the settings folder, set as the process starts
+	var self *running.Self
+	// Whether the session store's upkeep has started in this process
+	var storing atomic.Bool
 	a := app.New(cfg)
 	c := cli.New()
 	p := provider.New(cfg)
@@ -587,8 +635,8 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	cfg.Launching(p.Registry.LaunchEnv)
 	cn := providerapp.New()
 	si := providercli.New()
-	// A sign-in typed in this terminal reads the environment this computer keeps of the profile it is of
-	si.Env(cfg.EnvOf)
+	// Sign-ins typed in this terminal read the environment of their profile here, or this computer's own on another computer's server
+	si.Env(a.Getenv)
 	t := transport.New(cfg)
 	t.Describe(&p.Registry)
 	cr := credentials.New()
@@ -672,10 +720,48 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// A new profile takes the speech and voice settings of the profile it was made from
 	pr.Register(speech.Profiles{Config: cfg})
 	// The one way features start sessions nobody types into, such as scheduled jobs, webhooks, loops and background tasks: their runs, kept
-	// in each profile's folder, the limit of each profile across every icebath, their deliveries, and the claim on each profile's schedules,
-	// held by the window of icebath that uses the profile or else by icebath server
+	// in each profile's folder, the limit of each profile across every process, their deliveries, and the claim on each profile's schedules,
+	// held by a terminal on the profile or else by the server
 	rn := runner.New(cfg, &tl.Registry, &s.Registry, tm)
+	// The services watch wakes when its folders or the sleepers' files change. Databases get a name watch, which opens none of them, so
+	// SQLite keeps its locks on a board's database
+	rn.Notices(fsx.NewWatch(), fsx.NewNameWatch())
 	pr.Register(rn)
+	// A terminal claims the schedules and chat apps of the profiles its windows are on and its sessions run on, and no others
+	rn.Using(pr.Using)
+	pr.Working(func() []string {
+		// Sessions run here only once the store's upkeep started; before that the store stays closed
+		if !storing.Load() {
+			return nil
+		}
+		var names []string
+		for _, session := range ownedSessions(s, "") {
+			if session.GetOwner().GetProcess() == self.Key() && !slices.Contains(names, session.GetProfile()) {
+				names = append(names, session.GetProfile())
+			}
+		}
+		return names
+	})
+	// The profiles of the sessions here are found again each time this process takes a session to run or lets one go
+	s.OnOwning(pr.Worked)
+	// A profile can't be renamed or deleted while another process runs a session or a job of it
+	pr.Elsewhere(func(name string) string {
+		if why := rn.Elsewhere(name); why != "" {
+			return why
+		}
+		for _, session := range ownedSessions(s, name) {
+			switch owner := session.GetOwner(); {
+			case owner.GetProcess() == self.Key():
+			case owner.GetPurpose() == running.AsServer:
+				return "The server is running a session of " + name + ". Close it there, or wait for it to finish."
+			default:
+				return "Another terminal is running a session of " + name + ". Close it there, or wait for it to finish."
+			}
+		}
+		return ""
+	})
+	// Each window reads the notices of its profile once, through its own connection
+	s.Noticing(srv.Notices)
 	// Every place runs come from, such as each chat app, scheduled jobs and the API, is one a person may set the tools of
 	tl.Placing(rn.Places)
 	// Insights name each place sessions come from as the Tools screen does, and count the skills of each profile the skill tools loaded and
@@ -683,7 +769,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	s.Naming(rn.Places)
 	s.Skilling(sk.Insights)
 	// A change to skills held for approval, as nobody could give it where it was made, is told once in the sessions of its profile
-	sk.Telling(s.Registry.TellIn)
+	sk.Telling(srv.Notices.Tell)
 	// Who may write to the chat apps of each profile: the people its settings list, those it approved, and the pairing codes strangers get.
 	// The people let in go with the profile and follow a copy that takes its chat apps
 	ga := access.New(cfg)
@@ -701,7 +787,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	ga.Listing(gw.Access)
 	// A stranger who writes to a chat app is told of in the sessions of the profile, and someone just approved hears so in the chat their
 	// pairing code was given in, through the connection this icebath holds there
-	ga.Telling(s.Registry.TellIn)
+	ga.Telling(srv.Notices.Tell)
 	ga.Answering(gw.Tell)
 	// The HTTP API other programs reach the agent through, such as the requests of an OpenAI client: icebath server serves its routes
 	// beside the services, each profile under a key of its own, and every request the agent answers is a run, as a scheduled job is. It
@@ -764,23 +850,24 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// The shells of the person: the command icebath and the shell commands of the profiles on their PATH with the completions of icebath,
 	// and what an install script leaves the first start to finish, the completions and the programs the features use, told in the sessions
 	sh := shellpath.New(cfg, pk)
-	sh.Telling(s.Registry.TellIn)
+	sh.Telling(srv.Notices.Tell)
 	// Bringing in the setups of other agent programs, such as Claude Code and OpenClaw: what of each can come into a profile, the import
 	// through the features that take each thing, a snapshot first, and the offer at a profile's first start, told in the sessions
 	mg := migrate.New(cfg, pr, bk)
-	mg.Telling(s.Registry.TellIn)
+	mg.Telling(srv.Notices.Tell)
 	un.Ending(end)
 	// The memory watch ends this process as a stop signal ends it at its last level, after it told the sessions of the profile why; at its
 	// high level the cards of the window and the pictures the window laid out let go of what they drew
 	di.Ending(end)
-	di.Telling(s.Registry.TellIn)
+	// Memory warnings concern the whole process, so every profile gets them
+	di.Telling(func(_, text string) { srv.Notices.Tell("", text) })
 	di.Shedding(a.Shed)
 	// The debug report a person shares to ask for help: the setup summary and the ends of the logs, shown as it will leave, uploaded to the
 	// paste services the plugins bring, and the pastes deleted once their time is up by a service of the runner while icebath runs
 	dg := debug.New(cfg, su)
 	debugrunner.Register(rn, dg)
 	// The languages icebath speaks to people in: the catalogs it carries, each profile's own and the language packs of its extensions, and
-	// the one each request, window, chat and run speaks
+	// the one each request, window, session and run speaks
 	lh := languages.New(cfg)
 	// Each request of a window speaks the language the window names, else what its profile speaks, and one of the HTTP API the languages it
 	// accepts; each chat of a chat app its own, else the profile's, else what the app says of the person
@@ -862,7 +949,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	setupstatus.Register(su, fr)
 	setupbackup.Register(bk)
 	// The steps the core features offer the first run: the language first, the helper models, voice, where commands run, the tools, the chat
-	// apps and the setup of another agent; and what the blank slate turns off of memory, of long chats and of the file checkpoints
+	// apps and the setup of another agent; and what the blank slate turns off of memory, of long sessions and of the file checkpoints
 	languagessetup.Register(fr, lh)
 	auxiliarysetup.Register(fr, ax)
 	speechsetup.Register(fr, sp)
@@ -880,7 +967,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	referencesstatus.Register(su, rf)
 	referencessecurity.Register(au, gw)
 	referencesmonitoring.Register(mo, rf)
-	// Trajectories as the app, /trajectory in a chat and other programs reach them, their folder checked, audited and kept in backups, what
+	// Trajectories as the app, /trajectory in a session and other programs reach them, their folder checked, audited and kept in backups, what
 	// lies outside the profiles' folders removed with their data, and the sessions saved and the compressions measured
 	trajectoriesslash.Register(sl, trajectoriesserver.Register(srv, cfg, tj))
 	trajectoriesapp.Register(a)
@@ -890,7 +977,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	trajectoriesbackup.Register(bk)
 	trajectoriesuninstall.Register(un)
 	trajectoriesmonitoring.Register(mo, tj)
-	// The languages as the app, /language in a chat and other programs reach them, their catalogs checked and reported, the folder others
+	// The languages as the app, /language in a session and other programs reach them, their catalogs checked and reported, the folder others
 	// could change audited, the profile's own catalogs in its backups, and the agent told the person's language
 	languagesserver.Register(srv, cfg, lh)
 	languagesapp.Register(a)
@@ -989,7 +1076,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	securityapp.Register(a)
 	securityslash.Register(sl, cfg, au, ga, &s.Registry)
 	securityapi.Register(ah, au)
-	au.Telling(s.Registry.TellIn)
+	au.Telling(srv.Notices.Tell)
 	s.OnStart(au.Start)
 	// Doctor runs every check of the audit under Safety, and the report of the install says when the audit last ran and what stands
 	securitydoctor.Register(dr, au)
@@ -1043,7 +1130,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	generationstatus.Register(su, gn)
 	approvalsstatus.Register(su, ap)
 	secretsstatus.Register(su, sc)
-	// And those of the rest: the browser, the agent desktop, the vault, voice, extensions, hooks, projects, long conversations, the HTTP
+	// And those of the rest: the browser, the agent desktop, the vault, voice, extensions, hooks, projects, long sessions, the HTTP
 	// API, code editors and who may write to the chat apps
 	browserstatus.Register(su, br)
 	botdesktopstatus.Register(su, bd)
@@ -1060,8 +1147,12 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	logsstatus.Register(su, lg)
 	// The logs every feature names in the report of the install are listed with those of icebath and kept within their size
 	lg.Naming(logsstatus.Named(su))
-	// Every record of a profile has the values the profile keeps as secrets masked wherever they stand
-	lg.Knowing(status.Secrets)
+	// Those logs are looked at for their size only while a program icebath started may still run and write one of them
+	lg.Outliving(func() bool { return terminal.Outliving(cfg) })
+	// Every record of a profile has the values the profile keeps as secrets masked wherever they stand, and every notice a window takes
+	// the values of its profile
+	lg.Knowing(status.Logged)
+	srv.Notices.Masking(lg.Hide)
 	// The logs as the app, /logs and other programs read them, the words of /logs going through the verbs the service runs on
 	logsslash.Register(sl, logsserver.Register(srv, cfg, lg))
 	logsapp.Register(a)
@@ -1082,7 +1173,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	diagnosticsdoctor.Register(dr, di)
 	diagnosticsbackup.Register(bk)
 	diagnosticsuninstall.Register(un, di)
-	// Removing icebath from this computer as the app, /uninstall and other windows reach it, what the last one left behind checked and
+	// Removing icebath from this computer as the app, /uninstall and other terminals reach it, what the last one left behind checked and
 	// reported, and its record never in a backup
 	uninstallserver.Register(srv, un)
 	uninstallapp.Register(a)
@@ -1090,7 +1181,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	uninstalldoctor.Register(dr, un)
 	uninstallstatus.Register(su, un)
 	uninstallbackup.Register(bk)
-	// What the core features leave on this computer outside the folders of the profiles: the install itself with the other windows and
+	// What the core features leave on this computer outside the folders of the profiles: the install itself with the other terminals and
 	// servers, the programs icebath started that still run, the shell commands of the profiles, the keys of the vaults in the keychain, the
 	// lock of the agent desktops, what the package manager fetched, and the recordings of voice mode
 	others := installuninstall.Register(un, tm)
@@ -1106,7 +1197,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// another process asks of its own; what an update left or owes checked and reported, what updating can make unsafe, what of it every
 	// backup holds, and what it leaves outside the settings folder
 	updateslash.Register(sl, updateserver.Register(srv, cfg, up))
-	updateapp.Register(a, client.InProcess(srv.Services(), nil))
+	updateapp.Register(a, client.InProcess(srv.Services, nil))
 	updatedoctor.Register(dr, up)
 	updatestatus.Register(su, up)
 	updatesecurity.Register(au)
@@ -1140,7 +1231,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// What the core features take in of another agent's setup, each through its own door: settings and the variables of the .env with what
 	// a key changes, providers with their keys and sign-ins, memory, command rules, the people who may write on chat apps, and sessions; the
 	// keys the voices read named so a voice key comes under them
-	configmigrate.Register(mg, credentials.Lifecycle{Providers: &p.Registry})
+	configmigrate.Register(mg, credentials.Lifecycle{Providers: &p.Registry, Credentials: &cr.Registry})
 	providermigrate.Register(mg, &p.Registry, &cr.Registry)
 	memorymigrate.Register(mg)
 	approvalsmigrate.Register(mg, ap)
@@ -1220,7 +1311,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// The terminal app's own part of the doctor and of the report of the install: its shortcuts and the leader key
 	appdoctor.Register(dr)
 	appstatus.Register(su)
-	configserver.Register(srv, cfg, &p.Registry, credentials.Lifecycle{Providers: &p.Registry}, gw)
+	configserver.Register(srv, cfg, &p.Registry, credentials.Lifecycle{Providers: &p.Registry, Credentials: &cr.Registry}, gw)
 	configapp.Register(a)
 	configcli.Register(c)
 	// The API tells programs of the providers and their models what the service of the providers tells the app
@@ -1245,25 +1336,39 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry)
 	// Flags of the launch the features add, taken out of a launch of the app and handed to what they do around it
 	var given launch.Given
-	// Connection to icebath's own server the app runs on when the server its profile is set to use can't be reached, nil when it can
-	var fallback *connect.Client
-	// The app, run in this process on its own store, keeps the store's upkeep going while it runs. One whose server can't be reached runs on
-	// icebath's own for this run and says why, so its window opens and /server can change it
+	// Connects the terminal to the server set for the profile and returns the connection and a line to show about it; set by the start
+	var join func(ctx context.Context, profile string, again bool) (*connect.Client, string, error)
+	// Line to show about the first connection as the app opens
+	var joined string
+	// Runs the app, connecting again and reopening the same windows when the terminal moves to another server
 	launch := func(ctx context.Context, conn *connect.Client) error {
-		if fallback != nil {
-			conn = fallback
-			st.Leave()
-			sc.Serve(s)
-			s.Tell(st.Unreached() + " This window runs on icebath's own server until it starts again. Change the server in /server.")
+		if err := self.Update(func(p *running.Process) { p.Purpose = running.AsWindow }); err != nil {
+			log.Warn().Err(err).Msg("This terminal could not say in its record that it runs a window")
 		}
-		if st.Running() == "" {
-			s.Start(ctx)
-		}
-		// What the app says as it quits tells whether its replies and background processes end with it, as they do on this process's server
-		a.Owns(st.Running() == "")
+		a.Say(joined)
 		// The records of the process go to the log files alone while the app draws over the terminal
 		defer lg.Alone()()
-		return ln.Around(ctx, conn, given, func(ctx context.Context) error { return a.Run(ctx, conn) })
+		return ln.Around(ctx, conn, given, func(ctx context.Context) error {
+			for {
+				if st.Running() == "" {
+					sc.Serve(srv.Notices)
+					s.Start(ctx)
+					storing.Store(true)
+					// Sessions the start took up before the store counted as open are found now
+					pr.Worked()
+				}
+				err := a.Run(ctx, conn)
+				again, ok := errors.AsType[*app.Reconnect](err)
+				if !ok {
+					return err
+				}
+				var said string
+				if conn, said, err = join(ctx, again.Profile, true); err != nil {
+					return err
+				}
+				a.Say(said)
+			}
+		})
 	}
 	sessionscli.Register(c, launch)
 	sessionsslash.Register(sl, cfg, s)
@@ -1297,7 +1402,7 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	vaultapp.Register(a)
 	botdesktopserver.Register(srv, cfg, bd)
 	botdesktopapp.Register(a)
-	speechserver.Register(srv, cfg, sp, pr)
+	speechserver.Register(srv, cfg, sp, pr, ap)
 	speechcli.Register(c)
 	// The extensions as the app and /extensions manage them: installs, packs, validations, the doctor of those installed and the extensions
 	// of projects
@@ -1314,20 +1419,29 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	// The start runs a window or a server on the program's own app and server, and lets go through the program's own stop as it returns
 	made.start = func(how asked) (err error) {
 		args, dir, serving, boot, picked, by := how.args, how.dir, how.serving, how.boot, how.picked, how.by
-		// A process wedged after a stop signal or in its cleanup is ended anyway, the commands it started killed first
-		kill := func() { tm.KillForeground(true) }
+		// A process wedged after a stop signal or in its cleanup is ended anyway, the commands it started killed first and the records its
+		// log holds for the secrets of their profile written
+		kill := func() {
+			tm.KillForeground(true)
+			lg.Spill()
+		}
 		ln.Signaled(ctx, kill)
 		// The log of a server is the log of no profile, and its terminal shows what a server's shows, of a start that fails before the logs
 		// open too
 		if serving {
 			lg.Serves()
 		}
-		// This process's place in the record of the icebath processes, which goes last, once nothing of this process writes any more
+		// This process's presence record; it and the process record close last
 		var here *install.Presence
+		// Ends the asking of the server of the window's profile that did not answer, nil while the terminal runs where its profile says
+		var recheck context.CancelFunc
 		// What the run ended with stays the error it is while nothing fails as the hosts let go, so a server's refusal is said as one
 		defer func() {
+			if recheck != nil {
+				recheck()
+			}
 			ln.Cleaning(kill)
-			if left := errors.Join(made.stop(), here.Close()); left != nil {
+			if left := errors.Join(made.stop(), here.Close(), self.Close()); left != nil {
 				err = errors.Join(err, left)
 			}
 		}()
@@ -1342,8 +1456,39 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 		if boot.Marked {
 			cfg.Seed(boot.Defaults, profile.Default)
 		}
+		// Shell completions are answered and gone, so they keep no record and start no work
+		completing := cli.Completing(args)
+		// Warnings go to the terminal's window, to stderr before a command's output, or to a server's notices and log
+		told := &telling{serving: serving, app: made.app, notices: srv.Notices, mask: lg.Masked}
+		cfg.Telling(func(text string) { told.tell("", text) })
+		pr.Telling(told.tell)
+		// An icebath of this settings folder that ended without stopping is told once, by the process that finds it; a shell completion
+		// says nothing the shell would show
+		if !completing {
+			lg.Telling(func(text string) { told.tell("", text) })
+		}
+		// The process record: what this process is, its windows and their profiles, the programs it started and the acts it applied
+		if !completing {
+			purpose := running.AsCommand
+			if serving {
+				purpose = running.AsServer
+			}
+			program, _ := os.Executable()
+			record, err := running.Join(dir, running.Process{Key: running.NewKey(), Purpose: purpose, Install: install.ID(),
+				Program: fsx.Resolved(program), Version: install.Running().Version, Start: picked, Spawner: terminal.SpawnedBy()})
+			if err != nil {
+				return fmt.Errorf("icebath could not keep its record among the processes of %s, so it can't run sessions there: %w", dir, err)
+			}
+			self = record
+			pr.Running(self)
+			tm.Running(self)
+			s.Running(self)
+		}
 		if err := pr.Load(picked, by, os.Stderr); err != nil {
 			return err
+		}
+		if err := self.Update(func(p *running.Process) { p.Start = cfg.Profile() }); err != nil {
+			log.Warn().Err(err).Msg("The profile this process started on could not be written into its record")
 		}
 		// The process asks the system for the open files and the memory arenas the settings give it, before the features open their stores
 		made.server.Limit()
@@ -1364,22 +1509,27 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 		}
 		// What monitoring sends says whether it comes from the server or a window
 		mo.As(purpose)
-		// What ps and top call this process: icebath server, or icebath and the profile a window works on, which the window says again as
-		// it switches profiles
+		// Process title for ps and top, updated when the window switches profiles
 		proc.Retitle(proc.Title{Server: serving, Profile: cfg.Profile()})
-		// A shell asking for completions as the person presses tab is answered and gone, so it takes no place among the icebath processes
-		// and starts none of their work
-		if !cli.Completing(args) {
+		if !completing {
 			var unseen error
-			here, unseen = install.Present(install.Announce{Purpose: purpose, Settings: dir, Profile: cfg.Profile(), Started: terminal.StartTime},
-				pr.Busy, end)
+			here, unseen = install.Present(install.Announce{Key: self.Key(), Purpose: purpose, Settings: dir, Profile: cfg.Profile(),
+				Started: terminal.StartTime}, pr.Busy, end)
 			if unseen != nil {
-				fmt.Fprintln(os.Stderr, "⚠ "+unseen.Error())
+				told.tell("", unseen.Error())
+			}
+			// The presence record follows the profile of the window
+			if !serving {
+				pr.OnRecord(func(windows []running.Window) {
+					if len(windows) > 0 {
+						here.SetProfile(windows[0].Profile)
+					}
+				})
 			}
 			// The updates of this install settle what an earlier update left or owes, look for newer versions, and hand the other processes
 			// over through this process's place in the record
 			up.Attend(here)
-			// An uninstall here asks the other windows and servers to end through this process's place in the record
+			// An uninstall here asks the other terminals and servers to end through this process's place in the record
 			others.Presence(here)
 			// What an install script left the first start to finish: the completions of the person's shells and the programs the features
 			// use
@@ -1387,23 +1537,22 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 			// The profile is told once of the setups of other agent programs found on this computer, which /migrate brings in
 			mg.Start()
 		}
-		// A process that serves its own profiles asks their secret stores, the windows and commands of each profile told what went wrong
-		owned := st.Running() == "" || serving
-		if owned {
-			sc.Serve(s)
-		}
+		// The server serves every profile: secret stores, schedules, chat apps and sessions no terminal runs
 		serve := func(ctx context.Context) error {
 			// The server reaps the processes orphaned below it, and ends those left in its container once everything stopped
 			made.server.Adopt()
-			// Reached through the command line, as after flags of a launch, a process of a remote backend asks them only now
-			if !owned {
-				sc.Serve(s)
+			if err := self.Update(func(p *running.Process) { p.Purpose = running.AsServer }); err != nil {
+				log.Warn().Err(err).Msg("This process could not say in its record that it serves")
 			}
-			terminal.RegisterSelf(cfg, terminal.AsServer)
+			sc.Serve(srv.Notices)
+			rn.Schedules(true)
 			tm.Outlive()
 			ap.Serve()
 			rn.Serve()
 			s.Start(ctx)
+			storing.Store(true)
+			// Sessions the start took up before the store counted as open are found now
+			pr.Worked()
 			return made.server.Serve(ctx)
 		}
 		if serving {
@@ -1411,54 +1560,282 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 				return errors.New("icebath server takes no arguments.\nUsage: icebath server")
 			}
 			// What the server had to tell the person and no window showed is printed as it stops
-			defer sessionscli.Told(context.WithoutCancel(ctx), client.InProcess(made.server.Services(), nil), os.Stderr)
+			defer sessionscli.Told(context.WithoutCancel(ctx), client.InProcess(made.server.Services, nil), os.Stderr)
 			// No screen asks a server's profile what it lacks, so what icebath needs that is not set up is said in the log as it starts
 			fr.Unattended(ctx)
 			return serve(ctx)
 		}
 
-		terminal.RegisterSelf(cfg, terminal.AsCommand)
-		if warning := terminal.SharedProfile(cfg); warning != "" {
-			fmt.Fprintln(os.Stderr, "⚠ "+warning)
-		}
-		// Server the profile of this run is set to use, empty for icebath's own
-		backend := st.Running()
-		// The profile this window works on, which its requests carry, so a server other windows reach too answers it on its own profile and
-		// switching it moves no other window
+		// The terminal's window: its requests carry its profile, its id and whether its sessions run without asking
 		window := client.NewWindow(cfg.Profile())
+		window.Yolo(how.yolo)
 		// A stream of the window that went quiet has its server asked whether it is well, the way the server facet asks it
 		window.Pings(serverserver.Ping)
 		made.app.Window(window)
-		// The window speaks the language its profile chose, else this computer's, from its first frame and in its requests; the Language
-		// screen follows the setting from then on, and the command line's help and answers are said in it
-		spoken := lh.For(cfg)
-		window.Speak(spoken.ID())
-		uilang.Use(spoken)
-		conn := client.InProcess(made.server.Services(), window)
-		if backend != "" {
-			conn = client.Remote(backend, window, cfg.Getenv)
+		// Sets the language from the profile's setting on the server, else this computer's language, else English
+		var spoken *lang.Language
+		speak := func(ctx context.Context, conn *connect.Client) {
+			local := cfg
+			if st.Running() == "" && cfg.Exists(window.Profile()) {
+				local = cfg.In(window.Profile())
+			}
+			var named string
+			if value, err := app.Used(ctx, configv1connect.NewConfigServiceClient(conn), languagesconfig.Use, ""); err == nil {
+				json.Unmarshal([]byte(value), &named)
+			}
+			id, ok := lh.Resolve(local, named)
+			if !ok {
+				id, ok = lh.Resolve(local, languages.Computer())
+			}
+			if !ok {
+				id = "en"
+			}
+			spoken = lh.Language(local, id)
+			window.Speak(spoken.ID())
+			uilang.Use(spoken)
 		}
+		// Lets go of every session this terminal owns
+		letGo := func(ctx context.Context) bool {
+			own := agentv1connect.NewAgentServiceClient(client.InProcess(made.server.Services, window))
+			deadline := time.Now().Add(letGoWait)
+			for {
+				stream, err := own.Ongoing(ctx, &agentv1.OngoingRequest{})
+				if err != nil {
+					return true
+				}
+				listed, err := stream.Receive()
+				stream.Close()
+				if err != nil {
+					return true
+				}
+				watched := false
+				for _, s := range listed.GetSessions() {
+					_, err := own.Shut(ctx, &agentv1.ShutRequest{SessionId: s.GetSessionId(), Profile: s.GetProfile(), Idle: true})
+					switch connect.CodeOf(err) {
+					case connect.CodeFailedPrecondition:
+						watched = true
+					case connect.CodeAborted:
+						return false
+					}
+				}
+				if !watched || time.Now().After(deadline) {
+					return true
+				}
+				select {
+				case <-ctx.Done():
+					return true
+				case <-time.After(letGoPoll):
+				}
+			}
+		}
+		// The work under way on this terminal's own server
+		underWay := func(ctx context.Context, then string) string {
+			own := agentv1connect.NewAgentServiceClient(client.InProcess(made.server.Services, window))
+			working, waiting, subagents := 0, 0, 0
+			if stream, err := own.Ongoing(ctx, &agentv1.OngoingRequest{}); err == nil {
+				listed, err := stream.Receive()
+				stream.Close()
+				if err == nil {
+					for _, s := range listed.GetSessions() {
+						switch {
+						case s.GetWaiting():
+							waiting++
+						case s.GetBusy() && s.GetRelation() == "subagent":
+							subagents++
+						case s.GetBusy():
+							working++
+						}
+					}
+				}
+			}
+			be := func(n int) string {
+				if n == 1 {
+					return " is "
+				}
+				return " are "
+			}
+			var parts []string
+			if working > 0 {
+				parts = append(parts, strs.Count(working, "session")+be(working)+"working")
+			}
+			if waiting > 0 {
+				parts = append(parts, strs.Count(waiting, "session")+be(waiting)+"waiting for you")
+			}
+			if subagents > 0 {
+				parts = append(parts, strs.Count(subagents, "subagent")+be(subagents)+"at work")
+			}
+			switch {
+			case len(parts) > 0:
+				return strs.And(parts) + " on this terminal's own server. Stop them or let them finish, then " + then + "."
+			case pr.Busy() != "":
+				// Work of no session, such as a run's script, counts too
+				return "Work is under way on this terminal's own server. Let it finish, then " + then + "."
+			}
+			return ""
+		}
+		// Why the window can't go to the profile with the server at backend
+		made.app.Refusing(func(profile, backend, then string) string {
+			if st.Running() != "" {
+				return ""
+			}
+			if backend == "" {
+				if saved, err := st.Backend(profile); err == nil {
+					backend = saved
+				}
+			}
+			if backend == "" {
+				return ""
+			}
+			why := underWay(ctx, then)
+			if why == "" || st.Reach(ctx, profile, backend) != nil {
+				return ""
+			}
+			return why
+		})
+		// Moves this terminal to the server of its profile that did not answer before
+		move := func(name, backend string) func(shown []tui.Shown) error {
+			return func(shown []tui.Shown) error {
+				if why := underWay(ctx, "move"); why != "" {
+					return errors.New(why)
+				}
+				// The sessions the windows show, by the profile each runs on, which the server lists them under
+				byProfile := map[string][]string{}
+				for _, s := range shown {
+					byProfile[s.Profile] = append(byProfile[s.Profile], s.ID)
+				}
+				remote := sessionsv1connect.NewSessionServiceClient(client.Remote(backend, window, cfg.In(name).Getenv))
+				for profile, ids := range byProfile {
+					listed, err := remote.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Profile: profile, Ids: ids,
+						IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true,
+						IncludePinned: true}})
+					if connect.CodeOf(err) == connect.CodeNotFound || err == nil && len(listed.GetSessions()) < len(ids) {
+						return errors.New("The server at " + state.Address(backend) + " does not keep the sessions open here. Close their " +
+							"windows to move.")
+					}
+					if err != nil {
+						return reached(err, backend)
+					}
+				}
+				made.app.Reconnect(name)
+				return nil
+			}
+		}
+		join = func(ctx context.Context, name string, again bool) (*connect.Client, string, error) {
+			if recheck != nil {
+				recheck()
+				recheck = nil
+			}
+			made.app.FellBack("", nil)
+			backend, err := st.Backend(name)
+			if err != nil {
+				return nil, "", err
+			}
+			window.Use(name)
+			conn, unreached := client.InProcess(made.server.Services, window), ""
+			if backend != "" {
+				if err := st.Reach(ctx, name, backend); err != nil {
+					unreached = err.Error()
+				} else {
+					remote := client.Remote(backend, window, cfg.In(name).Getenv)
+					// A terminal started from a window on that server takes that window's profile; Settle falls back to the server's
+					// opening profile when the name is unknown there
+					if carried := os.Getenv(config.WindowVariable); carried != "" && !again && by == config.ProfileVariable {
+						window.Use(carried)
+					}
+					if err := window.Settle(ctx, remote); err != nil {
+						unreached = reached(err, backend).Error()
+						window.Use(name)
+					} else {
+						conn = remote
+					}
+				}
+			}
+			on := backend
+			if unreached != "" {
+				on = ""
+			}
+			// Moving from its own server to another
+			held := ""
+			if again && on != "" && st.Running() == "" {
+				if held = underWay(ctx, "move"); held == "" && !letGo(ctx) {
+					held = cmp.Or(underWay(ctx, "move"), "Work is under way on this terminal's own server. Let it finish, then move.")
+				}
+				if held != "" {
+					conn, on = client.InProcess(made.server.Services, window), ""
+					window.Use(name)
+				}
+			}
+			st.Connected(name, on, cmp.Or(unreached, held))
+			made.app.Server(on, name)
+			here.SetProfile(name)
+			proc.Retitle(proc.Title{Profile: window.Profile()})
+			// Schedules and chat apps run here only when the profile has no server set; a terminal that fell back leaves them to its server
+			rn.Schedules(backend == "")
+			speak(ctx, conn)
+			// The server that kept the terminal here because of work under way answers: the bar offers the move at once
+			if held != "" {
+				made.app.FellBack(state.Address(backend), move(name, backend))
+				made.app.Answers()
+			}
+			// The server that did not answer is asked again every while, one short request at a time, until it answers, the terminal moves
+			// or switches profile, or quits; the bar then offers the move, which the person makes
+			if unreached != "" {
+				made.app.FellBack(state.Address(backend), move(name, backend))
+				var watch context.Context
+				watch, recheck = context.WithCancel(ctx)
+				go func() {
+					tick := time.NewTicker(serverRecheck)
+					defer tick.Stop()
+					for {
+						select {
+						case <-watch.Done():
+							return
+						case <-tick.C:
+						}
+						asked, done := context.WithTimeout(watch, serverAsk)
+						answered := st.Reach(asked, name, backend) == nil
+						done()
+						if answered && watch.Err() == nil {
+							made.app.Answers()
+							return
+						}
+					}
+				}()
+			}
+			switch {
+			case held != "":
+				return conn, held, nil
+			case unreached != "":
+				return conn, unreached + " This terminal uses its own server until that one answers again.", nil
+			case again && on != "":
+				return conn, "This terminal now uses the server at " + state.Address(on) + ", which " + name + " is set to use.", nil
+			case again:
+				return conn, name + " has no server set, so this terminal now uses its own server.", nil
+			}
+			return conn, "", nil
+		}
+		// Switches profiles
+		made.app.Connecting(func(name string) bool {
+			if st.Running() != "" {
+				return false
+			}
+			backend, err := st.Backend(name)
+			return err == nil && (backend != "" || st.Unreached() != "")
+		})
+		st.OnChange(func(name string) {
+			if name == st.Profile() {
+				made.app.Reconnect(name)
+			}
+		})
 
 		args, given = ln.Take(args)
-		// A launch of the app whose server does not answer or refuses its password runs on icebath's own server for this run
-		launching := conn
-		if st.Reach(ctx) != nil {
-			fallback = client.InProcess(made.server.Services(), window)
-			launching = fallback
-		} else if backend != "" {
-			// A window started from a window of that server works on the profile that one works on there. A server on another computer may
-			// keep no profile of this one's name, and then the window works on the profile that server has in use
-			if carried := os.Getenv(config.WindowVariable); carried != "" && (by == config.PinnedVariable || by == config.ProfileVariable) {
-				window.Use(carried)
-			}
-			if err := window.Settle(ctx, conn); err != nil {
-				return reached(err, backend)
-			}
+		conn, said, err := join(ctx, cfg.Profile(), false)
+		if err != nil {
+			return err
 		}
-		if launched, err := sessionscli.Launch(ctx, launching, dir, args, launch); launched {
-			// A launch that failed on icebath's own server before the app opened, such as resuming a session only the other server keeps,
-			// says why it looked there
-			if err != nil && fallback != nil && st.Running() != "" {
+		joined = said
+		if launched, err := sessionscli.Launch(ctx, conn, dir, args, launch); launched {
+			if err != nil && st.Unreached() != "" {
 				said := err.Error()
 				if failure, ok := errors.AsType[*connect.Error](err); ok {
 					said = failure.Message()
@@ -1467,11 +1844,26 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 			}
 			return reached(err, st.Running())
 		}
+		told.command()
+		backend := st.Running()
+		if st.Unreached() != "" {
+			if recheck != nil {
+				recheck()
+			}
+			if backend, err = st.Backend(cfg.Profile()); err != nil {
+				return err
+			}
+			conn = client.Remote(backend, window, cfg.Getenv)
+			st.Connected(cfg.Profile(), backend, "")
+			made.app.Server(backend, cfg.Profile())
+		}
+		if backend == "" {
+			sc.Serve(srv.Notices)
+		}
 		c.Launch(ln.Flags(), given)
 		c.Serve(serve)
-		// A command names the profile its window works on in its requests. One told that its server is this process's own knows that what
-		// it leaves in the server's memory ends with it
-		command := lang.With(profile.WithPicked(ctx, window.Profile()), spoken)
+		// A command on this process's own server knows its in-memory state ends with it
+		command := lang.With(client.WithWindow(ctx, window), spoken)
 		if backend == "" {
 			command = cli.WithOwnServer(command)
 		}
@@ -1482,6 +1874,87 @@ func compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *p
 	}
 	return made
 }
+
+// How often a terminal that fell back to its own server asks the server of its profile again, and how long one asking waits
+const (
+	serverRecheck = 30 * time.Second
+	serverAsk     = 5 * time.Second
+)
+
+// How long a terminal moving to another server waits for its windows to let go of the sessions its own server runs, and how often it
+// tries meanwhile
+const (
+	letGoWait = 5 * time.Second
+	letGoPoll = 100 * time.Millisecond
+)
+
+// Routes warnings: a server adds them to its notices and log; a terminal shows them in its window, or prints them when it runs a command
+type telling struct {
+	serving bool
+	app     *app.App
+	notices *server.Notices
+	// Masks the secrets of the profile in a text the terminal shows, as the log masks them, without waiting, as a warning may be told while
+	// the settings hold their lock; a notice is masked as a window takes it
+	mask    func(profile, text string) string
+	mu      sync.Mutex
+	printed bool
+}
+
+// Shows the text for the profile, or for every profile when none is named
+func (t *telling) tell(profile, text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if t.serving {
+		t.notices.Tell(profile, text)
+		log.Warn().Str("profile", profile).Msg(text)
+		return
+	}
+	text = t.mask(profile, text)
+	t.mu.Lock()
+	printed := t.printed
+	t.mu.Unlock()
+	if printed {
+		fmt.Fprintln(os.Stderr, "⚠ "+text)
+		return
+	}
+	t.app.Say(text)
+}
+
+// Prints the warnings held so far and switches to printing the next ones
+func (t *telling) command() {
+	t.mu.Lock()
+	t.printed = true
+	t.mu.Unlock()
+	for _, text := range t.app.Unsaid() {
+		fmt.Fprintln(os.Stderr, "⚠ "+text)
+	}
+}
+
+func ownedSessions(s *sessions.Sessions, profile string) []*sessionsv1.Session {
+	ctx, cancel := context.WithTimeout(context.Background(), ownedWait)
+	defer cancel()
+	var out []*sessionsv1.Session
+	seen := map[string]bool{}
+	for name, store := range s.Registry.Stores() {
+		owned, err := store.Owned(ctx, profile)
+		if err != nil {
+			log.Debug().Str("storage", name).Err(err).Msg("The sessions live processes run could not be listed")
+			continue
+		}
+		for _, session := range owned {
+			if !seen[session.GetId()] {
+				seen[session.GetId()] = true
+				out = append(out, session)
+			}
+		}
+	}
+	return out
+}
+
+// Longest wait for the session stores to list owned sessions
+const ownedWait = 5 * time.Second
 
 // Failure of a command run against the server the profile is set to use, said in words when that server could not be reached or refused its
 // password. The app opens on icebath's own server meanwhile, so /server is the way out

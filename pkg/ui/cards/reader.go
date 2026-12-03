@@ -342,6 +342,14 @@ func (r *Reader) copy() tea.Cmd {
 	return tea.Batch(clip.Copy(text), wm.Notify(label, wm.Success))
 }
 
+// CopySelection copies the rows selected in read mode, and reports false when none are.
+func (r *Reader) CopySelection() (tea.Cmd, bool) {
+	if !r.on || r.anchor < 0 {
+		return nil, false
+	}
+	return r.copy(), true
+}
+
 // Whether the row lies in the selection
 func (r *Reader) selected(row int) bool {
 	return r.anchor >= 0 && row >= min(r.anchor, r.cursor) && row <= max(r.anchor, r.cursor)
@@ -434,7 +442,7 @@ func (r *Reader) Line(w int, t theme.Theme) (string, int) {
 	parts := []string{lang.T("READING"), lang.T("line %d of %d", r.cursor+1, r.src.ReadRows())}
 	switch {
 	case r.query != "" && r.finding:
-		parts = append(parts, lang.T("searching for \"%s\"…", r.query))
+		parts = append(parts, lang.T("searching for \"%s\"...", r.query))
 	case r.query != "":
 		n := len(r.hits)
 		at := 0

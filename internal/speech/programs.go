@@ -55,7 +55,7 @@ func (s *Speech) RecognitionPrograms() Programs {
 	return Programs{Section: speechconfig.STT, Table: speechconfig.STTCommands, Choice: speechconfig.STTProvider,
 		Needs: []Placeholder{{Names: []string{"input_path"}, Holds: "the recording goes"}},
 		names: func(cfg *config.Config) map[string]bool {
-			out := map[string]bool{None: false}
+			out := map[string]bool{None: false, speechconfig.AutoRecognizer: false}
 			for _, r := range s.Recognizers(cfg) {
 				if _, seen := out[r.Name]; !seen {
 					out[r.Name] = r.Program
@@ -91,7 +91,7 @@ func (p Programs) Name(cfg *config.Config, name, old string) error {
 	case name == "":
 		return errors.New("A program needs a name.")
 	case !config.Named(name) || name == "providers":
-		return errors.New("A program's name holds only lower case letters, digits, - and _, such as my-whisper.")
+		return errors.New("A program's name holds only lower case letters, digits, - and _.")
 	}
 	if program, taken := p.names(cfg)[name]; taken && name != Normal(old) {
 		if program {
@@ -218,7 +218,7 @@ func (p Programs) check(cfg *config.Config, key string, value any) error {
 	table, changed := p.after(cfg, key, value)
 	for _, name := range changed {
 		if !config.Named(name) || name == "providers" {
-			return errors.New("A program's name holds only lower case letters, digits, - and _, such as my-whisper.")
+			return errors.New("A program's name holds only lower case letters, digits, - and _.")
 		}
 		if program, taken := p.names(cfg)[name]; taken && !program {
 			return fmt.Errorf("%s is the name of a service of icebath. Give your program another name.", name)
@@ -247,7 +247,8 @@ func (p Programs) renamed(cfg *config.Config, key, to string) (bool, error) {
 		_, err := p.rename(cfg, key, name, to)
 		return true, err
 	}
-	entry := renamedIn(clone(cfg.Get(p.Table+"."+name)), strings.Split(inside, "."), to)
+	// The stored record keeps a command that names an unset variable, which check reads too
+	entry := renamedIn(clone(cfg.Expanded(cast.ToStringMap(cfg.Stored(p.Table))[name])), strings.Split(inside, "."), to)
 	return false, p.entry(cfg, name, entry)
 }
 

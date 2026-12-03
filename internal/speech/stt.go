@@ -117,11 +117,14 @@ func (j *Job) Recognizing(ctx context.Context) string {
 	return None
 }
 
-// Recognizer stt.provider names, empty for Automatic; this machine's engine set by the session's layer alone, over a profile that chose
-// none, counts as Automatic too, so a launch asking for it still finds whichever local engine is installed
+// Recognizer stt.provider names, empty for Automatic; this machine's engine set by the session's layer alone, over a profile on Automatic,
+// counts as Automatic too, so a launch asking for it still finds whichever local engine is installed
 func (j *Job) chosenRecognizer() string {
 	chosen := Chosen(j.Config, speechconfig.STTProvider)
-	if chosen == speechconfig.LocalRecognizer && Chosen(j.Config.With(nil), speechconfig.STTProvider) == "" {
+	switch {
+	case chosen == speechconfig.AutoRecognizer:
+		return ""
+	case chosen == speechconfig.LocalRecognizer && Chosen(j.Config.With(nil), speechconfig.STTProvider) == speechconfig.AutoRecognizer:
 		return ""
 	}
 	return chosen
@@ -241,22 +244,20 @@ func hinted(value string) *string {
 	return &value
 }
 
-// Language a recognizer is told: its own, else stt.language, by the one rule of values kept both ways
+// language returns the recognizer's own language setting, else stt.language.
 func (j *Job) language(recognizer Recognizer) string {
-	own := ""
-	if recognizer.Language != nil {
-		own = strings.TrimSpace(recognizer.Language(j))
+	if recognizer.Language == nil {
+		return j.Text(speechconfig.Language, "")
 	}
-	return Either(own, j.Text(speechconfig.Language, ""))
+	return strings.TrimSpace(recognizer.Language(j))
 }
 
-// Hint text a recognizer is told: its own, else stt.prompt, by the one rule of values kept both ways
+// prompt returns the recognizer's own hint setting, else stt.prompt.
 func (j *Job) prompt(recognizer Recognizer) string {
-	own := ""
-	if recognizer.Prompt != nil {
-		own = strings.TrimSpace(recognizer.Prompt(j))
+	if recognizer.Prompt == nil {
+		return j.Text(speechconfig.Prompt, "")
 	}
-	return Either(own, strings.TrimSpace(j.Config.GetString(speechconfig.Prompt)))
+	return strings.TrimSpace(recognizer.Prompt(j))
 }
 
 // Model, language and prompt of a transcription: what the pre_transcription hooks set over the call's model, the recognizer's language and

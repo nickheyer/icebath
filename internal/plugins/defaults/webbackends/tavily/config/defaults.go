@@ -17,7 +17,7 @@ func Register(cfg *config.Config) {
 				Help: "Tavily works without a key once you choose it, and a key raises the limits. Get one at app.tavily.com.", Default: "",
 				Env: []string{"TAVILY_API_KEY"}, Secret: true},
 			{Key: BaseURL, Title: "Address", About: "The address of the Tavily API.", Help: "Change the address only to go through a proxy.", Default: DefaultBaseURL,
-				Zero: "The standard address", Env: []string{"TAVILY_BASE_URL"}, Advanced: true},
+				Env: []string{"TAVILY_BASE_URL"}, Advanced: true},
 		},
 	}})
 }

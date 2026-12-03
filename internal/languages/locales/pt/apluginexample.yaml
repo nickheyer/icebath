@@ -1,6 +1,6 @@
 # Portuguese words of the example plugin, the template every feature's translation follows
 "Example plugin": "Plugin de exemplo"
-"Asking the example plugin for its greeting…": "Pedindo a saudação ao plugin de exemplo…"
+"Asking the example plugin for its greeting...": "Pedindo a saudação ao plugin de exemplo..."
 "The example plugin did not answer. %s": "O plugin de exemplo não respondeu. %s"
 "Greeting": "Saudação"
 "Shows how a plugin adds settings of its own": "Mostra como um plugin adiciona configurações próprias"

@@ -9,13 +9,13 @@ import (
 	"unicode/utf8"
 )
 
-// A word of a line as a person types it in a chat, and where it lies in the line with its quotes
+// A word of a line as a person types it in a session, and where it lies in the line with its quotes
 type Word struct {
 	Text       string
 	Start, End int
 }
 
-// Words of a line as a person types them in a chat: split at spaces and line breaks, a run in single or double quotes kept whole. A
+// Words of a line as a person types them in a session: split at spaces and line breaks, a run in single or double quotes kept whole. A
 // backslash keeps the quote, backslash or space after it as it is and joins a line to the next before a line break, and is itself before
 // anything else, as in a path of Windows; inside double quotes it keeps a quote, a backslash, a $ or a backquote. A quote right after a
 // letter or a digit of a word is the word's own, as in don't or Nick's, and so is a single quote between two letters inside single quotes,

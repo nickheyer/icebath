@@ -154,8 +154,12 @@ func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 		}
 	} else {
 		var blocks []any
-		for _, section := range []struct{ heading, body string }{{"Summary", strs.Filled(summary.Text, "None")},
+		for _, section := range []struct{ heading, body string }{{"Summary", strings.TrimSpace(summary.Text)},
 			{"Key Decisions", bulleted(summary.Decisions)}, {"Action Items", bulleted(summary.Actions)}, {"Risks", bulleted(summary.Risks)}} {
+			// A part with nothing in it is left out of the page
+			if section.body == "" {
+				continue
+			}
 			blocks = append(blocks, map[string]any{"object": "block", "type": "heading_2", "heading_2": richText(section.heading)},
 				map[string]any{"object": "block", "type": "paragraph", "paragraph": richText(section.body)})
 		}

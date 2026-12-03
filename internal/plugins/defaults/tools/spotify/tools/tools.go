@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Names of the tools, which their views in the chat name too
+// Names of the tools, which their views in a window name too
 const (
 	Playback  = "spotify_playback"
 	Devices   = "spotify_devices"
@@ -32,7 +32,7 @@ const (
 // Toolset of the Spotify tools
 const toolset = "spotify"
 
-// Most of what a call returns kept in the chat before it is saved to a file
+// Most of what a call returns kept in the session before it is saved to a file
 const maxResult = 100000
 
 // Most items one change of the library or one look at it names, as Spotify takes them

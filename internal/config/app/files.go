@@ -170,7 +170,7 @@ func (s *settings) copy(path, what string) tea.Cmd {
 // Runs the editor on the file with the terminal handed over to it, then runs then once it is back. The hub says the editor is being
 // opened while it is looked for, and what then does says what came of the edit
 func (s *settings) edit(path string, then func() tea.Cmd) tea.Cmd {
-	s.hub.Busy("Opening your editor…")
+	s.hub.Busy("Opening your editor...")
 	return tui.EditFile(s.kit.Env.Ctx, path, func(err error) tea.Cmd {
 		if err != nil {
 			return s.hub.Fail(unedited(path, err))
@@ -202,12 +202,12 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 				if local {
 					return tea.Batch(note(), s.edit(path, s.check))
 				}
-				s.hub.Busy("Reading the settings file…")
+				s.hub.Busy("Reading the settings file...")
 				return tui.Call(s.hub, func() (*configv1.ReadResponse, error) {
 					return s.service.Read(s.kit.Env.Ctx, &configv1.ReadRequest{Path: path, Profile: s.named})
 				}, func(read *configv1.ReadResponse) tea.Cmd {
 					// A copy of the settings file is edited, saved back when it changed
-					s.hub.Busy("Opening your editor…")
+					s.hub.Busy("Opening your editor...")
 					return tea.Batch(note(), tui.EditText(s.kit.Env.Ctx, filepath.Base(path), read.GetText(), func(edited string, err error) tea.Cmd {
 						switch {
 						case err != nil:
@@ -215,7 +215,7 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 						case edited == read.GetText():
 							return s.check()
 						}
-						s.hub.Busy("Saving the settings file…")
+						s.hub.Busy("Saving the settings file...")
 						return tui.Call(s.hub, func() (*configv1.WriteResponse, error) {
 							return s.service.Write(s.kit.Env.Ctx, &configv1.WriteRequest{Path: path, Text: edited, Profile: s.named})
 						}, func(*configv1.WriteResponse) tea.Cmd { return s.check() })
@@ -227,7 +227,7 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 	if exists {
 		return open(false)
 	}
-	s.hub.Busy("Making the settings file…")
+	s.hub.Busy("Making the settings file...")
 	return tui.Call(s.hub, func() (*configv1.SeedResponse, error) {
 		return s.service.Seed(s.kit.Env.Ctx, &configv1.SeedRequest{Path: path, Profile: s.named})
 	}, func(seeded *configv1.SeedResponse) tea.Cmd { return open(seeded.GetSeeded()) })
@@ -236,7 +236,7 @@ func (s *settings) editSettings(files *configv1.FilesResponse, path string, exis
 // Opens the profile's .env in the editor, then says how many of its variables changed, which icebath reads at their next use. The file is
 // read before and after off the UI loop
 func (s *settings) editKeys(path string) tea.Cmd {
-	s.hub.Busy("Reading the keys file…")
+	s.hub.Busy("Reading the keys file...")
 	return tui.Call(s.hub, func() (map[string]string, error) {
 		before, err := config.ReadDotenv(path)
 		if err != nil {
@@ -250,7 +250,7 @@ func (s *settings) editKeys(path string) tea.Cmd {
 		return before, file.Close()
 	}, func(before map[string]string) tea.Cmd {
 		return s.edit(path, func() tea.Cmd {
-			s.hub.Busy("Reading the keys file again…")
+			s.hub.Busy("Reading the keys file again...")
 			return tui.Call(s.hub, func() (map[string]string, error) { return config.ReadDotenv(path) }, func(after map[string]string) tea.Cmd {
 				updated := 0
 				for name, value := range after {
@@ -276,7 +276,7 @@ func (s *settings) editKeys(path string) tea.Cmd {
 // wrong in the files, or that nothing is, then the keys that are needed and missing, those that are set, and last one line counting the
 // others that are not set, followed by their names
 func (s *settings) check() tea.Cmd {
-	s.hub.Busy("Checking…")
+	s.hub.Busy("Checking...")
 	return tui.Call(s.hub, func() (*configv1.CheckResponse, error) {
 		return s.service.Check(s.kit.Env.Ctx, &configv1.CheckRequest{Profile: s.named})
 	}, func(report *configv1.CheckResponse) tea.Cmd {
@@ -357,7 +357,7 @@ func (s *settings) check() tea.Cmd {
 
 // Takes the keys of no setting out of the remote settings of the profile, then checks the settings again
 func (s *settings) unsetStrays(page *cards.Page, strays []string) tea.Cmd {
-	s.hub.Busy("Removing…")
+	s.hub.Busy("Removing...")
 	return tui.Call(s.hub, func() (struct{}, error) {
 		for _, key := range strays {
 			if _, err := s.service.Unset(s.kit.Env.Ctx, &configv1.UnsetRequest{Key: key, Profile: s.named}); err != nil {

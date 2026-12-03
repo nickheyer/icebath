@@ -17,7 +17,7 @@ service SignInService {
 }
 
 message MethodsRequest {
-  // Profile whose extensions bring them, the window's when empty
+  // Profile whose extensions bring them, the terminal's when empty
   string profile = 1;
 }
 

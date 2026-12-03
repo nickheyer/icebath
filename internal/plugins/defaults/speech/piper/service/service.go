@@ -51,10 +51,7 @@ func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	if candidate := fsx.ExpandHome(name); strings.EqualFold(filepath.Ext(candidate), ".onnx") && fsx.Exists(candidate) {
 		return adopt(ctx, job, candidate)
 	}
-	folder := filepath.Join(job.Config.ProfileDir(job.Config.Profile()), "cache", "piper-voices")
-	if own := job.Text(config.VoicesDir, ""); own != "" {
-		folder = fsx.ExpandHome(own)
-	}
+	folder := job.Config.GetPath(config.VoicesDir)
 	if local := filepath.Join(folder, name+".onnx"); fsx.Exists(local) {
 		return adopt(ctx, job, local)
 	}
@@ -72,8 +69,9 @@ func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error
 	if err != nil {
 		return nil, err
 	}
+	// An empty scale keeps the voice file's scale, and a 0 turns that variation off
 	for key, scale := range map[string]*float64{config.LengthScale: &files.lengthScale, config.NoiseScale: &files.noiseScale, config.NoiseWScale: &files.noiseW} {
-		if job.Set(key) {
+		if job.Config.Present(key) {
 			*scale = job.Float(key)
 		}
 	}

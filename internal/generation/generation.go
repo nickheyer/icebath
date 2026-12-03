@@ -358,9 +358,12 @@ func (s Service) Set(cfg *config.Config) bool {
 	return s.Ready != nil && s.Ready(cfg)
 }
 
-// Service chosen for the kind, lower cased, empty when none is
+// Service chosen for the kind, lower cased, empty on Automatic
 func Chosen(cfg *config.Config, kind Kind) string {
-	return strings.ToLower(strings.TrimSpace(cfg.GetString(kind.choice())))
+	if chosen := strings.ToLower(strings.TrimSpace(cfg.GetString(kind.choice()))); chosen != generationconfig.Auto {
+		return chosen
+	}
+	return ""
 }
 
 // Service that makes the kind with the settings: the one chosen, set up or not, else the first set up; an error the model reads when the
@@ -415,7 +418,7 @@ func New(cfg *config.Config) *Generation {
 	g := &Generation{}
 	options := func(kind Kind, automatic string) func(values *config.Config) []config.Option {
 		return func(values *config.Config) []config.Option {
-			out := []config.Option{{Value: "", Title: "Automatic", About: automatic}}
+			out := []config.Option{{Value: generationconfig.Auto, Title: "Automatic", About: automatic}}
 			for _, service := range g.Making(values, kind) {
 				out = append(out, config.Option{Value: service.Name, Title: service.Title, About: service.About(kind)})
 			}

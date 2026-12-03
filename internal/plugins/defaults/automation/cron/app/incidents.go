@@ -32,7 +32,7 @@ type incidentsRead struct {
 // The incidents of a job on a page, newest activity first, each with its last error, under what the one ledger of the runner keeps of its
 // failed attempts; one picked that is open is acknowledged
 func (j *jobs) incidents(job *cronv1.Job) tea.Cmd {
-	j.hub.Busy("Reading the incidents of " + job.GetTitle() + "…")
+	j.hub.Busy("Reading the incidents of " + job.GetTitle() + "...")
 	return tui.Call(j.hub, func() (incidentsRead, error) {
 		listed, err := j.service.Incidents(j.kit.Env.Ctx, &cronv1.IncidentsRequest{Profile: j.profile, Job: job.GetId()})
 		if err != nil {
@@ -87,7 +87,7 @@ func (j *jobs) ack(incident *cronv1.Incident) tea.Cmd {
 	}
 	j.list.Confirm(cards.Question{Text: "Acknowledge incident " + incident.GetId() + "? Failures of its kind are no longer told; a failure with " +
 		"another error opens a new incident.", Verb: "Acknowledge"}, func() tea.Cmd {
-		j.hub.Busy("Acknowledging…")
+		j.hub.Busy("Acknowledging...")
 		return tui.Call(j.hub, func() (*cronv1.AckResponse, error) {
 			return j.service.Ack(j.kit.Env.Ctx, &cronv1.AckRequest{Profile: j.profile, Id: incident.GetId()})
 		}, func(response *cronv1.AckResponse) tea.Cmd {

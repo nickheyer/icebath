@@ -2,7 +2,7 @@ package config
 
 const (
 	Key = "tokenizers"
-	// The tokenizer of a model is downloaded the first time its tokens are counted
+	// The session asks before a model's tokenizer is downloaded, the first time its tokens are counted
 	Fetch = Key + ".fetch"
 	// The Hugging Face hub, or a mirror of it, tokenizers of open models are downloaded from
 	Hub = Key + ".hub"

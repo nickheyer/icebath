@@ -1,4 +1,4 @@
-// How the chat shows execute_code: the script's first line and its length beside the title, then how it ended, how long it took, the tools
+// How the window shows execute_code: the script's first line and its length beside the title, then how it ended, how long it took, the tools
 // it called and what it printed
 package app
 
@@ -47,7 +47,7 @@ func line(call toolsapp.Call) string {
 	return first
 }
 
-// What one run comes to, as far as the chat shows it
+// What one run comes to, as far as the window shows it
 type ran struct {
 	Status   string  `json:"status"`
 	Output   string  `json:"output"`

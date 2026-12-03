@@ -1,4 +1,4 @@
-// How the chat shows the camofox tools: the page each opened or read as its lines, what each click, key and scroll did, the images a page
+// How the window shows the camofox tools: the page each opened or read as its lines, what each click, key and scroll did, the images a page
 // holds, the screenshot it looked at with what was seen there, a page script's value and the cookies imported
 package app
 
@@ -46,7 +46,7 @@ func (v views) Views() []toolsapp.View {
 	}
 }
 
-// What a camofox tool answered, as far as the chat shows it
+// What a camofox tool answered, as far as the window shows it
 type page struct {
 	URL      string `json:"url"`
 	Title    string `json:"title"`
@@ -123,7 +123,7 @@ func opened(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if !ok {
 		return nil
 	}
-	head := render.Heading(strs.Filled(plain(p.Title), plain(p.URL), "Untitled page"), look)
+	head := render.Heading(strs.Filled(plain(p.Title), plain(p.URL)), look)
 	if n := count(p.Elements); n > 0 {
 		head += render.Dim(" · "+strs.Count(n, "element"), look)
 	}
@@ -219,7 +219,7 @@ func images(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 func (v views) looked(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
-		// A result too long for the chat that went to a file, which the guard leaves to a view whose call carries a screenshot
+		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a screenshot
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	data, _, _ := generation.Inline(call.Display)

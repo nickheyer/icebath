@@ -1,4 +1,4 @@
-// How the chat shows session_search: what it looked for or read beside its title, the sessions a search found with the words that matched,
+// How the window shows session_search: what it looked for or read beside its title, the sessions a search found with the words that matched,
 // the recent sessions, and the messages of a session read, with no id of a session or a message shown
 package app
 
@@ -53,7 +53,7 @@ type message struct {
 	Anchor  bool              `json:"anchor"`
 }
 
-// What each shape of the tool answers, as far as the chat shows it
+// What each shape of the tool answers, as far as the window shows it
 type answer struct {
 	Mode     string          `json:"mode"`
 	Results  json.RawMessage `json:"results"`
@@ -107,7 +107,7 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return nil
 }
 
-// When a session started as the chat says a time, in the person's own zone whatever the zone of the profile the tool told it in, the words
+// When a session started as the window says a time, in the person's own zone whatever the zone of the profile the tool told it in, the words
 // the tool gave it in when they read as no time
 func started(when string) string {
 	if at, err := time.Parse(sessionsearchtools.Layout, when); err == nil {
@@ -116,12 +116,12 @@ func started(when string) string {
 	return when
 }
 
-// Name of a session as a person reads it: its title, else the first words of it, else that it has none
+// titled returns a session's name as a person reads it: its title, else its first words.
 func titled(title *string, preview string) string {
 	if title != nil && strs.Line(*title) != "" {
 		return strs.Line(*title)
 	}
-	return cmp.Or(strs.Line(preview), "Untitled")
+	return strs.Line(preview)
 }
 
 // The sessions found, each under its title with when it started and the words that matched

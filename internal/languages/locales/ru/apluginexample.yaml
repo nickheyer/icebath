@@ -1,6 +1,6 @@
 # Russian words of the example plugin, the template every feature's translation follows
 "Example plugin": "Пример плагина"
-"Asking the example plugin for its greeting…": "Запрашиваем приветствие у примера плагина…"
+"Asking the example plugin for its greeting...": "Запрашиваем приветствие у примера плагина..."
 "The example plugin did not answer. %s": "Пример плагина не ответил. %s"
 "Greeting": "Приветствие"
 "Shows how a plugin adds settings of its own": "Показывает, как плагин добавляет свои настройки"

@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -42,7 +41,7 @@ func (s *storage) importJobs() []*job {
 // Lists the conversations the agent kept, newest first, and imports the one picked
 func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 	title := importer.GetTitle()
-	s.hub.Busy("Looking for " + title + " sessions…")
+	s.hub.Busy("Looking for " + title + " sessions...")
 	return tui.Call(s.hub, func() (*sessionsv1.ImportableResponse, error) {
 		return s.service.Importable(s.kit.Env.Ctx, &sessionsv1.ImportableRequest{Importer: importer.GetName(), Limit: importListed,
 			Profile: s.profile})
@@ -69,8 +68,7 @@ func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 
 // Asks for the path of a session file of another agent and imports it, asking which agent made it when its path does not say
 func (s *storage) fromFile() tea.Cmd {
-	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile,
-		Help: "A session file of another agent, such as ~/.claude/projects/app/1234.jsonl."}
+	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A session file of another agent."}
 	return s.kit.Ask(s.hub, "Import a file", field, "Import", func(text string) tea.Cmd {
 		return s.adopt(s.path(text), "")
 	})
@@ -79,7 +77,7 @@ func (s *storage) fromFile() tea.Cmd {
 // Stores the conversation of the file as a new session of the profile, unless the profile imported it before, then opens it; a file whose
 // path names no agent, or several, asks which made it first
 func (s *storage) adopt(path, importer string) tea.Cmd {
-	s.hub.Busy("Importing…")
+	s.hub.Busy("Importing...")
 	return tui.Call(s.hub, func() (*sessionsv1.AdoptResponse, error) {
 		return s.service.Adopt(s.kit.Env.Ctx, &sessionsv1.AdoptRequest{Path: path, Importer: importer, Profile: s.profile})
 	}, func(adopted *sessionsv1.AdoptResponse) tea.Cmd {
@@ -95,16 +93,15 @@ func (s *storage) adopt(path, importer string) tea.Cmd {
 		if adopted.GetBefore() {
 			note = "This " + adopted.GetTitle() + " session was imported before."
 		}
-		open, _ := s.kit.Slash("/resume " + profile.Join(adopted.GetProfile(), adopted.GetSessionId()))
-		return tea.Batch(s.hub.Leave(), s.kit.WM.Toast(note, wm.Success, wm.DefaultToastTTL), open, s.load())
+		return tea.Batch(s.hub.Leave(), s.kit.WM.Toast(note, wm.Success, wm.DefaultToastTTL),
+			s.kit.OpenSession(adopted.GetProfile(), adopted.GetSessionId()), s.load())
 	})
 }
 
 // Asks for a JSONL export of icebath, then brings back on a job page the sessions of it the store does not hold yet, into the profile of
 // the page
 func (s *storage) fromBackup() tea.Cmd {
-	example := fsx.Tilde(filepath.Join(cmp.Or(s.stats.GetExports(), "exports"), "icebath_sessions.jsonl"))
-	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A JSONL export, such as " + example + "."}
+	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A JSONL export of icebath."}
 	return s.kit.Ask(s.hub, "Restore a backup", field, "Restore", func(text string) tea.Cmd {
 		request := &sessionsv1.RestoreRequest{Path: s.path(text), Profile: s.profile}
 		return s.kit.Job(s.hub, "Restoring", func(out tui.Output) tui.Outcome {

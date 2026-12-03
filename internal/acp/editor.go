@@ -553,7 +553,7 @@ func (e *editor) open(ctx context.Context, request acp.SessionRequest, replayed 
 	}
 	cwd := session.GetDirectory()
 	surface := Source
-	change := sessions.Change{Source: &surface}
+	change := sessions.Change{Surface: &surface}
 	if strings.TrimSpace(request.Cwd) != "" {
 		if cwd, err = folder(request.Cwd); err != nil {
 			return nil, err
@@ -563,7 +563,7 @@ func (e *editor) open(ctx context.Context, request acp.SessionRequest, replayed 
 			change.Directory = &cwd
 		}
 	}
-	if session.GetSource() != Source || change.Directory != nil {
+	if sessions.Surface(session) != Source || change.Directory != nil {
 		if err := store.Update(ctx, session.GetId(), change); err != nil {
 			return nil, err
 		}
@@ -633,7 +633,7 @@ func (e *editor) fork(ctx context.Context, request acp.SessionRequest) (any, err
 	if err != nil {
 		return nil, err
 	}
-	forked, err := store.Branch(ctx, &sessionsv1.BranchRequest{Id: source.GetId(), Profile: e.cfg.Profile()})
+	forked, err := store.Branch(ctx, &sessionsv1.BranchRequest{Id: source.GetId(), Profile: e.cfg.Profile(), Source: Source})
 	if err != nil {
 		return nil, err
 	}
@@ -644,7 +644,7 @@ func (e *editor) fork(ctx context.Context, request acp.SessionRequest) (any, err
 		}
 	}
 	surface := Source
-	change := sessions.Change{Source: &surface}
+	change := sessions.Change{Surface: &surface}
 	if cwd != forked.GetDirectory() {
 		change.Directory = &cwd
 	}

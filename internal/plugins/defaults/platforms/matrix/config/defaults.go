@@ -13,8 +13,8 @@ var Shape = access.Shape{Env: "MATRIX", Groups: true, Mentions: true, Bots: true
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: Homeserver, Title: "Homeserver", About: "The address of your Matrix homeserver.", Help: "Such as https://matrix.org.",
-			Default: "", Starts: []string{"http://", "https://"}, Env: []string{"MATRIX_HOMESERVER"}},
+		{Key: Homeserver, Title: "Homeserver", About: "The address of your Matrix homeserver.", Default: "",
+			Starts: []string{"http://", "https://"}, Env: []string{"MATRIX_HOMESERVER"}},
 		{Key: UserID, Title: "Account", About: "The Matrix id of the account that answers.",
 			Help: "Written as @name:server. An access token tells it, so only a password needs it.", Default: "",
 			Starts: []string{"@"}, Env: []string{"MATRIX_USER_ID"}},
@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 			Default: "", Secret: true, Env: []string{"MATRIX_PASSWORD"}},
 		{Key: DeviceID, Title: "Device", About: "The device the account signs in as, which keeps the keys of encrypted rooms.",
 			Help: "Needed only when the homeserver does not tell it for an access token. With a password, the account signs in on this " +
-				"device.", Default: "", Zero: "From the homeserver", Env: []string{"MATRIX_DEVICE_ID"}, Advanced: true},
+				"device.", Default: "", Empty: true, Env: []string{"MATRIX_DEVICE_ID"}, Advanced: true},
 	}
 	has := gatewayconfig.Has{Reactions: true, ReactionsOn: true, Silent: true, Threads: true, Quotes: true, Tier: gatewayconfig.TierMedium}
 	settings = append(settings, gatewayconfig.Common(Name, "Matrix", has)...)
@@ -42,22 +42,22 @@ func Register(cfg *config.Config) {
 			Help: "With it your other devices trust this one and share the keys of encrypted rooms with it. When the account has none, " +
 				"icebath makes one and keeps it here.", Default: "", Secret: true, Env: []string{"MATRIX_RECOVERY_KEY"}},
 		config.Setting{Key: AutoJoin, Title: "Join rooms", About: "Join the rooms that the account is invited to.",
-			Help: "Only invitations of people who may write to the agent are taken up.", Default: true, Env: []string{"MATRIX_AUTO_JOIN"}},
+			Help: "Only invitations of people who may write to the agent are taken up.", Default: false, Env: []string{"MATRIX_AUTO_JOIN"}},
 		config.Setting{Key: RoomMentions, Title: "Room mentions", About: "Let a reply that writes @room call on everyone in the room.",
 			Help: "Turned off, @room in a reply is plain text and calls on nobody.", Default: false,
 			Env: []string{"MATRIX_ALLOW_ROOM_MENTIONS"}, Advanced: true},
 		config.Setting{Key: Longest, Title: "Longest message", About: "The most of a reply that one message holds.",
 			Help:    "A longer reply goes in parts. A message of Matrix holds its text twice, plain and formatted, in 64 KB at most.",
-			Default: 15000, Counts: config.Bytes, Least: config.Num(500), Most: config.Num(15000),
+			Default: MessageLimit, Counts: config.Bytes, Least: config.Num(500), Most: config.Num(MessageLimit),
 			Env: []string{"MATRIX_MAX_MESSAGE_LENGTH"}, Advanced: true},
 		config.Setting{Key: SkipMissed, Title: "Skip missed messages",
 			About:   "Leave unanswered what was written while icebath was not running.",
 			Help:    "The homeserver keeps what was written while nobody synced. Turned on, none of it is read as the account connects.",
 			Default: false, Env: []string{"MATRIX_SKIP_MISSED"}, Advanced: true},
 		config.Setting{Key: IgnorePatterns, Title: "Ignored senders", About: "Patterns of Matrix ids whose messages are never read.",
-			Help:    "Each is a regular expression, such as ^@telegram_.*:example.org$ for the people a bridge stands in for.",
-			Default: []string{}, Zero: "Nobody", Entry: &config.Entry{Noun: "pattern"}, Env: []string{"MATRIX_IGNORE_USER_PATTERNS"},
-			Advanced: true},
+			Help:    "Each is a regular expression matched against a person's whole id.",
+			Default: []string{}, Empty: true, Entry: &config.Entry{Noun: "pattern"}, Env: []string{"MATRIX_IGNORE_USER_PATTERNS"},
+			Split: config.SplitLines, Advanced: true},
 		config.Setting{Key: ProcessNotices, Title: "Read notices", About: "Read the notices that bots send, as messages of a bot.",
 			Help: "Whether messages of bots are answered is still decided by the settings below.", Default: false,
 			Env: []string{"MATRIX_PROCESS_NOTICES"}, Advanced: true},

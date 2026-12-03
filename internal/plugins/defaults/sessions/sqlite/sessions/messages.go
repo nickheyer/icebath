@@ -107,10 +107,11 @@ func visible(view sessions.View) string {
 }
 
 func (s *store) Messages(ctx context.Context, id string, view sessions.View) ([]*sessionsv1.Message, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	return messages(ctx, db, id, view)
 }
 
@@ -133,10 +134,11 @@ func messages(ctx context.Context, q querier, id string, view sessions.View) ([]
 
 // Counts the calls of the messages Messages reads for Display, reading only their calls, every session in one query for each group of ids
 func (s *store) ToolCalls(ctx context.Context, ids []string) (map[string]int64, int, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
+	defer done()
 	calls := map[string]int64{}
 	for _, group := range chunks(ids) {
 		rows, err := db.QueryContext(ctx, `SELECT tool_calls FROM messages WHERE session_id IN (`+marks(len(group))+`)`+visible(sessions.Display)+
@@ -159,10 +161,11 @@ func (s *store) ToolCalls(ctx context.Context, ids []string) (map[string]int64, 
 
 // Reads only the columns tool traffic needs, the text of tool results alone among them, along the index of the session's messages by id
 func (s *store) ToolTraffic(ctx context.Context, id string, after int64) ([]*sessionsv1.Message, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	rows, err := db.QueryContext(ctx, `SELECT id, role, CASE WHEN role = 'tool' THEN COALESCE(content, '') ELSE '' END, COALESCE(tool_calls, ''),
 		COALESCE(tool_call_id, ''), timestamp FROM messages WHERE session_id = ? AND id > ?
 		AND (role = 'tool' OR role = 'assistant' AND tool_calls IS NOT NULL AND tool_calls <> '') ORDER BY id`, id, after)
@@ -186,10 +189,11 @@ func (s *store) ToolTraffic(ctx context.Context, id string, after int64) ([]*ses
 
 // Counts the messages Messages reads for Display from the index of what a person sees, reading none of them
 func (s *store) Shown(ctx context.Context, id string) (int, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return 0, err
 	}
+	defer done()
 	var n int
 	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE session_id = ?`+visible(sessions.Display), id).Scan(&n)
 	return n, err
@@ -198,10 +202,11 @@ func (s *store) Shown(ctx context.Context, id string) (int, error) {
 // Reads the count the triggers keep of the session's messages, the newest of them from the index of its messages by id and the revision the
 // triggers move on every edit, in one read
 func (s *store) TranscriptMark(ctx context.Context, id string) (int64, int64, int64, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	defer done()
 	var count, last, revision int64
 	err = db.QueryRowContext(ctx, `SELECT stored_messages, COALESCE((SELECT MAX(id) FROM messages WHERE session_id = ?1), 0), transcript_revision
 		FROM sessions WHERE id = ?1`, id).Scan(&count, &last, &revision)
@@ -214,10 +219,11 @@ func (s *store) TranscriptMark(ctx context.Context, id string) (int64, int64, in
 // Reads the newest message of each session from the index of its messages by id, a step down it for each, every session in one query for
 // each group of ids
 func (s *store) Heads(ctx context.Context, ids []string) (map[string]int64, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	heads := map[string]int64{}
 	for _, group := range chunks(ids) {
 		rows, err := db.QueryContext(ctx, `WITH asked(id) AS (VALUES `+strings.TrimSuffix(strings.Repeat("(?), ", len(group)), ", ")+`)
@@ -246,27 +252,20 @@ func (s *store) Heads(ctx context.Context, ids []string) (map[string]int64, erro
 	return heads, nil
 }
 
-func (s *store) Append(ctx context.Context, id string, guard sessions.Guard, list ...*sessionsv1.Message) error {
+func (s *store) Append(ctx context.Context, id string, list ...*sessionsv1.Message) error {
 	if len(list) == 0 {
 		return nil
 	}
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, id, true); err != nil {
+			return err
+		}
 		var reason sql.NullString
-		var child sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT end_reason, (SELECT id FROM sessions c WHERE c.parent_session_id = sessions.id AND `+
-			configKey("c", "_branched_from")+` IS NULL AND `+configKey("c", "_delegate_from")+` IS NULL LIMIT 1) FROM sessions WHERE id = ?`, id).
-			Scan(&reason, &child)
-		if errors.Is(err, sql.ErrNoRows) {
-			return sessions.ErrNotFound
-		}
-		if err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT end_reason FROM sessions WHERE id = ?`, id).Scan(&reason); err != nil {
 			return err
 		}
-		if reason.String == sessions.EndCompression && child.Valid {
+		if reason.String == sessions.EndCompression {
 			return fmt.Errorf("The session %s was summarized into a new session, so nothing more is saved to it. Go on in the new session.", id)
-		}
-		if err := checkGuard(ctx, tx, id, guard); err != nil {
-			return err
 		}
 		calls := 0
 		for _, m := range list {
@@ -275,45 +274,13 @@ func (s *store) Append(ctx context.Context, id string, guard sessions.Guard, lis
 			}
 			calls += len(m.GetToolCalls())
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET message_count = message_count + ?, tool_call_count = tool_call_count + ?,
-			last_activity_at = MAX(COALESCE(last_activity_at, 0), ?) WHERE id = ?`, len(list), calls, now(), id)
+		// A session a person left goes on again once something is said in it
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET message_count = message_count + ?, tool_call_count = tool_call_count + ?,
+			last_activity_at = MAX(COALESCE(last_activity_at, 0), ?), ended_at = NULL, end_reason = NULL WHERE id = ?`, len(list), calls, now(), id)
 		return err
 	})
 	if err == nil {
 		s.changed(id)
-	}
-	return err
-}
-
-// Refuses a transcript write the guard does not allow: the session's turn taken over by another holder, or compression of it under way
-// by another writer
-func checkGuard(ctx context.Context, tx *sql.Tx, id string, guard sessions.Guard) error {
-	var holder string
-	var expires float64
-	err := tx.QueryRowContext(ctx, `SELECT holder, expires_at FROM compression_locks WHERE session_id = ?`, id).Scan(&holder, &expires)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return err
-	case expires < now() || holderDead(holder):
-		if _, err := tx.ExecContext(ctx, `DELETE FROM compression_locks WHERE session_id = ? AND holder = ?`, id, holder); err != nil {
-			return err
-		}
-	case holder != guard.Compression:
-		return fmt.Errorf("Another icebath is summarizing the session %s right now, so this was not saved to it.", id)
-	}
-	if guard.Turn == "" {
-		return nil
-	}
-	err = tx.QueryRowContext(ctx, `SELECT holder, expires_at FROM session_turn_leases WHERE session_id = ?`, id).Scan(&holder, &expires)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && holder != guard.Turn {
-		return fmt.Errorf("Another icebath took over the session %s, so this reply was not saved to it.", id)
-	}
-	if err != nil {
-		return err
-	}
-	if expires <= now() {
-		_, err = tx.ExecContext(ctx, `UPDATE session_turn_leases SET expires_at = ? WHERE session_id = ? AND holder = ?`, now()+300, id, holder)
 	}
 	return err
 }
@@ -418,23 +385,45 @@ func (s *store) Retract(ctx context.Context, id, platform, text string, reworded
 			return err
 		}
 		defer held.Close()
+		var copies []string
 		for held.Next() {
 			var session string
 			if err := held.Scan(&session); err != nil {
 				return err
 			}
-			if !slices.Contains(touched, session) {
-				touched = append(touched, session)
+			if !slices.Contains(copies, session) {
+				copies = append(copies, session)
 			}
 		}
 		if err := held.Err(); err != nil {
 			return err
 		}
+		// A copy is changed only in a session no other live process runs, each checked in this transaction; one another process runs keeps
+		// its copy, as that process alone writes it
+		var allowed []any
+		for _, session := range copies {
+			if session != id {
+				if err := s.check(ctx, tx, session, false); err != nil {
+					if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
+						continue
+					}
+					return err
+				}
+			}
+			allowed = append(allowed, session)
+			if !slices.Contains(touched, session) {
+				touched = append(touched, session)
+			}
+		}
+		if len(allowed) == 0 {
+			return nil
+		}
 		// The rows changed above are left out, as a replace run on a row twice would change its text again where the new words hold the old
 		args := append(slices.Clone(values), uids...)
-		done := ""
+		args = append(args, allowed...)
+		done := ` AND session_id IN (` + strings.TrimSuffix(strings.Repeat("?, ", len(allowed)), ", ") + `)`
 		if len(ids) > 0 {
-			done = ` AND id NOT IN (` + strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ") + `)`
+			done += ` AND id NOT IN (` + strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ") + `)`
 			for _, row := range ids {
 				args = append(args, row)
 			}
@@ -443,6 +432,9 @@ func (s *store) Retract(ctx context.Context, id, platform, text string, reworded
 		return err
 	}
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
+		if err := s.check(ctx, tx, id, false); err != nil {
+			return err
+		}
 		changed, touched = changed[:0], []string{id}
 		if platform != "" {
 			// A message that delivered several steers at once holds the id of each, one to a line
@@ -493,10 +485,8 @@ func (s *store) Retract(ctx context.Context, id, platform, text string, reworded
 func (s *store) Rewind(ctx context.Context, id string, message int64) (int, error) {
 	count := 0
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
-		if busy, err := guarded(ctx, tx, []string{id}); err != nil {
+		if err := s.check(ctx, tx, id, true); err != nil {
 			return err
-		} else if len(busy) > 0 {
-			return errors.New("A reply is running in this session. Stop it first.")
 		}
 		var roleText, uid string
 		var active, compacted int
@@ -509,7 +499,7 @@ func (s *store) Rewind(ctx context.Context, id string, message int64) (int, erro
 			return err
 		}
 		if roleText != "user" {
-			return fmt.Errorf("The chat can go back only to a message you sent, and message %d is not one.", message)
+			return fmt.Errorf("The session can go back only to a message you sent, and message %d is not one.", message)
 		}
 		// The message as the person saw it, the first stored under its uid, and the copy compaction left of it for the model
 		origin := message
@@ -523,13 +513,13 @@ func (s *store) Rewind(ctx context.Context, id string, message int64) (int, erro
 		}
 		if active == 0 {
 			if compacted == 0 {
-				return errors.New("That message is no longer part of the session, so the chat can't go back to it.")
+				return errors.New("That message is no longer part of the session, so the session can't go back to it.")
 			}
 			var live int64
 			err := tx.QueryRowContext(ctx, `SELECT id FROM messages WHERE session_id = ? AND message_uid = ? AND active = 1 ORDER BY id LIMIT 1`, id, uid).
 				Scan(&live)
 			if errors.Is(err, sql.ErrNoRows) {
-				return errors.New("This message was summarized when the session was compressed, so the chat can't be rewound to it.")
+				return errors.New("This message was summarized when the session was compressed, so the session can't be rewound to it.")
 			}
 			if err != nil {
 				return err
@@ -564,10 +554,11 @@ func (s *store) Rewind(ctx context.Context, id string, message int64) (int, erro
 // leaves them out, the one given among them only when a person sees it too, which a summary only the model reads is not; an empty window
 // when the message is not of the session
 func (s *store) Around(ctx context.Context, id string, message int64, window, bookend int, keep []sessionsv1.Role) (sessions.Window, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return sessions.Window{}, err
 	}
+	defer done()
 	shown := visible(sessions.Display)
 	var found int
 	err = db.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE id = ? AND session_id = ?`, message, id).Scan(&found)
@@ -649,10 +640,11 @@ func query(ctx context.Context, q querier, text string, args ...any) ([]*session
 }
 
 func (s *store) Prompts(ctx context.Context, id string, limit int) ([]*sessionsv1.Prompt, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	rows, err := db.QueryContext(ctx, `SELECT m.id, m.timestamp, COALESCE(m.content, ''), length(COALESCE(m.payload, '')) > 0,
 		COALESCE((SELECT MAX(p.id) FROM messages p WHERE p.session_id = m.session_id AND p.active = 1 AND p.id < m.id), 0)
 		FROM messages m WHERE m.session_id = ? AND m.role = 'user' AND m.active = 1 AND m.summary = 0
@@ -684,10 +676,11 @@ func (s *store) Prompts(ctx context.Context, id string, limit int) ([]*sessionsv
 }
 
 func (s *store) Export(ctx context.Context, request *sessionsv1.ExportRequest) ([]*sessionsv1.Transcript, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	filter := request.GetFilter()
 	where, args := s.where(filter, true)
 	if !filter.GetIncludeHidden() && len(filter.GetIds()) == 0 {
@@ -739,24 +732,16 @@ func (s *store) Export(ctx context.Context, request *sessionsv1.ExportRequest) (
 	return out, nil
 }
 
-// Compression chain the session is in, oldest first
+// Sessions of the conversation the session is in, oldest first
 func chainOf(ctx context.Context, q querier, id string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `WITH RECURSIVE chain(id, depth) AS (
-			SELECT ?, 0
-			UNION SELECT p.id, chain.depth - 1 FROM chain JOIN sessions c ON c.id = chain.id JOIN sessions p ON p.id = c.parent_session_id WHERE `+continuation+`
-			UNION SELECT c.id, chain.depth + 1 FROM chain JOIN sessions p ON p.id = chain.id JOIN sessions c ON c.parent_session_id = p.id WHERE `+continuation+`
-		) SELECT id FROM chain GROUP BY id ORDER BY MIN(depth)`, id)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows)
+	return lineage(ctx, q, id)
 }
 
-func (s *store) Import(ctx context.Context, transcripts []*sessionsv1.Transcript) (*sessionsv1.ImportResponse, error) {
+func (s *store) Import(ctx context.Context, profile string, transcripts []*sessionsv1.Transcript) (*sessionsv1.ImportResponse, error) {
 	out := &sessionsv1.ImportResponse{}
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
 		out.Ids, out.Skipped = nil, nil
-		if err := mint(ctx, tx, transcripts, s.config.Profile()); err != nil {
+		if err := mint(ctx, tx, transcripts, profile); err != nil {
 			return err
 		}
 		for _, transcript := range sessions.ParentsFirst(transcripts) {
@@ -770,7 +755,7 @@ func (s *store) Import(ctx context.Context, transcripts []*sessionsv1.Transcript
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if err := importSession(ctx, tx, transcript); err != nil {
+			if err := s.importSession(ctx, tx, transcript); err != nil {
 				return fmt.Errorf("The session %s could not be imported: %w", session.GetId(), err)
 			}
 			out.Ids = append(out.Ids, session.GetId())
@@ -784,10 +769,10 @@ func (s *store) Import(ctx context.Context, transcripts []*sessionsv1.Transcript
 	return out, nil
 }
 
-// Readies the sessions of an import: each of the profile in use when it names none, and given an id of its own when it has none or a session
+// Readies the sessions of an import: each of the profile the import was asked for when it names none, and given an id of its own when it has none or a session
 // of another profile holds its id, one taken by no stored session and no other of the import, so an import never meets the sessions of
 // another profile. What the others of the import continue, branch from or were delegated by follows a session given a new id
-func mint(ctx context.Context, tx *sql.Tx, transcripts []*sessionsv1.Transcript, inUse string) error {
+func mint(ctx context.Context, tx *sql.Tx, transcripts []*sessionsv1.Transcript, asked string) error {
 	taken := map[string]bool{}
 	for _, t := range transcripts {
 		if t.GetSession() == nil {
@@ -798,7 +783,7 @@ func mint(ctx context.Context, tx *sql.Tx, transcripts []*sessionsv1.Transcript,
 	renamed := map[string]string{}
 	for _, t := range transcripts {
 		session := t.GetSession()
-		session.Profile = cmp.Or(session.GetProfile(), inUse)
+		session.Profile = cmp.Or(session.GetProfile(), asked)
 		old := session.GetId()
 		if to, ok := renamed[old]; ok {
 			session.Id = to
@@ -838,45 +823,32 @@ func mint(ctx context.Context, tx *sql.Tx, transcripts []*sessionsv1.Transcript,
 		if parent, ok := renamed[session.GetParentId()]; ok {
 			session.ParentId = parent
 		}
-		session.ModelConfig = renamedFrom(session.GetModelConfig(), renamed)
+		if conversation, ok := renamed[session.GetConversationId()]; ok {
+			session.ConversationId = conversation
+		}
 	}
 	return nil
 }
 
-// Model settings with the sessions they say the session branched from or was delegated by renamed, as they are when they name none of those
-func renamedFrom(raw string, renamed map[string]string) string {
-	var settings map[string]any
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.UseNumber()
-	if raw == "" || decoder.Decode(&settings) != nil {
-		return raw
-	}
-	changed := false
-	for _, key := range []string{"_branched_from", "_delegate_from"} {
-		if id, ok := settings[key].(string); ok && renamed[id] != "" {
-			settings[key], changed = renamed[id], true
-		}
-	}
-	if !changed {
-		return raw
-	}
-	data, err := json.Marshal(settings)
-	if err != nil {
-		return raw
-	}
-	return string(data)
-}
-
-// Stores the transcript as a session of its profile, the session it continues linked only when it is one of that profile
-func importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript) error {
+// Stores the transcript as a session of its profile, the session it came from linked only when it is one of that profile, and its
+// conversation the one of that session when it continues it
+func (st *store) importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript) error {
 	s := t.GetSession()
 	var parent any
+	relation, conversation := s.GetRelation(), s.GetId()
 	if s.GetParentId() != "" {
-		var found int
-		if tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ? AND profile = ?`, s.GetParentId(), s.GetProfile()).Scan(&found) == nil {
+		var held string
+		if tx.QueryRowContext(ctx, `SELECT conversation_id FROM sessions WHERE id = ? AND profile = ?`, s.GetParentId(), s.GetProfile()).Scan(&held) == nil {
 			parent = s.GetParentId()
+			if relation == sessions.RelationContinuation {
+				conversation = held
+			}
 		}
 	}
+	if parent == nil {
+		relation = ""
+	}
+	source := cmp.Or(s.GetSource(), "import")
 	started := now()
 	if s.GetCreated() != nil {
 		started = seconds(s.GetCreated().AsTime())
@@ -892,16 +864,17 @@ func importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript) er
 		read = seconds(s.GetRead().AsTime())
 	}
 	usage, peer := s.GetUsage(), s.GetPeer()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, created_source, user_id, session_key, chat_id, chat_type, thread_id,
-		display_name, origin_json, model, model_config, parent_session_id, started_at, ended_at, end_reason, api_call_count, input_tokens, output_tokens,
-		cache_read_tokens, cache_write_tokens, reasoning_tokens, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, estimated_cost_usd,
-		actual_cost_usd, cost_status, cost_source, pricing_version, last_activity_at, rewind_count, archived, auto_archived, pinned, hidden, yolo,
-		last_read_at)
-		VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
-		NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?,
-		NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.GetId(), s.GetProfile(), cmp.Or(s.GetSource(), "import"), s.GetCreatedSource(), peer.GetUserId(), peer.GetSessionKey(),
-		peer.GetChatId(), peer.GetChatType(), peer.GetThreadId(), peer.GetDisplayName(), peer.GetOrigin(), s.GetModel(), s.GetModelConfig(), parent, started,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, relation, conversation_id, subagent_id, transcript_path, account,
+		effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model, model_config, parent_session_id,
+		started_at, ended_at, end_reason, api_call_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cwd,
+		git_branch, git_repo_root, billing_provider, billing_base_url, estimated_cost_usd, actual_cost_usd, cost_status, cost_source, pricing_version,
+		last_activity_at, rewind_count, archived, auto_archived, pinned, hidden, yolo, last_read_at)
+		VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''),
+		NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, NULLIF(?, ''),
+		NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.GetId(), s.GetProfile(), source, cmp.Or(s.GetSurface(), source), relation, conversation, s.GetSubagentId(), s.GetTranscriptPath(),
+		s.GetAccount(), s.GetEffort(), s.GetSpeed(), s.GetRouteFrom(), peer.GetUserId(), peer.GetSessionKey(), peer.GetChatId(),
+		peer.GetChatType(), peer.GetThreadId(), peer.GetDisplayName(), peer.GetOrigin(), s.GetModel(), s.GetModelConfig(), parent, started,
 		ended, s.GetEndReason(), usage.GetApiCalls(), usage.GetInput(), usage.GetOutput(), usage.GetCacheRead(), usage.GetCacheWrite(), usage.GetReasoning(),
 		s.GetDirectory(), s.GetGitBranch(), s.GetGitRoot(), s.GetProvider(), s.GetBaseUrl(), usage.GetEstimatedCost(), usage.GetActualCost(),
 		usage.GetCostStatus(), usage.GetCostSource(), usage.GetPricingVersion(), active, s.GetRewinds(), boolInt(s.GetArchived()),
@@ -924,13 +897,13 @@ func importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript) er
 		}
 	}
 	if title := s.GetTitle(); title != "" {
-		stored, err := setTitle(ctx, tx, s.GetId(), title, cmp.Or(s.GetTitleSource(), sessions.TitleUser))
+		stored, err := st.setTitle(ctx, tx, s.GetId(), title, cmp.Or(s.GetTitleSource(), sessions.TitleUser))
 		if err != nil && stored == "" {
 			next, nextErr := nextTitle(ctx, tx, s.GetProfile(), title)
 			if nextErr != nil {
 				return nextErr
 			}
-			if _, err := setTitle(ctx, tx, s.GetId(), next, cmp.Or(s.GetTitleSource(), sessions.TitleUser)); err != nil {
+			if _, err := st.setTitle(ctx, tx, s.GetId(), next, cmp.Or(s.GetTitleSource(), sessions.TitleUser)); err != nil {
 				return err
 			}
 		}
@@ -939,10 +912,11 @@ func importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript) er
 }
 
 func (s *store) Locate(ctx context.Context, message int64) (string, *sessionsv1.Message, error) {
-	db, err := s.read(ctx)
+	db, done, err := s.read(ctx)
 	if err != nil {
 		return "", nil, err
 	}
+	defer done()
 	var session string
 	if err := db.QueryRowContext(ctx, `SELECT session_id FROM messages WHERE id = ?`, message).Scan(&session); errors.Is(err, sql.ErrNoRows) {
 		return "", nil, sessions.ErrNotFound

@@ -11,7 +11,7 @@ service BrowserService {
   rpc Connect(ConnectRequest) returns (stream ConnectEvent);
   // Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
-  // Ends the browser that holds the user's own profile, so its logins can be copied for the agent
+  // Ends the browser that holds the user's own profile, so its sign-ins can be copied for the agent
   rpc CloseProfile(CloseProfileRequest) returns (CloseProfileResponse);
   // Where pages can open: this computer, the cloud services and the browsers that hold pages of their own, each with how it stands
   rpc Services(ServicesRequest) returns (ServicesResponse);
@@ -19,7 +19,8 @@ service BrowserService {
   rpc Installed(InstalledRequest) returns (InstalledResponse);
 }
 
-// Names no profile: what it lists are facts of the computer the server runs on, read from no profile's settings, the same for every window
+// Names no profile: what it lists are facts of the computer the server runs on, read from no profile's settings, the same for every
+// terminal
 message InstalledRequest {}
 
 // A browser installed on this computer

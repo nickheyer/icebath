@@ -54,7 +54,8 @@ func (v *Verbs) missing(ctx context.Context, store *board.Store, text, id string
 		return text
 	}
 	for _, other := range boards {
-		if other.Slug == store.Slug() {
+		// Opening the default board makes it, and a search of the other boards never makes one
+		if other.Slug == store.Slug() || !v.boards.Made(other.Slug) {
 			continue
 		}
 		opened, err := v.boards.Open(other.Slug)
@@ -201,7 +202,7 @@ func (c *call) until() (time.Time, error) {
 
 // Workspace the text and --branch name: scratch, worktree or dir, the folder after a colon, and the branch, which the board checks against
 // the kind and the rules of git; the project's or the board's default for no text. The folder is a file of this computer the words name,
-// so a chat names one inside its own folder alone. Named is what the words call the text, such as the option it was given to
+// so a session names one inside its own folder alone. Named is what the words call the text, such as the option it was given to
 func (v *Verbs) workspace(c *call, text, named string) (board.Workspace, error) {
 	var out board.Workspace
 	kind, path, pathed := strings.Cut(text, ":")
@@ -320,9 +321,15 @@ func (v *Verbs) list(c *call) (string, error) {
 		return jsonText(out)
 	}
 	var lines []string
-	if boards, err := v.boards.List(false); err == nil && len(boards) > 1 {
+	if boards, err := v.boards.List(false); err == nil {
+		// The list leads with the default board before it is made, which counts as no board
 		others := len(boards) - 1
-		lines = append(lines, fmt.Sprintf("Board: %s (%d other board%s — `/kanban boards`)", c.slug, others, plural(others)), "")
+		if !v.boards.Made(board.Default) && c.slug != board.Default {
+			others--
+		}
+		if others > 0 {
+			lines = append(lines, fmt.Sprintf("Board: %s (%d other board%s — `/kanban boards`)", c.slug, others, plural(others)), "")
+		}
 	}
 	if len(tasks) == 0 {
 		lines = append(lines, "(no matching tasks)")
@@ -904,7 +911,7 @@ func (v *Verbs) comment(c *call) (string, error) {
 	return "Comment added to " + id, nil
 }
 
-// Keeps a file of this computer as an attachment of the task, one the tools may read, inside the chat's own folder for words of a chat
+// Keeps a file of this computer as an attachment of the task, one the tools may read, inside the session's own folder for words typed in a session
 func (v *Verbs) attach(c *call) (string, error) {
 	if len(c.Words) != 2 {
 		return "", c.Wrong("Name the task, then the file to attach.")

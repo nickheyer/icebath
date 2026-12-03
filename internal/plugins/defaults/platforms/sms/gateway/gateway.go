@@ -79,7 +79,7 @@ type number struct {
 // Checks the account's token and takes Twilio's posts on the address the settings name
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
-	n := &number{link: link, base: strings.TrimRight(strs.Filled(cfg.GetString(smsconfig.BaseURL), smsconfig.DefaultBaseURL), "/"),
+	n := &number{link: link, base: strings.TrimRight(cfg.GetString(smsconfig.BaseURL), "/"),
 		sid: strings.TrimSpace(cfg.GetString(smsconfig.AccountSID)), token: strings.TrimSpace(cfg.GetString(smsconfig.AuthToken)),
 		from: strings.TrimSpace(cfg.GetString(smsconfig.PhoneNumber)), public: strings.TrimSpace(cfg.GetString(smsconfig.WebhookURL)),
 		client: link.Client(0)}
@@ -91,7 +91,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc(strs.Filled(cfg.GetString(smsconfig.WebhookPath), "/sms/webhook"), n.Posted)
+	mux.HandleFunc(cfg.GetString(smsconfig.WebhookPath), n.Posted)
 	// What watches the tunnel or the proxy in front of the address asks here whether the number takes posts
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	var err error

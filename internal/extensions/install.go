@@ -314,6 +314,8 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 // unless the person installs it anyway
 func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token string, values map[string]string, anyway bool) (*Extension, error) {
 	defer h.working(cfg.Profile())()
+	// The update loop counts what is installed, so it looks again
+	defer h.rouse()
 	r := h.take(cfg, token)
 	if r == nil {
 		return nil, errors.New("This extension is no longer waiting to be installed. Look at it again first.")
@@ -514,6 +516,7 @@ func builtHere(e *Extension) bool {
 // Removes an extension of the profile: its code stopped, whether it loads forgotten and its folder deleted; its data folder and settings
 // too when purge is set
 func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
+	defer h.rouse()
 	if _, ok := h.Extension(cfg, name); !ok {
 		return fmt.Errorf("No extension is called %s.", name)
 	}

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 )
 
 // Statuses of a task: the columns of the board in their order, then archived, which no column shows
@@ -67,63 +69,63 @@ const (
 	RoleSynthesizer = "swarm_synthesizer"
 )
 
-// Kinds of event a task records, by the names alpha's board gives them, with the ones this board adds
+// Kinds of event a task records. The config package holds them, so screens pick from the same list.
 const (
-	EventCreated        = "created"
-	EventBlocked        = "blocked"
-	EventDependency     = "dependency_wait"
-	EventPromoted       = "promoted"
-	EventClaimRejected  = "claim_rejected"
-	EventClaimed        = "claimed"
-	EventReclaimed      = "reclaimed"
-	EventCompleted      = "completed"
-	EventPhantomCards   = "completion_blocked_hallucination"
-	EventEmptyResult    = "completion_blocked_empty_result"
-	EventGateRefused    = "completion_blocked_gate"
-	EventPhantomRefs    = "suspected_hallucinated_references"
-	EventBlockLoop      = "block_loop_detected"
-	EventReview         = "review_requested"
-	EventChanges        = "changes_requested"
-	EventPromotedManual = "promoted_manual"
-	EventUnblocked      = "unblocked"
-	EventReviewReopened = "review_reopened"
-	EventStatus         = "status"
-	EventInvalidated    = "descendant_invalidated"
-	EventSpecified      = "specified"
-	EventDecomposed     = "decomposed"
-	EventLinked         = "linked"
-	EventUnlinked       = "unlinked"
-	EventAssigned       = "assigned"
-	EventModel          = "model_override_set"
-	EventRehomed        = "workspace_set"
-	EventReprioritized  = "reprioritized"
-	EventEdited         = "edited"
-	EventCommented      = "commented"
-	EventAttached       = "attached"
-	EventDetached       = "attachment_removed"
-	EventScheduled      = "scheduled"
-	EventWoke           = "woke"
-	EventArchived       = "archived"
-	EventCleanupShared  = "workspace_cleanup_deferred_shared"
-	EventScratchTip     = "tip_scratch_workspace"
-	EventHeartbeat      = "heartbeat"
-	EventSpawned        = "spawned"
-	EventSpawnFailed    = "spawn_failed"
-	EventCrashed        = "crashed"
-	EventViolation      = "protocol_violation"
-	EventTimedOut       = "timed_out"
-	EventStale          = "stale"
-	EventRateLimited    = "rate_limited"
-	EventGaveUp         = "gave_up"
-	EventInterrupted    = "interrupted"
-	EventResumed        = "resumed"
-	EventRecovered      = "recovered"
-	EventReconciled     = "reconciled"
-	EventNonspawnable   = "skipped_nonspawnable"
-	EventGuarded        = "respawn_guarded"
-	EventAcceptance     = "pr_acceptance"
-	EventImported       = "imported"
-	EventGoal           = "goal_verdict"
+	EventCreated        = kanbanconfig.EventCreated
+	EventBlocked        = kanbanconfig.EventBlocked
+	EventDependency     = kanbanconfig.EventDependency
+	EventPromoted       = kanbanconfig.EventPromoted
+	EventClaimRejected  = kanbanconfig.EventClaimRejected
+	EventClaimed        = kanbanconfig.EventClaimed
+	EventReclaimed      = kanbanconfig.EventReclaimed
+	EventCompleted      = kanbanconfig.EventCompleted
+	EventPhantomCards   = kanbanconfig.EventPhantomCards
+	EventEmptyResult    = kanbanconfig.EventEmptyResult
+	EventGateRefused    = kanbanconfig.EventGateRefused
+	EventPhantomRefs    = kanbanconfig.EventPhantomRefs
+	EventBlockLoop      = kanbanconfig.EventBlockLoop
+	EventReview         = kanbanconfig.EventReview
+	EventChanges        = kanbanconfig.EventChanges
+	EventPromotedManual = kanbanconfig.EventPromotedManual
+	EventUnblocked      = kanbanconfig.EventUnblocked
+	EventReviewReopened = kanbanconfig.EventReviewReopened
+	EventStatus         = kanbanconfig.EventStatus
+	EventInvalidated    = kanbanconfig.EventInvalidated
+	EventSpecified      = kanbanconfig.EventSpecified
+	EventDecomposed     = kanbanconfig.EventDecomposed
+	EventLinked         = kanbanconfig.EventLinked
+	EventUnlinked       = kanbanconfig.EventUnlinked
+	EventAssigned       = kanbanconfig.EventAssigned
+	EventModel          = kanbanconfig.EventModel
+	EventRehomed        = kanbanconfig.EventRehomed
+	EventReprioritized  = kanbanconfig.EventReprioritized
+	EventEdited         = kanbanconfig.EventEdited
+	EventCommented      = kanbanconfig.EventCommented
+	EventAttached       = kanbanconfig.EventAttached
+	EventDetached       = kanbanconfig.EventDetached
+	EventScheduled      = kanbanconfig.EventScheduled
+	EventWoke           = kanbanconfig.EventWoke
+	EventArchived       = kanbanconfig.EventArchived
+	EventCleanupShared  = kanbanconfig.EventCleanupShared
+	EventScratchTip     = kanbanconfig.EventScratchTip
+	EventHeartbeat      = kanbanconfig.EventHeartbeat
+	EventSpawned        = kanbanconfig.EventSpawned
+	EventSpawnFailed    = kanbanconfig.EventSpawnFailed
+	EventCrashed        = kanbanconfig.EventCrashed
+	EventViolation      = kanbanconfig.EventViolation
+	EventTimedOut       = kanbanconfig.EventTimedOut
+	EventStale          = kanbanconfig.EventStale
+	EventRateLimited    = kanbanconfig.EventRateLimited
+	EventGaveUp         = kanbanconfig.EventGaveUp
+	EventInterrupted    = kanbanconfig.EventInterrupted
+	EventResumed        = kanbanconfig.EventResumed
+	EventRecovered      = kanbanconfig.EventRecovered
+	EventReconciled     = kanbanconfig.EventReconciled
+	EventNonspawnable   = kanbanconfig.EventNonspawnable
+	EventGuarded        = kanbanconfig.EventGuarded
+	EventAcceptance     = kanbanconfig.EventAcceptance
+	EventImported       = kanbanconfig.EventImported
+	EventGoal           = kanbanconfig.EventGoal
 )
 
 // Most bytes one attachment holds
@@ -180,6 +182,8 @@ type Task struct {
 	Role  string
 	// Project the task is linked to, by its id, empty for none
 	Project string
+	// Writable lists the folders its worker changes without asking, besides the session's folder.
+	Writable []string
 }
 
 // One attempt at a task
@@ -268,7 +272,7 @@ const (
 const taskColumns = "id, title, body, assignee, status, priority, created_by, created_at, started_at, completed_at, workspace_kind, " +
 	"workspace_path, branch, claim, tenant, result, idempotency_key, failures, last_failure, max_runtime, max_retries, heartbeat_at, " +
 	"current_run, skills, model, provider, effort, goal, goal_turns, session, block_kind, block_recurrences, contract, scheduled_until, " +
-	"role, project"
+	"role, project, writable"
 
 // Columns of runs in the order scanRun reads them
 const runColumns = "id, task_id, profile, lane, claim, session, resumes, turns, max_runtime, heartbeat_at, started_at, ended_at, " +
@@ -282,13 +286,16 @@ func scanTask(row scanner) (Task, error) {
 	var t Task
 	var created, runtime int64
 	var started, completed, heartbeat, run, until sql.NullInt64
-	var skills string
+	var skills, writable string
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Assignee, &t.Status, &t.Priority, &t.CreatedBy, &created, &started, &completed,
 		&t.Workspace.Kind, &t.Workspace.Path, &t.Workspace.Branch, &t.Claim, &t.Tenant, &t.Result, &t.Key, &t.Failures, &t.LastFailure,
 		&runtime, &t.MaxRetries, &heartbeat, &run, &skills, &t.Model, &t.Provider, &t.Effort, &t.Goal, &t.GoalTurns, &t.Session,
-		&t.BlockKind, &t.BlockRecurrences, &t.Contract, &until, &t.Role, &t.Project)
+		&t.BlockKind, &t.BlockRecurrences, &t.Contract, &until, &t.Role, &t.Project, &writable)
 	if err != nil {
 		return Task{}, err
+	}
+	if json.Unmarshal([]byte(writable), &t.Writable) != nil {
+		t.Writable = nil
 	}
 	t.Created, t.Started, t.Completed = time.Unix(created, 0), timeOf(started), timeOf(completed)
 	t.MaxRuntime = time.Duration(runtime) * time.Second

@@ -30,9 +30,6 @@ const frameInterval = time.Second / frameRate
 // Longest a model may take to end the program after a stop request or the loss of the terminal before the program is ended for it
 const endGrace = 5 * time.Second
 
-// Gap between two looks at whether the terminal is still there
-const goneProbeEvery = time.Second
-
 // Failure of a program whose terminal went away under it
 var ErrTerminalGone = errors.New("tty: the terminal is gone")
 
@@ -216,7 +213,7 @@ func (p *Program) Run() (model tea.Model, err error) {
 	p.r.onFrame, p.r.onDead = p.onFrame, p.gone
 	// The stop signals are tty's own, so the model always hears of one and ends the session itself; the answers of a color the terminal
 	// sends reach the model whole as well (tap.go), each handed over beside the reading so the reading never waits on the model
-	input, colors := tapped(p.in, func(msg tea.Msg) { go p.Send(msg) })
+	input, colors := tapped(p.in, func(msg tea.Msg) { go p.Send(msg) }, p.inputEnded)
 	p.colors = colors
 	p.tea = tea.NewProgram(h, tea.WithContext(p.ctx), tea.WithInput(input), tea.WithOutput(p.r), tea.WithoutRenderer(),
 		tea.WithoutSignalHandler(), tea.WithFilter(p.filter), tea.WithColorProfile(profile), tea.WithWindowSize(w, hgt))
@@ -227,7 +224,6 @@ func (p *Program) Run() (model tea.Model, err error) {
 		defer close(loopDone)
 		p.r.Loop(frameInterval, p.done)
 	}()
-	go p.watch()
 	final, err := p.tea.Run()
 	model = h.inner
 	if hm, ok := final.(*host); ok {
@@ -471,30 +467,18 @@ func (p *Program) end(fault error) {
 	p.tea.Kill()
 }
 
-// Looks every second whether the terminal is still there, since one that went away without a hangup signal ends the input in silence and fails
-// no write while nothing is drawn
-func (p *Program) watch() {
-	tick := time.NewTicker(goneProbeEvery)
-	defer tick.Stop()
-	misses := 0
-	for {
-		select {
-		case <-p.done:
-			return
-		case <-tick.C:
-		}
-		p.mu.Lock()
-		held := p.held
-		p.mu.Unlock()
-		err := hungUp(p.out)
-		if held || err == nil {
-			misses = 0
-			continue
-		}
-		if misses++; misses == deadWriteLimit {
-			p.gone(err)
-			return
-		}
+// inputEnded looks whether the terminal is still there once its input read failed or ended.
+// A terminal that vanished without a hangup signal ends the input silently.
+// Writes fail only when something is drawn.
+func (p *Program) inputEnded(error) {
+	p.mu.Lock()
+	held := p.held
+	p.mu.Unlock()
+	if held {
+		return
+	}
+	if err := hungUp(p.out); err != nil {
+		p.gone(err)
 	}
 }
 

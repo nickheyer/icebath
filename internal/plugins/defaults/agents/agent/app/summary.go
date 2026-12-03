@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Follows Reply summary, which every chat of the window draws its replies with, every chat drawn again as it changes
+// Follows Reply summary, which every window of the terminal draws its replies with, every window drawn again as it changes
 func (d *desk) followSummary(_ *tui.Kit, value string) tea.Cmd {
 	off := !cast.ToBool(strings.TrimSpace(value))
 	if off != d.unsummed {

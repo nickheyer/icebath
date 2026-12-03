@@ -667,9 +667,9 @@ func (c *container) recreate(ctx context.Context) bool {
 // one run on the image, whose /root and /workspace carry over when sandbox files are kept
 func (c *container) follow(ctx context.Context) error {
 	cfg := c.spec.Config
-	want := cmp.Or(strings.TrimSpace(cfg.GetString(dockerconfig.Image)), sandbox.Image)
+	want := strings.TrimSpace(cfg.GetString(dockerconfig.Image))
 	// The image as the settings write it, what the log and a failure say of it
-	told := cmp.Or(terminal.Written(cfg, dockerconfig.Image), sandbox.Image)
+	told := terminal.Written(cfg, dockerconfig.Image)
 	c.mu.Lock()
 	image, shown := c.image, c.shown
 	c.mu.Unlock()

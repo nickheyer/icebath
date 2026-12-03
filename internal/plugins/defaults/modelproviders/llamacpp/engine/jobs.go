@@ -29,7 +29,7 @@ const (
 	Install = "install"
 	// Downloads a model
 	Download = "download"
-	// Makes a model the one of new chats: the engine and the model brought first where they are missing, the server started and the model
+	// Makes a model the one of new sessions: the engine and the model brought first where they are missing, the server started and the model
 	// loaded
 	Use = "use"
 	// Checks the files of a model against the sha256 they were downloaded with
@@ -457,15 +457,15 @@ func (e *Engine) Download(cfg *config.Config, wanted Wanted) Job {
 		model, err := e.download(ctx, cfg, wanted, step)
 		if err == nil {
 			step(func(j *Job) {
-				j.Phase, j.Detail = "Downloaded", model+" is on this computer. Use it in /local to make it the model of new chats."
+				j.Phase, j.Detail = "Downloaded", model+" is on this computer. Use it in /local to make it the model of new sessions."
 			})
 		}
 		return err
 	})
 }
 
-// Makes a model the one of new chats of the profile: the engine installed and the model downloaded where they are missing, the server let
-// start by itself, a provider of the local models added to the profile where it has none, the model set for new chats, the server started
+// Makes a model the one of new sessions of the profile: the engine installed and the model downloaded where they are missing, the server let
+// start by itself, a provider of the local models added to the profile where it has none, the model set for new sessions, the server started
 // and the model loaded. The model is one on disk by its id, or one of the catalog by its id
 func (e *Engine) Use(cfg *config.Config, model string) Job {
 	title := model
@@ -489,7 +489,7 @@ func (e *Engine) Use(cfg *config.Config, model string) Job {
 			}
 			id = downloaded
 		}
-		step(func(j *Job) { j.Phase, j.Model, j.Rate, j.Left = "Making it the model of new chats", id, 0, 0 })
+		step(func(j *Job) { j.Phase, j.Model, j.Rate, j.Left = "Making it the model of new sessions", id, 0, 0 })
 		said, err := e.Choose(cfg, id)
 		if err != nil {
 			return err
@@ -519,8 +519,8 @@ func (e *Engine) Own(cfg *config.Config) (provider.Instance, bool) {
 	return provider.Instance{}, false
 }
 
-// Makes a model on disk the one of new chats of the profile: the server let start by itself, a provider of the local models added where
-// the profile has none, and the provider and model of new chats set to it. What it did, a sentence
+// Makes a model on disk the one of new sessions of the profile: the server let start by itself, a provider of the local models added where
+// the profile has none, and the provider and model of new sessions set to it. What it did, a sentence
 func (e *Engine) Choose(cfg *config.Config, model string) (string, error) {
 	if _, ok := e.Model(model); !ok {
 		return "", fmt.Errorf("There is no local model %s on this computer. Download it in /local.", model)
@@ -537,7 +537,7 @@ func (e *Engine) Choose(cfg *config.Config, model string) (string, error) {
 	}
 	providerKey, modelKey, owned := e.providers.Primary()
 	if !owned {
-		return fmt.Sprintf("%s is ready on %s, whose models every chat can pick.", model, instance.Label()), nil
+		return fmt.Sprintf("%s is ready on %s, whose models every session can pick.", model, instance.Label()), nil
 	}
 	if err := cfg.Set(providerKey, instance.ID); err != nil {
 		return "", err
@@ -545,7 +545,7 @@ func (e *Engine) Choose(cfg *config.Config, model string) (string, error) {
 	if err := cfg.Set(modelKey, model); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s is the model of new chats, run on this computer.", model), nil
+	return fmt.Sprintf("%s is the model of new sessions, run on this computer.", model), nil
 }
 
 // Starts a check of the files of a model against the sha256 they were downloaded with

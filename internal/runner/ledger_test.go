@@ -285,11 +285,11 @@ func TestRunsSurviveARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := settingsOf(t)
 		a, _ := runnerOn(t, dir, &worker{hold: true})
-		job, err := a.Dispatch(t.Context(), Request{Source: "job", Origin: "nightly", Title: "Nightly", Text: "Do the nightly work."}, nil)
+		job, err := a.Dispatch(t.Context(), Request{Profile: "default", Source: "job", Origin: "nightly", Title: "Nightly", Text: "Do the nightly work."}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		chat, err := a.Dispatch(t.Context(), Request{Source: "chat", Origin: "general", Title: "Reply", Text: "Answer the chat."}, nil)
+		chat, err := a.Dispatch(t.Context(), Request{Profile: "default", Source: "chat", Origin: "general", Title: "Reply", Text: "Answer the chat."}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -329,7 +329,7 @@ func TestRunsSurviveARestart(t *testing.T) {
 			t.Fatalf("the job's attempts in the ledger: %+v", attempts)
 		}
 		records := map[string]Record{}
-		for _, record := range b.Recent("") {
+		for _, record := range b.Recent("default") {
 			records[record.ID] = record
 		}
 		if got := records[job.ID]; got.State != Done || got.Attempt != 2 {
@@ -346,7 +346,7 @@ func TestRunsSurviveARestart(t *testing.T) {
 		if told[chat.ID+":"+Interrupted] != 1 || told[job.ID+":"+Done] != 1 || len(ended) != 2 {
 			t.Fatalf("what the followers were told: %v", told)
 		}
-		if live := b.Live(""); len(live) != 0 {
+		if live := b.Live("default"); len(live) != 0 {
 			t.Fatalf("runs still going on: %+v", live)
 		}
 		for _, rn := range []*Runner{b, c, a} {
@@ -382,7 +382,7 @@ func TestLedgerKeepsEveryAttempt(t *testing.T) {
 			rn, cfg := runnerOn(t, dir, slow{}, places{flaky: sent, refusing: &place{}})
 			rn.Start(t.Context())
 			began := time.Now()
-			run, err := rn.Dispatch(t.Context(), Request{Source: "test", Origin: "o1", Title: "Work", Text: "Work.", Deliver: "flaky:home",
+			run, err := rn.Dispatch(t.Context(), Request{Profile: "default", Source: "test", Origin: "o1", Title: "Work", Text: "Work.", Deliver: "flaky:home",
 				Occurrence: began.Add(-time.Minute), Prepare: func(ctx context.Context, _ *Run) (string, *Reply, error) {
 					exitedIn(ctx, 3)
 					return "", nil, nil

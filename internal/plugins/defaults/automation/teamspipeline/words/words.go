@@ -304,7 +304,7 @@ func Upkept(u msgraph.Upkeep, looking bool) string {
 	return line
 }
 
-// How the pipeline stands, as lines a chat reads
+// How the pipeline stands, as lines a session reads
 func Said(s pipeline.Standing) string {
 	var lines []string
 	if s.Enabled {

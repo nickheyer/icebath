@@ -70,9 +70,9 @@ func key(job *speech.Job) string {
 	return strs.Filled(job.Key(config.KeyEnv, config.Name), job.Key(config.GoogleKeyEnv, config.Name))
 }
 
-// Native base of the endpoint: the setting, else GEMINI_BASE_URL, else Google's
+// base returns the Address setting as a native Gemini base.
 func base(job *speech.Job) string {
-	return provider.GeminiBase(strs.Filled(job.Text(config.BaseURL, ""), job.Getenv(config.BaseURLEnv)))
+	return provider.GeminiBase(job.Text(config.BaseURL, ""))
 }
 
 // Text of the persona file, its variables those of the profile, a relative path under the profile's folder; empty with a warning when it

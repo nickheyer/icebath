@@ -11,3 +11,6 @@ const (
 	APIKeyEnv = "FIRECRAWL_API_KEY"
 	APIURLEnv = "FIRECRAWL_API_URL"
 )
+
+// Cloud is Firecrawl's cloud address and the default address.
+const Cloud = "https://api.firecrawl.dev"

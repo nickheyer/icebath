@@ -77,7 +77,7 @@ type listing struct {
 func Register(registry *provider.Registry, wires *transport.Registry, catalog *models.Registry, accounts *credentials.Registry,
 	counted *tokenizers.Registry, kinds *extensions.Registry, checks *doctor.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "model provider", Spec: &protocolv1.ModelProvider{}, Grant: "provider",
-		Trust: "Is a model provider: sees every request sent to it, with the conversation, the tools offered and the key of its accounts."}}})
+		Trust: "Is a model provider: sees every request sent to it, with the session's messages, the tools offered and the key of its accounts."}}})
 	p := &providers{host: kinds.Host(), kinds: registry, measures: measures, lists: map[string]listing{}}
 	registry.Register(p)
 	wires.Register(p)
@@ -234,16 +234,16 @@ func (p *providers) spec(o offer) provider.Spec {
 	spec, title := o.spec, o.extension.Title()
 	out := provider.Spec{Name: o.name, DisplayName: cmp.Or(spec.GetTitle(), o.name), Description: cmp.Or(spec.GetAbout(), "From the extension "+title),
 		SignupURL: spec.GetSite(), Aliases: spec.GetAliases(), BaseURL: spec.GetBaseUrl(), BaseURLEnv: spec.GetBaseUrlEnv(),
-		ModelsURL: spec.GetModelsUrl(), Mode: format(spec), Auth: provider.AuthAPIKey, AuthType: provider.AuthTypeAPIKey, KeyEnv: spec.GetKeyEnv(),
+		ModelsURL: spec.GetModelsUrl(), Mode: format(spec), Auth: provider.AuthAPIKey, KeyEnv: spec.GetKeyEnv(),
 		DefaultModel: spec.GetDefaultModel(), FallbackModels: spec.GetFallbackModels(), Headers: spec.GetHeaders(), Local: spec.GetLocal(),
 		Aggregator: spec.GetAggregator(), Vision: spec.GetVision(), OmitTemperature: spec.GetOmitTemperature(),
-		DefaultMaxTokens: int(spec.GetDefaultMaxTokens()), ModelListing: spec.GetLists(), ListsContext: spec.GetLists(),
+		DefaultMaxTokens: int(spec.GetDefaultMaxTokens()), ListsContext: spec.GetLists(),
 		ModelAliases: spec.GetModelAliases(), ReservedTools: spec.GetReservedTools(), ShortToolIDs: spec.GetShortToolIds()}
 	switch strings.TrimSpace(spec.GetAuth()) {
 	case keyless:
-		out.Auth, out.AuthType = provider.AuthNone, provider.AuthTypeVirtual
+		out.Auth = provider.AuthNone
 	case signed:
-		out.Auth, out.AuthType, out.SignIn = provider.AuthOAuth, provider.AuthTypeOAuthExternal, true
+		out.Auth, out.SignIn = provider.AuthOAuth, true
 	}
 	curated := map[string]*protocolv1.ProviderModel{}
 	for _, model := range spec.GetModels() {

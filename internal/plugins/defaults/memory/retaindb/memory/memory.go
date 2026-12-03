@@ -678,7 +678,7 @@ var required = map[string]struct{ field, said string }{
 	Ingest: {"file_id", "which file"}, Delete: {"file_id", "which file"},
 }
 
-// Runs a call of one of the tools of RetainDB, which the chat lays out through the views of the plugin
+// Runs a call of one of the tools of RetainDB, which a window lays out through the views of the plugin
 func (s *service) Handle(ctx context.Context, call *tools.Call) string {
 	args := call.Args
 	if needed, ok := required[call.Name]; ok && text(args[needed.field]) == "" {

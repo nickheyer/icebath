@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -28,9 +26,9 @@ func (r *run) maintain(request *sessionsv1.MaintainRequest) error {
 	return err
 }
 
-// Runs a maintenance task for the profile -p picked, printing the lines it reports; whether it found nothing to do
+// Runs a maintenance task for the profile of the window the command runs through, printing the lines it reports; whether it found nothing
+// to do
 func (r *run) task(request *sessionsv1.MaintainRequest) (bool, error) {
-	request.Profile = picked.Picked(r.ctx())
 	stream, err := r.service.Maintain(r.ctx(), request)
 	if err != nil {
 		return false, err
@@ -73,8 +71,7 @@ func previewRow(s *sessionsv1.Session) []string {
 	if at := strings.LastIndex(model, "/"); at >= 0 {
 		model = model[at+1:]
 	}
-	return []string{s.GetId(), shown(s.GetUpdated()), cmp.Or(s.GetSource(), "Unknown"), cmp.Or(model, "Unknown"), strs.Number(float64(s.GetMessages())),
-		cmp.Or(s.GetTitle(), "Untitled")}
+	return []string{s.GetId(), shown(s.GetUpdated()), s.GetSource(), model, strs.Number(float64(s.GetMessages())), s.GetTitle()}
 }
 
 func addPrune(parent *cobra.Command, at func(*cobra.Command) *run) {
@@ -98,15 +95,12 @@ func addPrune(parent *cobra.Command, at func(*cobra.Command) *run) {
 			if err != nil {
 				return errors.New(strs.Sentence(tui.Reason(err)))
 			}
-			return r.confirmBulk(&f, filter, preview.GetSessions(), int(preview.GetPinned()), int(preview.GetOpen()), true, func() error {
+			return r.confirmBulk(&f, filter, preview.GetSessions(), int(preview.GetPinned()), int(preview.GetOwned()), true, func() error {
 				done, err := r.service.Prune(r.ctx(), &sessionsv1.PruneRequest{Filter: filter, Force: force})
 				if err != nil {
 					return refused(err)
 				}
 				r.printf("✓ Deleted %s.", strs.Count(int(done.GetDeleted()), "session"))
-				if done.GetBusy() > 0 {
-					r.printf("Skipped %s in the middle of a reply or of being summarized.", strs.Count(int(done.GetBusy()), "session"))
-				}
 				return nil
 			})
 		}}
@@ -132,11 +126,10 @@ func (r *run) confirmBulk(f *filters, filter *sessionsv1.Filter, matches []*sess
 	}
 	if open > 0 {
 		if prune {
-			r.printf("%s too, and they stay because prune only deletes ended sessions. Delete one yourself with icebath sessions delete "+
-				"<session_id>.", strs.Agreeing(open, "open session", "matches", "match"))
+			r.printf("%s too. They stay because a terminal or the server runs them now.", strs.Agreeing(open, "running session", "matches", "match"))
 		} else {
-			r.printf("%s too, and they stay because they are still open. Add --include-open to archive them too.",
-				strs.Agreeing(open, "open session", "matches", "match"))
+			r.printf("%s too. They stay because a terminal or the server runs them now. Add --include-open to archive them too.",
+				strs.Agreeing(open, "running session", "matches", "match"))
 		}
 	}
 	if len(matches) == 0 {
@@ -195,12 +188,12 @@ func addArchive(parent *cobra.Command, at func(*cobra.Command) *run) {
 				return errors.New("archive needs a filter besides --older-than, so it never archives every ended session. Add one such as " +
 					"--newer-than 5h, --source cli or --title codex.")
 			}
-			filter.IncludeOpen = includeOpen
+			filter.IncludeOwned = includeOpen
 			preview, err := r.service.Archive(r.ctx(), &sessionsv1.ArchiveRequest{Filter: filter, DryRun: true})
 			if err != nil {
 				return errors.New(strs.Sentence(tui.Reason(err)))
 			}
-			return r.confirmBulk(&f, filter, preview.GetSessions(), int(preview.GetPinned()), int(preview.GetOpen()), false, func() error {
+			return r.confirmBulk(&f, filter, preview.GetSessions(), int(preview.GetPinned()), int(preview.GetOwned()), false, func() error {
 				done, err := r.service.Archive(r.ctx(), &sessionsv1.ArchiveRequest{Filter: filter})
 				if err != nil {
 					return errors.New(strs.Sentence(tui.Reason(err)))
@@ -211,7 +204,7 @@ func addArchive(parent *cobra.Command, at func(*cobra.Command) *run) {
 			})
 		}}
 	f.bind(command, "Only sessions older than this time, such as 30 for 30 days, 5h or a date")
-	command.Flags().BoolVar(&includeOpen, "include-open", false, "Also archive sessions that never ended")
+	command.Flags().BoolVar(&includeOpen, "include-open", false, "Also archive sessions a terminal or the server runs now")
 	parent.AddCommand(command)
 }
 
@@ -243,8 +236,7 @@ func addCleanMarkers(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Long: "Some local models save a bare marker such as [memory] as the text of a reply instead of real text. clean-markers clears that " +
 			"text once, in place, after backing up the database. Nothing else in those replies changes, the tool calls included.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: dryRun, Backup: !noBackup,
-				Profile: picked.Picked(cmd.Context())})
+			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: dryRun, Backup: !noBackup})
 		}}
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "Only count the replies that would change")
 	command.Flags().BoolVar(&noBackup, "no-backup", false, "Skip the backup of the database taken before the change")

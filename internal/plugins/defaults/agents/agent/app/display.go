@@ -8,50 +8,51 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How the chats of the window show their transcripts and status lines, as Chat display says, and the detail level a /detail --session
-// gave one chat alone
+// How the windows of the terminal show their transcripts and status lines, as Session display says, and the detail level a /detail
+// --session gave one window alone
 type displaying struct {
 	timestamps bool
 	density    string
 	detail     string
 	progress   string
-	// Where the status line sits, and the facts it says, all of them for none
+	// Where the status line sits, and the facts it says
 	at     string
 	fields []string
-	// Count of the clocks begun of the time of the sessions, which names the one still wanted, and that time as each chat said it last
+	// Count of the clocks begun of the time of the sessions, which names the one still wanted; each window keeps the time it said last
 	ticks int
-	timed map[*chat]string
 	// The battery is said on the status line; the battery of this computer as last read off the UI loop and whether it has one, and the count
 	// of the readings begun, which names the one still wanted
 	battery bool
 	power   proc.Battery
 	powered bool
 	polls   int
-	// Detail level of the chats a /detail --session set
-	own map[*chat]string
 	// How every part folds and each on its own, whether reasoning shows whole, and the strftime format of the times
 	folds    string
 	sections map[string]string
 	full     bool
 	format   string
-	// The terminal's window and tab are named after the chat in front, and told whether it works or waits on the person
+	// The terminal's title and tab are named after the session in front, and told whether it works or waits on the person
 	titled, stated bool
 }
 
@@ -62,18 +63,18 @@ type displayLook struct {
 	density, progress, format string
 }
 
-// How a part of the chat's transcript starts: as it is set on its own, else as every part is, else as the detail level of the chat or of
+// How a part of the window's transcript starts: as it is set on its own, else as every part is, else as the detail level of the window or of
 // the window has it
 func (c *chat) fold(part string) string {
 	if set := c.desk.display.sections[part]; set != "" {
 		return set
 	}
-	if c.desk.display.folds != "" {
-		return c.desk.display.folds
+	if folds := c.desk.display.folds; folds != "" && folds != toggle.FoldDetail {
+		return folds
 	}
 	level := c.desk.display.detail
-	if own, ok := c.desk.display.own[c]; ok {
-		level = own
+	if c.ownDetail != "" {
+		level = c.ownDetail
 	}
 	preset, ok := toggle.Of(level)
 	switch {
@@ -87,7 +88,7 @@ func (c *chat) fold(part string) string {
 	return toggle.FoldFolded
 }
 
-// Folds the calls and the subagents of the chat as their parts start now, drawing them again
+// Folds the calls and the subagents of the window as their parts start now, drawing them again
 func (c *chat) refolded() {
 	c.expanded = c.fold(agentconfig.PartTools) == toggle.FoldOpen
 	c.refold(":call", ":result", "spawn")
@@ -119,21 +120,21 @@ func (d *drawer) reasoned(id string, lines []string) {
 // How often the battery is read while the status line says it, as alpha polls it
 const batteryEvery = 30 * time.Second
 
-// How the parts of the chat's transcript are drawn as the settings of Chat display and the chat's own detail level stand
+// How the parts of the window's transcript are drawn as the settings of Session display and the window's own detail level stand
 func (c *chat) displayed() displayLook {
 	return displayLook{timestamps: c.desk.display.timestamps, density: c.desk.display.density, progress: c.toolLines(),
 		full: c.desk.display.full, format: c.desk.display.format}
 }
 
-// Which tool calls get a line in the chat: none while the tool calls are hidden, else those of its own detail level, else those of the
+// Which tool calls get a line in the window: none while the tool calls are hidden, else those of its own detail level, else those of the
 // window's while it is a level, else Tool lines
 func (c *chat) toolLines() string {
 	if c.fold(agentconfig.PartTools) == toggle.FoldHidden {
 		return toggle.ProgressOff
 	}
 	level := c.desk.display.detail
-	if own, ok := c.desk.display.own[c]; ok {
-		level = own
+	if c.ownDetail != "" {
+		level = c.ownDetail
 	}
 	if preset, ok := toggle.Of(level); ok {
 		return preset.Progress
@@ -141,7 +142,7 @@ func (c *chat) toolLines() string {
 	return cmp.Or(c.desk.display.progress, toggle.ProgressAll)
 }
 
-// Whether every call and result of the chat shows open, with what it was given and answered
+// Whether every call and result of the window shows open, with what it was given and answered
 func (c *chat) verbose() bool { return c.toolLines() == toggle.ProgressVerbose }
 
 // Whether a call gets a line: none with the tool lines off, one only where the tool changes from the call before it with them at new
@@ -181,7 +182,7 @@ func (d *drawer) stamp(i int) {
 	}
 }
 
-// Applies the detail level of the window, or of its own, to how the chat folds reasoning and calls; nothing for custom
+// Applies the detail level of the terminal, or of its own, to how the window folds reasoning and calls; nothing for custom
 func (c *chat) detailed(level string) {
 	preset, ok := toggle.Of(level)
 	if !ok {
@@ -192,7 +193,7 @@ func (c *chat) detailed(level string) {
 	c.refolded()
 }
 
-// A chat opened takes the detail level of the window and the folds of its parts
+// A window opened takes the detail level of the terminal and the folds of its parts
 func (d *desk) adopt(c *chat) {
 	if preset, ok := toggle.Of(d.display.detail); ok {
 		c.thinking = preset.Reasoning
@@ -200,7 +201,7 @@ func (d *desk) adopt(c *chat) {
 	c.expanded = c.fold(agentconfig.PartTools) == toggle.FoldOpen
 }
 
-// What follows the settings of Chat display: each chat drawn again by what changed, the detail level folding them as it says, the battery
+// What follows the settings of Session display: each window drawn again by what changed, the detail level folding them as it says, the battery
 // read every while it is said
 func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 	word := func(value string) string {
@@ -221,7 +222,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 		agentconfig.Detail: func(_ *tui.Kit, value string) tea.Cmd {
 			d.display.detail = cmp.Or(word(value), toggle.DetailNormal)
 			for _, c := range d.chats {
-				if _, own := d.display.own[c]; !own {
+				if c.ownDetail == "" {
 					c.detailed(d.display.detail)
 				}
 			}
@@ -230,14 +231,21 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 		agentconfig.StatusBar: func(kit *tui.Kit, value string) tea.Cmd {
 			d.display.at = cmp.Or(word(value), toggle.StatusBottom)
 			d.display.ticks++
-			return d.at(kit).clock(d.display.ticks)
+			// The facts move between the bar and the windows, so the bar and every window are drawn again
+			d.at(kit).restatus()
+			cmds := []tea.Cmd{d.clock(d.display.ticks)}
+			for _, c := range d.chats {
+				cmds = append(cmds, kit.WM.Touch(c))
+			}
+			return tea.Batch(cmds...)
 		},
 		agentconfig.StatusFields: func(kit *tui.Kit, value string) tea.Cmd {
 			var fields []string
 			yaml.Unmarshal([]byte(value), &fields)
 			d.display.fields = fields
 			d.display.ticks++
-			return d.at(kit).clock(d.display.ticks)
+			d.at(kit).restatus()
+			return tea.Batch(d.refacted(), d.clock(d.display.ticks))
 		},
 		agentconfig.Folds: func(_ *tui.Kit, value string) tea.Cmd {
 			d.display.folds = word(value)
@@ -256,8 +264,16 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			return nil
 		},
 		agentconfig.ReasoningFull: func(_ *tui.Kit, value string) tea.Cmd { d.display.full = app.On(value); return nil },
-		appconfig.TerminalTitle:   func(_ *tui.Kit, value string) tea.Cmd { d.display.titled = app.On(value); return nil },
-		appconfig.TerminalStatus:  func(_ *tui.Kit, value string) tea.Cmd { d.display.stated = app.On(value); return nil },
+		appconfig.TerminalTitle: func(kit *tui.Kit, value string) tea.Cmd {
+			d.display.titled = app.On(value)
+			d.at(kit).terminal()
+			return nil
+		},
+		appconfig.TerminalStatus: func(kit *tui.Kit, value string) tea.Cmd {
+			d.display.stated = app.On(value)
+			d.at(kit).terminal()
+			return nil
+		},
 		agentconfig.TimeFormat: func(_ *tui.Kit, value string) tea.Cmd {
 			d.display.format = cmp.Or(word(value), "%H:%M")
 			return nil
@@ -265,6 +281,10 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 		agentconfig.Battery: func(kit *tui.Kit, value string) tea.Cmd {
 			d.display.battery = app.On(value)
 			d.display.polls++
+			// A battery turned off leaves the facts at once; one turned on joins them once it is read
+			if !d.display.battery {
+				return d.at(kit).refacted()
+			}
 			return d.at(kit).readBattery(d.display.polls)
 		},
 	}
@@ -281,10 +301,30 @@ func (d *desk) readBattery(poll int) tea.Cmd {
 			if poll != d.display.polls {
 				return nil
 			}
+			before := d.batteryText()
 			d.display.power, d.display.powered = read, has
-			return tui.After(d.kit.Env.Ctx, batteryEvery, func() tea.Cmd { return d.readBattery(poll) })
+			next := tui.After(d.kit.Env.Ctx, batteryEvery, func() tea.Cmd { return d.readBattery(poll) })
+			if d.batteryText() == before {
+				return next
+			}
+			return tea.Batch(next, d.refacted())
 		}
 	})
+}
+
+// Draws again what shows the facts after one changed outside a message to a window: the bar while Status line puts them there, and every
+// window, whose line or panel may say them
+func (d *desk) refacted() tea.Cmd {
+	if d.display.at == toggle.StatusTop {
+		d.restatus()
+	}
+	cmds := make([]tea.Cmd, 0, len(d.chats))
+	for _, c := range d.chats {
+		if d.display.at != toggle.StatusTop || c.panel != nil {
+			cmds = append(cmds, d.kit.WM.Touch(c))
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 // The battery as the status line says it, alpha's mark of a computer plugged in or not before its charge, and the category of a charge
@@ -352,9 +392,8 @@ func batteryWords(b proc.Battery, has bool) string {
 	return said
 }
 
-// Title of the terminal's window and tab while the chat is in front, as alpha's: ⚠ while it waits on you, ⏳ while it works, ◇ else, then
-// the title of its session with what looks like a secret masked as the logs mask it, cut to forty columns, the model and the project. No
-// path of the person's files: the project by its name alone
+// Title of the terminal's tab while the session is in front: ⚠ while it waits on you, ⏳ while it works, ◇ else, then its title with what
+// looks like a secret masked, cut to forty columns, the model and the project by its name alone
 func (c *chat) terminalTitle() string {
 	mark := "◇"
 	switch {
@@ -367,9 +406,12 @@ func (c *chat) terminalTitle() string {
 	return tty.Title(mark, 40, redact.Text(c.Title(), false, redact.Ends), state.GetModel(), state.GetProject())
 }
 
-// Names the terminal's window and tab after the chat in front while Terminal title is on, icebath while no chat is; nothing while it is
-// off, which gives the terminal its own title back. Asked with the bar on every frame, so a title that stays is no change
-func (d *desk) retitle() {
+// Names the terminal's tab after the session in front and tells the terminal what that session does, as Terminal title and Terminal status
+// say; called each time the session in front, its title or what it does changes, or the settings do
+func (d *desk) terminal() {
+	if d.kit == nil {
+		return
+	}
 	title := ""
 	if d.display.titled {
 		title = "icebath"
@@ -378,12 +420,12 @@ func (d *desk) retitle() {
 		}
 	}
 	d.kit.WM.SetWindowTitle(title)
+	d.restate()
 }
 
-// Tells the terminal what the chat in front does while Terminal status is on, by the Program Status Protocol: waiting on the person for
-// an approval or for answers to the agent's questions, working while it replies, at rest else, as icebath under the title of the chat;
-// nothing while no chat is in front or the setting is off, which takes back what was told. Asked with the bar on every frame, so a state
-// that stays is no change
+// Tells the terminal what the session in front does while Terminal status is on, by the Program Status Protocol: waiting on the person for
+// an approval or for answers, working while it replies, at rest else; nothing while no session is in front or the setting is off, which
+// takes back what was told
 func (d *desk) restate() {
 	c := d.front
 	if !d.display.stated || c == nil {
@@ -408,11 +450,8 @@ type fact struct {
 	style       wm.SegmentStyle
 }
 
-// Whether Status facts names any of the facts, every fact being said while it names none
+// says reports whether Status facts names any of the facts.
 func (d *desk) says(fields ...string) bool {
-	if len(d.display.fields) == 0 {
-		return true
-	}
 	for _, field := range fields {
 		if slices.Contains(d.display.fields, field) {
 			return true
@@ -421,13 +460,19 @@ func (d *desk) says(fields ...string) bool {
 	return false
 }
 
-// Facts of the session the status line says, in its order, those Status facts names alone when it names any: the profile, the project the
-// session works in, provider and model, effort, speed, approvals skipped, how full the context is, what the session cost, how long ago it
-// began, how often it was summarized, the share of its prompts read from a cache, how long its model takes and how fast it writes once a
-// reply ended, the mixture its replies go through, the background tasks it runs, the messages put aside in its prompt and the battery
+// Facts of the session, most important first, those Status facts names alone when it names any: the profile, the model with its provider,
+// the account where the provider has more than one, the context used, the cost, the time of the conversation, the effort, the speed, the
+// mixture, approvals skipped, the project, the summaries, the share read from a cache, the latency and writing speed of the last finished
+// reply, the background tasks, the messages put aside and the battery. Made again only once what they are made of changed
 func (c *chat) facts() []fact {
-	state := c.log.state
 	d := c.desk
+	key := factsKey{state: c.log.state, busy: c.log.busy, aside: len(c.composer.PutAside()), stashing: c.composer.Stashing(),
+		battery: d.batteryText(), clock: c.timeText(time.Now()), ticks: d.display.ticks, accounts: c.accounts, profile: c.on(),
+		look: c.kit.Env.Theme.ID(), fast: c.fastNow()}
+	if c.factsSaid.ok && c.factsSaid.key == key {
+		return c.factsSaid.facts
+	}
+	state := c.log.state
 	var out []fact
 	styled := func(field, text string, style wm.SegmentStyle) {
 		if text != "" && d.says(field) {
@@ -435,32 +480,33 @@ func (c *chat) facts() []fact {
 		}
 	}
 	add := func(field, text string) { styled(field, text, wm.Dim) }
-	if profile := c.on(); profile != "" {
-		add(agentconfig.FieldProfile, "@"+profile)
+	if key.profile != "" {
+		add(agentconfig.FieldProfile, "@"+key.profile)
 	}
-	if project := state.GetProject(); project != "" {
-		add(agentconfig.FieldProject, "project "+render.Truncate(project, projectColumns, c.kit.Env.Theme))
-	}
-	// The model and the provider that runs it, as a row of Settings names them, and how far its pick reaches: the reply running alone, this
-	// chat, or as the profile has it, which says nothing; then the model a pick for the next reply alone waits with
-	reach := ""
-	switch state.GetModelFrom() {
-	case "once":
-		reach = " for this reply"
-	case "chat":
-		reach = " for this chat"
-	}
-	switch runs := cmp.Or(state.GetProviderTitle(), state.GetProvider()); {
-	case state.GetModel() != "" && runs != "":
-		styled(agentconfig.FieldModel, state.GetModel()+" · "+runs+reach, wm.Cool)
-	case state.GetModel() != "":
-		styled(agentconfig.FieldModel, state.GetModel()+reach, wm.Cool)
-	case runs != "":
-		styled(agentconfig.FieldModel, runs+reach, wm.Cool)
+	// The model and its provider, then what runs it in its place (a fallback, a mixture, voice), " for this reply" while a pick for one reply
+	// runs, and the model a pick for the next reply waits with
+	model := strings.Join(slices.DeleteFunc([]string{state.GetModel(), cmp.Or(state.GetProviderTitle(), state.GetProvider()),
+		state.GetRouteFrom()}, func(part string) bool { return part == "" }), " · ")
+	if model != "" && state.GetModelFrom() == "once" {
+		model += " for this reply"
 	}
 	if next := state.GetModelOnce(); next != "" {
-		styled(agentconfig.FieldModel, "next reply "+next, wm.Cool)
+		model = strings.TrimPrefix(model+" · next reply "+next, " · ")
 	}
+	styled(agentconfig.FieldModel, model, wm.Cool)
+	if account := state.GetAccount(); account != "" && key.accounts > 1 {
+		styled(agentconfig.FieldAccount, "account "+account, wm.Cool)
+	}
+	// The context as a share and in tokens, or either alone as Status facts names them (alpha's context, context_pct and context_detail)
+	share := d.says(agentconfig.FieldContext, agentconfig.FieldContextShare)
+	tokens := d.says(agentconfig.FieldContext, agentconfig.FieldContextTokens)
+	if text, style := contextDial(state, share, tokens); text != "" {
+		out = append(out, fact{field: agentconfig.FieldContext, text: text, style: style})
+	}
+	if cost := state.GetCost(); cost > 0 {
+		add(agentconfig.FieldCost, money(cost))
+	}
+	add(agentconfig.FieldDuration, key.clock)
 	// The effort, and that it is the model's own where Reasoning by model gives it
 	forModel := ""
 	if state.GetEffortFrom() == "model" {
@@ -474,29 +520,25 @@ func (c *chat) facts() []fact {
 		add(agentconfig.FieldEffort, strings.ToLower(effortTitle(effort))+" effort"+forModel)
 	}
 	// The speed its requests ask for: fast or ultrafast with each, automatic speed fast while its window is open, first reply speed the same
-	switch speed, open := state.GetSpeed(), state.GetFastUntil().AsTime().After(time.Now()); {
-	case speed == agentconfig.SpeedAuto && open:
+	switch speed := state.GetSpeed(); {
+	case speed == provider.SpeedAuto && key.fast:
 		add(agentconfig.FieldSpeed, "auto fast")
-	case speed == agentconfig.SpeedAuto:
+	case speed == provider.SpeedAuto:
 		add(agentconfig.FieldSpeed, "auto speed")
-	case speed == agentconfig.SpeedCold && open:
+	case speed == provider.SpeedCold && key.fast:
 		add(agentconfig.FieldSpeed, "fast first reply")
-	case speed == agentconfig.SpeedFast || speed == agentconfig.SpeedUltrafast:
+	case speed == provider.SpeedFast || speed == provider.SpeedUltrafast:
 		add(agentconfig.FieldSpeed, speed)
+	}
+	if mixture := state.GetMixture(); mixture != "" {
+		add(agentconfig.FieldMixture, "mixture "+mixture)
 	}
 	if state.GetYolo() {
 		styled(agentconfig.FieldApprovals, "approvals skipped", wm.Bad)
 	}
-	// The context as a share and in tokens, or either alone as Status facts names them (alpha's context, context_pct and context_detail)
-	share := d.says(agentconfig.FieldContext, agentconfig.FieldContextShare)
-	tokens := d.says(agentconfig.FieldContext, agentconfig.FieldContextTokens)
-	if text, style := contextDial(state, share, tokens); text != "" {
-		out = append(out, fact{field: agentconfig.FieldContext, text: text, style: style})
+	if project := state.GetProject(); project != "" {
+		add(agentconfig.FieldProject, "project "+project)
 	}
-	if cost := state.GetCost(); cost > 0 {
-		add(agentconfig.FieldCost, money(cost))
-	}
-	add(agentconfig.FieldDuration, c.timeText(time.Now()))
 	if n := state.GetCompressions(); n > 0 {
 		style := wm.Dim
 		switch {
@@ -517,30 +559,84 @@ func (c *chat) facts() []fact {
 		}
 		styled(agentconfig.FieldCacheHit, strconv.Itoa(int(hit))+"% from cache", style)
 	}
-	// The averages of the newest calls wait for the reply to end, so a reply running never reads as having the last one's pace (alpha's)
-	if !c.log.busy {
-		if latency := state.GetLatency(); latency > 0 {
-			add(agentconfig.FieldLatency, strconv.FormatFloat(latency, 'f', 1, 64)+"s a call")
-		}
-		if rate := state.GetTokensPerSecond(); rate > 0 {
-			add(agentconfig.FieldRate, strs.Thousands(int64(rate+0.5))+" tokens a second")
-		}
+	// The pace of the last finished reply, kept through the next one
+	if c.log.latency > 0 {
+		add(agentconfig.FieldLatency, strconv.FormatFloat(c.log.latency, 'f', 1, 64)+"s a call")
 	}
-	if mixture := state.GetMixture(); mixture != "" {
-		add(agentconfig.FieldMixture, "mixture "+mixture)
+	if c.log.rate > 0 {
+		add(agentconfig.FieldRate, strs.Thousands(int64(c.log.rate+0.5))+" tokens a second")
 	}
 	if n := int(state.GetBackground()); n > 0 {
 		add(agentconfig.FieldBackground, strs.Count(n, "background task"))
 	}
-	if n := len(c.composer.PutAside()); n > 0 {
-		aside := strconv.Itoa(n) + " put aside"
-		if c.composer.Stashing() {
+	if key.aside > 0 {
+		aside := strconv.Itoa(key.aside) + " put aside"
+		if key.stashing {
 			aside += " ▲"
 		}
 		add(agentconfig.FieldStash, aside)
 	}
-	styled(agentconfig.FieldBattery, d.batteryText(), d.batteryStyle())
+	styled(agentconfig.FieldBattery, key.battery, d.batteryStyle())
+	c.factsSaid = saidFacts{ok: true, key: key, facts: out}
 	return out
+}
+
+// What the facts of a window were made of: the state, whether a reply runs, the messages put aside, the battery, the clock of the
+// conversation, the settings of the status line, the accounts of the provider, the profile, the look and whether a fast window is open
+type factsKey struct {
+	state          *agentv1.State
+	busy, stashing bool
+	aside          int
+	battery, clock string
+	ticks          int
+	accounts       int32
+	profile        string
+	look           theme.ID
+	fast           bool
+}
+
+// Facts of a window as last made, with the same in the colours of the top edge
+type saidFacts struct {
+	ok    bool
+	key   factsKey
+	facts []fact
+	line  []string
+}
+
+// Whether a fast window of the session's speed is open now
+func (c *chat) fastNow() bool {
+	until := c.log.state.GetFastUntil()
+	return until != nil && until.AsTime().After(time.Now())
+}
+
+// Facts in the colours of the top edge of the window
+func (c *chat) lineFacts() []string {
+	facts := c.facts()
+	if c.factsSaid.line != nil || len(facts) == 0 {
+		return c.factsSaid.line
+	}
+	t := c.kit.Env.Theme
+	line := make([]string, len(facts))
+	for i, f := range facts {
+		line[i] = paint(f, t)
+	}
+	c.factsSaid.line = line
+	return line
+}
+
+// A fact in the colour its dial has on the bar
+func paint(f fact, t theme.Theme) string {
+	switch f.style {
+	case wm.Cool:
+		return render.Cool(f.text, t)
+	case wm.Hot, wm.Warm:
+		return render.Warm(f.text, t)
+	case wm.Bad:
+		return render.Bad(f.text, t)
+	case wm.Good:
+		return render.Good(f.text, t)
+	}
+	return render.Dim(f.text, t)
 }
 
 // The time of the session as the status line says it, alpha's: hours and minutes past an hour, minutes and seconds past a minute, else
@@ -561,8 +657,8 @@ func (c *chat) timeText(now time.Time) string {
 	return "session " + strconv.FormatInt(s, 10) + "s"
 }
 
-// Draws again, each second, the chats whose status line says the time of their session where that time reads differently now than it
-// was drawn, and the bar while it says the time of the chat in front; a clock of an earlier setting is left to end, and none runs while
+// Draws again, each second, the windows whose status line says the time of their session where that time reads differently now than it
+// was drawn, and the bar while it says the time of the window in front; a clock of an earlier setting is left to end, and none runs while
 // the status line is off or Status facts leaves the time out
 func (d *desk) clock(tick int) tea.Cmd {
 	if tick != d.display.ticks || cmp.Or(d.display.at, toggle.StatusBottom) == toggle.StatusOff || !d.says(agentconfig.FieldDuration) {
@@ -574,59 +670,238 @@ func (d *desk) clock(tick int) tea.Cmd {
 		}
 		now := time.Now()
 		cmds := []tea.Cmd{d.clock(tick)}
-		timed := map[*chat]string{}
 		for _, c := range d.chats {
 			text := c.timeText(now)
-			timed[c] = text
-			if text == d.display.timed[c] {
+			if text == c.timedText {
 				continue
 			}
+			c.timedText = text
 			if d.display.at == toggle.StatusTop && c == d.front {
-				d.kit.WM.Redraw()
+				d.restatus()
 			}
-			cmds = append(cmds, d.kit.WM.Touch(c))
+			// A window draws again only where it says the time: on its top edge, or in its open facts panel
+			if d.display.at != toggle.StatusTop || c.panel != nil {
+				cmds = append(cmds, d.kit.WM.Touch(c))
+			}
 		}
-		d.display.timed = timed
 		return tea.Batch(cmds...)
 	})
 }
 
-// Status line of the chat on the bottom edge of its frame, as Status line places it: what the chat does, or the facts of the session while
-// it does nothing and they sit there, then the subagents and the voice; what it does alone where the facts sit on the bar, nothing where
-// the status line is off
-func (c *chat) statusLine() string {
-	at := cmp.Or(c.desk.display.at, toggle.StatusBottom)
-	if at == toggle.StatusOff {
-		return ""
+// Bottom edge of a window that may not write its session: who runs the session and the button that clones it. Any other window keeps its
+// buttons there
+func (c *chat) Footer(int) wm.FooterLine {
+	if !c.readOnly() {
+		return wm.FooterLine{}
 	}
+	t := c.kit.Env.Theme
+	button := "Clone"
+	if key := c.kit.Env.Keys.Display("session.clone"); key != "" {
+		button += " " + key
+	}
+	return wm.FooterLine{Left: render.Warm(c.runBy(), t), Right: render.Cool(button, t),
+		Spans: []wm.FooterSpan{{X0: 0, X1: ansi.StringWidth(button), Right: true, Action: "session.clone"}}}
+}
+
+// Top edge of the window beside its title: what the session does now, then its facts, the first three kept before the title gives way.
+// Facts sit here unless Status line puts them on the bar or turns them off; what the session does always shows
+func (c *chat) Line() wm.Line {
+	l := wm.Line{Doing: c.doing(), Keep: 3, Action: "session.facts"}
+	if cmp.Or(c.desk.display.at, toggle.StatusBottom) == toggle.StatusBottom {
+		l.Facts = c.lineFacts()
+	}
+	return l
+}
+
+// What the session does now, the subagents at work and what the voice hears, in the colour of the top edge
+func (c *chat) doing() string {
 	parts := []string{c.status()}
-	if parts[0] == "" && at == toggle.StatusBottom {
-		for _, f := range c.facts() {
-			parts = append(parts, f.text)
-		}
-	}
 	if c.desk.says(agentconfig.FieldSubagents) {
 		parts = append(parts, c.hudText())
 	}
 	if c.desk.says(agentconfig.FieldVoice) {
 		parts = append(parts, c.desk.voice.status(c))
 	}
-	return strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
+	text := strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " · ")
+	if text == "" {
+		return ""
+	}
+	return render.Warm(text, c.kit.Env.Theme)
 }
 
-// The facts of the session of the chat in front, as dials on the bar at the top of the window while the status line sits there, the least
-// said first so the bar drops it first
+// Draws the window again, and the bar where it shows the facts of the window in front, once a fact changed outside a message to the window
+func (c *chat) restated() tea.Cmd {
+	if c.desk.front == c && c.desk.display.at == toggle.StatusTop {
+		c.desk.restatus()
+	}
+	return c.kit.WM.Touch(c)
+}
+
+// Draws the window again the moment the fast window of its speed closes, so the speed fact changes then and not at some later redraw
+func (c *chat) fastClosing() tea.Cmd {
+	until := c.log.state.GetFastUntil()
+	if until == nil {
+		return nil
+	}
+	at := until.AsTime()
+	wait := time.Until(at)
+	if wait <= 0 {
+		return nil
+	}
+	return tui.After(c.kit.Env.Ctx, wait+10*time.Millisecond, func() tea.Cmd {
+		// A newer state set another window, which schedules its own
+		if !c.log.state.GetFastUntil().AsTime().Equal(at) {
+			return nil
+		}
+		return c.restated()
+	})
+}
+
+// Reads how many accounts the session's provider has once its provider changed, which says whether the account is a fact worth showing
+func (c *chat) countAccounts(provider string) tea.Cmd {
+	if provider == "" || provider == c.counted {
+		return nil
+	}
+	c.counted = provider
+	id, on, ctx := c.id, c.on(), c.kit.Env.Ctx
+	return tui.AsyncTo(c, func() func() tea.Cmd {
+		response, err := c.desk.agents.Chat(ctx, &agentv1.ChatRequest{SessionId: id, Profile: on})
+		if err != nil {
+			return nil
+		}
+		return func() tea.Cmd {
+			c.accounts = response.GetAccounts()
+			return c.restated()
+		}
+	})
+}
+
+// Asks the server what a window with no session yet would start with, so its facts show from the moment it opens: the profile, the
+// provider and model, the effort, the speed, the mixture and the account
+func (c *chat) preview() tea.Cmd {
+	on, ctx := c.on(), c.kit.Env.Ctx
+	return tui.AsyncTo(c, func() func() tea.Cmd {
+		response, err := c.desk.agents.Chat(ctx, &agentv1.ChatRequest{Profile: on})
+		if err != nil {
+			return nil
+		}
+		return func() tea.Cmd {
+			if c.id != "" || c.log.state != nil {
+				return nil
+			}
+			c.log.state = &agentv1.State{Profile: response.GetProfile(), Provider: response.GetProvider(),
+				ProviderTitle: response.GetProviderTitle(), Model: response.GetModel(), ModelOnce: response.GetModelOnce(),
+				ReasoningEffort: response.GetEffort(), EffortFrom: response.GetEffortFrom(), Speed: response.GetSpeed(),
+				Mixture: response.GetMixture(), Account: response.GetAccountTitle(), FastUntil: response.GetFastUntil(), Mine: true}
+			c.accounts, c.counted = response.GetAccounts(), response.GetProvider()
+			return tea.Batch(c.restated(), c.fastClosing())
+		}
+	})
+}
+
+// Opens the panel of every fact of the session on the window, or closes it when it is open
+func (c *chat) toggleFacts() tea.Cmd {
+	if c.panel != nil {
+		panel := c.panel
+		c.panel = nil
+		return c.kit.WM.DismissCard(panel)
+	}
+	c.panel = &factsSheet{chat: c}
+	return c.kit.WM.Attach(c, c.panel)
+}
+
+// Keymap context of the panel of every fact of a session
+const factsContext = "agent.facts"
+
+// Panel on the window with what the session does and every fact of it, open until a second click on the line or esc closes it
+type factsSheet struct {
+	chat *chat
+	// Rows as last made and what they were made from
+	made  bool
+	width int
+	doing string
+	facts factsKey
+	rows  []string
+}
+
+func (f *factsSheet) Title() string      { return "Session" }
+func (f *factsSheet) Key() string        { return f.chat.key + ":facts" }
+func (f *factsSheet) Init() tea.Cmd      { return nil }
+func (f *factsSheet) Contexts() []string { return []string{factsContext} }
+func (f *factsSheet) ClosesItself() bool { return true }
+
+func (f *factsSheet) FitIn(w, h int) (int, int) { return w, min(len(f.lines(w)), h) }
+
+func (f *factsSheet) View(w, h int) string { return sheetView(f.lines(w), 0, h) }
+
+// Rows of the panel at the width: what the session does, then every fact unless Status line turns them off, each whole and wrapped
+func (f *factsSheet) lines(w int) []string {
+	c := f.chat
+	doing := c.doing()
+	var facts []fact
+	if cmp.Or(c.desk.display.at, toggle.StatusBottom) != toggle.StatusOff {
+		facts = c.facts()
+	}
+	key := c.factsSaid.key
+	if len(facts) == 0 {
+		key = factsKey{}
+	}
+	if f.made && f.width == w && f.doing == doing && f.facts == key {
+		return f.rows
+	}
+	t := c.kit.Env.Theme
+	texts := make([]string, 0, len(facts)+1)
+	if doing != "" {
+		texts = append(texts, doing)
+	}
+	for _, fact := range facts {
+		texts = append(texts, paint(fact, t))
+	}
+	rows := []string{}
+	for _, text := range texts {
+		for _, row := range strings.Split(render.Wrap(text, max(w-1, 1)), "\n") {
+			rows = append(rows, " "+row)
+		}
+	}
+	f.made, f.width, f.doing, f.facts, f.rows = true, w, doing, key, rows
+	return rows
+}
+
+func (f *factsSheet) Hints() []wm.Hint {
+	return []wm.Hint{{Action: "palette.close", Label: "close"}}
+}
+
+func (f *factsSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	switch msg := msg.(type) {
+	case wm.ClosedMsg:
+		if f.chat.panel == f {
+			f.chat.panel = nil
+		}
+	case wm.ActionMsg:
+		if msg.ID == "palette.close" || msg.ID == "palette.pick" {
+			return f, f.chat.toggleFacts()
+		}
+	}
+	return f, nil
+}
+
+// The facts of the session in front as dials on the bar while Status line puts them there, the least important first so the bar drops it
+// first; made with the bar's status, once each time it changes
 func (d *desk) statusDials(status *wm.Status) {
 	if d.display.at != toggle.StatusTop || d.front == nil {
 		return
 	}
 	facts := d.front.facts()
 	for i := len(facts) - 1; i >= 0; i-- {
+		// The bar names the window's profile already, so the session's profile shows only when it is another one
+		if facts[i].field == agentconfig.FieldProfile && facts[i].text == "@"+d.here {
+			continue
+		}
 		status.Dials = append(status.Dials, wm.Segment{Text: facts[i].text, Style: cmp.Or(facts[i].style, wm.Dim)})
 	}
 }
 
-// Says what a switch did in one line: in the chat in hand as a note of the command, as alpha's switches answer, else in a toast
+// Says what a switch did in one line: in the window in hand as a note of the command, as alpha's switches answer, else in a toast
 func (d *desk) tell(kit *tui.Kit, echo, said string, level wm.Level) tea.Cmd {
 	if c, ok := kit.Focused().(*chat); ok {
 		c.say(echo, said)
@@ -638,7 +913,7 @@ func (d *desk) tell(kit *tui.Kit, echo, said string, level wm.Level) tea.Cmd {
 // One setting to save, its key and its value as YAML
 type written struct{ key, value string }
 
-// Saves the settings, one after the other, each where its key is kept, those of Chat display once for every profile and the reasoning
+// Saves the settings, one after the other, each where its key is kept, those of Session display once for every profile and the reasoning
 // display a detail level sets with them for the window's profile, and has every window follow them, saying what came of it in one line;
 // a write refused says why, and what was saved before it stays
 func (d *desk) keepDisplay(kit *tui.Kit, echo, said string, writes ...written) tea.Cmd {
@@ -677,8 +952,8 @@ func onOff(on bool) string {
 	return "off"
 }
 
-// The slash words that turn the display of the chats, alpha's with their short names: /timestamps, /statusbar with the facts it says,
-// /battery, /density, /detail with --session for the chat in hand alone, and /verbose, each saying the new value in one line and kept for
+// The slash words that turn the display of the windows, alpha's with their short names: /timestamps, /statusbar with the facts it says,
+// /battery, /density, /detail with --session for the window in hand alone, and /verbose, each saying the new value in one line and kept for
 // every profile, so every window follows
 func (d *desk) switches() []tui.Screen {
 	screen := func(id, title, short, usage string, words []string, run func(d *desk, kit *tui.Kit, echo, argument string) tea.Cmd) tui.Screen {
@@ -691,15 +966,15 @@ func (d *desk) switches() []tui.Screen {
 	return []tui.Screen{
 		screen("timestamps", "Timestamps", "Show or hide the time beside each message", "[on|off|status]", []string{"timestamps", "ts"},
 			(*desk).turnTimestamps),
-		screen("statusbar", "Status line", "Move or hide the line with the model, context use and cost",
-			"["+strings.Join(toggle.StatusWords, "|")+"] [fields <fact,…>|fields all]", []string{"statusbar", "sb"}, (*desk).turnStatusBar),
-		screen("battery", "Battery", "Say the battery of this computer on the status line", "[on|off|status]", []string{"battery"},
+		screen("statusbar", "Status line", "Choose where session facts show",
+			"["+strings.Join(toggle.StatusWords, "|")+"] [fields <fact,...>|fields all]", []string{"statusbar", "sb"}, (*desk).turnStatusBar),
+		screen("battery", "Battery", "Show the battery charge with the session facts", "[on|off|status]", []string{"battery"},
 			(*desk).turnBattery),
-		screen("density", "Density", "Leave more or less room between the parts of a chat",
+		screen("density", "Density", "Leave more or less room between the parts of a session",
 			"["+strings.Join(toggle.Densities, "|")+"|on|off|toggle]", []string{"density"}, (*desk).turnDensity),
 		screen("detail", "Detail level", "Show more or less of the agent's tool work and reasoning",
 			"["+strings.Join(toggle.Details, "|")+"] ["+toggle.SessionScope+"]", []string{"detail", "details"}, (*desk).turnDetail),
-		screen("verbose", "Tool lines", "Go on to the next of which tool calls get a line",
+		screen("verbose", "Tool lines", "Choose which tool calls get a line",
 			"["+strings.Join(toggle.Progresses, "|")+"]", []string{"verbose"}, (*desk).turnProgress),
 	}
 }
@@ -722,42 +997,39 @@ func (d *desk) turnStatusBar(kit *tui.Kit, echo, argument string) tea.Cmd {
 	}
 	next, ok := toggle.StatusBar(argument, cmp.Or(d.display.at, toggle.StatusBottom))
 	if !ok {
-		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(toggle.StatusWords, "|")+"], or /statusbar fields and the facts.", wm.Warn)
+		return d.tell(kit, echo, "Usage: /statusbar ["+strings.Join(toggle.StatusWords, "|")+"], or /statusbar fields and the facts to show.", wm.Warn)
 	}
-	said := map[string]string{toggle.StatusTop: "The status line is on the bar at the top of the window.",
-		toggle.StatusBottom: "The status line is on the bottom edge of each chat.", toggle.StatusOff: "The status line is off."}[next]
+	said := map[string]string{toggle.StatusTop: "Session facts show on the bar.",
+		toggle.StatusBottom: "Session facts show on the top edge of each window.", toggle.StatusOff: "Session facts are hidden."}[next]
 	return d.keepDisplay(kit, echo, said, written{agentconfig.StatusBar, strconv.Quote(next)})
 }
 
 // The facts the status line says: those named, comma or space separated, all of them for all; alone, the facts it says now and those it
 // can say
 func (d *desk) turnFields(kit *tui.Kit, echo, named string) tea.Cmd {
-	var known []string
-	for _, field := range agentconfig.Fields() {
-		known = append(known, field.Value)
-	}
+	known := agentconfig.FieldNames()
 	if strings.EqualFold(named, "all") {
-		return d.keepDisplay(kit, echo, "The status line says every fact.", written{agentconfig.StatusFields, "[]"})
+		every, _ := yaml.Marshal(known)
+		return d.keepDisplay(kit, echo, "Every session fact shows.", written{agentconfig.StatusFields, string(every)})
 	}
 	// Each fact once, in the order first named
 	var fields []string
 	for _, field := range strings.FieldsFunc(strings.ToLower(named), func(r rune) bool { return r == ',' || r == ' ' }) {
 		if !slices.Contains(known, field) {
-			return d.tell(kit, echo, "The status line has no fact "+field+". It can say "+strings.Join(known, ", ")+".", wm.Warn)
+			return d.tell(kit, echo, "There is no fact called "+field+". The facts are "+strings.Join(known, ", ")+".", wm.Warn)
 		}
 		if !slices.Contains(fields, field) {
 			fields = append(fields, field)
 		}
 	}
 	if len(fields) == 0 {
-		now := "every fact"
-		if len(d.display.fields) > 0 {
-			now = strings.Join(d.display.fields, ", ")
+		if len(d.display.fields) == 0 {
+			return d.tell(kit, echo, "No fact shows. The facts are "+strings.Join(known, ", ")+".", wm.Info)
 		}
-		return d.tell(kit, echo, "The status line says "+now+". It can say "+strings.Join(known, ", ")+".", wm.Info)
+		return d.tell(kit, echo, "Showing "+strings.Join(d.display.fields, ", ")+". The facts are "+strings.Join(known, ", ")+".", wm.Info)
 	}
 	value, _ := yaml.Marshal(fields)
-	return d.keepDisplay(kit, echo, "The status line says "+strings.Join(fields, ", ")+".", written{agentconfig.StatusFields, string(value)})
+	return d.keepDisplay(kit, echo, "Showing "+strings.Join(fields, ", ")+".", written{agentconfig.StatusFields, string(value)})
 }
 
 // /battery: says the battery and whether the status line says it, or turns it on or off
@@ -771,7 +1043,7 @@ func (d *desk) turnBattery(kit *tui.Kit, echo, argument string) tea.Cmd {
 				if has && read.Draining && read.Category() == proc.BatteryCritical {
 					level = wm.Warn
 				}
-				return d.tell(kit, echo, "The battery on the status line is "+state+". "+batteryWords(read, has), level)
+				return d.tell(kit, echo, "The battery fact is "+state+". "+batteryWords(read, has), level)
 			}
 		})
 	}
@@ -779,7 +1051,7 @@ func (d *desk) turnBattery(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if !ok {
 		return d.tell(kit, echo, "Usage: /battery [on|off|status].", wm.Warn)
 	}
-	return d.keepDisplay(kit, echo, "The battery on the status line is "+onOff(next)+".", written{agentconfig.Battery, strconv.FormatBool(next)})
+	return d.keepDisplay(kit, echo, "The battery fact is "+onOff(next)+".", written{agentconfig.Battery, strconv.FormatBool(next)})
 }
 
 func (d *desk) turnDensity(kit *tui.Kit, echo, argument string) tea.Cmd {
@@ -790,7 +1062,7 @@ func (d *desk) turnDensity(kit *tui.Kit, echo, argument string) tea.Cmd {
 	return d.keepDisplay(kit, echo, "Density is "+next+".", written{agentconfig.Density, strconv.Quote(next)})
 }
 
-// /detail: says the detail level, or sets it for every chat with its tool lines and how reasoning shows, or with --session for the chat in
+// /detail: says the detail level, or sets it for every window with its tool lines and how reasoning shows, or with --session for the window in
 // hand alone, which keeps it until it closes
 func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
 	level, session, ok := toggle.Detail(argument)
@@ -800,26 +1072,23 @@ func (d *desk) turnDetail(kit *tui.Kit, echo, argument string) tea.Cmd {
 	}
 	c, inHand := kit.Focused().(*chat)
 	if session && !inHand {
-		return d.tell(kit, echo, "No chat is in hand, so --session has nothing to keep the level to.", wm.Warn)
+		return d.tell(kit, echo, "Open a session window first.", wm.Warn)
 	}
 	if level == "" {
 		said := "Detail level: " + cmp.Or(d.display.detail, toggle.DetailNormal) + "."
-		if own, kept := d.display.own[c]; inHand && kept {
-			said = "Detail level of this chat: " + own + ". Every other chat's is " + cmp.Or(d.display.detail, toggle.DetailNormal) + "."
+		if inHand && c.ownDetail != "" {
+			said = "Detail level of this session: " + c.ownDetail + ". Of the others: " + cmp.Or(d.display.detail, toggle.DetailNormal) + "."
 		}
 		return d.tell(kit, echo, said, wm.Info)
 	}
 	if session {
-		if d.display.own == nil {
-			d.display.own = map[*chat]string{}
-		}
-		d.display.own[c] = level
+		c.ownDetail = level
 		c.detailed(level)
-		return d.tell(kit, echo, "Detail level of this chat is "+level+".", wm.Success)
+		return d.tell(kit, echo, "Detail level of this session is "+level+".", wm.Success)
 	}
 	preset, _ := toggle.Of(level)
 	if inHand {
-		delete(d.display.own, c)
+		c.ownDetail = ""
 	}
 	return d.keepDisplay(kit, echo, "Detail level is "+level+".", written{agentconfig.Detail, strconv.Quote(level)},
 		written{agentconfig.ToolProgress, strconv.Quote(preset.Progress)}, written{agentconfig.Thinking, strconv.Quote(preset.Reasoning)})

@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
@@ -80,8 +79,8 @@ func (i Instance) Takes(source string) bool {
 	return !slices.Contains(i.Settings.GetStringSlice(providerconfig.Ignored), strings.TrimSpace(source))
 }
 
-// Turns an account's taking turns on or off, in one write with the provider's choice of account: turning it on makes the provider take
-// turns between the accounts that do, and turning the last one off makes it try every account in order again
+// Turns an account's taking turns on or off, in one write with the provider's choice of account: the choice changes only when the last
+// account that takes turns stops while the provider takes turns, which makes it try every account in order again
 func (r *Registry) SetTurns(cfg *config.Config, id, name string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -95,7 +94,6 @@ func (r *Registry) SetTurns(cfg *config.Config, id, name string, on bool) error 
 		}
 		if on {
 			entry[providerconfig.InRotation] = true
-			kept[providerconfig.Account] = providerconfig.Rotation
 			return nil
 		}
 		delete(entry, providerconfig.InRotation)
@@ -119,7 +117,7 @@ func (r *Registry) SetAddress(cfg *config.Config, id, address string) error {
 	}
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	if address == "" {
-		if kind, known := r.exact(instance.Spec.Name); !known || kind.BaseURL == "" {
+		if kind, known := r.named(instance.Spec.Name); !known || kind.BaseURL == "" {
 			return fmt.Errorf("%s needs the address of its server to send requests to.", instance.Label())
 		}
 		return instance.Settings.Set(providerconfig.BaseURL, nil)
@@ -161,30 +159,27 @@ func addressOf(read, written string) error {
 	return nil
 }
 
-// Offers the provider's models in the model list, or leaves them out: the provider's place in the providers the model list hides, by its
-// name in the profile, changed from the list as written so that every other item stays as the person wrote it
+// Offers the provider's models in the model list, or none: its one Models setting, which holds NoModels first for none and keeps the
+// models picked after it as written, offered again once it is listed again
 func (r *Registry) SetOffered(cfg *config.Config, id string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
 		return noProvider(id)
 	}
-	named := func(name string) bool { return strings.EqualFold(strings.TrimSpace(name), instance.ID) }
-	kept, hidden := listed(cfg.Written(modelsconfig.CatalogExcluded), cfg.GetStringSlice(modelsconfig.CatalogExcluded), named)
-	if hidden == !on {
+	if instance.Hidden != on {
 		return nil
 	}
+	picked := slices.DeleteFunc(slices.Clone(instance.Listed), func(model string) bool { return model == providerconfig.NoModels })
 	if !on {
-		kept = append(kept, instance.ID)
+		return instance.Settings.Set(providerconfig.Models, append([]string{providerconfig.NoModels}, picked...))
 	}
-	if len(kept) == 0 {
-		return cfg.Set(modelsconfig.CatalogExcluded, nil)
+	if len(picked) == 0 {
+		return instance.Settings.Set(providerconfig.Models, nil)
 	}
-	return cfg.Set(modelsconfig.CatalogExcluded, kept)
+	return instance.Settings.Set(providerconfig.Models, picked)
 }
 
 // Whether the model list offers the provider's models
-func (i Instance) Offered(cfg *config.Config) bool {
-	return !slices.ContainsFunc(cfg.GetStringSlice(modelsconfig.CatalogExcluded), func(name string) bool {
-		return strings.EqualFold(strings.TrimSpace(name), i.ID)
-	})
+func (i Instance) Offered() bool {
+	return !i.Hidden
 }

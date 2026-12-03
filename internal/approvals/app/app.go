@@ -1,4 +1,4 @@
-// Page of Approvals in the settings menu: when the agent asks, skipping approvals in the chat in hand, what runs without asking and the ways
+// Page of Approvals in the settings menu: when the agent asks, skipping approvals in the session in hand, what runs without asking and the ways
 // to add to it, the blocked commands, the check of a command and the rest of the options; and /approvals, the shortcut to them
 package app
 
@@ -31,7 +31,7 @@ import (
 const Screen = "approvals"
 
 // Help under the field an allowed command is typed into
-const patternHelp = "An exact command, or a pattern such as npm run * where * stands for anything.\nA command joined to others with && or ; never matches."
+const patternHelp = "An exact command, or a pattern where * stands for anything.\nA command joined to others with && or ; never matches."
 
 // Rows of the page that do something: allow a command, allow a kind of action, suggest commands, check a command
 const (
@@ -95,7 +95,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}
 }
 
-// Session of the chat in hand, empty when the window in hand shows none
+// Session in hand, empty when the window in hand shows none
 func session(kit *tui.Kit) string {
 	if shown, ok := kit.Focused().(tui.Sessioned); ok {
 		return shown.Session()
@@ -104,7 +104,7 @@ func session(kit *tui.Kit) string {
 }
 
 // /approvals: alone it opens the page; a mode is the shortcut to Mode, the setting, and with --session, or --session alone, to the switch that
-// skips approvals in the chat in hand. Each answers with the note of its control
+// skips approvals in the session in hand. Each answers with the note of its control
 func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, argument string) tea.Cmd {
 	name, rest := profile.Split(argument)
 	mode, chat := "", false
@@ -115,7 +115,7 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
 			mode = word
 		default:
-			return kit.WM.Toast("/approvals takes manual, smart or off, and --session for this chat alone.", wm.Warn, wm.DefaultToastTTL)
+			return kit.WM.Toast("/approvals takes manual, smart or off, and --session for this session alone.", wm.Warn, wm.DefaultToastTTL)
 		}
 	}
 	say := func(note string, err error) tea.Cmd {
@@ -162,7 +162,7 @@ type page struct {
 	backends terminalv1connect.BackendServiceClient
 	// Profile the page is of, the one in use when empty
 	profile string
-	// Session of the chat the page was opened from, empty for none
+	// Session the page was opened from, empty for none
 	session string
 	hub     *cards.Hub
 	root    *cards.List
@@ -175,7 +175,7 @@ type page struct {
 	asked, heard, told uint64
 }
 
-// Row of the page: an option, the switch of the chat in hand, an entry of what runs without asking, a row that does something, or the row
+// Row of the page: an option, the switch of the session in hand, an entry of what runs without asking, a row that does something, or the row
 // of the advanced options with its cells
 type row struct {
 	setting  *configv1.Setting
@@ -186,7 +186,7 @@ type row struct {
 	cells    []string
 }
 
-// The first view: what the page is for and what wins over it, Mode and the switch of the chat in hand, what runs without asking
+// The first view: what the page is for and what wins over it, Mode and the switch of the session in hand, what runs without asking
 // with the rows that add to it, then the blocked commands, the check of a command and the other options. Opened on one of the rows that do
 // something, its view opens once the page is read
 func (p *page) open(target string) tea.Cmd {
@@ -292,7 +292,7 @@ func (p *page) rows() []row {
 	return rows
 }
 
-// Heading a row is listed under: none for Mode and the switch of the chat, Allowed for what runs without asking and
+// Heading a row is listed under: none for Mode and the switch of the session, Allowed for what runs without asking and
 // the rows that add to it, Options for the rest
 func group(r row) string {
 	switch {
@@ -338,7 +338,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	case r.skip:
-		lines := []string{"Run every command of this chat without asking, until you turn this off.", render.Dim("Also /yolo", t)}
+		lines := []string{"Run every command of this session without asking, until you turn this off.", render.Dim("Also /yolo", t)}
 		if p.listed.GetLaunched() {
 			lines = append(lines, render.Warm("Locked. icebath started with ICEBATH_YOLO_MODE set.", t))
 		}
@@ -348,7 +348,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.act == actCommand:
 		return []string{"Let one command, or every command that matches a pattern, run without asking."}
 	case r.act == actKind:
-		return []string{"Let every action of one risky kind run without asking, such as changing files outside the project."}
+		return []string{"Let every action of one risky kind run without asking."}
 	case r.act == actSuggest:
 		return []string{"Commands you approved often, which you can let run without asking."}
 	case r.act == actCheck:
@@ -491,7 +491,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 
 // Reads the page again at the person's asking, the hub saying so until it answers
 func (p *page) again() tea.Cmd {
-	p.hub.Busy("Reading the approvals again…")
+	p.hub.Busy("Reading the approvals again...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return cmd
@@ -516,12 +516,12 @@ func (p *page) point(value string) {
 	}
 }
 
-// Turns skipping approvals in the chat in hand on or off, saying what the switch says
+// Turns skipping approvals in the session in hand on or off, saying what the switch says
 func (p *page) skip(on bool) tea.Cmd {
 	if p.listed.GetLaunched() {
 		return p.hub.Fail(p.listed.GetWinning())
 	}
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*approvalsv1.SkipResponse, error) {
 		return p.service.Skip(p.kit.Env.Ctx, &approvalsv1.SkipRequest{Session: p.session, On: on, Profile: p.profile})
 	}, func(response *approvalsv1.SkipResponse) tea.Cmd {
@@ -540,7 +540,7 @@ func (p *page) allow(entry, title string) tea.Cmd {
 	if entry = strings.TrimSpace(entry); entry == "" {
 		return nil
 	}
-	p.hub.Busy("Saving…")
+	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*approvalsv1.AllowResponse, error) {
 		return p.service.Allow(p.kit.Env.Ctx, &approvalsv1.AllowRequest{Profile: p.profile, Patterns: []string{entry}})
 	}, func(response *approvalsv1.AllowResponse) tea.Cmd {
@@ -562,7 +562,7 @@ func (p *page) change(entry *approvalsv1.Entry) tea.Cmd {
 		if typed = strings.TrimSpace(typed); typed == "" || typed == old {
 			return nil
 		}
-		p.hub.Busy("Saving…")
+		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*approvalsv1.ChangeResponse, error) {
 			return p.service.Change(p.kit.Env.Ctx, &approvalsv1.ChangeRequest{Profile: p.profile, Old: old, New: typed})
 		}, func(*approvalsv1.ChangeResponse) tea.Cmd {
@@ -579,7 +579,7 @@ func (p *page) disallow(l *cards.List, entry *approvalsv1.Entry) tea.Cmd {
 	name := entry.GetTitle()
 	l.Confirm(cards.Question{Text: "Remove " + name + " from what runs without asking? The agent then asks before it each time.", Verb: "Remove"},
 		func() tea.Cmd {
-			p.hub.Busy("Saving…")
+			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*approvalsv1.DisallowResponse, error) {
 				return p.service.Disallow(p.kit.Env.Ctx, &approvalsv1.DisallowRequest{Profile: p.profile, Patterns: []string{entry.GetValue()}})
 			}, func(*approvalsv1.DisallowResponse) tea.Cmd {
@@ -612,7 +612,6 @@ func (p *page) allowKind() tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     true,
-		Search:  "Search kinds of action",
 		Intro:   func() []string { return []string{"The kind of risky action that runs without asking."} },
 		Columns: []render.Column{{Flex: 1}},
 		Rows: func() [][]string {

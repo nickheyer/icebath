@@ -61,7 +61,7 @@ func syncing(dir string) bool {
 }
 
 // Has the profile keep pulling what the profile from imports from other agents, by a copy of its record, or stop: the note of what changed.
-// From is the profile of the window that asks, the one in use for none
+// From is the profile of the window that asks, the one this process started on for none
 func (p *Profiles) SetSyncImports(name, from string, on bool) (string, error) {
 	canon, dir, err := p.folder(name)
 	if err != nil {
@@ -74,10 +74,10 @@ func (p *Profiles) SetSyncImports(name, from string, on bool) (string, error) {
 		return "Keep syncing imports is now Off for " + canon + ".", nil
 	}
 	if from == "" {
-		from = p.Active()
+		from = p.Start()
 	}
 	if from == canon {
-		return "", &ValueError{"This window runs on " + canon + ", so there is no other profile to sync imports from. Switch to another first."}
+		return "", &ValueError{"This terminal is on " + canon + ", so there is no other profile to sync imports from. Switch to another first."}
 	}
 	if !fsx.IsFile(filepath.Join(p.Dir(from), ImportRecord)) {
 		return "", &ValueError{from + " imports nothing from other agents such as Claude Code or Codex, so there is nothing to keep syncing."}

@@ -51,7 +51,7 @@ func TestIcebathIsMadeWhole(t *testing.T) {
 		}
 	}
 	// The screens as a window of this process's own server gets them, readied in the keymap as the app readies them, on no terminal
-	screens := made.app.Screens(client.InProcess(made.server.Services(), nil))
+	screens := made.app.Screens(client.InProcess(made.server.Services, nil))
 	if _, err := tui.New(ctx, screens, tui.Options{}); err != nil {
 		t.Errorf("no window is made of the screens the features registered: %v", err)
 	}

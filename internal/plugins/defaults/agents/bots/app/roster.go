@@ -22,7 +22,7 @@ type lobby struct {
 	d    *desk
 	hub  *cards.Hub
 	list *cards.List
-	// Session of the chat in front as the roster opened, which words of /bots run for
+	// Session of the window in front as the roster opened, which words of /bots run for
 	chat string
 	// The roster as last read: the bots, the peers whose bots could not be read, the profiles that are no bot
 	bots      []*botsv1.Bot
@@ -65,7 +65,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 			if !l.loaded {
 				return ""
 			}
-			return tui.Waiting(l.loaded, l.err, "No profile is a bot yet. "+d.kit.Env.Keys.Display("hub.add")+" makes one.")
+			return tui.Waiting(l.loaded, l.err, "No profile is a bot yet. "+d.kit.Env.Keys.Reach("hub.add")+" makes one.")
 		},
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !l.stale {
@@ -99,7 +99,7 @@ func (d *desk) lobby(argument string) tea.Cmd {
 	hub, cmd := d.kit.Show(Screen, l.list)
 	l.hub = hub
 	l.hub.OnClose(d.opened)
-	l.hub.Busy("Reading the bots…")
+	l.hub.Busy("Reading the bots...")
 	var then func() tea.Cmd
 	words := strings.TrimSpace(argument)
 	switch first, rest, _ := strings.Cut(words, " "); {
@@ -158,7 +158,7 @@ func (l *lobby) banner() string {
 	return render.Dim("The bots of "+strs.And(names)+" could not be read now: "+l.unreached[0].GetWhy(), l.d.kit.Env.Theme)
 }
 
-// Lines under the roster about a bot: its name and handle, its role, its Bot Chat and how its messages stand, and its newest message
+// Lines under the roster about a bot: its name and handle, its role, its Bot Session and how its messages stand, and its newest message
 func (l *lobby) detail(bot *botsv1.Bot) []string {
 	if bot == nil {
 		return nil
@@ -174,17 +174,17 @@ func (l *lobby) detail(bot *botsv1.Bot) []string {
 		return append(lines, field("Lives on", "the peer "+bot.GetPeer()))
 	}
 	if bot.GetTeammate() {
-		lines = append(lines, field("Teammates", "its Bot Chat knows them and may message them"))
+		lines = append(lines, field("Teammates", "its Bot Session knows them and may message them"))
 	} else {
 		lines = append(lines, field("Teammates", "its teammate rules are off"))
 	}
 	if chat := bot.GetChat(); chat != nil {
-		lines = append(lines, field("Bot Chat", strs.Count(int(chat.GetMessages()), "message")+", active "+ago(chat.GetActive())+" ago"))
+		lines = append(lines, field("Bot Session", strs.Count(int(chat.GetMessages()), "message")+", active "+ago(chat.GetActive())+" ago"))
 	} else {
-		lines = append(lines, field("Bot Chat", "none yet: its first message makes one"))
+		lines = append(lines, field("Bot Session", "none yet: its first message makes one"))
 	}
 	if newest := bot.GetNewest(); newest != nil {
-		lines = append(lines, field("Newest chat", strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession())+", active "+
+		lines = append(lines, field("Newest session", strs.Filled(newest.GetTitle(), newest.GetPreview(), newest.GetSession())+", active "+
 			ago(newest.GetActive())+" ago"))
 	}
 	if last := bot.GetStanding().GetLast(); last != nil {
@@ -250,7 +250,7 @@ func (l *lobby) reload() tea.Cmd { return l.load(nil) }
 
 // Reads the roster again as the person asked, saying so along the bottom until the newest read asked answers
 func (l *lobby) reread() tea.Cmd {
-	l.hub.Busy("Reading the bots…")
+	l.hub.Busy("Reading the bots...")
 	asked := 0
 	cmd := l.load(func() tea.Cmd {
 		if asked == l.asked {
@@ -302,11 +302,10 @@ func (l *lobby) add() tea.Cmd {
 	}
 	return l.d.kit.PickFrom(l.hub, "Make a bot", []string{"Which profile becomes a bot its teammates can message?"}, "Next", choices, "",
 		func(choice tui.Choice) tea.Cmd {
-			field := cards.Field{Label: "Title",
-				Help: "What its teammates and this screen call it, such as Researcher. Leave it empty to use the name of its profile."}
+			field := cards.Field{Label: "Title", Value: choice.ID, Select: true, Help: "What its teammates and this screen call it."}
 			return l.d.kit.AskAny(l.hub, "Title of the bot", field, "Make bot",
 				func(title string) tea.Cmd {
-					return act(l.d, l.hub, "Making the bot…", func(ctx context.Context) (*botsv1.AddResponse, error) {
+					return act(l.d, l.hub, "Making the bot...", func(ctx context.Context) (*botsv1.AddResponse, error) {
 						return l.d.service.Add(ctx, &botsv1.AddRequest{Name: choice.ID, Title: &title})
 					}, func(got *botsv1.AddResponse) string {
 						return "@" + got.GetBot().GetHandle() + " is a bot now, shown as " + got.GetBot().GetName() + "."
@@ -321,9 +320,9 @@ func (l *lobby) title(bot *botsv1.Bot) tea.Cmd {
 		return l.hub.Fail("The title of a bot of a peer is given on that icebath.")
 	}
 	return l.d.kit.AskAny(l.hub, "Title of @"+bot.GetHandle(), cards.Field{Label: "Title", Value: bot.GetTitle(), Select: true,
-		Help: "What its teammates and this screen call it. Leave it empty to use the name of its profile."}, "Save",
+		Help: "What its teammates and this screen call it."}, "Save",
 		func(title string) tea.Cmd {
-			return act(l.d, l.hub, "Saving…", func(ctx context.Context) (*botsv1.AddResponse, error) {
+			return act(l.d, l.hub, "Saving...", func(ctx context.Context) (*botsv1.AddResponse, error) {
 				return l.d.service.Add(ctx, &botsv1.AddRequest{Name: bot.GetProfile(), Title: &title})
 			}, func(got *botsv1.AddResponse) string {
 				return "@" + got.GetBot().GetHandle() + " is shown as " + got.GetBot().GetName() + " now."
@@ -336,9 +335,9 @@ func (l *lobby) remove(bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return l.hub.Fail("A bot of a peer is taken off on that icebath.")
 	}
-	l.list.Confirm(cards.Question{Text: "Take @" + bot.GetHandle() + " off the roster? Its profile and its Bot Chat stay.",
+	l.list.Confirm(cards.Question{Text: "Take @" + bot.GetHandle() + " off the roster? Its profile and its Bot Session stay.",
 		Verb: "Take off"}, func() tea.Cmd {
-		return act(l.d, l.hub, "Taking it off…", func(ctx context.Context) (*botsv1.RemoveResponse, error) {
+		return act(l.d, l.hub, "Taking it off...", func(ctx context.Context) (*botsv1.RemoveResponse, error) {
 			return l.d.service.Remove(ctx, &botsv1.RemoveRequest{Bot: bot.GetHandle()})
 		}, func(*botsv1.RemoveResponse) string {
 			return "@" + bot.GetHandle() + " is off the roster."
@@ -347,9 +346,9 @@ func (l *lobby) remove(bot *botsv1.Bot) tea.Cmd {
 	return nil
 }
 
-// Runs the words of /bots for the chat in front and shows what they answered on a page over the roster
+// Runs the words of /bots for the window in front and shows what they answered on a page over the roster
 func (l *lobby) command(words string) tea.Cmd {
-	l.hub.Busy("Running /bots " + words + "…")
+	l.hub.Busy("Running /bots " + words + "...")
 	ctx := l.d.kit.Env.Ctx
 	return tui.AsyncTo(l.hub, func() func() tea.Cmd {
 		answer, err := l.d.service.Command(ctx, &botsv1.CommandRequest{Session: l.chat, Words: words})

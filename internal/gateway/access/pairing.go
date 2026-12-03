@@ -241,7 +241,7 @@ func (a *Access) decline(ctx context.Context, p policy, request Request, who nam
 	}
 	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s wrote to you on %s and was declined, because you have not let them in. "+
 		"Add them in /pairing to let them in.", called(request.Name, request.User), a.Title(p.cfg, p.app)))
-	return Decision{Verdict: Refuse, Reply: strs.Filled(p.cfg.GetString(accessconfig.DeclineMessage), accessconfig.DefaultDecline),
+	return Decision{Verdict: Refuse, Reply: p.cfg.GetString(accessconfig.DeclineMessage),
 		Why: "the sender is a stranger and was declined"}
 }
 

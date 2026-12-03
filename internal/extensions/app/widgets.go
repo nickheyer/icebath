@@ -46,7 +46,7 @@ const (
 )
 
 // The widgets and styles of the extensions of the profile in use, read through one connection: each widget a slash command of its id, the
-// modal ones shown over the windows and the ambient ones in their places around the transcript of the chat in view
+// modal ones shown over the windows and the ambient ones in their places around the transcript of the window in view
 type widgets struct {
 	kit     *tui.Kit
 	service extensionsv1connect.ExtensionServiceClient
@@ -454,7 +454,7 @@ func usageOf(spec *protocolv1.Widget) string {
 // Key of a widget of an extension, by the key it is registered under
 func cardKey(extension, registered string) string { return extension + ":" + registered }
 
-// Whether a widget shows over the windows, the mode it names, one that names none sitting beside the chat
+// Whether a widget shows over the windows, the mode it names, one that names none sitting beside the window
 func modal(spec *protocolv1.Widget) bool { return spec.GetMode() == protocolv1.Mode_MODE_MODAL }
 
 // Points the widgets shown at what their extensions register now, closing those no extension registers any more or whose mode changed,
@@ -508,7 +508,7 @@ func (w *widgets) toggle(widget *extensionsv1.Widget, argument string) tea.Cmd {
 	}
 	w.opening[key] = true
 	// Shown at once with a spinner in its place, as its open call may start its extension first; the spinner of an ambient one turns with
-	// the frames of the chat it is drawn around, which keep coming while it loads
+	// the frames of the window it is drawn around, which keep coming while it loads
 	card := &widgetCard{shelf: w, extension: widget.GetExtension(), spec: spec, key: key, registered: widget.GetKey(), overlay: modal(spec),
 		opened: time.Now()}
 	kit := w.kit
@@ -554,7 +554,7 @@ var places = map[protocolv1.Zone]string{
 	protocolv1.Zone_ZONE_DOCK_BOTTOM:  toolsapp.DockBottom,
 }
 
-// Rows of the ambient widgets of a place around the transcript of the chat in view: a stack of boxes in a corner, boxes side by side at the
+// Rows of the ambient widgets of a place around the transcript of the window in view: a stack of boxes in a corner, boxes side by side at the
 // right of a dock. Each box is kept as drawn until what it shows, its size or the look changes
 func (w *widgets) Rows(place string, width, rows int, t theme.Theme) []string {
 	dock := place == toolsapp.DockTop || place == toolsapp.DockBottom
@@ -585,7 +585,7 @@ func (w *widgets) Version() uint64 {
 }
 
 // Turns the spinner of each ambient widget whose first lines are on their way, its box drawn again as it turns: whether any turned. The
-// chat the widgets are drawn around steps it with its frames
+// window the widgets are drawn around steps it with its frames
 func (w *widgets) Animate(float64) bool {
 	turned := false
 	for _, c := range w.ambient {

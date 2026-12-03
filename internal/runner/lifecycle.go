@@ -107,11 +107,44 @@ func (r *Runner) unscope(profile string) {
 	}
 }
 
-// Marks this process as the long-lived server, which runs the schedules of every profile no window of icebath runs
+// Marks this process as the long-lived server, which runs the schedules of every profile no terminal of icebath runs
 func (r *Runner) Serve() {
 	r.mu.Lock()
 	r.serving = true
 	r.mu.Unlock()
+}
+
+// Sets how to tell whether this process works on a profile; a terminal claims schedules of those profiles only
+func (r *Runner) Using(using func(profile string) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.using = using
+}
+
+// Whether this process works on the profile; before Using is called, only the profile it started on
+func (r *Runner) Uses(profile string) bool {
+	r.mu.Lock()
+	using := r.using
+	r.mu.Unlock()
+	if using == nil {
+		return profile == r.config.Profile()
+	}
+	return using(profile)
+}
+
+// Turns schedule claims off or on; a terminal whose server did not answer turns them off and leaves schedules and chat apps to that server
+func (r *Runner) Schedules(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unscheduled = !on
+	if !on {
+		for profile := range r.claims {
+			r.letGo(profile)
+		}
+		for profile := range r.wants {
+			r.letGo(profile)
+		}
+	}
 }
 
 // File in the profile's folder of the claim on its schedules
@@ -119,19 +152,25 @@ func (r *Runner) claimPath(profile string) string {
 	return filepath.Join(r.folder(profile), "schedules"+lockExt)
 }
 
-// File in the profile's folder of a window of icebath asking for the claim on the profile's schedules
+// File in the profile's folder of a terminal of icebath asking for the claim on the profile's schedules
 func (r *Runner) wantPath(profile string) string {
 	return filepath.Join(r.folder(profile), "schedules.want"+lockExt)
 }
 
-// Whether this icebath runs the schedules of the profile, the timers of its jobs, loops and webhooks. Exactly one icebath of this computer
-// does, the one holding the claim in the profile's folder: a window of icebath runs those of the profile it uses, and icebath server those
-// of every profile no window runs. A window that finds the server holding its profile's claim asks for it, and the server lets go of it;
-// a window that finds another window holding it takes it over once that one ended
+// Whether this process runs the profile's schedules (job timers, loops, webhooks) and chat apps. One process holds the claim in the
+// profile's folder: a terminal claims the profiles it works on, the server claims the rest. The server gives a claim up when a terminal asks
+// for it; a terminal takes one over when the terminal holding it ends
 func (r *Runner) Scheduling(profile string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.unscheduled {
+		r.letGo(profile)
+		return false
+	}
 	own := profile == r.config.Profile()
+	if r.using != nil {
+		own = r.using(profile)
+	}
 	if !r.serving && !own {
 		r.letGo(profile)
 		return false
@@ -229,7 +268,7 @@ func (r *Runner) want(profile string) {
 	}
 }
 
-// Whether a window of icebath asks for the claim on the profile's schedules now. Called under the host's lock
+// Whether a terminal of icebath asks for the claim on the profile's schedules now. Called under the host's lock
 func (r *Runner) wanted(profile string) bool {
 	release, ok, err := fsx.TryLock(r.wantPath(profile))
 	if err != nil {
@@ -262,7 +301,7 @@ func (r *Runner) unclaim(profile string) {
 	r.waived[profile] = time.Now().Add(waive)
 }
 
-// Why the profile's folder can't move or go now: runs or background work of it going on in this icebath or another
+// Why the profile can't be renamed or deleted now because of runs or background work in this process; Elsewhere covers other processes
 func (r *Runner) Holds(profile string) string {
 	r.mu.Lock()
 	running := r.busy[profile] > 0
@@ -273,11 +312,16 @@ func (r *Runner) Holds(profile string) string {
 		}
 	}
 	r.mu.Unlock()
-	switch {
-	case running:
+	if running {
 		return "Background work of the profile, such as a scheduled job's script, is going on. Wait for it to end."
-	case r.runsElsewhere(profile):
-		return "Another icebath runs things of the profile. Stop them in Runs there, or wait for them to end."
+	}
+	return ""
+}
+
+// Why the profile can't be renamed or deleted now because another process runs jobs of it; empty when none does
+func (r *Runner) Elsewhere(profile string) string {
+	if r.runsElsewhere(profile) {
+		return "Another terminal or the server is running jobs of " + profile + ". Stop them in Runs there, or wait for them to finish."
 	}
 	return ""
 }

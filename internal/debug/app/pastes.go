@@ -100,7 +100,7 @@ func (r *report) pasteList() *pastes {
 // Reads the reports kept online again
 func (p *pastes) load() tea.Cmd {
 	r := p.r
-	r.hub.Busy("Reading the reports kept online…")
+	r.hub.Busy("Reading the reports kept online...")
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		listed, err := r.service.Pending(r.kit.Env.Ctx, &debugv1.PendingRequest{})
 		return func() tea.Cmd {
@@ -121,7 +121,7 @@ func (p *pastes) load() tea.Cmd {
 // Deletes the pastes at the addresses, then reads the reports kept online again
 func (p *pastes) remove(addresses []string) tea.Cmd {
 	r := p.r
-	r.hub.Busy("Deleting…")
+	r.hub.Busy("Deleting...")
 	return tui.Call(r.hub, func() (*debugv1.DeleteResponse, error) {
 		return r.service.Delete(r.kit.Env.Ctx, &debugv1.DeleteRequest{Profile: r.profile, Addresses: addresses})
 	}, func(response *debugv1.DeleteResponse) tea.Cmd {

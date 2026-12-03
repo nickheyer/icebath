@@ -20,7 +20,7 @@ func TestServersDeclareTheFieldsOfEachServer(t *testing.T) {
 	// The section of every server, one icebath knows or one a person added, holds fields the table declares just so
 	const prefix = Servers + ".mine"
 	for _, added := range []bool{false, true} {
-		for _, field := range Fields(prefix, "mine-ls", added) {
+		for _, field := range Fields(prefix, added) {
 			key, ok := strings.CutPrefix(field.Key, prefix+".")
 			at := slices.IndexFunc(entry, func(declared config.Setting) bool { return declared.Key == key })
 			if !ok || at < 0 {

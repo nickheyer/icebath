@@ -47,9 +47,12 @@ func orphans(context.Context, *config.Config) ([]doctor.Finding, error) {
 	if waiting == 0 {
 		return nil, nil
 	}
-	first := strs.Filled(proc.Command(1), "unknown")
+	detail := strs.Count(waiting, "process")
+	if first := proc.Command(1); first != "" {
+		detail += ", first process " + first
+	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Processes that ended wait for the first process of the container to reap them",
-		Detail: strs.Count(waiting, "process") + ", first process " + first, Key: "unreaped",
+		Detail: detail, Key: "unreaped",
 		Fix: "Start the container with icebath server as its first process, as the image of icebath does, or with an init such as " +
 			"docker run --init. Each process that is never reaped holds a place in the table of processes until the container stops."}}, nil
 }

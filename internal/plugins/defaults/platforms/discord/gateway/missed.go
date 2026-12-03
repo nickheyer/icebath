@@ -149,7 +149,17 @@ func (b *bot) saw(channel, guild, id string) {
 		return
 	}
 	if mark := book.Seen[channel]; past(id, mark.Last) {
-		book.Seen[channel], b.changed = seen{Last: id, Direct: guild == ""}, true
+		book.Seen[channel] = seen{Last: id, Direct: guild == ""}
+		b.touched()
+	}
+}
+
+// touched marks the ledger changed and wakes its writer, with the lock held.
+func (b *bot) touched() {
+	b.changed = true
+	select {
+	case b.booked <- struct{}{}:
+	default:
 	}
 }
 
@@ -162,7 +172,8 @@ func (b *bot) answered(id string) {
 	defer b.mu.Unlock()
 	if book := b.kept(); book != nil {
 		if record := book.Handed[id]; record != nil && !record.Answered {
-			record.Answered, b.changed = true, true
+			record.Answered = true
+			b.touched()
 		}
 	}
 }
@@ -181,7 +192,8 @@ func (b *bot) answeredIn(channel string) {
 	}
 	for id, record := range book.Handed {
 		if !record.Answered && (record.Channel == channel || id == channel) {
-			record.Answered, b.changed = true, true
+			record.Answered = true
+			b.touched()
 		}
 	}
 }
@@ -258,20 +270,27 @@ func (b *bot) handedOn(m *discordgo.Message) {
 		book.Handed[m.ID] = record
 	}
 	record.Tries++
-	record.At, b.changed = time.Now(), true
+	record.At = time.Now()
+	b.touched()
 }
 
-// Writes the ledger every little while it changed, until the connection closes
+// keepBook writes the ledger a short while after each change, until the connection closes.
 func (b *bot) keepBook(ctx context.Context) {
-	tick := time.NewTicker(bookEvery)
-	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
-			b.write()
+		case <-b.booked:
 		}
+		// Changes close together go out in one write
+		gather := time.NewTimer(bookEvery)
+		select {
+		case <-ctx.Done():
+			gather.Stop()
+			return
+		case <-gather.C:
+		}
+		b.write()
 	}
 }
 
@@ -355,10 +374,10 @@ func (b *bot) catchUp(ctx context.Context) {
 		return
 	}
 	cfg := b.link.Config
-	since := time.Now().Add(-max(cfg.GetDuration(discordconfig.MissedWindow), time.Minute))
-	read := min(max(cfg.GetInt(discordconfig.MissedRead), 1), 500)
-	most := min(max(cfg.GetInt(discordconfig.MissedReplies), 1), 100)
-	tries := min(max(cfg.GetInt(discordconfig.MissedTries), 1), 100)
+	since := time.Now().Add(-cfg.GetDuration(discordconfig.MissedWindow))
+	read := cfg.GetInt(discordconfig.MissedRead)
+	most := cfg.GetInt(discordconfig.MissedReplies)
+	tries := cfg.GetInt(discordconfig.MissedTries)
 	mention := cfg.GetBool(accessconfig.Of(discordconfig.Key, accessconfig.RequireMention))
 	found := append(b.unanswered(ctx, since, tries), b.unseen(ctx, since, read)...)
 	self, passed, called := b.self(), 0, 0

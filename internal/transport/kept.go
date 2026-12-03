@@ -11,8 +11,8 @@ import (
 // Most times one request is sent again with a renewed credential or another account
 const recoveries = 8
 
-// Client whose route's credential is kept: each request counted on it, and a refused one sent again with the credential renewed or with
-// another account, as long as nothing of the answer streamed
+// Client whose route's credential is kept: a refused request is sent again with the credential renewed or with another account, as long
+// as nothing of the answer streamed
 type kept struct {
 	registry *Registry
 	client   provider.Client
@@ -28,7 +28,6 @@ func (k *kept) Stream(ctx context.Context, request *provider.Request, fn provide
 		if route.Keeper == nil {
 			return k.client.Stream(ctx, request, fn)
 		}
-		route.Keeper.Sent()
 		streamed := false
 		response, err := k.client.Stream(ctx, request, func(event provider.StreamEvent) error {
 			streamed = streamed || event.Delivers()
@@ -69,7 +68,7 @@ func (k *kept) renewed(route provider.Route, failure *provider.APIError) string 
 	}
 	var spec provider.Spec
 	if k.registry.host != nil && k.registry.host.providers != nil {
-		spec, _ = k.registry.host.providers.Spec(route.Spec)
+		spec, _ = k.registry.host.providers.RouteSpec(route)
 	}
 	if spec.RefreshNotice != nil {
 		if notice := spec.RefreshNotice(reason); notice != "" {

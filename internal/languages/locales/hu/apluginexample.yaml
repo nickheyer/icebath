@@ -1,6 +1,6 @@
 # Hungarian words of the example plugin, the template every feature's translation follows
 "Example plugin": "Példabővítmény"
-"Asking the example plugin for its greeting…": "A példabővítmény köszöntésének lekérése…"
+"Asking the example plugin for its greeting...": "A példabővítmény köszöntésének lekérése..."
 "The example plugin did not answer. %s": "A példabővítmény nem válaszolt. %s"
 "Greeting": "Köszöntés"
 "Shows how a plugin adds settings of its own": "Megmutatja, hogyan ad hozzá egy bővítmény saját beállításokat"

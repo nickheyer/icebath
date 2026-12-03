@@ -174,11 +174,10 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		verify: strings.TrimSpace(cfg.GetString(cloudconfig.VerifyToken)), client: link.Client(0),
 		business: strings.TrimSpace(cfg.GetString(cloudconfig.BusinessID)),
 		template: strings.TrimSpace(cfg.GetString(cloudconfig.Template)),
-		language: strs.Filled(cfg.GetString(cloudconfig.TemplateLanguage), "en_US"), fills: cfg.GetBool(cloudconfig.TemplateReply),
+		language: strings.TrimSpace(cfg.GetString(cloudconfig.TemplateLanguage)), fills: cfg.GetBool(cloudconfig.TemplateReply),
 		previews: cfg.GetBool(cloudconfig.Previews), people: map[string]*writer{}, said: map[string]*kept{}, seen: map[string]bool{},
 		held: map[string][]pending{}, flushing: map[string]chan struct{}{}}
-	n.base = strings.TrimRight(strs.Filled(cfg.GetString(cloudconfig.BaseURL), cloudconfig.DefaultBaseURL), "/") + "/" +
-		strs.Filled(cfg.GetString(cloudconfig.APIVersion), cloudconfig.DefaultVersion)
+	n.base = strings.TrimRight(cfg.GetString(cloudconfig.BaseURL), "/") + "/" + strings.TrimSpace(cfg.GetString(cloudconfig.APIVersion))
 	var err error
 	if n.path, err = pathOf(cfg.GetString(cloudconfig.WebhookPath), cloudconfig.DefaultPath, "Webhook path"); err != nil {
 		return nil, err
@@ -242,12 +241,11 @@ func secretLike(secret string) bool {
 }
 
 // The path of an address as a setting gives it, the fallback for none; text that is no such path is an error that says so
-func pathOf(value, fallback, title string) (string, error) {
-	value = strs.Filled(value, fallback)
+func pathOf(value, example, title string) (string, error) {
 	parsed, err := url.Parse(value)
 	if err != nil || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", fmt.Errorf("%q is no path of an address, so WhatsApp Business takes no posts. Write %s in /settings whatsapp business "+
-			"as a path such as %s.", value, title, fallback)
+			"as a path such as %s.", value, title, example)
 	}
 	return parsed.Path, nil
 }

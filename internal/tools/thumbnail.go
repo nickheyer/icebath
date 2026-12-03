@@ -16,14 +16,14 @@ import (
 )
 
 const (
-	// Longest side of the picture the chat shows of a result, twice the cells it draws it on at most so it stays sharp
+	// Longest side of the picture the window shows of a result, twice the cells it draws it on at most so it stays sharp
 	thumbnailSide = 128
 	// Largest picture a thumbnail is made from, in bytes and in pixels
 	thumbnailBytes  = 40 << 20
 	thumbnailPixels = 100_000_000
 )
 
-// Small copy of a picture a tool made or looked at, which the chat draws with the call's result, as JPEG or PNG bytes and their type; nil
+// Small copy of a picture a tool made or looked at, which the window draws with the call's result, as JPEG or PNG bytes and their type; nil
 // when it can't be read
 func Thumbnail(data []byte) ([]byte, string) {
 	if len(data) == 0 || len(data) > thumbnailBytes {

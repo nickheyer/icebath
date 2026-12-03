@@ -45,6 +45,9 @@ func (h *Packages) UseExtra(ctx context.Context, cfg *config.Config, name string
 	if !h.LazyAllowed(cfg) {
 		return "", refuseLazy(ctx, e.Title, "its Python packages installed", true)
 	}
+	if err := agreeTo(ctx, e.Title, e.Name, e.Title+": its Python packages"); err != nil {
+		return "", err
+	}
 	python, err := h.ProvisionExtra(ctx, cfg, e.Name, nil)
 	if err != nil {
 		return "", err

@@ -118,9 +118,10 @@ func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, befo
 	if s == nil || !s.enabledFor(path) {
 		return ""
 	}
+	offer := m.offer(s, path, owner)
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return ""
+		return offer
 	}
 	var carry []carried
 	if older := m.notes.take(owner, abs); older != nil {
@@ -129,12 +130,12 @@ func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, befo
 	f := s.startCheck(abs, before, after, owner, carry)
 	if f == nil {
 		m.notes.restore(owner, abs, carry)
-		return ""
+		return offer
 	}
 	res, ready, err := f.wait(inlineWait(started))
 	if err != nil {
 		m.notes.restore(owner, abs, carry)
-		return ""
+		return offer
 	}
 	if !ready {
 		if owner != "" {
@@ -144,16 +145,32 @@ func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, befo
 				m.late(owner, abs, res, cancelled, err, carry)
 			})
 		}
-		return ""
+		return offer
 	}
 	if res.superseded {
-		return ""
+		return offer
 	}
 	if !res.verdict {
 		m.notes.restore(owner, abs, res.carry)
+		return offer
+	}
+	found := note(path, res.diags, "LSP diagnostics introduced by this edit:\n")
+	return strings.Join(slices.DeleteFunc([]string{found, offer}, func(text string) bool { return text == "" }), "\n")
+}
+
+// offer returns a one-time hint that /lsp can install the file's missing server.
+func (m *Manager) offer(s *service, path, owner string) string {
+	srv := s.serverFor(path)
+	if owner == "" || srv == nil || s.settings.auto || !automatic(srv) {
 		return ""
 	}
-	return note(path, res.diags, "LSP diagnostics introduced by this edit:\n")
+	if found, err := m.recent(s.cfg).locate(s, srv); err != nil || found != "" {
+		return ""
+	}
+	if !m.once(announceOffer, [2]string{owner, srv.id}) {
+		return ""
+	}
+	return "No language server checked this file because " + srv.id + " is not installed. Offer the user to install it in /lsp."
 }
 
 // Keeps a verdict that came after its write returned for the owner; a superseded check keeps nothing, a failed one hands its notes back

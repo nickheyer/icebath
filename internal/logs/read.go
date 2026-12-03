@@ -418,17 +418,38 @@ func Follow(ctx context.Context, paths []string, offsets []int64, filter Filter,
 	}
 }
 
-// One file followed: the file open, what it was as it was opened, where it was read to, the end of a line not written whole yet, and the
-// verdict of the filter on the last record, which the lines after it that say no time take once a record started
+// Most bytes of a followed file kept from just before where it was read to, which each look reads again to tell a file written over from
+// one written on
+const lastKept = 64
+
+// One file followed: the file open, what it was as it was opened, where it was read to, the bytes just before that point as they were read,
+// the end of a line not written whole yet, and the verdict of the filter on the last record, which the lines after it that say no time take
+// once a record started
 type follower struct {
 	path    string
 	f       *os.File
 	at      os.FileInfo
 	offset  int64
+	last    []byte
 	pending []byte
 	filter  Filter
 	started bool
 	carry   bool
+}
+
+// Whether the file still holds, just before where it was read to, the bytes it held there when they were read: false for one cut and
+// written past that point again between two looks, which its size alone does not tell
+func (f *follower) holds() bool {
+	if len(f.last) == 0 {
+		return true
+	}
+	start := f.offset - int64(len(f.last))
+	if start < 0 {
+		return false
+	}
+	now := make([]byte, len(f.last))
+	n, err := f.f.ReadAt(now, start)
+	return n == len(now) && (err == nil || errors.Is(err, io.EOF)) && bytes.Equal(now, f.last)
 }
 
 // The records written to the file since the last look that pass the filter
@@ -451,13 +472,14 @@ func (f *follower) poll() []Record {
 			f.offset = 0
 		}
 	}
-	if info, err := f.f.Stat(); err == nil && info.Size() < f.offset {
-		f.offset, f.pending = 0, nil
+	// A file cut, or cut and written past where it was read to, is read again from its start
+	if info, err := f.f.Stat(); err == nil && info.Size() < f.offset || !f.holds() {
+		f.offset, f.last, f.pending = 0, nil, nil
 	}
 	out := f.read()
 	if now, err := os.Stat(f.path); err == nil && !os.SameFile(now, f.at) {
 		f.close()
-		f.offset, f.pending = 0, nil
+		f.offset, f.last, f.pending = 0, nil, nil
 		if opened, err := logx.Open(f.path); err == nil {
 			if info, err := opened.Stat(); err == nil {
 				f.f, f.at = opened, info
@@ -477,6 +499,9 @@ func (f *follower) read() []Record {
 		return nil
 	}
 	f.offset += int64(len(data))
+	// The bytes just before the new end, which the bytes kept from before end where the new ones start
+	last := append(slices.Clone(f.last), data...)
+	f.last = slices.Clone(last[max(len(last)-lastKept, 0):])
 	data = append(f.pending, data...)
 	at := bytes.LastIndexByte(data, '\n')
 	if at < 0 {

@@ -36,6 +36,8 @@ type Change struct {
 	Before, After []byte
 	Backup        string
 	Run           []string
+	// Edits names another program's file that Run changes.
+	Edits string
 	// What the change gives the terminal, in words, such as "shift+enter breaks a line"
 	Gives []string
 }
@@ -59,6 +61,20 @@ func (p Plan) Done() bool {
 	return p.Refused == "" && len(p.Changes) == 0 && len(p.Missing) == 0
 }
 
+// Files returns the other programs' files the plan writes, in the plan's order.
+func (p Plan) Files() []string {
+	var out []string
+	for _, change := range p.Changes {
+		switch {
+		case change.Edits != "":
+			out = append(out, change.Edits)
+		case len(change.Run) == 0 && change.After != nil:
+			out = append(out, change.Path)
+		}
+	}
+	return out
+}
+
 // First and last line of what the setup adds to a file of text, after the mark of a comment of that file, so undo takes out exactly that
 const (
 	beginMark = "icebath: added by /terminal-setup for the keys of the terminal app"
@@ -69,10 +85,6 @@ const (
 const (
 	shiftEnter = "\x1b[13;2u"
 	ctrlEnter  = "\x1b[13;5u"
-	superEnter = "\x1b[13;9u"
-	superZ     = "\x1b[122;9u"
-	shiftSupZ  = "\x1b[122;10u"
-	copyKey    = "\x1b[99;13u"
 )
 
 // What a file holds, nil with no error for a file that is not there

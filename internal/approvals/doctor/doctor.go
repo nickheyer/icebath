@@ -32,9 +32,9 @@ var unwatched = []struct{ title, key string }{{"Scheduled", approvalsconfig.Cron
 	{"Unattended", approvalsconfig.UnattendedMode}}
 
 // Whether the channel the profile has approval prompts go through is there: one nothing brings now, such as a plugin turned off or an
-// extension that does not run, denies every prompt it takes, or leaves them to the chat where Also in the chat or the fallback says so;
-// and the places nobody watches whose setting asks the channel deny every prompt while it is the chat or not there. Setting the channel
-// back to the chat repairs the first, setting those places to Deny, as they act now, the second
+// extension that does not run, denies every prompt it takes, or leaves them to the session where Session too or the fallback says
+// so; and the places nobody watches whose setting asks the channel deny every prompt while it is the session or not there. Setting the
+// channel back to the session repairs the first, setting those places to Deny, as they act now, the second
 func (c checks) transport(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport)))
 	var asking, keys []string
@@ -59,7 +59,7 @@ func (c checks) transport(_ context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	if name == "" || name == approvalsconfig.Builtin {
 		if len(asking) > 0 {
-			return []doctor.Finding{denied("is the chat")}, nil
+			return []doctor.Finding{denied("is the session")}, nil
 		}
 		return nil, nil
 	}
@@ -67,17 +67,17 @@ func (c checks) transport(_ context.Context, cfg *config.Config) ([]doctor.Findi
 		return []doctor.Finding{{Status: doctor.Good, Text: "The channel approvals go through is there to ask you"}}, nil
 	}
 	written := strings.TrimSpace(cast.ToString(cfg.Written(approvalsconfig.Transport)))
-	fix := "Install or turn on what brings the channel " + written + " in /plugins or /extensions, or set Channel to Chat in the advanced " +
+	fix := "Install or turn on what brings the channel " + written + " in /plugins or /extensions, or set Channel to Session in the advanced " +
 		"settings of /approvals."
 	repair := func(context.Context) (string, error) {
 		if err := cfg.Set(approvalsconfig.Transport, approvalsconfig.Builtin); err != nil {
 			return "", err
 		}
-		return "Approvals are asked in the chat again.", nil
+		return "Approvals are asked in the session again.", nil
 	}
 	var out []doctor.Finding
 	if cfg.GetBool(approvalsconfig.TransportBeside) || cfg.GetString(approvalsconfig.TransportFallback) == approvalsconfig.Builtin {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The channel " + written + " of approvals is not there, so you are asked in the chat",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The channel " + written + " of approvals is not there, so you are asked in the session",
 			Key: "missing", Fix: fix, Repair: repair})
 	} else {
 		out = append(out, doctor.Finding{Status: doctor.Fail, Key: "missing", Fix: fix, Repair: repair,

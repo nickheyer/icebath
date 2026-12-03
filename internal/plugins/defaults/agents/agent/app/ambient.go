@@ -17,7 +17,7 @@ type flanking struct {
 	at, origin   [2]int
 }
 
-// Rows that what plugins show take above the transcript and under it, for the chat in view alone
+// Rows that what plugins show take above the transcript and under it, for the window in view alone
 func (c *chat) around(w int) (top, bottom []string) {
 	if c.desk.front != c || c.desk.around.Empty() {
 		return nil, nil
@@ -26,7 +26,7 @@ func (c *chat) around(w int) (top, bottom []string) {
 	return c.desk.around.Band(toolsapp.DockTop, w, t), c.desk.around.Band(toolsapp.DockBottom, w, t)
 }
 
-// Rows of the transcript with what plugins show in its corners laid over them, for the chat in view alone
+// Rows of the transcript with what plugins show in its corners laid over them, for the window in view alone
 func (c *chat) cornered(body []string, w int) []string {
 	if c.desk.front != c || c.desk.around.Empty() {
 		return body
@@ -34,7 +34,7 @@ func (c *chat) cornered(body []string, w int) []string {
 	return c.desk.around.Corners(body, w, c.kit.Env.Theme)
 }
 
-// Takes what plugins show beside a transcript of the width and rows, for the chat in view alone, keeping its rows and the room they take
+// Takes what plugins show beside a transcript of the width and rows, for the window in view alone, keeping its rows and the room they take
 func (c *chat) flank(w, rows int) {
 	c.flanked = flanking{origin: c.flanked.origin}
 	if c.desk.front != c || c.desk.around.Empty() {
@@ -43,7 +43,7 @@ func (c *chat) flank(w, rows int) {
 	c.flanked.rows, c.flanked.gutter, c.flanked.band = c.desk.around.Beside(w, rows, c.kit.Env.Theme)
 }
 
-// Rows of the chat's transcript region, the transcript wide columns across, with what plugins show beside it laid in the room it took: at
+// Rows of the window's transcript region, the transcript wide columns across, with what plugins show beside it laid in the room it took: at
 // the foot of the gutter at its right, or in the band under it, one blank column at each side of it
 func (c *chat) besides(body []string, wide, tall int) []string {
 	f := &c.flanked
@@ -75,7 +75,7 @@ func (c *chat) besides(body []string, wide, tall int) []string {
 	return body
 }
 
-// Cell of the screen the chat's content starts at, told before it is drawn, so what plugins show beside the transcript learns where it
+// Cell of the screen the window's content starts at, told before it is drawn, so what plugins show beside the transcript learns where it
 // stands
 func (c *chat) Origin(x, y int) {
 	c.flanked.origin = [2]int{x, y}

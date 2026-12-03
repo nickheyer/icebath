@@ -159,7 +159,7 @@ func (l *Loop) shown() string {
 
 // What the agent is sent when the heartbeat comes back
 func (h *Heartbeat) wakeup() string {
-	return fmt.Sprintf("The heartbeat the user set comes back after the chat sat idle for %s, with this to do.\n\n%s\n\nWhen there is "+
+	return fmt.Sprintf("The heartbeat the user set comes back after the session sat idle for %s, with this to do.\n\n%s\n\nWhen there is "+
 		"nothing worth doing or saying for it now, reply in a few words that nothing changed, and invent no work.", strs.Span(h.Interval),
 		h.Prompt)
 }
@@ -225,7 +225,7 @@ func (h *Heartbeat) status() string {
 		fired = ", " + strs.Count(h.Count, "time") + " so far"
 	}
 	if h.Status == active {
-		when := "due once the chat is idle"
+		when := "due once the session is idle"
 		if next := time.Until(h.anchor().Add(h.Interval)); next >= time.Second/2 {
 			when = "next in about " + strs.About(next)
 		}

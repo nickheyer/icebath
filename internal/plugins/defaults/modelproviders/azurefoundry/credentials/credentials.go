@@ -127,7 +127,7 @@ func Mode(account credentials.Account) string {
 
 // Scope of Entra tokens the provider's setting names, Azure AI Foundry's when it names none
 func scopeOf(setting string) string {
-	return cmp.Or(strings.TrimSpace(setting), DefaultScope)
+	return cmp.Or(strings.TrimSpace(setting), azurefoundryconfig.DefaultScope)
 }
 
 // Variables of the account's profile, its own service principal's fields standing in for theirs; a variable the provider ignores reads
@@ -369,8 +369,8 @@ func (s *source) Report(ctx context.Context, account credentials.Account) ([]cre
 	}
 	m := s.minter(account)
 	e, _ := env(account)
-	details := []credentials.Detail{{Name: "Sign-in", Value: "Microsoft Entra ID"},
-		{Name: "Address", Value: cmp.Or(strings.TrimSpace(account.Provider.Settings.WrittenString(providerconfig.BaseURL)), "Not set")},
+	details := []credentials.Detail{{Name: "Signs in with", Value: "Microsoft Entra ID"},
+		{Name: "Address", Value: strings.TrimSpace(account.Provider.Settings.WrittenString(providerconfig.BaseURL))},
 		{Name: "Scope", Value: m.scope}}
 	if tenant := strings.TrimSpace(e.get("AZURE_TENANT_ID")); tenant != "" {
 		details = append(details, credentials.Detail{Name: "Tenant", Value: tenant})

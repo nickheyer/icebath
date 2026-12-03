@@ -63,7 +63,7 @@ func parse(name string, raw any, format string, formats map[string]bool, timeout
 	if command == "" || kind != "" && kind != "command" {
 		return program{}, false
 	}
-	p := program{name: name, command: command, format: format, timeout: timeout, limit: 5000}
+	p := program{name: name, command: command, format: format, timeout: timeout, limit: speechconfig.SpeakLimit}
 	for _, key := range []string{"output_format", "format"} {
 		if v := strings.ToLower(strings.TrimSpace(cast.ToString(entry[key]))); formats[v] {
 			p.format = v
@@ -96,21 +96,27 @@ func parse(name string, raw any, format string, formats map[string]bool, timeout
 
 // Programs of a section by lower case name: those of its providers map, then those sitting directly under it, which the section's own
 // settings never are as they run no command; the reserved names left out
-func declared(cfg *config.Config, section, providers, format string, formats map[string]bool, timeout time.Duration, reserved ...string) []program {
+func declared(cfg *config.Config, section, providers, format string, formats map[string]bool, timeout time.Duration, every map[string]any,
+	reserved ...string) []program {
 	found := map[string]program{}
-	add := func(entries map[string]any) {
+	add := func(entries map[string]any, direct bool) {
 		for _, name := range slices.Sorted(maps.Keys(entries)) {
 			key := speech.Normal(name)
 			if _, taken := found[key]; key == "" || taken || key == "providers" || slices.Contains(reserved, key) {
 				continue
 			}
-			if p, ok := parse(key, entries[name], format, formats, timeout); ok {
+			raw := entries[name]
+			if direct {
+				raw = filled(raw, every)
+			}
+			if p, ok := parse(key, raw, format, formats, timeout); ok {
 				found[key] = p
 			}
 		}
 	}
-	add(cast.ToStringMap(cfg.Get(providers)))
-	add(cast.ToStringMap(cfg.Get(section)))
+	// The getter fills a record's unset fields with every program's values, as their declarations follow those
+	add(cast.ToStringMap(cfg.Get(providers)), false)
+	add(cast.ToStringMap(cfg.Get(section)), true)
 	out := make([]program, 0, len(found))
 	for _, key := range slices.Sorted(maps.Keys(found)) {
 		out = append(out, found[key])
@@ -118,17 +124,41 @@ func declared(cfg *config.Config, section, providers, format string, formats map
 	return out
 }
 
-// Speech programs, the voice, model and format of every program in place of those a program names none of, by the one rule of values
-// kept both ways
+// filled returns a program written directly under its section with each empty field set to every program's value.
+func filled(raw any, every map[string]any) map[string]any {
+	entry := maps.Clone(cast.ToStringMap(raw))
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	for field, value := range every {
+		switch own := entry[field].(type) {
+		case nil:
+			entry[field] = value
+		case string:
+			if strings.TrimSpace(own) == "" {
+				entry[field] = value
+			}
+		default:
+			if cast.ToFloat64(own) == 0 {
+				entry[field] = value
+			}
+		}
+	}
+	return entry
+}
+
+// Voices returns the profile's speech programs.
 func (programs) Voices(cfg *config.Config) []speech.Voice {
 	format := strings.ToLower(strings.TrimSpace(cfg.GetString(speechconfig.OutputFormat)))
-	if !audioFormats[format] {
-		format = "mp3"
+	// A format the file holds that no program can write counts as not set
+	if _, setting, _ := cfg.Setting(speechconfig.OutputFormat); !audioFormats[format] {
+		format = cast.ToString(setting.DefaultValue())
 	}
-	voice, model := strings.TrimSpace(cfg.GetString(speechconfig.PluginVoice)), strings.TrimSpace(cfg.GetString(speechconfig.PluginModel))
+	every := map[string]any{"output_format": format, "voice": strings.TrimSpace(cfg.GetString(speechconfig.PluginVoice)),
+		"model": strings.TrimSpace(cfg.GetString(speechconfig.PluginModel)), "speed": max(0, cast.ToFloat64(cfg.Get(speechconfig.Speed)))}
 	var out []speech.Voice
-	for _, p := range declared(cfg, speechconfig.TTS, speechconfig.TTSCommands, format, audioFormats, 120*time.Second, builtinVoices...) {
-		p.voice, p.model = speech.Either(p.voice, voice), speech.Either(p.model, model)
+	for _, p := range declared(cfg, speechconfig.TTS, speechconfig.TTSCommands, format, audioFormats, speechconfig.SpeakWait, every,
+		builtinVoices...) {
 		v := speech.Voice{Name: p.name, Title: p.name, About: "A speech program of yours, run on this computer", Label: "command TTS provider '" + p.name + "'",
 			Local: true, Program: true, Limit: func(*speech.Job) int { return p.limit }, Format: p.format,
 			Synthesize: func(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
@@ -157,7 +187,9 @@ func (programs) Voices(cfg *config.Config) []speech.Voice {
 
 func (programs) Recognizers(cfg *config.Config) []speech.Recognizer {
 	var out []speech.Recognizer
-	for _, p := range declared(cfg, speechconfig.STT, speechconfig.STTCommands, "txt", textFormats, 300*time.Second, builtinRecognizers...) {
+	every := map[string]any{"language": strings.TrimSpace(cfg.GetString(speechconfig.Language))}
+	for _, p := range declared(cfg, speechconfig.STT, speechconfig.STTCommands, "txt", textFormats, speechconfig.HearWait, every,
+		builtinRecognizers...) {
 		out = append(out, speech.Recognizer{Name: p.name, Title: p.name, About: "A speech to text program of yours, run on this computer", Label: "command: " + p.name,
 			Program:  true,
 			Model:    func(job *speech.Job, model string) string { return strs.Filled(model, p.model) },
@@ -181,13 +213,13 @@ func pythonFloat(v float64) string {
 	return text
 }
 
-// Speed the program is handed: the call's own, else its own or tts.speed by the one rule of values kept both ways; empty when none is set
-func (p program) speedText(job *speech.Job, request speech.Request) string {
+// speedText returns the call's speed, else the program's speed, as the program gets it.
+func (p program) speedText(request speech.Request) string {
 	if request.Speed > 0 {
 		return pythonFloat(request.Speed)
 	}
-	if speed := speech.Either(p.speed, max(0, job.Float(speechconfig.Speed))); speed > 0 {
-		return pythonFloat(speed)
+	if p.speed > 0 {
+		return pythonFloat(p.speed)
 	}
 	return ""
 }
@@ -220,7 +252,7 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 		return "", err
 	}
 	command := speech.Render(p.command, map[string]string{"input_path": text, "text_path": text, "output_path": output, "format": p.formatFor(output),
-		"voice": p.voice, "model": p.model, "speed": p.speedText(job, request)})
+		"voice": p.voice, "model": p.model, "speed": p.speedText(request)})
 	if _, _, err := job.Shell(ctx, command, p.timeout, p.passthrough, "tts-command"); err != nil {
 		if _, ok := errors.AsType[*speech.TimeoutError](err); ok {
 			return "", fmt.Errorf("TTS provider '%s' timed out after %ss", p.name, strconv.FormatFloat(p.timeout.Seconds(), 'g', 6, 64))
@@ -238,7 +270,7 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 
 // Runs the program's warm or release command in the background, its failure only logged
 func (p program) signal(ctx context.Context, job *speech.Job, hook, template string, request speech.Request) {
-	command := speech.Render(strings.TrimSpace(template), map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(job, request)})
+	command := speech.Render(strings.TrimSpace(template), map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(request)})
 	bound := context.WithoutCancel(ctx)
 	go func() {
 		if _, _, err := job.Shell(bound, command, p.timeout, p.passthrough, "tts-command"); err != nil {

@@ -41,7 +41,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 					t := kit.Env.Theme
 					switch {
 					case !answered:
-						return []string{cards.Spinning(lang.T("Asking the example plugin for its greeting…"), asked, t)}
+						return []string{cards.Spinning(lang.T("Asking the example plugin for its greeting..."), asked, t)}
 					case failure != nil:
 						said := lang.T("The example plugin did not answer. %s", lang.Error(failure))
 						return strings.Split(render.Wrap(render.Bad(said, t), max(w, 1)), "\n")

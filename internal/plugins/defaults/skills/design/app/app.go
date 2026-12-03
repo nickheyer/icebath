@@ -53,7 +53,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Design skills",
 		Short:   "Skill packs that design pages and review specs",
 		Slash:   []string{"design"},
-		Usage:   "[@profile] [status|on|off|engine …]",
+		Usage:   "[@profile] [status|on|off|engine ...]",
 		Actions: designKeys,
 		Where:   map[string]string{designContext: "Design skills"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -154,7 +154,7 @@ func (p *page) open(words string) tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the design skills…")
+				p.hub.Busy("Reading the design skills...")
 				return tea.Batch(p.options.Load(nil), p.load())
 			},
 			"design.engine":   func(*cards.List, int) tea.Cmd { return p.engine() },
@@ -166,7 +166,7 @@ func (p *page) open(words string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	p.hub.Busy("Reading the design skills…")
+	p.hub.Busy("Reading the design skills...")
 	cmds := []tea.Cmd{cmd, p.options.Load(nil), p.load()}
 	if words != "" {
 		cmds = append(cmds, p.command("design "+words))
@@ -202,8 +202,7 @@ func (p *page) intro() []string {
 		return nil
 	}
 	t := p.kit.Env.Theme
-	lines := []string{"Skills icebath carries: each pack's skills load by their slash commands, such as /egm:egm-review, /hallmark:hallmark " +
-		"and /impeccable polish."}
+	lines := []string{"Skills icebath carries: each pack's skills load by their slash commands."}
 	if folder := p.status.GetFolder(); folder != "" {
 		lines = append(lines, render.Dim("Served from "+folder+".", t))
 	}
@@ -340,7 +339,7 @@ func (p *page) load() tea.Cmd {
 // Switches one pack on or off
 func (p *page) toggle(pack *designv1.Pack) tea.Cmd {
 	on := !pack.GetOn()
-	p.hub.Busy("Switching " + pack.GetTitle() + "…")
+	p.hub.Busy("Switching " + pack.GetTitle() + "...")
 	return tui.Call(p.hub, func() (*designv1.PackResponse, error) {
 		return p.service.Pack(p.kit.Env.Ctx, &designv1.PackRequest{Profile: p.profile, Name: pack.GetName(), On: on})
 	}, func(*designv1.PackResponse) tea.Cmd {
@@ -354,7 +353,7 @@ func (p *page) toggle(pack *designv1.Pack) tea.Cmd {
 
 // Finds Impeccable's engine, or downloads it and checks it
 func (p *page) engine() tea.Cmd {
-	p.hub.Busy("Getting Impeccable's engine…")
+	p.hub.Busy("Getting Impeccable's engine...")
 	return tui.Call(p.hub, func() (*designv1.EngineResponse, error) {
 		return p.service.Engine(p.kit.Env.Ctx, &designv1.EngineRequest{Profile: p.profile, Install: true})
 	}, func(response *designv1.EngineResponse) tea.Cmd {
@@ -382,7 +381,7 @@ func (p *page) show(title, text string) tea.Cmd {
 // Runs a line of /design or of Hallmark's install commands on the screen: a short answer along the bottom, a longer one on a page of its
 // own
 func (p *page) command(line string) tea.Cmd {
-	p.hub.Busy("Running /" + line + "…")
+	p.hub.Busy("Running /" + line + "...")
 	return tui.Call(p.hub, func() (*designv1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &designv1.CommandRequest{Profile: p.profile, Line: line})
 	}, func(response *designv1.CommandResponse) tea.Cmd {

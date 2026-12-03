@@ -18,12 +18,10 @@ param(
     [string]$From = $env:ICEBATH_INSTALL_FROM,
     # Publish the program built in a source checkout of icebath, as setup-icebath.ps1 there does
     [string]$Checkout = '',
-    # Programs icebath leaves out of those it installs the first time it starts, such as chromium
     [string[]]$Without = @(),
     [switch]$SkipBrowser,
     [switch]$SkipComputerUse,
-    # Change neither the user PATH nor a shell startup file
-    [switch]$NoModifyPath,
+    [switch]$ModifyPath,
     # Install a release whose signature can't be checked here, by its checksum alone
     [switch]$InsecureSkipSignature,
     # Proxy the downloads go through, such as http://proxy:3128; the system's proxy when none is given
@@ -87,7 +85,7 @@ function Invoke-UnixInstall {
     foreach ($name in $Without) { $arguments += @('--without', $name) }
     if ($SkipBrowser) { $arguments += '--skip-browser' }
     if ($SkipComputerUse) { $arguments += '--skip-computer-use' }
-    if ($NoModifyPath) { $arguments += '--no-modify-path' }
+    if ($ModifyPath) { $arguments += '--modify-path' }
     if ($InsecureSkipSignature) { $arguments += '--insecure-skip-signature' }
     if ($Quiet) { $arguments += '--quiet' }
     if ($Proxy) { $env:https_proxy = $Proxy; $env:http_proxy = $Proxy }
@@ -612,6 +610,7 @@ function Add-UserPath([string]$Folder) {
 # Whether the user PATH of the registry holds the folder
 function Test-UserPath([string]$Folder) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    if (-not $key) { return $false }
     try {
         $current = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     } finally {
@@ -627,7 +626,7 @@ function Test-UserPath([string]$Folder) {
 # person where icebath removes itself and opens it, since icebath takes no command line to do it
 function Register-Apps([string]$Tree, [string]$Shown) {
     $program = Join-Path $Tree 'icebath.exe'
-    $words = 'icebath removes itself from its Uninstall screen. Type /uninstall in the icebath window that opens now.'
+    $words = 'icebath removes itself from its Uninstall screen. Type /uninstall in the icebath terminal that opens now.'
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $command = "Write-Host '$words'; Start-Process -FilePath '$($program -replace "'", "''")'; Start-Sleep -Seconds 8"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
@@ -767,7 +766,7 @@ function Install-Icebath {
     }
     $tree = [IO.Path]::GetFullPath($tree).TrimEnd('\')
     $program = Join-Path $tree 'icebath.exe'
-    if ($existing -and -not (Test-SamePath $existing.Path $program)) {
+    if ($ModifyPath -and $existing -and -not (Test-SamePath $existing.Path $program)) {
         $steward = Get-Steward $existing.Path
         if ($existingMethod -ceq 'checkout') {
             Write-Note "The command icebath ran the source checkout at $existingTree. New terminals run this install; setup-icebath.ps1 there publishes the checkout again."
@@ -881,13 +880,11 @@ function Install-Icebath {
 
     # The user PATH, the session's PATH, and the entry of Apps and Features
     $userPath = @()
-    if ($NoModifyPath) {
-        if (-not (Test-UserPath $tree)) { Write-Note "The user PATH was left as it is, as asked. Put $tree on it to run icebath by its name." }
-    } else {
+    if ($ModifyPath) {
         if (Add-UserPath $tree) { Write-Good "The user PATH holds $tree" }
         $userPath += $tree
+        if (-not (($env:Path -split ';') | Where-Object { Test-SamePath $_ $tree })) { $env:Path = "$tree;$env:Path" }
     }
-    if (-not (($env:Path -split ';') | Where-Object { Test-SamePath $_ $tree })) { $env:Path = "$tree;$env:Path" }
     $apps = ''
     if (-not $Checkout) {
         Register-Apps $tree ($tag -replace '^v', '')
@@ -938,17 +935,12 @@ function Install-Icebath {
 
     # What the person does next
     if ($Checkout) { Write-Good "The command icebath runs the program built in $Checkout" } else { Write-Good "icebath $($tag -replace '^v', '') is installed" }
-    if ($script:RunAsFile -and -not $NoModifyPath) {
+    if (-not $ModifyPath -and -not (Test-UserPath $tree)) {
+        Write-Output $program
+    } elseif ($script:RunAsFile -and $ModifyPath) {
         Write-Host "`n   Open a new terminal, then run icebath to start.`n"
     } else {
         Write-Host "`n   Run icebath to start.`n"
-    }
-    if (-not $Checkout) {
-        if ($leftOut.Count -gt 0) {
-            Write-Note "The first time it starts, icebath installs the programs its features use, but $($leftOut -join ', '), and writes the completions of PowerShell."
-        } else {
-            Write-Note 'The first time it starts, icebath installs the programs its features use, such as Chromium for its browser, and writes the completions of PowerShell. /programs lists them.'
-        }
     }
     Write-Note 'To remove icebath, open it and type /uninstall.'
 }

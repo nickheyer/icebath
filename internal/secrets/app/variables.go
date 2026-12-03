@@ -36,7 +36,6 @@ func (p *page) variablesPage(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search the variables",
 		Intro: func() []string {
 			lines := []string{"The variables " + label + " fills, each from the reference that holds its value."}
 			if len(bindings) == 0 {
@@ -112,10 +111,10 @@ func (p *page) variablesPage(name string) tea.Cmd {
 func referenceField(source *secretsv1.Source, value string) cards.Field {
 	scheme := source.GetScheme() + "://"
 	return cards.Field{ID: "reference", Label: "Reference", Value: value, Required: true,
-		Help: strings.TrimSpace("Where " + source.GetLabel() + " keeps the value, such as " + source.GetExample() + ". " + source.GetFind()),
+		Help: strings.TrimSpace("Where " + source.GetLabel() + " keeps the value. " + source.GetFind()),
 		Check: func(typed string) string {
 			if typed = strings.TrimSpace(typed); !strings.HasPrefix(typed, scheme) && !config.Referencing(typed) {
-				return "A reference starts with " + scheme + "."
+				return scheme + "..."
 			}
 			return ""
 		}}
@@ -129,12 +128,12 @@ func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 	}
 	f := p.kit.Flow(p.hub, "Add a variable")
 	variable := cards.Field{ID: "variable", Label: "Variable", Required: true,
-		Help: "The name of the variable " + source.GetLabel() + " fills, such as OPENAI_API_KEY.",
+		Help: "The name of the variable " + source.GetLabel() + " fills.",
 		Check: func(typed string) string {
 			typed = strings.TrimSpace(typed)
 			switch {
 			case !config.EnvName(typed):
-				return "A variable name has only letters, digits and underscores, and starts with a letter."
+				return "letters, digits and underscores"
 			case slices.ContainsFunc(source.GetBindings(), func(b *secretsv1.Binding) bool { return b.GetVariable() == typed }):
 				return source.GetLabel() + " fills " + typed + " already."
 			}
@@ -144,7 +143,7 @@ func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 		named := strings.TrimSpace(values["variable"])
 		return f.Ask("", []cards.Field{referenceField(source, "")}, "Add", func(values map[string]string) tea.Cmd {
 			reference := strings.TrimSpace(values["reference"])
-			p.hub.Busy("Checking the reference…")
+			p.hub.Busy("Checking the reference...")
 			return tui.Call(p.hub, func() (*secretsv1.ChangeResponse, error) {
 				return p.service.Bind(p.kit.Env.Ctx, &secretsv1.BindRequest{Profile: p.profile, Name: name, Variable: named, Reference: reference})
 			}, func(response *secretsv1.ChangeResponse) tea.Cmd {
@@ -169,7 +168,7 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 	}
 	label, variable := source.GetLabel(), binding.GetVariable()
 	field := cards.Field{ID: "variable", Label: "Variable", Value: variable, Required: true, Select: true,
-		Help: "The new name of the variable " + label + " fills, such as OPENAI_API_KEY.",
+		Help: "The new name of the variable " + label + " fills.",
 		Check: func(typed string) string {
 			return checkRename(source, variable, typed)
 		}}

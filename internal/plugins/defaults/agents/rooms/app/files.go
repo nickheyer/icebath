@@ -77,8 +77,7 @@ func (r *room) choose(hub *cards.Hub) tea.Cmd {
 	}
 	kit := r.d.kit
 	title := "Attach a file to " + r.Title()
-	field := cards.Field{Label: "File", Path: cards.PathFile,
-		Help: "A file of this computer, such as ~/notes/plan.md; tab completes its path"}
+	field := cards.Field{Label: "File", Path: cards.PathFile, Help: "Tab completes the path."}
 	if hub != nil {
 		return kit.Ask(hub, title, field, "Attach", r.attach)
 	}
@@ -215,7 +214,7 @@ func textual(media string) bool {
 func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 	r := s.r
 	ctx, dir := r.d.kit.Env.Ctx, r.d.kit.Env.WorkDir()
-	s.hub.Busy("Reading " + file.GetName() + "…")
+	s.hub.Busy("Reading " + file.GetName() + "...")
 	return tui.Async(func() func() tea.Cmd {
 		got, err := r.d.service.Download(ctx, &roomsv1.DownloadRequest{Room: r.id, File: file.GetId()})
 		data := got.GetData()
@@ -254,7 +253,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 func (s *sheet) save(file *roomsv1.File) tea.Cmd {
 	r := s.r
 	ctx, dir := r.d.kit.Env.Ctx, r.d.kit.Env.WorkDir()
-	s.hub.Busy("Saving " + file.GetName() + "…")
+	s.hub.Busy("Saving " + file.GetName() + "...")
 	return tui.Async(func() func() tea.Cmd {
 		got, err := r.d.service.Download(ctx, &roomsv1.DownloadRequest{Room: r.id, File: file.GetId()})
 		var saved string

@@ -1,5 +1,5 @@
 // Package languages is the host of the languages icebath speaks to people in: the catalogs bundled with it, each profile's own and the
-// language packs of its extensions, and which language a profile, a window, a request and a chat speak
+// language packs of its extensions, and which language a profile, a window, a request and a session speak
 package languages
 
 import (
@@ -21,6 +21,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
@@ -123,7 +124,7 @@ type Languages struct {
 	read map[string]*readLayer
 }
 
-// The words of one layer of every language, what was wrong in them, and the names, sizes and times of the files they were read from
+// The words of one layer of every language, what was wrong in them, and the names and versions of the files they were read from
 type layer struct {
 	catalogs map[string]lang.Catalog
 	problems []Problem
@@ -165,7 +166,7 @@ func New(cfg *config.Config) *Languages {
 			return nil
 		}
 		if _, ok := l.Resolve(values, id); !ok {
-			return lang.Errorf("%s is no language icebath has. Pick one of %s, or Automatic.", id, lang.List(l.Ids(values)...))
+			return lang.Errorf("%s is no language icebath has. Pick one of %s.", id, lang.List(l.Ids(values)...))
 		}
 		return nil
 	}})
@@ -349,9 +350,12 @@ func (l *Languages) folder(dir string, where lang.Text) layer {
 	return read.layer
 }
 
-// Names, sizes and times of the YAML files of a folder of catalogs, one level of folders deep; empty for a folder that is not there
+// Names and versions of the YAML files of a folder of catalogs, one level of folders deep (fsx.Settled); empty for a folder that is not
+// there. While a file changed a moment ago, as a change right after it may keep its version, the fingerprint ends in the time of the look,
+// so no two looks then are taken for the same files and what was read is read again
 func listing(dir string) string {
 	var b strings.Builder
+	settled := true
 	filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -359,16 +363,22 @@ func listing(dir string) string {
 		if entry.IsDir() && at != dir && filepath.Dir(at) != dir {
 			return filepath.SkipDir
 		}
-		if info, err := entry.Info(); err == nil && !entry.IsDir() && isYAML(entry.Name()) {
-			b.WriteString(at + "\x00" + info.ModTime().String() + "\x00" + strconv.FormatInt(info.Size(), 10) + "\n")
+		if !entry.IsDir() && isYAML(entry.Name()) {
+			if version, still := fsx.Settled(at); version != "" {
+				b.WriteString(at + "\x00" + version + "\n")
+				settled = settled && still
+			}
 		}
 		return nil
 	})
+	if !settled {
+		b.WriteString("\x03" + strconv.FormatInt(time.Now().UnixNano(), 10))
+	}
 	return b.String()
 }
 
 // Words of a folder of catalogs laid out as a profile's own, such as a language pack's: by language, what was wrong in them and left out,
-// and a fingerprint of the names, sizes and times of its files, which changes once they do
+// and a fingerprint of the names and versions of its files, which changes once they do
 type Words struct {
 	Catalogs map[string]lang.Catalog
 	Problems []Problem
@@ -516,7 +526,7 @@ func (l *Languages) Sources(cfg *config.Config, id string) []lang.Text {
 	return l.layered(cfg, lang.Normalize(id)).sources
 }
 
-// The language the profile chose, empty for Automatic or a language it no longer has
+// Chosen returns the profile's language, or "" when none is set or the language is gone.
 func (l *Languages) Chosen(cfg *config.Config) string {
 	id, ok := l.Resolve(cfg, cfg.GetString(languagesconfig.Use))
 	if !ok {
@@ -657,7 +667,7 @@ func (l *Languages) Reference(cfg *config.Config) map[string]bool {
 
 // Copy of a setting and of the fields of its entries
 func settingCopy(texts map[string]bool, setting config.Setting) {
-	copied(texts, setting.Title, setting.About, setting.Help, setting.Zero, setting.Null)
+	copied(texts, setting.Title, setting.About, setting.Help)
 	if setting.Options != nil && setting.OptionsOf == nil {
 		for _, option := range setting.Options() {
 			copied(texts, option.Title, option.About)

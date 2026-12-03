@@ -2,22 +2,23 @@ package config
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/config"
+	geminiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/config"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "Google Gemini", About: "Expressive voices from Gemini, with a Gemini API key",
 		Order: 50, Settings: []config.Setting{
-			{Key: Voice, Title: "Voice", About: "The Gemini voice that speaks.", Help: "Such as Kore or Puck.", Default: DefaultVoice},
+			{Key: Voice, Title: "Voice", About: "The Gemini voice that speaks.", Default: DefaultVoice},
 			{Key: Model, Title: "Model", About: "The Gemini model that speaks.", Default: DefaultModel},
 			{Key: AudioTags, Title: "Tags", About: "Add tone cues to the text before Gemini speaks it.",
 				Help: "A helper model adds the cues. Only Gemini 3.1 speech models understand tone cues.", Default: false},
 			{Key: PersonaFile, Title: "Persona", About: "The text file that describes how the Gemini voice should sound.",
 				Help: "A path inside the profile folder, or a full path. Write {transcript} in the file where the words go.", Default: "", Advanced: true},
-			{Key: BaseURL, Title: "Address", About: "The address Gemini speech requests go to.",
-				Help: "The variable " + BaseURLEnv + " wins over Google's address when it is set.", Default: "", Zero: "Google's address", Advanced: true},
+			{Key: BaseURL, Title: "Address", About: "The address Gemini speech requests go to.", Default: geminiconfig.BaseURL,
+				Env: []string{BaseURLEnv}, Advanced: true},
 			{Key: MaxTextLength, Title: "Limit", About: "The most characters one request to Gemini takes, the persona included.",
-				Help: "Longer text is split into several requests.", Default: 0, Zero: "32,000 characters", Counts: "characters", Least: config.Num(1),
+				Help: "Longer text is split into several requests.", Default: DefaultLimit, Counts: "characters", Least: config.Num(1),
 				Advanced: true},
 		}}})
 }

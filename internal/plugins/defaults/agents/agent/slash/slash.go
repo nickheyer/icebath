@@ -30,10 +30,10 @@ type Agent interface {
 	// default reach for none
 	SwitchModel(ctx context.Context, sessionID, provider, model, effort, reach string) (string, error)
 	SetEffort(ctx context.Context, sessionID, effort string, clear bool) (string, error)
-	// Sets how hard the model the session runs on thinks in every chat of the profile, or with clear lets it think as the profile does
+	// Sets how hard the model the session runs on thinks in every session of the profile, or with clear lets it think as the profile does
 	SetModelEffort(ctx context.Context, sessionID, effort string, clear bool) (string, error)
 	SetBusy(ctx context.Context, sessionID, mode string, clear bool) (string, error)
-	SetLogin(ctx context.Context, sessionID, provider, login, onExhausted string, retry, clear bool) (*agentv1.SetLoginResponse, error)
+	SetAccount(ctx context.Context, sessionID, provider, account, onExhausted string, retry, clear bool) (*agentv1.SetAccountResponse, error)
 	ModelNow(ctx context.Context, sessionID string) (string, error)
 	EffortNow(sessionID string) (string, error)
 	// Ask the person in a chat app to pick the model, the effort, the speed or the personality, each as a question of the session the
@@ -54,7 +54,7 @@ type Agent interface {
 	Context(ctx context.Context, sessionID, argument string) (string, error)
 	Agents(ctx context.Context, sessionID, argument string) (string, error)
 	Delegation(sessionID, argument string) (string, error)
-	// Values a hole of the agent's commands takes, by the kind asked: delegation, model, provider or login (server.Choice*)
+	// Values a hole of the agent's commands takes, by the kind asked: delegation, model, provider or account (server.Choice*)
 	Choices(ctx context.Context, cfg *config.Config, sessionID, kind string) []slash.Value
 	Review(ctx context.Context, sessionID, instructions string) (string, error)
 	SteerMessage(ctx context.Context, sessionID, text string) (string, error)
@@ -73,7 +73,7 @@ type Agent interface {
 	Background(ctx context.Context, sessionID, prompt string) (string, error)
 	SpeedNow(sessionID string) (string, error)
 	SetSpeed(ctx context.Context, sessionID, speed string, clear bool) (string, error)
-	// Sets the speed of new chats of the session's profile and of every chat keeping none of its own, or with clear normal speed again
+	// Sets the speed of new sessions of the session's profile and of every session keeping none of its own, or with clear normal speed again
 	SetProfileSpeed(ctx context.Context, sessionID, speed string, clear bool) (string, error)
 	// Switches the session's speed, or with global the profile's, to fast, or to normal from fast or ultrafast
 	ToggleSpeed(ctx context.Context, sessionID string, global bool) (string, error)
@@ -132,14 +132,14 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "deny", Usage: "[all] [reason]", Help: "Refuse the risky command that is waiting", Run: c.deny, Steers: true},
 		{Name: "yolo", Help: "Skip approvals in this session, or ask again", Run: c.yolo},
 		{Name: "status", Help: "Show the state of this session; /system shows the whole install", Run: c.status},
-		{Name: "reasoning", Usage: ReasoningUsage, Help: "Set how hard the model thinks in this chat, or this model in every chat",
+		{Name: "reasoning", Usage: ReasoningUsage, Help: "Set how hard the model thinks in this session, or this model in every session",
 			Run: c.reasoning, Values: c.efforts},
 		{Name: "approvals", Usage: "[manual|smart|off] [--session]", Help: "Choose when the agent asks before risky commands", Run: c.approvals},
 		{Name: "diff", Usage: "[staged|all|session] [--stat] [path...]",
 			Help: "Show the git changes in this folder", Run: c.diff},
 		{Name: "version", Aliases: []string{"v"}, Help: "Show the icebath version", Run: c.version},
 		{Name: "profile", Usage: "[name]", Help: "Show or switch the profile of this session", Run: c.profile, Values: profiles},
-		{Name: "model", Usage: ModelUsage, Help: "Switch the model of this chat", Run: c.model, Values: c.models},
+		{Name: "model", Usage: ModelUsage, Help: "Switch the model of this session", Run: c.model, Values: c.models},
 		{Name: "personality", Usage: "[name|none]", Help: "Choose the personality the agent speaks with", Run: c.personality,
 			Values: personalities},
 		{Name: "usage", Usage: "[reset [--force]]", Help: "Show tokens used and the limits of your account", Run: c.usage},
@@ -152,7 +152,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "delegation", Usage: "[name]", Help: "Choose where subagents run", Run: c.delegation, Values: c.places},
 		{Name: "review", Usage: "[instructions]", Help: "Have a subagent review the work just discussed", Run: c.review},
 		{Name: "steer", Aliases: []string{"s"}, Usage: "<message>", Help: "Tell the agent and its subagents something at their next step", Run: c.steer},
-		{Name: "busy", Usage: BusyUsage, Help: "Choose what enter does in this chat while the agent replies", Run: c.busy},
+		{Name: "busy", Usage: BusyUsage, Help: "Choose what enter does in this session while the agent replies", Run: c.busy},
 		{Name: "queue", Aliases: []string{"q"}, Usage: QueueUsage, Help: "Queue a message for after the current reply, or change the waiting ones",
 			Run: c.queue, Steers: true},
 		{Name: "goal", Usage: GoalUsage, Help: "Set a goal the agent works toward until a judge finds it done", Run: c.goal},
@@ -161,8 +161,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "moa", Usage: MoaUsage, Help: "Send a message through a mixture of agents", Run: c.moa},
 		{Name: "background", Aliases: []string{"bg"}, Usage: "<prompt>", Help: "Run a prompt in a session of its own while you go on here",
 			Run: c.background, Steers: true},
-		{Name: "fast", Usage: FastUsage, Help: "Ask the model to answer faster, at a higher price, in this chat", Run: c.fast},
-		{Name: "btw", Usage: "<question>", Help: "Ask a side question about the conversation without interrupting it", Run: c.btw,
+		{Name: "fast", Usage: FastUsage, Help: "Ask the model to answer faster, at a higher price, in this session", Run: c.fast},
+		{Name: "btw", Usage: "<question>", Help: "Ask a side question about the session without interrupting it", Run: c.btw,
 			Steers: true},
 		{Name: "reload", Help: "Show what the profile's .env sets now", Run: c.reload},
 		{Name: "plan", Usage: "[task]", Help: "Have the agent write a markdown plan without doing the work", Run: c.plan},
@@ -210,9 +210,9 @@ func (c commands) steer(ctx context.Context, call *slash.Call) (string, error) {
 	return c.agent.SteerMessage(ctx, call.SessionID, call.Argument)
 }
 
-// Words the commands take, the same the slash list shows and the chat's own commands of the same names show
+// Words the commands take, the same the slash list shows and the session's own commands of the same names show
 const (
-	ModelUsage     = "[model|reset] [--provider name] [--reasoning level] [--login name] [--global|--session|--once] [--refresh]"
+	ModelUsage     = "[model|reset] [--provider name] [--reasoning level] [--account name] [--global|--session|--once] [--refresh]"
 	ReasoningUsage = "[level|reset] [--model]"
 	BusyUsage      = "[queue|steer|interrupt|status|reset]"
 	FastUsage      = "[normal|fast|ultrafast|auto|cold|slow|on|off|toggle|status|reset] [--global]"
@@ -224,7 +224,7 @@ const (
 	gateUsage    = "[list | add <command> | rm N | clear]"
 )
 
-// Sets what enter does in the session while the agent works, as the row of This chat does, or says what it does now
+// Sets what enter does in the session while the agent works, as the row of This session does, or says what it does now
 func (c commands) busy(ctx context.Context, call *slash.Call) (string, error) {
 	switch word := strings.ToLower(strings.TrimSpace(call.Argument)); word {
 	case "", "status":
@@ -241,8 +241,8 @@ func (c commands) busy(ctx context.Context, call *slash.Call) (string, error) {
 var speedWords = map[string]string{"normal": "normal", "off": "normal", "fast": "fast", "on": "fast", "ultrafast": "ultrafast",
 	"ultra": "ultrafast", "auto": "auto", "cold": "cold", "slow": "slow"}
 
-// Sets how fast the session's model is asked to answer, as the row of This chat does, toggle switching between fast and normal; with
-// --global the speed of new chats of the profile, as Speed keeps it. Or says how fast it runs now; typed bare in a chat app it asks the
+// Sets how fast the session's model is asked to answer, as the row of This session does, toggle switching between fast and normal; with
+// --global the speed of new sessions of the profile, as Speed keeps it. Or says how fast it runs now; typed bare in a chat app it asks the
 // person to pick the speed
 func (c commands) fast(ctx context.Context, call *slash.Call) (string, error) {
 	words := strings.Fields(strings.ToLower(call.Argument))
@@ -270,8 +270,8 @@ func (c commands) fast(ctx context.Context, call *slash.Call) (string, error) {
 	return "", errors.New("Usage: /fast " + FastUsage)
 }
 
-// /moa: list names the mixtures, use sends every reply of this chat through one as the row of This chat does, off sends them through none,
-// reset takes the mixture of new chats again, and anything else is one message sent through the default mixture
+// /moa: list names the mixtures, use sends every reply of this session through one as the row of This session does, off sends them through
+// none, reset takes the mixture of new sessions again, and anything else is one message sent through the default mixture
 func (c commands) moa(ctx context.Context, call *slash.Call) (string, error) {
 	argument := strings.TrimSpace(call.Argument)
 	head, rest, _ := strings.Cut(argument, " ")
@@ -489,8 +489,8 @@ func (c commands) status(_ context.Context, call *slash.Call) (string, error) {
 	return c.agent.Status(call.SessionID)
 }
 
-// Sets how hard the session's model thinks, as the row of This chat does, or with --model how hard the model in use thinks in every chat
-// of the profile, as the row Effort of this model does; or says how hard it thinks now. Typed bare in a chat app it asks the person to pick
+// Sets how hard the session's model thinks, as the row of This session does, or with --model how hard the model in use thinks in every
+// session of the profile, as the row Effort of this model does; or says how hard it thinks now. Typed bare in a chat app it asks the person to pick
 // the effort
 func (c commands) reasoning(ctx context.Context, call *slash.Call) (string, error) {
 	words := strings.Fields(strings.ToLower(call.Argument))
@@ -528,7 +528,7 @@ func (c commands) version(context.Context, *slash.Call) (string, error) {
 	return strings.Join(update.Version(), "\n"), nil
 }
 
-// Switches the session's model, its effort and its account, as the rows of This chat do, each saying what it did; or says the model it
+// Switches the session's model, its effort and its account, as the rows of This session do, each saying what it did; or says the model it
 // uses now and the models its provider offers, which a chat app asks the person to pick from instead
 func (c commands) model(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
@@ -538,7 +538,7 @@ func (c commands) model(ctx context.Context, call *slash.Call) (string, error) {
 	if slash.Asked(words, 0) {
 		return "Usage: /model " + ModelUsage, nil
 	}
-	given, err := slash.Parse("model", "", ModelUsage, slash.Options{Flags: "refresh global session once", Values: "provider reasoning login"},
+	given, err := slash.Parse("model", "", ModelUsage, slash.Options{Flags: "refresh global session once", Values: "provider reasoning account"},
 		call.Argument, words)
 	if err == nil && len(given.Words) > 1 {
 		err = given.Wrong("Name one model, or reset for the model of the profile.")
@@ -550,12 +550,12 @@ func (c commands) model(ctx context.Context, call *slash.Call) (string, error) {
 	if model == "reset" {
 		model, reset = "", true
 	}
-	provider, effort, login, refresh := given.Value("provider"), given.Value("reasoning"), given.Value("login"), given.Has("refresh")
+	provider, effort, account, refresh := given.Value("provider"), given.Value("reasoning"), given.Value("account"), given.Has("refresh")
 	global, session, once := given.Has("global"), given.Has("session"), given.Has("once")
-	picking := model != "" || provider != "" && login == ""
-	if reset && (provider != "" || effort != "" || login != "" || global || session || once) {
-		return slash.Answered("", given.Wrong("/model reset takes nothing else: it lets go of this chat's own model, so the model of new "+
-			"chats answers again."))
+	picking := model != "" || provider != "" && account == ""
+	if reset && (provider != "" || effort != "" || account != "" || global || session || once) {
+		return slash.Answered("", given.Wrong("/model reset takes nothing else: it lets go of this session's own model, so the model of new "+
+			"sessions answers again."))
 	}
 	// How far the pick reaches: --global, --session or --once, else as Save model switches says
 	to, err := reach.Of(global, session, once, picking, "")
@@ -590,8 +590,8 @@ func (c commands) model(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		said = append(said, note)
 	}
-	if login != "" {
-		held, err := c.agent.SetLogin(ctx, call.SessionID, provider, login, "", false, false)
+	if account != "" {
+		held, err := c.agent.SetAccount(ctx, call.SessionID, provider, account, "", false, false)
 		if err != nil {
 			return "", err
 		}

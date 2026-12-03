@@ -135,17 +135,25 @@ func (r *Registry) answerer(cfg *config.Config, capability Capability) (string, 
 }
 
 // Chooses what the service of the name is used for and its plan, clearing what the choice replaces, and answers what is in use for what
-// now; no name leaves every choice to Automatic. A plan of auto puts it back to what its key decides, an empty one leaves it
+// now; free and auto choose Free and Automatic for both, clearing the pins. A plan of auto puts it back to what its key decides, an
+// empty one leaves it
 func (r *Registry) Choose(cfg *config.Config, name string, use Use, plan string) (string, error) {
 	writes := map[string]any{}
-	if name == "" {
-		for _, key := range []string{webconfig.Backend, webconfig.SearchBackend, webconfig.ExtractBackend} {
-			writes[key] = nil
+	switch name = normal(name); name {
+	case "":
+		return "", fmt.Errorf("Name a web search service, %s or %s.", webconfig.Free, webconfig.Auto)
+	case webconfig.Free, webconfig.Auto:
+		if use == Searches || use == Pages {
+			return "", fmt.Errorf("%s is a choice for searches and pages both. Pick a service for one of them.", name)
 		}
+		writes[webconfig.Backend], writes[webconfig.SearchBackend], writes[webconfig.ExtractBackend] = name, nil, nil
 		if err := write(cfg, writes); err != nil {
 			return "", err
 		}
-		return "Web search is now Automatic. " + r.InUse(cfg), nil
+		if name == webconfig.Auto {
+			return "Web search is now Automatic. " + r.InUse(cfg), nil
+		}
+		return "Web search is now Free. " + r.InUse(cfg), nil
 	}
 	backend, ok := r.Backend(cfg, name)
 	if !ok {

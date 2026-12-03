@@ -393,7 +393,8 @@ func structured(text string) bool {
 }
 
 // Value text typed for a setting stands for: text as it is for a setting of text, else yes, no, nothing, a number, or a list or mapping
-// written in YAML or JSON
+// written in YAML or JSON. For a list, any other text is the items it splits into by the list's Split, as a file or a variable that holds
+// the same text is read, a number among them
 func typed(setting config.Setting, known bool, text string) (any, error) {
 	if known && (setting.Kind() == config.Text || setting.Kind() == config.Choice) {
 		return text, nil
@@ -402,6 +403,10 @@ func typed(setting config.Setting, known bool, text string) (any, error) {
 	if value, ok := scalars[strings.ToLower(stripped)]; ok {
 		return value, nil
 	}
+	if known && setting.Kind() == config.List && !structured(text) {
+		items, _ := setting.Listed(text)
+		return items, nil
+	}
 	if value, ok := integer(stripped); ok {
 		return value, nil
 	}
@@ -409,15 +414,6 @@ func typed(setting config.Setting, known bool, text string) (any, error) {
 		return f, nil
 	}
 	if !structured(text) {
-		if known && setting.Kind() == config.List {
-			var items []any
-			for _, item := range strings.Split(text, ",") {
-				if item = strings.TrimSpace(item); item != "" {
-					items = append(items, item)
-				}
-			}
-			return items, nil
-		}
 		return text, nil
 	}
 	var parsed any
@@ -494,6 +490,12 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 	value, err := typed(setting, verbatim, text)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	// What an input stores, as the settings screen's does: an empty one the empty value of a setting that has one, refused for any other
+	if known {
+		if value, err = setting.Input(value); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
 	}
 	// A secret given as the mask it is listed by stays as it is kept, before anything checks the value; what the value leaves as the listing
 	// answers it stays as the settings file holds it
@@ -696,7 +698,7 @@ func (s *service) Check(ctx context.Context, request *configv1.CheckRequest) (*c
 	index := map[string]*configv1.Variable{}
 	// The key variables of the providers signed in to with a key, then those the settings read, each once
 	for _, spec := range s.providers.Specs() {
-		if spec.AuthType != provider.AuthTypeAPIKey {
+		if spec.Auth != provider.AuthAPIKey {
 			continue
 		}
 		for _, name := range append(slices.Clone(spec.KeyEnv), spec.BaseURLEnv) {
@@ -882,9 +884,10 @@ func (s *service) misfit(cfg *config.Config, place string, setting config.Settin
 	} else if err := cfg.Refused(setting.Key, value); err != nil {
 		out = append(out, fmt.Sprintf("%s sets %s to %v, which can't be used. %s", place, setting.Key, shownValue(setting, value), err.Error()))
 	}
-	// A reference that stands for nothing is read as it is written, which is seldom what was meant
+	// A reference that stands for nothing counts as not set, so the default applies in its place
 	if unset := cfg.Unset(setting, value); unset != "" {
-		out = append(out, fmt.Sprintf("%s sets %s with a reference that stands for nothing. %s", place, setting.Key, unset))
+		out = append(out, fmt.Sprintf("%s sets %s with a reference that stands for nothing, so the default applies. %s", place,
+			setting.Key, unset))
 	}
 	switch source, variable := cfg.Source(setting); source {
 	case config.FromManaged:

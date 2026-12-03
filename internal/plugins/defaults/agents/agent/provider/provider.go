@@ -7,13 +7,13 @@ import (
 
 type primary struct{}
 
-// Declares the settings new chats take their provider and model from, and those of the effort models think with, which are the agent's,
-// so a feature that makes a model the one of new chats writes them, and a helper task follows the efforts, without naming them
+// Declares the settings new sessions take their provider and model from, those of the effort models think with and the model shortcuts,
+// which are the agent's, so other features follow them without naming them
 func Register(registry *provider.Registry) {
 	registry.Register(primary{})
 }
 
-// Kinds of provider it gives: none, it only owns the model of new chats
+// Kinds of provider it gives: none, it only owns the model of new sessions
 func (primary) Specs() []provider.Spec {
 	return nil
 }
@@ -26,4 +26,9 @@ func (primary) Primary() (string, string) {
 // with no effort of its own follows them without naming them
 func (primary) EffortKeys() (string, string) {
 	return agentconfig.ReasoningEffort, agentconfig.ReasoningOverrides
+}
+
+// Declares the table of model shortcuts, which is the agent's, so every route that names a model may name a shortcut
+func (primary) ShortcutsKey() string {
+	return agentconfig.Aliases
 }

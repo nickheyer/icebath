@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package icebath.vault.v1;
 
-// The autofill vault: logins, cards and addresses the agent may fill in for the user, kept in an encrypted file of the profile or in the
+// The autofill vault: accounts, cards and addresses the agent may fill in for the user, kept in an encrypted file of the profile or in the
 // password managers it reads, never shown to the agent
 service VaultService {
   // Every item of the unlocked sources, the password managers and whether each is used, where the vault key lives and the kinds of items

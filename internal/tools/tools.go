@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -300,7 +301,7 @@ type Env struct {
 	OneShot bool
 	// Shell the user's client runs in, as the session froze it from the first message it was sent; nil when it was sent none
 	Client *Client
-	// Tokens the session's main model takes in at once, which sizes how much of a tool result stays in the chat; 0 when not known
+	// Tokens the session's main model takes in at once, which sizes how much of a tool result stays in the session; 0 when not known
 	Window int
 	// Path the session's commands see a file of the profile's caches at, such as a saved tool result inside a sandbox; nil where host
 	// paths hold
@@ -453,6 +454,12 @@ type Compacter interface {
 	Compacted(cfg *config.Config, session string)
 }
 
+// Registrant that keeps what sessions read of files, told when files changed under a session from outside it, such as a checkpoint put
+// back, so no read of them is answered as unchanged and no write takes them as read
+type Outdater interface {
+	Outdated(cfg *config.Config, session, folder string, paths []string)
+}
+
 // Registrant whose tools keep state of a session the model must still see once the messages that showed it are compacted away, such as a
 // task list: the text it hands back is put into the compacted context, its first line marking it so an older copy is replaced
 type Carrier interface {
@@ -577,6 +584,16 @@ func (r *Registry) Compacted(cfg *config.Config, session string) {
 	for _, registrant := range r.registrants {
 		if compacter, ok := registrant.(Compacter); ok {
 			compacter.Compacted(cfg, session)
+		}
+	}
+}
+
+// Tells the registrants that keep what sessions read of files that the paths changed under the session from outside it, every path under
+// the folder for none
+func (r *Registry) Outdated(cfg *config.Config, session, folder string, paths []string) {
+	for _, registrant := range r.registrants {
+		if outdater, ok := registrant.(Outdater); ok {
+			outdater.Outdated(cfg, session, folder, paths)
 		}
 	}
 }
@@ -717,7 +734,7 @@ func (r *Registry) Dispatch(ctx context.Context, call *Call) string {
 }
 
 // Runs the call as Dispatch does for a caller that reads the whole result itself, such as a script calling tools, so none of it is saved
-// aside for the chat
+// aside for the session
 func (r *Registry) Invoke(ctx context.Context, call *Call) string {
 	if def, ok := r.named(call.Env, call.Name); ok {
 		if def.Name == CallTool {
@@ -731,7 +748,20 @@ func (r *Registry) Invoke(ctx context.Context, call *Call) string {
 	return r.unknown(call)
 }
 
-// Runs the call on the tool: its arguments read and checked against the schema, the watchers told, a result too large for the chat
+// ConsentOf asks through the session's approvals, the answer kept per program.
+func ConsentOf(env *Env) packages.Consent {
+	return func(ctx context.Context, program, about string) error {
+		switch {
+		case env.Gate != nil:
+			return env.Gate(ctx, Gate{Key: "install:" + program, Description: "Install " + program, Target: about})
+		case env.Approve != nil:
+			return env.Approve(ctx, about, "install:"+program)
+		}
+		return errors.New("Install " + program + " in /programs.")
+	}
+}
+
+// Runs the call on the tool: its arguments read and checked against the schema, the watchers told, a result too large for the session
 // saved to a file the model can page through, its start kept. A tool_call runs each tool it names this way, under that tool's name
 func (r *Registry) Run(ctx context.Context, def Def, call *Call) string {
 	if def.Name == CallTool {
@@ -748,6 +778,10 @@ func (r *Registry) Run(ctx context.Context, def Def, call *Call) string {
 func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 	if err := parse(def, call); err != nil {
 		return ErrorResult(err)
+	}
+	// Each program a tool lacks installs only after a yes in this session
+	if call.Env != nil && (call.Env.Gate != nil || call.Env.Approve != nil) {
+		ctx = packages.WithConsent(ctx, ConsentOf(call.Env))
 	}
 	inner := func(ctx context.Context) string {
 		return r.hooked(ctx, def, call, func(ctx context.Context) string {

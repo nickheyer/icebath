@@ -1,4 +1,4 @@
-// How the chat shows x_search: what it looked for and on whose posts beside its title, and the answer under the posts it cites
+// How a window shows x_search: what it looked for and on whose posts beside its title, and the answer under the posts it cites
 package app
 
 import (

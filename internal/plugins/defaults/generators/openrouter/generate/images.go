@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -25,14 +26,12 @@ import (
 
 const (
 	// Default chain of chat models, the quality pick first
-	chatDefault  = "openai/gpt-5.4-image-2"
+	chatDefault  = openrouterconfig.DefaultImageModel
 	chatFallback = "google/gemini-3-pro-image"
 	chatRefs     = 3
 	requestLimit = 300 * time.Second
 	connectLimit = 20 * time.Second
-	idsTTL       = 15 * time.Minute
 	idsLimit     = 30 * time.Second
-	rowsTTL      = 5 * time.Minute
 	rowsLimit    = 10 * time.Second
 	label        = "OpenRouter"
 )
@@ -135,10 +134,9 @@ func text(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cfg.GetString(key))
 }
 
-// Whole knob of a setting, false when it is left to the model
+// whole returns a number setting, and false while it is empty and left to the model.
 func whole(cfg *config.Config, key string) (int, bool) {
-	value := cfg.GetInt(key)
-	return value, value != openrouterconfig.Unset
+	return cfg.GetInt(key), cfg.Present(key)
 }
 
 // Exact ratio for the model: a supported one the settings force, else the best of the shape it takes; empty to leave it out, each
@@ -316,9 +314,9 @@ func references(job *generation.Job, request generation.ImageRequest) (parts, un
 	return parts, unreadable, nil
 }
 
-// Chain of models the call tries: the one image_gen.openrouter.model names, else Image model, else the default chain
+// chain returns the models a call tries. The default model falls back to chatFallback.
 func chain(model string) []string {
-	if model = strings.TrimSpace(model); model != "" {
+	if model = strings.TrimSpace(model); model != "" && model != chatDefault {
 		return []string{model}
 	}
 	return []string{chatDefault, chatFallback}
@@ -332,11 +330,10 @@ func requestHeaders(key string) map[string]string {
 	return headers
 }
 
-// Ids of the Image API catalog for the address and key, read through the proxy of the profile and again after fifteen minutes; none when
-// it can't be read, so chat stays the way, and asked for again after a short wait
+// imageIDs returns the Image API's model ids, kept for Keep lists for. A failed read returns none, so chat is used.
 func (s *Services) imageIDs(ctx context.Context, cfg *config.Config, route provider.Route) map[string]bool {
 	key := route.BaseURL + "#" + models.Identity(route.APIKey)
-	return s.ids.Get(ctx, key, func(ctx context.Context) (map[string]bool, bool) {
+	return s.ids.Get(ctx, key, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) (map[string]bool, bool) {
 		ids := map[string]bool{}
 		reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+"/images/models", map[string]string{"Authorization": "Bearer " + route.APIKey},
 			idsLimit)
@@ -565,7 +562,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 // Draws from text or with references along the model chain, each model on the endpoint it lives on
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
-	route, ok := s.route(cfg)
+	route, ok := s.route(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: openrouterconfig.Name, Aspect: strs.Filled(request.Aspect, generation.DefaultAspect)}.Fail(
 			fmt.Sprintf("No %s credentials found. Connect %s in /providers or set OPENROUTER_API_KEY.", label, label), "missing_api_key")
@@ -603,11 +600,10 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	return result
 }
 
-// Picker rows of a live catalog read through the proxy of the profile, kept per address, key and path for five minutes; none when it
-// can't be read, and asked for again after a short wait
+// liveRows returns a live catalog's picker rows, kept for Keep lists for. A failed read returns none.
 func (s *Services) liveRows(ctx context.Context, cfg *config.Config, route provider.Route, path string) []generation.Model {
 	key := route.BaseURL + "#" + models.Identity(route.APIKey) + "#" + path
-	return s.rows.Get(ctx, key, func(ctx context.Context) ([]generation.Model, bool) {
+	return s.rows.Get(ctx, key, cfg.GetDuration(modelsconfig.KeptFor), func(ctx context.Context) ([]generation.Model, bool) {
 		reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+path, map[string]string{"Authorization": "Bearer " + route.APIKey}, rowsLimit)
 		if err != nil {
 			log.Debug().Msgf("openrouter live %s unavailable: %v", path, httpx.Said(err, route.BaseURL, route.Shown()))
@@ -661,7 +657,7 @@ var livePaths = []string{"/images/models", "/models"}
 // Models of both live catalogs merged, the default chain first; the default chain and the curated Image API models when offline. The
 // catalogs are read at the same time
 func (s *Services) imageModels(ctx context.Context, cfg *config.Config) []generation.Model {
-	route, ok := s.route(cfg)
+	route, ok := s.view(cfg)
 	merged := map[string]generation.Model{}
 	if ok {
 		read := make([][]generation.Model, len(livePaths))

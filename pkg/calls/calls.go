@@ -183,7 +183,7 @@ var long = func() map[string]bool {
 		"plugins.skills.v1.SkillsService":               {"Check", "Tap", "Repair"},
 		"plugins.teamspipeline.v1.TeamsPipelineService": {"Run", "Command"},
 		"plugins.worktrees.v1.WorktreeService":          {"Audit", "Prune", "Restore", "Create", "Recreate"},
-		"profile.v1.ProfileService":                     {"MigrateIdentity", "Export", "Import", "Plan", "Install", "Update"},
+		"profile.v1.ProfileService":                     {"Export", "Import", "Plan", "Install", "Update"},
 		"runner.v1.RunnerService":                       {"Wait"},
 		"security.v1.SecurityService":                   {"Audit", "Repair"},
 		"sessions.v1.SessionService":                    {"Export", "Import", "Adopt", "Prune", "Archive", "RepairPrompts", "Insights"},

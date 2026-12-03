@@ -15,11 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How long a window waits before it listens again for the sudo passwords asked, once the server ended the listening
+// How long the terminal waits before it listens again for the sudo passwords asked, once the server ended the listening
 const relisten = 3 * time.Second
 
-// Listens for the sudo passwords the work of the window's profile asks of whoever sits at this window, from the start of the app to its
-// end: each ask shows a form of one masked field over whatever is in front, which goes away once another window answered the ask or it was
+// Listens for the sudo passwords the work of the terminal's profile asks of whoever sits at this terminal, from the start of the app to its
+// end: each ask shows a form of one masked field over whatever is in front, which goes away once another terminal answered the ask or it was
 // given up. A listening the server ended, such as one a restart of it cut, is taken up again a moment later, naming the asks heard and
 // still open, so the prompt of one that ended meanwhile goes away too
 func listenSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient) tea.Cmd {
@@ -71,6 +71,10 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 	if _, open := shown[id]; open {
 		return nil
 	}
+	// The terminal that holds the session answers what its work asks
+	if kit.HeldElsewhere(ask.GetSession()) {
+		return nil
+	}
 	answer := func(password string) tea.Cmd {
 		delete(shown, id)
 		return tui.Async(func() func() tea.Cmd {
@@ -80,7 +84,7 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 				case err != nil:
 					return kit.WM.Toast("The sudo password did not reach icebath. "+strs.Full(tui.Reason(err)), wm.Error, wm.DefaultToastTTL)
 				case response.GetGone() && password != "":
-					return kit.WM.Toast("The sudo password came too late: another window answered, or icebath stopped waiting.", wm.Warn,
+					return kit.WM.Toast("The sudo password came too late: another terminal answered, or icebath stopped waiting.", wm.Warn,
 						wm.DefaultToastTTL)
 				}
 				return nil

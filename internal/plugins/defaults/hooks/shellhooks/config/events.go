@@ -60,7 +60,7 @@ var Points = []Point{
 	{hooks.PreAuxiliaryCall, "Before a helper request", "Runs before each request of a helper model", GroupRequests},
 	{hooks.PostAuxiliaryCall, "After a helper request", "Runs on each answer to a helper model, or its failure", GroupRequests},
 	{hooks.PreTranscription, "Speech to text starts", "Can set the model, language and prompt of a transcription", GroupRequests},
-	{hooks.LoginExhausted, "An account is used up", "Runs when an account of a provider reaches a limit or is refused", GroupRequests},
+	{hooks.AccountExhausted, "An account is used up", "Runs when an account of a provider reaches a limit or is refused", GroupRequests},
 	{hooks.CronIncident, "A job keeps failing", "Runs as an incident of a scheduled job opens, is told or closes", GroupRequests},
 	{hooks.GatewayStartup, "Chat apps start", "Runs when the chat apps of the profile start to connect", GroupChat},
 	{hooks.PreGatewayDispatch, "Chat app message arrives", "Runs on a message from a chat app before it is handled", GroupChat},

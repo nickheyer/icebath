@@ -61,7 +61,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if exit.Crashed {
 				said += ", crashed: crash.log holds what it said"
 			}
-			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Purpose + " " + exit.Version, Value: said})
+			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said})
 		}
 		rows = append(rows, row)
 	}
@@ -78,7 +78,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		{Label: "Turned over at", Value: strs.Size(float64(cfg.GetInt(logsconfig.MaxSize))) + ", " +
 			strs.Count(cfg.GetInt(logsconfig.Backups), "older file") + " kept"},
 		{Label: "Kept apart", Value: apart(cfg)},
-		{Label: "Read in chats", Value: status.Chosen(cfg, logsconfig.Chats)},
+		{Label: "Read from other places", Value: status.Chosen(cfg, logsconfig.Chats)},
 	}}
 	for _, file := range r.logs.Catalog(cfg) {
 		if !file.Own && file.Name != "crash" {
@@ -103,7 +103,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 // What On the terminal says, and what that comes to in this process as Detail stands while it leaves the terminal to itself
 func (r report) terminal(cfg *config.Config) string {
 	said := status.Chosen(cfg, logsconfig.Terminal)
-	if cfg.GetString(logsconfig.Terminal) != "" {
+	if cfg.GetString(logsconfig.Terminal) != logsconfig.Auto {
 		return said
 	}
 	switch some, all := r.logs.Shown(cfg); {
@@ -118,9 +118,6 @@ func (r report) terminal(cfg *config.Config) string {
 // Parts whose records go to a file of their own too, in words
 func apart(cfg *config.Config) string {
 	parts := slices.Sorted(slices.Values(cfg.GetStringSlice(logsconfig.Apart)))
-	if len(parts) == 0 {
-		return "None"
-	}
 	return strings.Join(parts, ", ")
 }
 

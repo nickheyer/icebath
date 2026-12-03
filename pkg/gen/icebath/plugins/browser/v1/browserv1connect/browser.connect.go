@@ -93,7 +93,7 @@ type BrowserServiceClient interface {
 	Connect(context.Context, *v1.ConnectRequest) (BrowserServiceConnectClientStream, error)
 	// Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
-	// Ends the browser that holds the user's own profile, so its logins can be copied for the agent
+	// Ends the browser that holds the user's own profile, so its sign-ins can be copied for the agent
 	CloseProfile(context.Context, *v1.CloseProfileRequest) (*v1.CloseProfileResponse, error)
 	// Where pages can open: this computer, the cloud services and the browsers that hold pages of their own, each with how it stands
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
@@ -137,7 +137,7 @@ type BrowserServiceHandler interface {
 	Connect(context.Context, *v1.ConnectRequest, BrowserServiceConnectServerStream) error
 	// Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
 	Disconnect(context.Context, *v1.DisconnectRequest) (*v1.DisconnectResponse, error)
-	// Ends the browser that holds the user's own profile, so its logins can be copied for the agent
+	// Ends the browser that holds the user's own profile, so its sign-ins can be copied for the agent
 	CloseProfile(context.Context, *v1.CloseProfileRequest) (*v1.CloseProfileResponse, error)
 	// Where pages can open: this computer, the cloud services and the browsers that hold pages of their own, each with how it stands
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)

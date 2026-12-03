@@ -131,7 +131,7 @@ func (p *page) open() tea.Cmd {
 			"hub.add":    func(*cards.List, int) tea.Cmd { return p.add() },
 			"hub.remove": p.with(p.remove),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the peers…")
+				p.hub.Busy("Reading the peers...")
 				return p.load()
 			},
 			"peers.check": p.with(p.check),
@@ -142,7 +142,7 @@ func (p *page) open() tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the peers…")
+	p.hub.Busy("Reading the peers...")
 	return tea.Batch(cmd, p.load())
 }
 
@@ -241,6 +241,14 @@ func runLine(started *run) string {
 	return fmt.Sprintf("Run %s at %s: %s — %s", started.stood.GetRun(), started.target, status, strs.Clip(strs.Line(started.text), 60))
 }
 
+// webAddress refuses an address without http:// or https:// at its start.
+func webAddress(typed string) string {
+	if typed = strings.TrimSpace(typed); typed != "" && !strings.HasPrefix(typed, "http://") && !strings.HasPrefix(typed, "https://") {
+		return "http:// or https://"
+	}
+	return ""
+}
+
 // The fields of a peer: its name when it is new, its address, the profile there, a note, and its key
 func fields(peer *peersv1.Peer, adding bool) []cards.Field {
 	var out []cards.Field
@@ -250,15 +258,10 @@ func fields(peer *peersv1.Peer, adding bool) []cards.Field {
 	}
 	key := cards.Field{ID: "key", Label: "Key", Kind: cards.FieldSecret,
 		Help: "The key of the API of its profile, API_SERVER_KEY in the .env of that profile there"}
-	if peer.GetKeyed() {
-		key.Placeholder = "Kept as it is"
-	}
 	return append(out,
-		cards.Field{ID: "url", Label: "Address", Value: peer.GetUrl(), Required: true,
-			Help: "The address of the server of that icebath, such as http://spark.lan:7433"},
-		cards.Field{ID: "profile", Label: "Profile there", Value: peer.GetProfile(),
-			Help: "The profile of that icebath this peer stands for, the one its server runs on when empty"},
-		cards.Field{ID: "note", Label: "Note", Value: peer.GetNote(), Help: "What this peer is, in your words"},
+		cards.Field{ID: "url", Label: "Address", Value: peer.GetUrl(), Required: true, Check: webAddress},
+		cards.Field{ID: "profile", Label: "Profile there", Value: peer.GetProfile()},
+		cards.Field{ID: "note", Label: "Note", Value: peer.GetNote()},
 		key)
 }
 
@@ -284,7 +287,7 @@ func (p *page) change(peer *peersv1.Peer) tea.Cmd {
 
 // Keeps the peer with the key typed, back on the list once it is kept
 func (p *page) save(peer *peersv1.Peer, key, done string) tea.Cmd {
-	p.hub.Busy("Keeping the peer…")
+	p.hub.Busy("Keeping the peer...")
 	return tui.Call(p.hub, func() (*peersv1.SaveResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &peersv1.SaveRequest{Profile: p.profile, Peer: peer, Key: strings.TrimSpace(key)})
 	}, func(saved *peersv1.SaveResponse) tea.Cmd {
@@ -298,8 +301,8 @@ func (p *page) save(peer *peersv1.Peer, key, done string) tea.Cmd {
 
 // Asks to take the peer out with its key
 func (p *page) remove(peer *peersv1.Peer) tea.Cmd {
-	p.list.Confirm(cards.Question{Text: "Remove the peer " + peer.GetName() + " and its key?", Verb: "Remove"}, func() tea.Cmd {
-		p.hub.Busy("Removing " + peer.GetName() + "…")
+	p.list.Confirm(cards.Question{Text: "Remove " + peer.GetName() + "?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
+		p.hub.Busy("Removing " + peer.GetName() + "...")
 		return tui.Call(p.hub, func() (*peersv1.RemoveResponse, error) {
 			return p.service.Remove(p.kit.Env.Ctx, &peersv1.RemoveRequest{Profile: p.profile, Name: peer.GetName()})
 		}, func(*peersv1.RemoveResponse) tea.Cmd {
@@ -312,7 +315,7 @@ func (p *page) remove(peer *peersv1.Peer) tea.Cmd {
 
 // Asks the peer whether it answers and takes its key, and says what it found
 func (p *page) check(peer *peersv1.Peer) tea.Cmd {
-	p.hub.Busy("Asking " + peer.GetName() + "…")
+	p.hub.Busy("Asking " + peer.GetName() + "...")
 	return tui.Call(p.hub, func() (*peersv1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &peersv1.CheckRequest{Profile: p.profile, Target: peer.GetName()})
 	}, func(health *peersv1.CheckResponse) tea.Cmd {
@@ -336,17 +339,16 @@ func (p *page) check(peer *peersv1.Peer) tea.Cmd {
 func (p *page) start(peer *peersv1.Peer) tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Run at "+peer.GetName())
 	return flow.Ask("A run at "+peer.GetName()+" answers what you write and goes on while you do something else", []cards.Field{
-		{ID: "text", Label: "Prompt", Required: true, Help: "What the agent of the profile there answers"},
-		{ID: "profile", Label: "Profile there", Placeholder: strs.Filled(peer.GetProfile(), "The peer's own"), More: true,
-			Help: "Another profile of that icebath that takes the same key, the peer's own when empty"},
-		{ID: "session", Label: "Session there", More: true, Help: "A session of that profile the run answers in, one of its own when empty"},
+		{ID: "text", Label: "Prompt", Required: true},
+		{ID: "profile", Label: "Profile there", More: true},
+		{ID: "session", Label: "Session there", More: true},
 	}, "Start", func(values map[string]string) tea.Cmd {
 		target := peer.GetName()
 		if there := strings.TrimSpace(values["profile"]); there != "" {
 			target += "/" + there
 		}
 		text := strings.TrimSpace(values["text"])
-		p.hub.Busy("Starting the run at " + target + "…")
+		p.hub.Busy("Starting the run at " + target + "...")
 		return tui.Call(p.hub, func() (*peersv1.RunResponse, error) {
 			return p.service.Run(p.kit.Env.Ctx, &peersv1.RunRequest{Profile: p.profile, Target: target, Text: text,
 				Session: strings.TrimSpace(values["session"])})
@@ -461,7 +463,7 @@ func (p *page) watch(list *cards.List, started []*run) tea.Cmd {
 
 // Stops the run and shows how it stands after
 func (p *page) stop(list *cards.List, each *run) tea.Cmd {
-	p.hub.Busy("Stopping the run " + each.stood.GetRun() + "…")
+	p.hub.Busy("Stopping the run " + each.stood.GetRun() + "...")
 	return tui.Call(p.hub, func() (*peersv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &peersv1.StopRequest{Profile: p.profile, Target: each.target, Run: each.stood.GetRun()})
 	}, func(stopped *peersv1.StopResponse) tea.Cmd {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,12 +48,9 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 // Jobs as the file holds them, none when there is no file, each job the caller's own; the file read again only once it changed
 func (s *Store) Load() ([]*Job, error) {
 	path := s.path()
-	read := time.Now()
-	info, err := os.Stat(path)
-	if err == nil {
-		if jobs, ok := jobFiles.held(path, info); ok {
-			return jobs, nil
-		}
+	version, settled := fsx.Settled(path)
+	if jobs, ok := jobFiles.held(path, version, settled); ok {
+		return jobs, nil
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -66,8 +64,10 @@ func (s *Store) Load() ([]*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if info != nil {
-		jobFiles.keep(path, readJobs{file: info, read: read, jobs: cloned(jobs)})
+	if settled && version != "" {
+		jobFiles.keep(path, readJobs{version: version, jobs: cloned(jobs)})
+	} else {
+		jobFiles.forget(path)
 	}
 	return jobs, nil
 }
@@ -113,18 +113,13 @@ func (s *Store) save(jobs []*Job) error {
 	return fsx.Replace(s.path(), append(data, '\n'), 0o600)
 }
 
-// How long after a change of a file its size and time of change may still not tell it from a change right after it, as a file system may
-// keep the time of change to the second or two
-const settle = 2 * time.Second
-
 // Most files of jobs kept as read at once, past which they are all let go
 const keptFiles = 64
 
-// A jobs.json as read: the file then, when it was read, and the jobs it held
+// A jobs.json as read: its version just before it was read (fsx.Settled), kept only from a settled file, and the jobs it held
 type readJobs struct {
-	file os.FileInfo
-	read time.Time
-	jobs []*Job
+	version string
+	jobs    []*Job
 }
 
 // The files of jobs as read, by path, each kept while it stays as it was
@@ -136,14 +131,13 @@ type shelf struct {
 // The files of jobs of every profile as this icebath read them
 var jobFiles shelf
 
-// The jobs the file at the path held as last read, each a copy of its own, while the facts are those of the file read and unchanged since:
-// the same file of the same size and time of change, read long enough after that change that no later one could keep its time
-func (f *shelf) held(path string, info os.FileInfo) ([]*Job, bool) {
+// The jobs the file at the path held as last read, each a copy of its own, while it keeps the version it was read at and is settled, as
+// one changed a moment ago may change again without its version moving
+func (f *shelf) held(path, version string, settled bool) ([]*Job, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	kept, ok := f.kept[path]
-	if !ok || !os.SameFile(kept.file, info) || info.Size() != kept.file.Size() || !info.ModTime().Equal(kept.file.ModTime()) ||
-		kept.read.Sub(kept.file.ModTime()) < settle {
+	if !ok || !settled || version == "" || kept.version != version {
 		return nil, false
 	}
 	return cloned(kept.jobs), true
@@ -191,8 +185,20 @@ func (s *Store) Change(ctx context.Context, change func(jobs []*Job) ([]*Job, er
 	if err != nil {
 		return err
 	}
+	before, err := json.Marshal(jobs)
+	if err != nil {
+		return err
+	}
 	if jobs, err = change(jobs); err != nil {
 		return err
+	}
+	after, err := json.Marshal(jobs)
+	if err != nil {
+		return err
+	}
+	// Only a changed list is written, and a file is made only once a profile has a job
+	if bytes.Equal(before, after) || len(jobs) == 0 && !fsx.Exists(s.path()) {
+		return nil
 	}
 	return s.save(jobs)
 }

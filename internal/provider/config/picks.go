@@ -3,8 +3,6 @@ package config
 import (
 	"strconv"
 	"strings"
-
-	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
 // Kinds of thing a setting's value names, by the name the providers screen registers a picker under: a setting declares one in Picks
@@ -47,7 +45,7 @@ const (
 	AskModel    = "model"
 	AskAccount  = "account"
 	AskEffort   = "effort"
-	// Of the switch of a chat's model: the model it ran on and the tokens it holds, handed to the guards of the models host
+	// Of the switch of a session's model: the model it ran on and the tokens it holds, handed to the guards of the models host
 	AskFrom = "from"
 	AskHeld = "held"
 	// Handed back with a model the guards warned of: the token of the person's confirmation, which what keeps the pick takes
@@ -95,11 +93,13 @@ func Pair(provider, model string) string {
 	return provider + ":" + model
 }
 
-// Provider and model of an item of a list of models; no provider for an item that names a model alone
-func Split(item string) (provider, model string) {
+// Provider and model of an item of a list of models, kept as "<provider id>:<model>": the part before the first colon is a provider only
+// where isProvider says it is the id of one, so a model whose name holds a colon, such as qwen3:8b, stays whole; no provider for an item
+// that names a model alone
+func Split(item string, isProvider func(id string) bool) (provider, model string) {
 	item = strings.TrimSpace(item)
-	if before, after, ok := strings.Cut(item, ":"); ok && config.Named(before) {
-		return before, strings.TrimSpace(after)
+	if before, after, ok := strings.Cut(item, ":"); ok && isProvider(strings.TrimSpace(before)) {
+		return strings.TrimSpace(before), strings.TrimSpace(after)
 	}
 	return "", item
 }

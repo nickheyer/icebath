@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -320,9 +323,13 @@ type Runner struct {
 	waived map[string]time.Time
 	// This process is the long-lived server, which runs the schedules of every profile no window runs
 	serving bool
-	ctx     context.Context
-	stop    context.CancelFunc
-	once    sync.Once
+	// Whether this process works on the profile; nil until Using is called
+	using func(profile string) bool
+	// Schedule claims are off, as in a terminal whose server did not answer
+	unscheduled bool
+	ctx         context.Context
+	stop        context.CancelFunc
+	once        sync.Once
 	// The services of the Starters, kept going while icebath runs
 	services supervisor
 	// Work going on in the background that Close waits for, and whether Close began, after which work started is no longer waited for
@@ -330,10 +337,30 @@ type Runner struct {
 	closing bool
 	// Runs read from the files of the profiles' folders, each read again only once its file changed
 	readings readings
-	// Why a file of this computer may not be sent on to a person, as the chat apps decide it, nil until Screening hands the check over
-	unsendable func(cfg *config.Config, path string) string
+	// Why a file of this computer may not be sent on to a person, as the chat apps decide it, with the copy of the bytes they read; nil until
+	// Screening hands the check over
+	unsendable func(cfg *config.Config, path string) (Sendable, string)
 	// Why the work of a profile waits while icebath is paused, nil until Pausing hands the emergency stop over
 	holding func(profile string) string
+	// listed is the list Starting last returned, and shifted closes once that list changes.
+	listed  []string
+	shifted chan struct{}
+	// watching lists the functions that name the files Watch added.
+	watching []func() []string
+	// dbWatching lists the functions that name the files WatchDatabases added.
+	dbWatching []func() []string
+	// notices wakes the services watch when its folders or the files from Watch change. Without it the watch keeps its period alone.
+	notices *fsx.Watch
+	// dbNotices wakes the services watch when a file from WatchDatabases changes, and never opens one.
+	dbNotices *fsx.Watch
+}
+
+// Notices gives the services watch the file watches to wake on. The process makes them, because a watch can't run in a test's bubble.
+// files comes from fsx.NewWatch and databases from fsx.NewNameWatch.
+func (r *Runner) Notices(files, databases *fsx.Watch) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.notices, r.dbNotices = files, databases
 }
 
 func New(cfg *config.Config, toolset *tools.Registry, stores *sessions.Registry, shells *terminal.Terminal) *Runner {
@@ -527,33 +554,62 @@ func (r *Runner) Unreadable(cfg *config.Config, path string) string {
 	return r.tools.Unreadable(cfg, path)
 }
 
+// A file of this computer as the check let it go on to a person: a copy the profile keeps of the bytes the check read, which a sender reads
+// in place of the file so the bytes sent are the bytes checked, the name of the file as it was named, which the person is shown, and its
+// size
+type Sendable struct {
+	Path, Name string
+	Size       int64
+	release    func()
+}
+
+// A file let go on as the copy at the path, named as the person is shown it, of the size; release lets the copy go
+func Sent(path, name string, size int64, release func()) Sendable {
+	return Sendable{Path: path, Name: name, Size: size, release: sync.OnceFunc(func() {
+		if release != nil {
+			release()
+		}
+	})}
+}
+
+// Lets the copy go once the send is done or failed for good; a second call does nothing
+func (s Sendable) Release() {
+	if s.release != nil {
+		s.release()
+	}
+}
+
 // Hands over how a file of this computer is checked before a feature sends it on to a person, such as a file a member of a room shares:
-// as the chat apps check the files a reply names for a chat
-func (r *Runner) Screening(check func(cfg *config.Config, path string) string) {
+// as the chat apps check the files a reply names for a chat, the check handing back the copy of the bytes it read
+func (r *Runner) Screening(check func(cfg *config.Config, path string) (Sendable, string)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.unsendable = check
 }
 
-// Refusal of a file of this computer being sent on to a person from the profile of the settings, by the check Screening handed over; empty
-// when it may be sent, and while no check was handed over
-func (r *Runner) Unsendable(cfg *config.Config, path string) string {
+// The file of this computer as it may be sent on to a person from the profile of the settings, by the check Screening handed over, and the
+// refusal when it may not. While no check was handed over the file is sent as it is, with nothing to let go
+func (r *Runner) Unsendable(cfg *config.Config, path string) (Sendable, string) {
 	r.mu.Lock()
 	check := r.unsendable
 	r.mu.Unlock()
 	if check == nil {
-		return ""
+		var size int64
+		if info, err := os.Stat(path); err == nil {
+			size = info.Size()
+		}
+		return Sent(path, filepath.Base(path), size, nil), ""
 	}
 	return check(cfg, path)
 }
 
-// Tells the person on the profile of the settings something in the app: the chat in front of a window on that profile shows it, else a
+// Tells the person on the profile of the settings something in the app: the session in front of a window on that profile shows it, else a
 // toast, and a window on another profile never does
 func (r *Runner) Tell(cfg *config.Config, text string) {
 	r.sessions.TellIn(cfg.Profile(), text)
 }
 
-// The session store of the settings, which the targets of sessions and the loops of chats look sessions up in
+// The session store of the settings, which the targets of sessions and the loops of sessions look sessions up in
 func (r *Runner) Store(cfg *config.Config) (sessions.Store, error) {
 	return r.sessions.Of(cfg)
 }

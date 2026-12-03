@@ -103,7 +103,8 @@ func (c *Config) Unresolved(setting Setting, value any) []Unresolved {
 					out = append(out, Unresolved{Reference: raw, Store: strings.TrimSpace(strings.SplitN(inner, ":", 2)[0])})
 				case setting.Supplies != nil && setting.Supplies.Has != nil && setting.Supplies.Has(c, name):
 				default:
-					if _, ok := c.LookupEnv(name); !ok {
+					// A blank variable stands for nothing either
+					if value, ok := c.LookupEnv(name); !ok || strings.TrimSpace(value) == "" {
 						out = append(out, Unresolved{Reference: raw, Name: name})
 					}
 				}
@@ -157,12 +158,12 @@ func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
 		if setting.Supplies != nil && setting.Supplies.Where != "" {
 			where = append(where, setting.Supplies.Where)
 		}
-		said = append(said, fmt.Sprintf("%s %s not set, so the text that names it is read as it is written. icebath looks for it in %s.",
-			strs.And(names), verb, strs.And(where)))
+		said = append(said, fmt.Sprintf("%s %s not set or blank.", strs.And(names), verb),
+			"icebath looks for it in "+strs.And(where)+".")
 	}
 	if len(stores) > 0 {
-		said = append(said, fmt.Sprintf("%s names a secret store that config.yaml can't read, so it is read as it is written. Refer to the "+
-			"variable the store sets as ${env:NAME} instead.", strs.And(stores)))
+		said = append(said, fmt.Sprintf("config.yaml can't read the secret store in %s.", strs.And(stores)),
+			"Write the variable the store sets as ${env:NAME} instead.")
 	}
 	return strings.Join(said, " ")
 }

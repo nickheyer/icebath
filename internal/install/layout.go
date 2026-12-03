@@ -54,7 +54,7 @@ func Bin(system bool) string {
 	return filepath.Join(home, ".local", "bin")
 }
 
-// Login script the install script makes for an install for everyone of a computer whose PATH lacks /usr/local/bin, holding the marked
+// Startup script the install script makes for an install for everyone of a computer whose PATH lacks /usr/local/bin, holding the marked
 // line that puts it there
 const ProfileScript = "/etc/profile.d/icebath.sh"
 

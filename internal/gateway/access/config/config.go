@@ -112,6 +112,8 @@ const (
 	RuleModel    = "model"
 	// Whether the agent may leave a message of the chat without a reply: May or MayNot, else as the rules of every chat say
 	RuleSilence = "silence"
+	// RuleWritable lists the folders the chat's sessions change without asking, besides the session's folder.
+	RuleWritable = "writable"
 )
 
 // Who may write in direct chats
@@ -155,9 +157,11 @@ const (
 const (
 	May    = "allow"
 	MayNot = "deny"
+	// Unnamed lets a message without the bot's name go unanswered.
+	Unnamed = "unnamed"
 )
 
-// What a declined stranger is told when the profile set no words of its own
+// DefaultDecline is the default decline message.
 const DefaultDecline = "Hi! I only answer the people I was set up for, so I can't help you here. Sorry!"
 
 // Defaults of the settings, which the engine falls back to for a value that is no number: how long a pairing code is good for, the

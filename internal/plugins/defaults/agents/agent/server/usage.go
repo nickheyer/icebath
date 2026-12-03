@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -43,9 +42,9 @@ const latencies = 10
 
 // Records the tokens a call of the session took and what they cost, by the route it ran on and the task it ran for, none for the main
 // model's own calls
-func (a *Agent) record(r *run, route provider.Route, task string, usage *provider.Usage, took time.Duration) {
+func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *provider.Usage, took time.Duration) {
 	calls := int64(1)
-	// A call of the session's own turn the voice chat model runs is kept under that task, while it counts as the session's
+	// A call of the session's own turn the voice mode model runs is kept under that task, while it counts as the session's
 	tag := task
 	if tag == "" {
 		tag = r.routeTask()
@@ -217,7 +216,7 @@ func (a *Agent) usageLines(r *run, session *sessionsv1.Session) string {
 	}
 	if s.prompt > 0 {
 		line := fmt.Sprintf("- **Context** %s tokens at the last call", strs.Thousands(s.prompt))
-		if _, route, err := a.current(r); err == nil {
+		if _, route, err := a.currentBy(r, a.viewing(r)); err == nil {
 			if window := int64(a.window(a.ctx, a.settings(r), route)); window > 0 {
 				line = fmt.Sprintf("- **Context** %s of %s tokens at the last call, %.0f%% full", strs.Thousands(s.prompt), strs.Thousands(window),
 					100*float64(s.prompt)/float64(window))
@@ -271,9 +270,9 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 		return "", errors.New("Usage: /usage [reset [--force]]")
 	}
 	settings := a.settings(r)
-	_, route, routeErr := a.current(r)
+	_, route, routeErr := a.step(ctx, r)
 	if len(words) > 0 {
-		spec, _ := a.providers.Spec(route.Spec)
+		spec, _ := a.providers.RouteSpec(route)
 		if routeErr != nil || spec.ResetUsage == nil {
 			return "", errors.New("Only ChatGPT or Codex subscriptions have banked usage resets. Switch to one with /model first.")
 		}
@@ -370,8 +369,8 @@ func (a *Agent) modelInfo(settings *config.Config, route provider.Route) string 
 	info, known := a.models.Host().Info(settings, route)
 	if window := a.window(a.ctx, settings, route); window > 0 {
 		fmt.Fprintf(&out, "\nContext window: %s tokens", strs.Thousands(int64(window)))
-		if pinned := settings.GetInt(agentconfig.ContextLength); pinned > 0 {
-			out.WriteString(", as you set it with /settings context window")
+		if _, set := a.models.Host().WindowSet(settings, route); set {
+			out.WriteString(", as you set it in the model limits of /providers")
 		}
 	}
 	if known && info.MaxOutput > 0 {
@@ -395,7 +394,7 @@ func (a *Agent) RefreshModels(ctx context.Context, id string) error {
 	settings := a.settings(r)
 	host := a.models.Host()
 	host.RefreshCatalogs(settings)
-	if _, route, err := a.current(r); err == nil {
+	if _, route, err := a.step(ctx, r); err == nil {
 		host.Catalog(ctx, settings, route, true)
 	}
 	return nil

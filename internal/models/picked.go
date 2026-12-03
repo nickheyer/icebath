@@ -76,7 +76,7 @@ func (m *Models) picks(cfg *config.Config, where, key string, value any, named s
 		}
 	case []any, []string:
 		for _, item := range cast.ToStringSlice(held) {
-			own, model := providerconfig.Split(item)
+			own, model := providerconfig.Split(item, func(id string) bool { _, ok := m.providers.Instance(cfg, id); return ok })
 			if model != "" {
 				out = append(out, Picked{Where: where, Key: key, Route: m.landing(cfg, own, model)})
 			}

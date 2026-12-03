@@ -65,7 +65,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 // What the server of the provider holds now, asked within the report's deadline
 func (r report) holding(ctx context.Context, cfg *config.Config, instance provider.Instance) status.Row {
 	row := status.Row{Label: instance.Label() + " holds"}
-	route, err := r.credentials.Route(instance, "")
+	route, err := r.credentials.Route(ctx, instance, "", nil)
 	if err != nil {
 		row.Value, row.Mark, row.Notes = "Can't be asked", status.Bad, []string{strs.Full(err.Error())}
 		return row

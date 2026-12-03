@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   contract TEXT NOT NULL DEFAULT 'local-only',
   scheduled_until INTEGER,
   role TEXT NOT NULL DEFAULT '',
-  project TEXT NOT NULL DEFAULT ''
+  project TEXT NOT NULL DEFAULT '',
+  writable TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS task_links (
   parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

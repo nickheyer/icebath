@@ -19,6 +19,15 @@ func sources() []config.Option {
 	return out
 }
 
+// sourceNames returns every ticker source's name, in the order they are asked.
+func sourceNames() []string {
+	var out []string
+	for _, source := range feeds.Sources {
+		out = append(out, source.Name)
+	}
+	return out
+}
+
 // Variable each source's key is read from where none is written
 var keyVariables = map[string]string{feeds.SourceTwelveData: "TWELVE_DATA_API_KEY", feeds.SourceFinnhub: "FINNHUB_API_KEY",
 	feeds.SourceAlphaVantage: "ALPHA_VANTAGE_API_KEY"}
@@ -31,7 +40,7 @@ func perSource() []config.Setting {
 		switch {
 		case source.KeyAt != "":
 			out = append(out, config.Setting{Key: SourceKey(source.Name), Title: source.Title + " key", Secret: true, Default: "",
-				About: "Your key of " + source.Title + ", which gives the ticker prices of stocks.", Zero: "Needs a key",
+				About: "Your key of " + source.Title + ", which gives the ticker prices of stocks.", Empty: true,
 				Help: "Free at " + source.KeyAt + ". The terms say " + `"` + source.Terms.Quoted + `".`,
 				Env:  []string{keyVariables[source.Name]}})
 		case !source.Terms.Allowed:
@@ -51,7 +60,7 @@ func Register(cfg *config.Config) {
 			Help: "Open-Meteo learns the place you name. The free service is for non-commercial use only, a key of a paid plan covers " +
 				"the rest. Show the widget with /weather.", Default: false},
 		{Key: Place, Title: "Weather place", About: "The place the weather widget shows when /weather names none.", Default: "",
-			Zero: "None set"},
+			Empty: true},
 		{Key: Locate, Title: "Locate by address", About: "Ask ipwho.is where this computer is when no place is named.",
 			Help: "ipwho.is learns the address this computer reaches it from.", Default: false, Advanced: true},
 		{Key: Units, Title: "Weather units", About: "Whether the weather is told in Celsius or in Fahrenheit.", Default: Metric,
@@ -63,17 +72,16 @@ func Register(cfg *config.Config) {
 			Help:    "At least 5 minutes, which keeps far under the 10,000 questions a day Open-Meteo's free service takes.",
 			Default: 15 * time.Minute, Unit: time.Minute, Min: config.Bound(WeatherFloor), Advanced: true},
 		{Key: WeatherKey, Title: "Open-Meteo key", About: "Your key of a paid plan of Open-Meteo, for use beyond the free service.",
-			Help: "Plans at https://open-meteo.com/en/pricing. With a key set the weather is asked at customer-api.open-meteo.com.",
-			Zero: "Free service", Default: "", Secret: true, Env: []string{"OPEN_METEO_API_KEY"}, Advanced: true},
+			Help:  "Plans at https://open-meteo.com/en/pricing. With a key set the weather is asked at customer-api.open-meteo.com.",
+			Empty: true, Default: "", Secret: true, Env: []string{"OPEN_METEO_API_KEY"}, Advanced: true},
 		{Key: TickerOn, Title: "Ticker", About: "Let the ticker widget ask services for the prices of the symbols you name.",
-			Help: "Coinbase gives crypto pairs such as BTC-USD with no key. Prices of stocks need a free key of Twelve Data, Finnhub or " +
+			Help: "Coinbase gives crypto pairs with no key. Prices of stocks need a free key of Twelve Data, Finnhub or " +
 				"Alpha Vantage, set below. Show the widget with /ticker.", Default: false},
-		{Key: Symbols, Title: "Ticker symbols", About: "The symbols the ticker shows when /ticker names none, such as AAPL or BTC-USD.",
-			Default: []string{}, Zero: "None set"},
+		{Key: Symbols, Title: "Ticker symbols", About: "The symbols the ticker shows when /ticker names none.",
+			Default: []string{}, Empty: true},
 		{Key: Sources, Title: "Ticker sources", About: "The services asked for prices, in turn, until one has the symbol.",
-			Help: "One with no key set, or whose terms forbid programs and that is not switched on below, is passed over. Left as it is, " +
-				"they are asked in the order listed.",
-			Default: []string{}, Zero: "Every source", Ordered: true, Options: sources},
+			Help:    "One with no key set, or whose terms forbid programs and that is not switched on below, is passed over.",
+			Default: sourceNames(), Ordered: true, Options: sources},
 		{Key: TickerEvery, Title: "Ticker refresh", About: "How often the prices are asked for again while the widget shows.",
 			Help:    "A source with a free allowance is asked less often where the symbols would spend it, as long as the allowance needs.",
 			Default: time.Minute, Min: config.Bound(15 * time.Second), Advanced: true},
@@ -81,7 +89,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Title:    "Widgets",
-		About:    "The weather and the ticker beside the chat",
+		About:    "The weather and the ticker beside the window",
 		Group:    config.GroupApp,
 		Order:    32,
 		Settings: append(settings, perSource()...),

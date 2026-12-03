@@ -215,6 +215,8 @@ type Extensions struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// roused wakes the update loop on an install, a removal, a settings change or a project's extensions starting
+	roused chan struct{}
 }
 
 type guestKey struct{ profile, name string }
@@ -226,7 +228,8 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &Extensions{config: cfg, tools: toolset, skills: sk, sessions: stores, terminal: tm, packages: pk, guests: map[guestKey]*Guest{},
 		caches: map[string]*Cache{}, reviews: map[string]*review{}, updates: map[guestKey]Available{}, attended: map[string]bool{},
-		busy: map[string]int{}, askers: map[*config.Config]int{}, listeners: map[int]func(profile string){}, ctx: ctx, cancel: cancel}
+		busy: map[string]int{}, askers: map[*config.Config]int{}, listeners: map[int]func(profile string){}, ctx: ctx, cancel: cancel,
+		roused: make(chan struct{}, 1)}
 	h.Registry.host = h
 	h.Registry.Register(Parts{Take: own})
 	cfg.Register(sections{host: h})
@@ -388,7 +391,7 @@ func (h *Extensions) Delete(profile string) error {
 }
 
 // Moves the updates found for a profile's extensions to its new name once its folder moved; its extensions start again under that name
-func (h *Extensions) Rename(old, renamed string) error {
+func (h *Extensions) Move(old, renamed string) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for key, available := range h.updates {
@@ -397,7 +400,7 @@ func (h *Extensions) Rename(old, renamed string) error {
 			h.updates[guestKey{renamed, key.name}] = available
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Stops one extension of a profile, which starts again the next time it is needed

@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/vault"
 )
 
-// Names of the browser tools, which the views of the chat name too
+// Names of the browser tools, which the views in a window name too
 const (
 	Exec   = "browser_exec"
 	CDP    = "browser_cdp"
@@ -139,7 +139,7 @@ func (r *registrant) Tools() []tools.Def {
 			Name:    Vault,
 			Toolset: "browser",
 			Title:   "Autofill",
-			About:   "Fill your saved logins, codes and cards into a web page",
+			About:   "Fill your saved accounts, codes and cards into a web page",
 			Group:   "Browser",
 			Icon:    tools.IconWrite,
 			Subject: "action",
@@ -180,9 +180,9 @@ func (r *registrant) Stop(name string) error {
 }
 
 // Keeps scrubbing the values the vault filled for a renamed profile under its new name
-func (r *registrant) Rename(old, renamed string) error {
+func (r *registrant) Move(old, renamed string) ([]string, error) {
 	redact.Rename(old, renamed)
-	return nil
+	return nil, nil
 }
 
 // Closes every browser this process started and reaps what crashed runs left, as icebath stops

@@ -51,8 +51,10 @@ func (t *Terminal) Places(cfg *config.Config, dir string) []Place {
 // lets a slow probe take an answer a few seconds old, as the page's own reads do; a person's own act asks for real
 func (t *Terminal) Place(cfg *config.Config, backend Backend, dir string, recent bool) Place {
 	place := Place{Backend: backend, Selected: backend.Name == t.Chosen(cfg), State: Ready}
-	var err error
+	// A setting that holds a value it can't take keeps the place from being ready, and its refusal says why
+	err := unusable(cfg, backend)
 	switch {
+	case err != nil:
 	case backend.Doctor != nil:
 		place.Checks, err = backend.Doctor(cfg, dir, recent)
 	case backend.Check != nil:
@@ -135,6 +137,10 @@ func (t *Terminal) Prepare(ctx context.Context, cfg *config.Config, name, dir st
 	backend, ok := t.Named(cfg, name)
 	if !ok {
 		return fmt.Errorf("icebath has no place to run commands named %q. The places are %s.", name, t.titles(cfg))
+	}
+	// An image or target the settings can't take is refused before anything is built for its default
+	if err := unusable(cfg, backend); err != nil {
+		return err
 	}
 	if backend.Prepare == nil {
 		say(backend.Title + " needs nothing set up first. Commands run there as soon as you choose it.")

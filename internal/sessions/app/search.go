@@ -53,6 +53,8 @@ func searchScreen(service sessionsv1connect.SessionServiceClient, toolset toolsv
 			{ID: "search.order", Context: searchContext, Label: "order", Doc: "Order the matches by relevance, newest first or oldest first",
 				Default: []string{"ctrl+o"}},
 			{ID: "search.more", Context: searchContext, Label: "more", Doc: "Show the next matches under those shown", Default: []string{"ctrl+l"}},
+			{ID: "search.clone", Context: searchContext, Label: "clone", Doc: "Clone the session of the match into a new session of this terminal",
+				Default: []string{"ctrl+t"}},
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, words := profile.Split(argument)
@@ -74,6 +76,8 @@ type search struct {
 	hub               *cards.Hub
 	list              *cards.List
 	hits              []*sessionsv1.Hit
+	// Process that runs the session of each match, as the session store names it, read with each page of matches
+	owners map[string]*tui.Owner
 	// Order of the matches, one of searchOrders
 	order int
 	// Words of the last search asked, so an answer to older words is dropped, and a count of searches asked the wait reads
@@ -89,13 +93,19 @@ type search struct {
 	// made at: a match of today shows its time, one of another day its date
 	changes int
 	made    struct {
-		ok      bool
-		changes int
-		look    theme.ID
-		day     int
-		rows    [][]string
-		snips   []string
+		ok       bool
+		changes  int
+		sessions uint64
+		look     theme.ID
+		day      int
+		rows     [][]string
+		snips    []string
 	}
+}
+
+// Who runs the session of the match when this terminal may not write it, empty when it may
+func (s *search) runBy(hit *sessionsv1.Hit) string {
+	return s.kit.RunBy(hit.GetSessionId(), s.owners[hit.GetSessionId()])
 }
 
 func (s *search) open(words string) tea.Cmd {
@@ -113,7 +123,6 @@ func (s *search) open(words string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     true,
-		Search:  "Search the sessions",
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows:    s.rows,
 		// A match was found by the server for the words typed, so each row holds them
@@ -136,7 +145,11 @@ func (s *search) open(words string) tea.Cmd {
 					who = title + " gave this back"
 				}
 			}
-			return []string{who + " in " + s.title(hit) + ".", snippet}
+			lines := []string{who + " in " + s.title(hit) + ".", snippet}
+			if said := s.runBy(hit); said != "" {
+				lines = append(lines, render.Warm(said+" You can view it or clone it.", s.kit.Env.Theme))
+			}
+			return lines
 		},
 		Empty: func() string {
 			switch {
@@ -165,13 +178,18 @@ func (s *search) open(words string) tea.Cmd {
 			if i < 0 || i >= len(s.hits) {
 				return hints
 			}
-			return append([]wm.Hint{{Action: "hub.use", Label: "open"}}, hints...)
+			if s.runBy(s.hits[i]) != "" {
+				return append([]wm.Hint{{Action: "hub.use", Label: "view"}, {Action: "search.clone"}}, hints...)
+			}
+			return append([]wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "search.clone"}}, hints...)
 		},
 		Free: map[string]bool{"search.order": true, "search.more": true},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				open, _ := s.kit.Slash("/resume " + profile.Join(cmp.Or(s.searched, s.profile), s.hits[i].GetSessionId()))
-				return tea.Batch(s.hub.Leave(), open)
+				return tea.Batch(s.hub.Leave(), s.kit.OpenSession(cmp.Or(s.searched, s.profile), s.hits[i].GetSessionId()))
+			},
+			"search.clone": func(_ *cards.List, i int) tea.Cmd {
+				return tea.Batch(s.hub.Leave(), s.kit.CloneSession(cmp.Or(s.searched, s.profile), s.hits[i].GetSessionId()))
 			},
 			"search.order": func(l *cards.List, _ int) tea.Cmd {
 				s.order = (s.order + 1) % len(searchOrders)
@@ -188,8 +206,11 @@ func (s *search) open(words string) tea.Cmd {
 	})
 	s.list.ToggleDetail()
 	s.hub = s.kit.Hub(Search, s.list)
+	// Who runs each session follows what the server runs while the dialog shows
+	unwatch := s.kit.WatchSessions(func() tea.Cmd { return s.kit.WM.Touch(s.hub) })
 	// A search still running once the dialog closed is stopped, and its answer dropped
 	s.hub.OnClose(func() tea.Cmd {
+		unwatch()
 		s.gen.Add(1)
 		s.end()
 		return nil
@@ -232,7 +253,7 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 		return nil
 	}
 	s.busy = true
-	s.hub.Busy("Searching…")
+	s.hub.Busy("Searching...")
 	sort := searchOrders[s.order].sort
 	titled := s.titles != nil
 	ctx, stop := context.WithCancel(s.kit.Env.Ctx)
@@ -250,9 +271,16 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 				}
 			}
 		}
+		owners := Owners(ctx, s.service, response.GetProfile(), response.GetHits(), (*sessionsv1.Hit).GetSessionId)
 		return func() tea.Cmd {
 			if titles != nil && s.titles == nil {
 				s.titles = titles
+			}
+			if s.owners == nil {
+				s.owners = map[string]*tui.Owner{}
+			}
+			for id, owner := range owners {
+				s.owners[id] = owner
 			}
 			if query != s.asked || s.gen.Load() != gen {
 				return nil
@@ -292,18 +320,55 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 // Rows of the matches, made again only once the matches, the look or the day changed
 func (s *search) rows() [][]string {
 	t := s.kit.Env.Theme
-	day := dayOf(time.Now())
+	day, sessions := dayOf(time.Now()), s.kit.SessionsVersion()
 	m := &s.made
-	if m.ok && m.changes == s.changes && m.look == t.ID() && m.day == day {
+	if m.ok && m.changes == s.changes && m.sessions == sessions && m.look == t.ID() && m.day == day {
 		return m.rows
 	}
 	rows, snips := make([][]string, len(s.hits)), make([]string, len(s.hits))
 	for i, hit := range s.hits {
 		snips[i] = Snippet(hit.GetSnippet(), t)
-		rows[i] = []string{render.When(hit.GetTime().AsTime()), s.title(hit), snips[i]}
+		title := s.title(hit)
+		if runner := s.kit.Runner(hit.GetSessionId(), s.owners[hit.GetSessionId()]); runner != "" {
+			title += render.Dim(", "+runner, t)
+		}
+		rows[i] = []string{render.When(hit.GetTime().AsTime()), title, snips[i]}
 	}
-	m.ok, m.changes, m.look, m.day, m.rows, m.snips = true, s.changes, t.ID(), day, rows, snips
+	m.ok, m.changes, m.sessions, m.look, m.day, m.rows, m.snips = true, s.changes, sessions, t.ID(), day, rows, snips
 	return rows
+}
+
+// Processes that run the sessions of the things given, by session id, as the session store names them: read in one list of the
+// profile, none for a store that can't be read. Run off the UI loop
+func Owners[T any](ctx context.Context, service sessionsv1connect.SessionServiceClient, name string, things []T,
+	id func(T) string) map[string]*tui.Owner {
+	var ids []string
+	for _, thing := range things {
+		if at := id(thing); at != "" && !slices.Contains(ids, at) {
+			ids = append(ids, at)
+		}
+	}
+	owners := map[string]*tui.Owner{}
+	if len(ids) == 0 {
+		return owners
+	}
+	listed, err := service.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: ids, Profile: name, IncludeArchived: true,
+		IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true}})
+	if err != nil {
+		return owners
+	}
+	for _, session := range listed.GetSessions() {
+		owners[session.GetId()] = OwnerOf(session.GetOwner())
+	}
+	return owners
+}
+
+// The process that runs a session as the kit names it, nil for none
+func OwnerOf(owner *sessionsv1.Owner) *tui.Owner {
+	if owner.GetProcess() == "" {
+		return nil
+	}
+	return &tui.Owner{Process: owner.GetProcess(), Pid: owner.GetPid(), Purpose: owner.GetPurpose(), Host: owner.GetHost(), Here: owner.GetHere()}
 }
 
 // Title of the session a match is in, its id for one with none

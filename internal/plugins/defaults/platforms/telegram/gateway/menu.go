@@ -15,10 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most commands Telegram lists in the menu of a bot, the longest name and description of one there, how many inline answers one page
-// holds and how many characters the description of one, and how many seconds Telegram keeps the answers to the same words
+// Telegram's limits on a menu command's name and description, on inline answers and their descriptions, and on kept answers
 const (
-	menuMost     = 100
 	commandName  = 32
 	commandAbout = 256
 	inlinePage   = 50
@@ -85,7 +83,7 @@ func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) 
 		out = append(out, listing{Command: name, Description: about})
 	}
 	slices.SortStableFunc(out, func(x, y listing) int { return cmp.Compare(rank(x.Command), rank(y.Command)) })
-	return out[:min(len(out), max(1, min(cfg.GetInt(telegramconfig.MenuSize), menuMost)))], spelled
+	return out[:min(len(out), cfg.GetInt(telegramconfig.MenuSize))], spelled
 }
 
 // Lists the commands a person may run in the menu of the bot under the slash, in every chat, in chats of one person and in groups. A

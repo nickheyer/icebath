@@ -30,9 +30,6 @@ var (
 // Most characters of one snippet's output put in place
 const snippetOutput = 4000
 
-// Longest a shell snippet runs while the setting gives no length
-const snippetTimeout = 10 * time.Second
-
 // The skill's folder, the session id and the interpreter of the skill's Python set in place of their variables, a variable with no value
 // left as it is
 func substitute(content, dir, session, python string) string {
@@ -62,11 +59,7 @@ func (s *Scope) preprocess(ctx context.Context, content, dir, python string) str
 		content = substitute(content, dir, s.Session, python)
 	}
 	if s.Config.GetBool(skillsconfig.InlineShell) && !s.community(dir) {
-		timeout := s.Config.GetDuration(skillsconfig.InlineShellTimeout)
-		if timeout <= 0 {
-			timeout = snippetTimeout
-		}
-		content = s.expand(ctx, content, dir, timeout)
+		content = s.expand(ctx, content, dir, s.Config.GetDuration(skillsconfig.InlineShellTimeout))
 	}
 	return content
 }

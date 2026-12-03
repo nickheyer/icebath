@@ -16,11 +16,11 @@ import (
 type Shell string
 
 const (
-	// bash, which reads .bashrc when it is interactive and the first of .bash_profile, .bash_login and .profile at a login
+	// bash, which reads .bashrc when it is interactive and the first of .bash_profile, .bash_login and .profile at sign-in
 	Bash Shell = "bash"
 	// zsh, which reads its files in ZDOTDIR when that names a folder, else in the home
 	Zsh Shell = "zsh"
-	// The POSIX shells sh, dash, ash and ksh, which read .profile at a login, as display managers do
+	// The POSIX shells sh, dash, ash and ksh, which read .profile at sign-in, as display managers do
 	Sh   Shell = "sh"
 	Fish Shell = "fish"
 	Nu   Shell = "nu"
@@ -33,7 +33,7 @@ const (
 // Every family, in the order a report lists them
 var Shells = []Shell{Bash, Zsh, Sh, Fish, Nu, Csh, Pwsh}
 
-// Family of a shell program by its name, such as bash of /bin/bash or -zsh of a login; empty for a program that is no shell icebath knows
+// Family of a shell program by its name, such as bash of /bin/bash or -zsh of a login shell; empty for a program that is no shell icebath knows
 func ShellOf(program string) Shell {
 	name := strings.ToLower(strings.TrimPrefix(filepath.Base(strings.TrimSpace(program)), "-"))
 	switch strings.TrimSuffix(name, ".exe") {
@@ -207,7 +207,7 @@ func (s Shell) Targets(home string) []string {
 }
 
 // Whether the person uses the family: it is their login shell, or a startup file of it, or the folder of its configuration, is there.
-// The POSIX shells always are, as logins and display managers read .profile
+// The POSIX shells always are, as login shells and display managers read .profile
 func (s Shell) Used(home, login string) bool {
 	if s == Sh || ShellOf(login) == s {
 		return true

@@ -61,7 +61,7 @@ func window() config.Sections {
 				Help:    "Automatic sends it over SSH and outside tmux or screen, where the terminal is the only clipboard there is.",
 				Default: CopyAuto, Env: []string{"ICEBATH_TUI_FORCE_OSC52"}, Advanced: true, Options: config.Options(
 					config.Option{Value: CopyAuto, Title: "Automatic", About: "As the connection and the terminal suggest"},
-					config.Option{Value: CopyAlways, Title: "Always", About: "Every copy, whatever the connection"},
+					config.Option{Value: CopyAlways, Title: "Always"},
 					config.Option{Value: CopyNever, Title: "Never", About: "The clipboard tool of this computer alone"},
 				)},
 			{Key: StartupWait, Title: "Server wait", About: "How long the window waits for the server it is set to use as it opens.",
@@ -71,16 +71,16 @@ func window() config.Sections {
 			{Key: RequestWait, Title: "Answer wait", About: "How long the window waits for the server to answer a request.",
 				Help: "Then it offers to ask again. An install, a download, a backup and other long work wait as long as they take, and a " +
 					"live view the server stopped answering connects again. At least 5 seconds.",
-				Default: 2 * time.Minute, Zero: "No limit", Min: config.Bound(0), Unit: time.Millisecond,
+				Default: 2 * time.Minute, Empty: true, Min: config.Bound(0), Unit: time.Millisecond,
 				Env: []string{"ICEBATH_TUI_RPC_TIMEOUT_MS"}, Advanced: true},
 			{Key: UTF8, Title: "Windows UTF-8", About: "Switch the console of Windows to UTF-8 text as icebath starts.",
 				Help: "Off keeps the code page the console had. It is put back as icebath ends.", Default: true,
 				Env: []string{UTF8Variable}, Apply: config.Restart, Advanced: true},
-			{Key: TerminalTitle, Title: "Terminal title", About: "Name the terminal's window and tab after the chat in front.",
-				Help: "A mark of whether the chat waits on you or works, then the chat's title, model and project. Your terminal's own " +
-					"title comes back as icebath ends.",
+			{Key: TerminalTitle, Title: "Terminal title", About: "Name the terminal tab after the session in front.",
+				Help: "Shows whether the session is working or waiting for you, then its title, model and project. The old title comes " +
+					"back when icebath quits.",
 				Default: true},
-			{Key: TerminalStatus, Title: "Terminal status", About: "Tell the terminal whether the chat in front works or waits on you.",
+			{Key: TerminalStatus, Title: "Terminal status", About: "Tell the terminal whether the session in front is working or waiting for you.",
 				Help: "Sent by the Program Status Protocol, which the terminal may show on the tab. A terminal that does not know it lets it " +
 					"pass.",
 				Default: true},
@@ -89,7 +89,7 @@ func window() config.Sections {
 				Default: tui.NotifyAll, Options: config.Options(
 					config.Option{Value: tui.NotifyAll, Title: "Replies and waits", About: "As a reply ends, and as the agent waits on you"},
 					config.Option{Value: tui.NotifyWaiting, Title: "Waits alone", About: "As the agent waits for your approval or answer"},
-					config.Option{Value: tui.NotifyOff, Title: "Off", About: "None"},
+					config.Option{Value: tui.NotifyOff, Title: "Off"},
 				)},
 		},
 	}}

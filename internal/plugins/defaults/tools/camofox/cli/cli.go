@@ -9,7 +9,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	camofoxv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1/camofoxv1connect"
 )
@@ -118,7 +117,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Profile a command acts for: the one its --profile names, else the one -p picked for icebath, else the one in use
-func named(cmd *cobra.Command, flag string) string {
-	return cmp.Or(flag, picked.Picked(cmd.Context()))
+// Profile a command acts for: the one its --profile names, else none, which the server takes as the profile of the window the command
+// comes from, the one -p picked
+func named(_ *cobra.Command, flag string) string {
+	return flag
 }

@@ -14,6 +14,8 @@ import (
 type tappedInput struct {
 	*os.File
 	scan colorScan
+	// ended learns that a read failed or hit the input's end, as a vanished terminal causes.
+	ended func(error)
 }
 
 func (t *tappedInput) Read(b []byte) (int, error) {
@@ -21,11 +23,15 @@ func (t *tappedInput) Read(b []byte) (int, error) {
 	if n > 0 {
 		t.scan.scan(b[:n])
 	}
+	if err != nil && t.ended != nil {
+		t.ended(err)
+	}
 	return n, err
 }
 
-// The input Bubble Tea reads, with the answers of a color handed to the program as they pass, and true: the program takes those in place
-// of Bubble Tea's own
-func tapped(in *os.File, send func(tea.Msg)) (io.Reader, bool) {
-	return &tappedInput{File: in, scan: colorScan{send: send}}, true
+// tapped returns the input Bubble Tea reads, with color answers handed to the program as they pass.
+// True says the program takes those answers instead of Bubble Tea.
+// Ended learns that a read failed or hit the input's end.
+func tapped(in *os.File, send func(tea.Msg), ended func(error)) (io.Reader, bool) {
+	return &tappedInput{File: in, scan: colorScan{send: send}, ended: ended}, true
 }

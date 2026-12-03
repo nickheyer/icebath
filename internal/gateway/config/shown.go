@@ -18,33 +18,26 @@ func Every(leaf string) string {
 	return Display(EveryName, leaf)
 }
 
-// Value of the leaf of how the chats of the app of the name show the work on a reply: the value given the app itself, in its section, by
-// its variable or by a pin, else the one given every chat app, else the default of the app; nil where the section of the app has no such
-// setting, as an app without the words of Has.Words has none for them
+// Shown returns the leaf's value in force for the app, its setting following the every-app one.
+// It is nil where the app's section has no such setting.
 func Shown(cfg *config.Config, name, leaf string) any {
-	return shown(cfg, name, leaf, cfg.Get)
-}
-
-// The leaf as Shown has it, as the person wrote it: each reference to a variable kept in its place, as what is said to a person reads it
-func ShownWritten(cfg *config.Config, name, leaf string) any {
-	return shown(cfg, name, leaf, cfg.Written)
-}
-
-// The leaf as Shown has it, read the way read reads a key
-func shown(cfg *config.Config, name, leaf string, read func(string) any) any {
 	_, own, known := cfg.Setting(Display(name, leaf))
 	if !known {
 		return nil
 	}
-	if source, _ := cfg.Source(own); source != config.FromDefault {
-		return read(own.Key)
+	return cfg.Get(own.Key)
+}
+
+// ShownWritten returns the written value of the setting that Shown reads.
+func ShownWritten(cfg *config.Config, name, leaf string) any {
+	_, own, known := cfg.Setting(Display(name, leaf))
+	if !known {
+		return nil
 	}
-	if _, every, ok := cfg.Setting(Every(leaf)); ok {
-		if source, _ := cfg.Source(every); source != config.FromDefault {
-			return read(every.Key)
-		}
+	if _, tag := cfg.Followed(own, cfg.Raw(own.Key)); tag != "" {
+		return cfg.Written(own.Follows)
 	}
-	return read(own.Key)
+	return cfg.Written(own.Key)
 }
 
 // The leaf as Shown has it, of a setting that is on or off; unset where the app has no such setting

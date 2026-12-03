@@ -29,9 +29,9 @@ func Register(cfg *config.Config, services *generation.Generation) {
 		Order: 30,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Shown", About: "Show a small animated companion that reacts to the agent's work.",
-				Help: "It sits beside the chat in view, and gives way when the window is too small for it.", Default: false, Slash: "pet"},
-			{Key: Chosen, Title: "Which one", About: "Which installed pet is shown.", Zero: "First installed pet", Default: "",
-				Picks: PickPet, Slash: "pet"},
+				Help: "It sits beside the window in view, and gives way when the terminal is too small for it.", Default: false, Slash: "pet"},
+			{Key: Chosen, Title: "Which one", About: "Which installed pet is shown.", Help: "Empty shows the first pet installed.", Empty: true,
+				Default: "", Picks: PickPet, Slash: "pet"},
 			{Key: Drawing, Title: "Drawn with", About: "How the pet is drawn in your terminal.",
 				Help: "Automatic asks the terminal what it can draw and takes the best of it.", Default: DrawAuto, Slash: "pet",
 				Options: config.Options(
@@ -45,10 +45,10 @@ func Register(cfg *config.Config, services *generation.Generation) {
 			{Key: Size, Title: "Size", About: "How large the pet is drawn: 1 is the size it was made at, 0.5 is half of that.", Default: pet.DefaultScale,
 				Counts: "times", Least: config.Num(pet.MinScale), Most: config.Num(pet.MaxScale), Slash: "pet"},
 			{Key: Width, Title: "Text width", About: "How many columns the pet takes when it is drawn in text blocks.",
-				Default: 0, Zero: "From the size", Counts: "columns", Least: config.Num(0), Advanced: true},
+				Help: "Empty works the width out from Size.", Default: 0, Empty: true, Counts: "columns", Least: config.Num(1), Advanced: true},
 			{Key: Sleep, Title: "Sleeps after", About: "How long nothing happens before the pet falls asleep.",
-				Help: "Asleep, it stays still and draws nothing until something happens.", Default: 10 * time.Minute, Unit: time.Minute,
-				Zero: "Never", Min: config.Bound(0), Advanced: true},
+				Help: "Asleep, it stays still and draws nothing until something happens.", Default: DefaultSleep, Unit: time.Minute,
+				Empty: true, Min: config.Bound(time.Minute), Advanced: true},
 			{Key: Look, Title: "Looks around", About: "The pet turns toward the pointer and toward what happens in the window.",
 				Help: "Only pets drawn looking every way can, as a tenth of the pets of petdex are. Off, it keeps to its own moves.", Default: true,
 				Slash: "pet"},
@@ -63,9 +63,10 @@ func Register(cfg *config.Config, services *generation.Generation) {
 		About:  "How /hatch draws a pet from what you describe",
 		Settings: []config.Setting{
 			{Key: HatchService, Title: "Image service", About: "The service that draws the pets you hatch.",
-				Help: "It must take a picture to draw from, as OpenAI and OpenRouter do. Automatic uses the service of /images.", Default: "",
+				Help:    "It must take a picture to draw from, as OpenAI and OpenRouter do. Left empty, hatching uses the service of /images.",
+				Default: "", Empty: true,
 				OptionsOf: func(values *config.Config) []config.Option {
-					out := []config.Option{{Value: "", Title: "Automatic", About: "The image service set up in /images"}}
+					var out []config.Option
 					for _, service := range services.Making(values, generation.Image) {
 						out = append(out, config.Option{Value: service.Name, Title: service.Title, About: service.About(generation.Image)})
 					}
@@ -76,7 +77,7 @@ func Register(cfg *config.Config, services *generation.Generation) {
 				Help: "Each look is one more image the service draws, and charges for.", Default: 1, Counts: "looks",
 				Least: config.Num(1), Most: config.Num(MostLooks)},
 			{Key: HatchLooking, Title: "Looking around", About: "Draw the pet looking every way too, so it can turn toward the pointer.",
-				Help: "It is one more row of poses: one more image the service draws, three at most if it comes out wrong.", Default: true},
+				Help: "It is one more row of poses: one more image the service draws, three at most if it comes out wrong.", Default: false},
 		},
 	}})
 }

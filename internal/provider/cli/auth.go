@@ -17,9 +17,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
-	picked "github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
@@ -37,25 +37,6 @@ var aliases = map[string]string{"or": "openrouter", "open-router": "openrouter",
 
 // Kinds that sign in with OAuth through a sibling kind, which stores the account
 var siblings = map[string]string{"xai": "xai-oauth", "minimax": "minimax-oauth", "minimax-cn": "minimax-oauth", "openai-api": "openai-codex"}
-
-// Strategies of a rotation as the interactive menu offers them: the value, its title and what it does
-var strategies = func() [][3]string {
-	var out [][3]string
-	for _, option := range providerconfig.Strategies() {
-		out = append(out, [3]string{fmt.Sprint(option.Value), option.Title, option.About})
-	}
-	return out
-}()
-
-// Title of a rotation order as the settings screen shows it
-func strategyTitle(value string) string {
-	for _, s := range strategies {
-		if s[0] == value {
-			return s[1]
-		}
-	}
-	return value
-}
 
 // One auth command: its terminal and the services it works through
 type auth struct {
@@ -98,7 +79,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	with := func(cmd *cobra.Command) *auth {
 		return &auth{ctx: cmd.Context(), console: cli.NewConsole(cmd), out: cmd.OutOrStdout(), errw: cmd.ErrOrStderr(),
 			service: providerv1connect.NewProviderServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn), signins: signins.SignIns(),
-			choices: signins.Choices(), profile: picked.Picked(cmd.Context()), getenv: signins.Getenv}
+			choices: signins.Choices(), profile: client.WindowOf(cmd.Context()).Profile(), getenv: signins.Getenv}
 	}
 	run := func(do func(a *auth, args []string) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error { return do(with(cmd), args) }
@@ -112,8 +93,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	addCmd := &cobra.Command{Use: "add <provider>", Short: "Add an account at a provider",
 		Long: "Adds an account by signing in or with an API key, asking for what the flags do not give. Without --name, the account is " +
 			"named after the account it signs in as, or API key for a first key. --name of an account the provider has signs that account in " +
-			"again. --priority places it in the order accounts are tried with the fill_first rotation order, and without it the account goes " +
-			"last.\n\n" +
+			"again. --priority places it in the order accounts are tried, and without it the account goes last.\n\n" +
 			"For openai-codex, --browser signs in through the browser on http://localhost:1455/auth/callback instead of with a device code. " +
 			"The sign-in falls back to the device code when that port is busy. The setting providers.<name>.login_flow does the same.",
 		Example: "  icebath auth add anthropic\n  icebath auth add openrouter --type api-key --name work",
@@ -133,10 +113,10 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	var onExhausted string
 	rotation := &cobra.Command{Use: "rotation <provider> [mode] [accounts...]", Short: "Show or change which accounts take turns",
 		Long: "Shows which accounts of the provider take turns, or changes it. mode on makes the accounts you name take turns, every account " +
-			"when you name none, and the provider takes turns between them. off stops the ones you name, or with none makes the provider use " +
-			"the account in use alone. A rotation order as mode sets which account is used next: fill_first, round_robin, least_used or " +
-			"random. --on-exhausted sets what happens when the account in use reaches its limit.",
-		Example: "  icebath auth rotation anthropic on work home\n  icebath auth rotation anthropic round_robin",
+			"when you name none, and the provider takes turns between them: each new session takes the account with the fewest sessions on " +
+			"it. off stops the ones you name, or with none makes the provider use the account in use alone. --on-exhausted sets what happens " +
+			"when the account in use reaches its limit.",
+		Example: "  icebath auth rotation anthropic on work home",
 		Args:    cobra.MinimumNArgs(1), RunE: run(func(a *auth, args []string) error { return a.rotation(args[0], args[1:], onExhausted) })}
 	rotation.Flags().StringVar(&onExhausted, "on-exhausted", "", "What happens when the account in use reaches its limit: fail or rotate")
 
@@ -182,8 +162,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 			Args: cobra.RangeArgs(1, 2),
 			RunE: run(func(a *auth, args []string) error { return a.reset(args[0], second(args)) })},
 		&cobra.Command{Use: "priority <provider> <target> <priority>", Short: "Change the order in which accounts are tried",
-			Long: "Moves the account to the place you give, counted from 0. With the fill_first rotation order, the provider tries the " +
-				"account at 0 first.",
+			Long:    "Moves the account to the place you give, counted from 0. The provider tries the account at 0 first.",
 			Example: "  icebath auth priority anthropic work 0",
 			Args:    cobra.ExactArgs(3), RunE: run(func(a *auth, args []string) error { return a.priority(args[0], args[1], args[2]) })},
 		&cobra.Command{Use: "refresh <provider> [target]", Short: "Renew the sign-in of an OAuth account",
@@ -197,15 +176,6 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 		logout,
 	)
 
-	var ignored string
-	login := &cobra.Command{Use: "login", GroupID: cli.GroupModels, Hidden: true, Args: cobra.NoArgs, Short: "Use icebath auth instead",
-		Long: "This command was removed. Use icebath auth to manage your accounts.",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), "icebath login no longer exists. Add an account with `icebath auth add <provider>`.")
-			return nil
-		}}
-	login.Flags().StringVar(&ignored, "provider", "", "Ignored, use icebath auth add instead")
-
 	var named string
 	var every bool
 	top := &cobra.Command{Use: "logout [provider]", GroupID: cli.GroupModels, Short: "Remove your account at a provider",
@@ -215,7 +185,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 		RunE: run(func(a *auth, args []string) error { return a.logout(cmp.Or(strs.First(args), named), every) })}
 	top.Flags().StringVar(&named, "provider", "", "Provider to sign out of, instead of the one new sessions use")
 	top.Flags().BoolVar(&every, "all", false, "Remove every account and saved API key of the provider, not only the default")
-	return []*cobra.Command{root, login, top}
+	return []*cobra.Command{root, top}
 }
 
 func second(args []string) string {
@@ -347,14 +317,14 @@ func (a *auth) provider(name string) (*providerv1.Provider, error) {
 	return nil, a.unknown(name, specs)
 }
 
-// One login of a provider as the commands list it: an account, or the credential the provider finds outside its accounts
+// One credential of a provider as the commands list it: an account, or the credential the provider finds outside its accounts
 type login struct {
 	account *providerv1.Account
 	// Variable or program of a credential found outside any account
 	outside string
 }
 
-// Name a login goes by: an account's key, else a key made from the variable or program
+// Name a credential goes by: an account's key, else a key made from the variable or program
 func (l login) name() string {
 	if l.account != nil {
 		return l.account.GetName()
@@ -362,7 +332,7 @@ func (l login) name() string {
 	return providerconfig.KeyOf(credentials.SourceName(l.outside), "outside", func(string) bool { return false })
 }
 
-// Name a login is shown by: an account's own, else the variable or program
+// Name a credential is shown by: an account's own, else the variable or program
 func (l login) title() string {
 	if l.account != nil {
 		return l.account.GetTitle()
@@ -370,7 +340,7 @@ func (l login) title() string {
 	return l.outside
 }
 
-// Logins of the provider in the order they are tried: its accounts, then the credential found outside them
+// Credentials of the provider in the order they are tried: its accounts, then the credential found outside them
 func logins(p *providerv1.Provider) []login {
 	var out []login
 	for _, account := range p.GetAccounts() {
@@ -382,7 +352,7 @@ func logins(p *providerv1.Provider) []login {
 	return out
 }
 
-// Login the target names: by its key, its number from 1, or a name no other login shares; the index and the refusal when none
+// Credential the target names: by its key, its number from 1, or a name no other credential shares; the index and the refusal when none
 func target(p *providerv1.Provider, raw string) (int, login, string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -515,7 +485,7 @@ func (a *auth) add(name string, opts adding) error {
 		if _, printed := errors.AsType[cli.Exit](err); printed {
 			return err
 		}
-		lines := credentials.FailureLines(err, found.GetDisplayName(), "icebath auth add "+spec.GetName())
+		lines := credentials.FailureLines(err, found.GetDisplayName())
 		for i, line := range lines {
 			if i == 0 {
 				line = "✗ " + line
@@ -588,9 +558,6 @@ func (a *auth) move(provider, name string, priority int) error {
 	if at != priority {
 		fmt.Fprintf(a.errw, "⚠ You asked for priority %d, but it is %d, because %s has only %s.\n", priority, at, provider,
 			strs.Count(len(refreshed.GetAccounts()), "account"))
-	}
-	if strategy := refreshed.GetStrategy(); strategy != "" && strategy != providerconfig.FillFirst {
-		fmt.Fprintf(a.errw, "⚠ %s takes turns in the order %s, so priority matters only with Fill first.\n", provider, strategyTitle(strategy))
 	}
 	return nil
 }
@@ -709,7 +676,7 @@ func (a *auth) store(p *providerv1.Provider, name, title string, signed credenti
 	return kept.GetAccount(), nil
 }
 
-// Warns when a new login signs in as an account another login of the provider already is
+// Warns when a new sign-in is an account another credential of the provider already is
 func (a *auth) warnSame(p *providerv1.Provider, name string, signed credentials.Signed) {
 	if signed.Identity == "" || p.GetSpec() != "openai-codex" {
 		return
@@ -773,12 +740,12 @@ func outsideWords(source string) string {
 	return "the sign-in of " + source
 }
 
-// Header of a provider's logins: how many, the one it uses or how it takes turns, and what it does when one runs out
+// Header of a provider's credentials: how many, the one it uses or how it takes turns, and what it does when one runs out
 func header(p *providerv1.Provider, n int) string {
 	uses := "tries each account in order"
 	switch {
 	case p.GetRotate():
-		uses = "takes turns in the order " + strategyTitle(p.GetStrategy())
+		uses = "takes turns, each new session on the account with the fewest sessions"
 	case p.GetPinned():
 		uses = "uses " + provider.AccountTitle(p, p.GetAccount())
 	}
@@ -789,7 +756,7 @@ func header(p *providerv1.Provider, n int) string {
 	return head
 }
 
-// Prints one provider's logins as a table under its header
+// Prints one provider's credentials as a table under its header
 func (a *auth) group(p *providerv1.Provider) {
 	rows := logins(p)
 	if len(rows) == 0 {
@@ -804,7 +771,7 @@ func (a *auth) group(p *providerv1.Provider) {
 	a.say("")
 }
 
-// Where a login's secret comes from: icebath, a variable or another program
+// Where a credential's secret comes from: icebath, a variable or another program
 func origin(row login) string {
 	if row.account == nil {
 		return row.outside
@@ -819,7 +786,7 @@ func origin(row login) string {
 	return "icebath"
 }
 
-// How a login signs in, in words; nothing yet for no credential
+// How a credential signs in, in words; nothing yet for no credential
 func signInWords(auth string) string {
 	switch auth {
 	case "":
@@ -858,7 +825,7 @@ func line(p *providerv1.Provider, index int, row login) []string {
 	if source == "GITHUB_TOKEN" || source == "GH_TOKEN" {
 		state += ", also used by git"
 	}
-	return []string{strconv.Itoa(index), row.title(), row.name(), signInWords(auth), source, cmp.Or(signedAs, "Not known"), cmp.Or(priority, "None"), state}
+	return []string{strconv.Itoa(index), row.title(), row.name(), signInWords(auth), source, signedAs, priority, state}
 }
 
 // ---- remove, use, rename, rotation, reset, priority, refresh ----
@@ -980,7 +947,7 @@ func (a *auth) use(name, raw string) error {
 		return a.fail("%s", tui.Reason(err))
 	}
 	if account == providerconfig.Rotation {
-		a.say("✓ %s now takes turns between the accounts that take turns, in the order %s.", p.GetDisplayName(), strategyTitle(p.GetStrategy()))
+		a.say("✓ %s now takes turns between the accounts that take turns.", p.GetDisplayName())
 		return nil
 	}
 	a.say("✓ %s now uses the account %s. Sessions held to another account keep theirs.", p.GetDisplayName(), provider.AccountTitle(p, account))
@@ -1024,7 +991,6 @@ func (a *auth) rotation(name string, args []string, onExhausted string) error {
 	}
 	mode := strings.ToLower(strings.TrimSpace(strs.First(args)))
 	targets := args[min(len(args), 1):]
-	isStrategy := slices.ContainsFunc(strategies, func(s [3]string) bool { return s[0] == mode })
 	switch {
 	case mode == "" && onExhausted != "":
 		return nil
@@ -1044,14 +1010,8 @@ func (a *auth) rotation(name string, args []string, onExhausted string) error {
 		}
 		a.console.Table([]string{"Account", "Key", "Takes turns"}, rows)
 		return nil
-	case isStrategy:
-		if err := a.set(p.GetSection()+"."+providerconfig.Strategy, mode); err != nil {
-			return a.fail("%s", tui.Reason(err))
-		}
-		a.say("✓ %s now takes turns in the order %s.", p.GetDisplayName(), strategyTitle(mode))
-		return nil
 	case mode != "on" && mode != "off":
-		return a.fail("%q is not a rotation mode. Use on, off, fill_first, round_robin, least_used or random.", mode)
+		return a.fail("%q is not a rotation mode. Use on or off.", mode)
 	}
 	on := mode == "on"
 	if len(targets) == 0 && !on {
@@ -1207,7 +1167,7 @@ func (a *auth) status(name string) error {
 // Most sign-ins of other programs a provider is asked to leave out one after another, beside its variables
 const outsidePrograms = 8
 
-// Removes the provider's default login, or every login with all, and its saved keys; the profile's provider of sessions goes back to
+// Removes the provider's default account, or every account with all, and its saved keys; the profile's provider of sessions goes back to
 // none when it named this one and nothing of it is left
 func (a *auth) logout(name string, all bool) error {
 	if strings.TrimSpace(name) == "" {
@@ -1327,7 +1287,7 @@ func (a *auth) logout(name string, all bool) error {
 
 // ---- the bare auth command ----
 
-// Every provider's logins and what signs the cloud ones in, then a choice of what to change
+// Every provider's credentials and what signs the cloud ones in, then a choice of what to change
 func (a *auth) interactive() error {
 	a.say("%s", a.console.Paint("Your accounts", cli.Bold))
 	a.say("")
@@ -1335,8 +1295,7 @@ func (a *auth) interactive() error {
 		return err
 	}
 	a.clouds()
-	choice, ok := a.console.Choose("What do you want to do?", []string{"Add an account", "Remove an account", "Clear the limits of a provider's accounts",
-		"Choose a provider's rotation order"})
+	choice, ok := a.console.Choose("What do you want to do?", []string{"Add an account", "Remove an account", "Clear the limits of a provider's accounts"})
 	if !ok {
 		return nil
 	}
@@ -1345,17 +1304,15 @@ func (a *auth) interactive() error {
 		return a.interactiveAdd()
 	case 1:
 		return a.interactiveRemove()
-	case 2:
-		p, ok, err := a.pick("Provider whose limits to clear")
-		if err != nil || !ok {
-			return err
-		}
-		return a.reset(p, "")
 	}
-	return a.interactiveStrategy()
+	p, ok, err := a.pick("Provider whose limits to clear")
+	if err != nil || !ok {
+		return err
+	}
+	return a.reset(p, "")
 }
 
-// Status of the providers a cloud's own credential chain signs in, which keep no login of icebath
+// Status of the providers a cloud's own credential chain signs in, which keep no account of icebath
 func (a *auth) clouds() {
 	listed, err := a.service.List(a.ctx, &providerv1.ListRequest{Profile: a.profile})
 	if err != nil {
@@ -1451,33 +1408,4 @@ func (a *auth) interactiveRemove() error {
 		return nil
 	}
 	return a.remove(p.GetName(), typed)
-}
-
-func (a *auth) interactiveStrategy() error {
-	name, ok, err := a.pick("Provider whose rotation order to choose")
-	if err != nil || !ok {
-		return err
-	}
-	p, err := a.provider(name)
-	if err != nil {
-		return err
-	}
-	current := p.GetStrategy()
-	a.say("\nRotation of %s: %s\n", p.GetName(), strategyTitle(current))
-	for i, s := range strategies {
-		mark := ""
-		if s[0] == current {
-			mark = " · In use"
-		}
-		a.say("  %d. %-12s %s%s", i+1, s[1], s[2], mark)
-	}
-	n, ok := a.console.Index(fmt.Sprintf("\nNumber from 1 to %d, or empty to keep it: ", len(strategies)), len(strategies), true, "")
-	if !ok || n == 0 {
-		return nil
-	}
-	if err := a.set(p.GetSection()+"."+providerconfig.Strategy, strategies[n-1][0]); err != nil {
-		return err
-	}
-	a.say("✓ %s now takes turns in the order %s.", p.GetName(), strategies[n-1][1])
-	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -50,7 +51,7 @@ func (c *coalescer) add(event *arrival) bool {
 	if !ok {
 		return false
 	}
-	window, longest := coalesceWindow, coalesceMaxWait
+	window, longest := float64(webhooksconfig.CoalesceWindow), float64(webhooksconfig.CoalesceMaxWait)
 	if spec.Window > 0 {
 		window = spec.Window
 	}

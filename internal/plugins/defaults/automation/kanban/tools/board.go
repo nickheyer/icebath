@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -234,14 +235,15 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 	}
 	profile := cmp.Or(session.GetProfile(), c.actor)
 	sub := board.Subscription{Task: id, Place: board.PlaceSession, Chat: session.GetId(), Profile: profile, Mode: board.ModeNotify}
-	if peer := session.GetPeer(); peer.GetChatId() != "" {
+	// A session a chat app has now follows in its chat; one the person took back to this computer follows in the session
+	if peer, surface := session.GetPeer(), sessions.Surface(session); peer.GetChatId() != "" && !access.Local(surface) {
 		// The server or workspace the chat is part of, which an app posts into the chat through, is kept with where the session came
 		// from; an origin that does not read leaves it out
 		var origin struct {
 			Scope string `json:"scope_id"`
 		}
 		json.Unmarshal([]byte(peer.GetOrigin()), &origin)
-		sub = board.Subscription{Task: id, Place: session.GetSource(), Chat: peer.GetChatId(), Thread: peer.GetThreadId(),
+		sub = board.Subscription{Task: id, Place: surface, Chat: peer.GetChatId(), Thread: peer.GetThreadId(),
 			Kind: peer.GetChatType(), Person: peer.GetUserId(), Scope: origin.Scope, Profile: profile, Mode: board.ModeBoth}
 	}
 	if _, err := store.Subscribe(ctx, sub); err != nil {

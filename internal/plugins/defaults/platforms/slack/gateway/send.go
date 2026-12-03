@@ -319,12 +319,9 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 			options = append(options, slack.NewOptionBlockObject(choice.Data,
 				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(choice.Label, optionLimit, "…"), true, false), nil))
 		}
-		placeholder := "Pick an answer"
-		if len(list) > mostOptions {
-			placeholder = fmt.Sprintf("Pick an answer, %d to %d", start+1, min(start+mostOptions, len(list)))
-		}
-		menus = append(menus, slack.NewOptionsSelectBlockElement(slack.OptTypeStatic,
-			slack.NewTextBlockObject(slack.PlainTextType, placeholder, false, false), fmt.Sprintf("menu%d", start/mostOptions), options...))
+		// A menu holds no text before a pick, so its answers show only as it opens
+		menus = append(menus, slack.NewOptionsSelectBlockElement(slack.OptTypeStatic, nil, fmt.Sprintf("menu%d", start/mostOptions),
+			options...))
 	}
 	// One block of actions holds as many menus as it holds buttons
 	for start := 0; start < len(menus); start += mostButtons {

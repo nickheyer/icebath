@@ -1,6 +1,6 @@
 // What memory does around each turn: the outside service is told the turn begins and recalls for it, keeps each finished exchange and
-// readies the recall of the next, is told of the work of a subagent, and keeps the conversation as a session closes or its context is
-// compacted; the turns count toward the reviews of the conversation. Each moment is the memory host's, which these hooks hand it
+// readies the recall of the next, is told of the work of a subagent, and keeps the session's messages as it closes or its context is
+// compacted; the turns count toward the reviews of the session. Each moment is the memory host's, which these hooks hand it
 package hooks
 
 import (
@@ -115,7 +115,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 	}
 }
 
-// Number of the turn among the session's turns: the messages of the person in the conversation, the message itself last among them
+// Number of the turn among the session's turns: the messages of the person in the session, the message itself last among them
 func turnNumber(history []map[string]any) int {
 	n := 0
 	for _, message := range history {

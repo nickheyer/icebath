@@ -18,15 +18,12 @@ func silentRow(cfg *config.Config) status.Row {
 		return status.Row{Label: "Silent replies", Value: "Asked again three times, unguarded", Mark: status.Off}
 	}
 	limit := cast.ToFloat64(cfg.Get(agentconfig.EmptyThreshold))
-	if limit <= 0 {
-		limit = 0.25
-	}
 	return status.Row{Label: "Silent replies", Value: fmt.Sprintf("Asked again three times, once alone from $%.2f a try", limit)}
 }
 
 // How far /model reaches when told nothing, and the models picked for one reply in the sessions open now
 func reachRow(cfg *config.Config, picked []server.Picked) status.Row {
-	row := status.Row{Label: "Model switches", Value: "Kept to the chat"}
+	row := status.Row{Label: "Model switches", Value: "Kept to the session"}
 	if cfg.GetBool(agentconfig.SaveSwitches) {
 		row.Value = "Saved to the profile"
 	}

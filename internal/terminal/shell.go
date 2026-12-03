@@ -2,7 +2,9 @@ package terminal
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"os"
@@ -112,17 +114,16 @@ type Shell struct {
 	cwdFile    string
 	cwdMarker  string
 	pipeMarker string
+	// Session the environment was made for, whose exports the environment's own snapshot keeps; empty for one every session shares
+	session string
 }
 
 // Shell over a backend's runner, its snapshot taken by Init
 func NewShell(spec *Spec, runner Runner, opts ShellOptions) *Shell {
-	if opts.Timeout <= 0 {
-		opts.Timeout = 60 * time.Second
-	}
 	if opts.SnapshotTimeout <= 0 {
 		opts.SnapshotTimeout = 30 * time.Second
 	}
-	s := &Shell{runner: runner, terminal: spec.Terminal, opts: opts, cwd: opts.Cwd, id: strs.Random(6)}
+	s := &Shell{runner: runner, terminal: spec.Terminal, opts: opts, cwd: opts.Cwd, id: strs.Random(6), session: spec.Session}
 	temp := strings.TrimRight(s.TempDir(), "/")
 	s.snapshot = temp + "/icebath-snap-" + s.id + ".sh"
 	s.cwdFile = temp + "/icebath-cwd-" + s.id + ".txt"
@@ -212,12 +213,50 @@ func QuoteCwd(cwd string) string {
 	return strs.Quote(cwd)
 }
 
+// Paths of one command's script: its folder, the snapshot it sources and leaves its exports in, the snapshot that one starts from when it
+// is not made yet, the template of the snapshot's temp file, and the cwd marker
 type scriptPaths struct {
-	cwd, snapshot, template, marker string
+	cwd, snapshot, base, template, marker string
 }
 
 func (s *Shell) paths(cwd string) scriptPaths {
-	return scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(s.snapshot), template: s.quotePath(s.snapshot + ".tmp.XXXXXXXXXX"), marker: s.cwdMarker}
+	return s.pathsOf(cwd, "")
+}
+
+// Paths of a command of the session, whose own snapshot it sources and leaves its exports in
+func (s *Shell) pathsOf(cwd, session string) scriptPaths {
+	own := s.snapshotOf(session)
+	return scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(own), base: s.quotePath(s.snapshot), template: s.quotePath(own + ".tmp.XXXXXXXXXX"),
+		marker: s.cwdMarker}
+}
+
+// Snapshot of the exports of the session inside the environment: the environment's own for the session it was made for and for none, and
+// one of its own for every other session whose commands run in it, such as a subagent's in its parent's sandbox, so one session's exports
+// never reach another's
+func (s *Shell) snapshotOf(session string) string {
+	if session == "" || session == s.session {
+		return s.snapshot
+	}
+	sum := sha256.Sum256([]byte(session))
+	return strings.TrimSuffix(s.snapshot, ".sh") + "-" + hex.EncodeToString(sum[:6]) + ".sh"
+}
+
+// Starts the session's own snapshot as a copy of the parent's as it stands now, as a subagent takes its parent's exports when it starts;
+// nothing while the environment keeps no snapshot
+func (s *Shell) Seed(ctx context.Context, session, parent string) {
+	s.mu.Lock()
+	ready := s.ready
+	s.mu.Unlock()
+	from, to := s.snapshotOf(parent), s.snapshotOf(session)
+	if !ready || !s.opts.Persist || from == to {
+		return
+	}
+	p, err := s.runner.Run(ctx, "cp -f "+s.quotePath(from)+" "+s.quotePath(to)+" 2>/dev/null || true", false, s.opts.SnapshotTimeout, nil)
+	if err != nil {
+		log.Debug().Err(err).Msg("A session's snapshot could not be started from its parent's")
+		return
+	}
+	s.wait(ctx, p, wait{timeout: s.opts.SnapshotTimeout})
 }
 
 // Shell expansion of the snapshot temp file made by mktemp
@@ -357,19 +396,22 @@ func commandVars(vars map[string]string) []string {
 	return lines
 }
 
-// Script that sources the snapshot, sets the command's own variables, enters the folder, runs the command, dumps the exports again and
-// prints the markers
-func (s *Shell) wrap(command, cwd string, vars map[string]string) string {
+// Script that sources the session's snapshot, sets the command's own variables, enters the folder, runs the command, dumps the exports
+// again into the session's snapshot and prints the markers. A session's own snapshot not made yet starts as the environment's
+func (s *Shell) wrap(command, cwd, session string, vars map[string]string) string {
 	s.mu.Lock()
 	ready := s.ready
 	s.mu.Unlock()
-	p := s.paths(cwd)
+	p := s.pathsOf(cwd, session)
 	escaped := strings.ReplaceAll(command, "'", `'\''`)
 	capture := !strings.Contains(command, "<<") && !strings.HasSuffix(command, "\\")
 	forwarded := s.scoped()
 	save, restore := keepForwarded(forwarded)
 	parts := save
 	if ready {
+		if p.snapshot != p.base {
+			parts = append(parts, "[ -f "+p.snapshot+" ] || cp -f "+p.base+" "+p.snapshot+" 2>/dev/null || true")
+		}
 		parts = append(parts, "source "+p.snapshot+" >/dev/null 2>&1 || true")
 	}
 	parts = append(parts, restore...)
@@ -576,7 +618,7 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 	if stdin != nil && *stdin != "" && s.opts.Heredoc {
 		command, stdin = embedStdin(command, *stdin), nil
 	}
-	script := s.wrap(command, cwd, opts.Env)
+	script := s.wrap(command, cwd, opts.Session, opts.Env)
 	s.mu.Lock()
 	login := !s.ready && !s.nonlogin
 	s.mu.Unlock()

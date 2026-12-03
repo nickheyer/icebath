@@ -35,17 +35,17 @@ func (Describer) Tasks() []auxiliary.Task {
 }
 
 type service struct {
+	host        *server.Server
 	profiles    *profile.Profiles
 	tasks       *auxiliary.Registry
 	providers   *provider.Registry
 	transports  *transport.Registry
 	credentials *credentials.Registry
-	learned     *auxiliary.State
 }
 
 func Register(host *server.Server, p *profile.Profiles, tasks *auxiliary.Registry, providers *provider.Registry, transports *transport.Registry,
 	creds *credentials.Registry) {
-	host.Register(&service{profiles: p, tasks: tasks, providers: providers, transports: transports, credentials: creds, learned: auxiliary.NewState()})
+	host.Register(&service{host: host, profiles: p, tasks: tasks, providers: providers, transports: transports, credentials: creds})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -71,7 +71,7 @@ func refusal(err error) error {
 	return err
 }
 
-// Profile the window of the request works on, the one this server has in use for a caller that names none, which the listing marks active.
+// Profile the window of the request is on, the one this server started on for a caller that names none, which the listing marks active.
 // A window whose profile is gone has none, so it can still list the profiles and switch to one
 func (s *service) active(ctx context.Context) string {
 	if cfg, err := server.Profile(ctx, s.profiles.Config(), ""); err == nil {
@@ -85,13 +85,14 @@ func (s *service) named(ctx context.Context, name string) string {
 	return cmp.Or(strings.TrimSpace(name), s.active(ctx))
 }
 
-// Profile as a window reads it, active when it is the profile the window works on, with the windows working on it besides that one
+// Profile as a window reads it, active when it is the profile the window is on, with the windows on it besides that one
 func message(info profile.Info, active string, windows map[string]int) *profilev1.Profile {
 	return &profilev1.Profile{Name: info.Name, Active: info.Name == active, Default: info.Default, Path: info.Path, Sticky: info.Sticky,
 		Model: info.Model, Provider: info.Provider, Skills: int32(info.Skills), HasEnv: info.HasEnv, HasSoul: info.HasSoul,
 		Distribution: info.Distribution, DistributionVersion: info.DistributionVersion, DistributionSource: info.DistributionSource,
 		Description: info.Description, DescriptionAuto: info.DescriptionAuto, DisplayName: info.DisplayName, BotTitle: info.BotTitle,
-		PreviousNames: info.PreviousNames, Bundled: info.Bundled, SyncImports: info.SyncImports, Windows: int32(windows[info.Name])}
+		PreviousNames: info.PreviousNames, Bundled: info.Bundled, SyncImports: info.SyncImports, Windows: int32(windows[info.Name]),
+		Unusable: info.Unusable}
 }
 
 func (s *service) show(ctx context.Context, name, active string) (*profilev1.Profile, error) {
@@ -141,60 +142,63 @@ func (s *service) Create(ctx context.Context, request *profilev1.CreateRequest) 
 		Warnings: made.Warnings, Keys: made.Keys}, nil
 }
 
-// Deletes a profile; while other windows work on it, only once the one asking says to go ahead, and they move to the default profile
+// Deletes a profile; while other terminals are on it, only once the one asking says to go ahead, and they move to the default profile
 func (s *service) Delete(ctx context.Context, request *profilev1.DeleteRequest) (*profilev1.DeleteResponse, error) {
 	done, err := s.profiles.Delete(request.GetName(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
 	if err != nil {
 		return nil, refusal(err)
 	}
-	return &profilev1.DeleteResponse{Path: done.Path, Done: done.Done, Failed: done.Failed, Settled: done.Settled, Failure: done.Failure,
-		Windows: int32(done.Windows)}, nil
+	return &profilev1.DeleteResponse{Path: done.Path, Done: done.Done, Failed: done.Failed, Failure: done.Failure, Windows: int32(done.Windows)}, nil
 }
 
-// Runs this process on the profile, which no other window follows, or makes it the profile a new icebath opens with
-func (s *service) Use(ctx context.Context, request *profilev1.UseRequest) (*profilev1.UseResponse, error) {
-	use := s.profiles.Use
-	switch {
-	case request.GetStart():
-		use = s.profiles.SetOpening
-	case server.Remote(ctx):
-		// A window of another process switches only itself: its requests name the profile from now on, and the profile this server has
-		// in use stays as it is for every other window
-		use = s.profiles.Check
-	}
-	if err := use(request.GetName()); err != nil {
+// Checks that the window that asks can be on the profile and says how it stands; the window names it from its next request on, and
+// nothing else of this server changes, whichever process the window is in
+func (s *service) Switch(ctx context.Context, request *profilev1.SwitchRequest) (*profilev1.SwitchResponse, error) {
+	if err := s.profiles.Check(request.GetName()); err != nil {
 		return nil, refusal(err)
 	}
-	// The window works on the profile it switched to from its next request on
-	active := s.active(ctx)
-	if !request.GetStart() {
-		active, _ = profile.Canon(request.GetName())
-	}
-	shown, err := s.show(ctx, request.GetName(), active)
+	canon, _ := profile.Canon(request.GetName())
+	shown, err := s.show(ctx, canon, canon)
 	if err != nil {
 		return nil, err
 	}
-	return &profilev1.UseResponse{Profile: shown}, nil
+	return &profilev1.SwitchResponse{Profile: shown}, nil
 }
 
-// Renames a profile; while other windows work on it, only once the one asking says to go ahead, and they follow it to the new name
+// Makes the profile the one a new terminal opens with, the default one for none
+func (s *service) SetOpening(ctx context.Context, request *profilev1.SetOpeningRequest) (*profilev1.SetOpeningResponse, error) {
+	name := strings.TrimSpace(request.GetName())
+	if name == "" {
+		name = profile.Default
+	}
+	if err := s.profiles.SetOpening(name); err != nil {
+		return nil, refusal(err)
+	}
+	shown, err := s.show(ctx, name, s.active(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return &profilev1.SetOpeningResponse{Profile: shown}, nil
+}
+
+// Renames a profile; while other terminals are on it, only once the one asking says to go ahead, and they follow it to the new name
 func (s *service) Rename(ctx context.Context, request *profilev1.RenameRequest) (*profilev1.RenameResponse, error) {
 	done, err := s.profiles.Rename(request.GetOld(), request.GetNew(), profile.Asking{Window: server.WindowID(ctx), Others: request.GetOthers()})
 	if err != nil {
 		return nil, refusal(err)
 	}
-	return &profilev1.RenameResponse{Path: done.Path, Name: done.Name, Done: done.Done, Failed: done.Failed, Settled: done.Settled,
-		Windows: int32(done.Windows)}, nil
+	return &profilev1.RenameResponse{Path: done.Path, Name: done.Name, Done: done.Done, Failed: done.Failed, Windows: int32(done.Windows)}, nil
 }
 
-// Keeps the window that asks counted as working on its profile until the stream ends, however it ends, and tells it each time that profile
-// is renamed, which the window follows, or deleted, which moves it to the default profile
+// Keeps the window that asks counted as on its profile, and live on this server, until the stream ends, however it ends, and tells it each
+// time that profile is renamed, which the window follows, or deleted, which moves it to the default profile
 func (s *service) Attend(ctx context.Context, request *profilev1.AttendRequest, stream profilev1connect.ProfileServiceAttendServerStream) error {
 	attendance, err := s.profiles.Attend(server.WindowID(ctx), s.named(ctx, request.GetProfile()))
 	if err != nil {
 		return refusal(err)
 	}
 	defer attendance.Close()
+	defer s.host.Windows.Attend(server.WindowID(ctx), server.Own(ctx))()
 	// The window knows it counts from here on
 	if err := stream.SendHeaders(); err != nil {
 		return err
@@ -231,7 +235,7 @@ func (s *service) complete(name string) func(ctx context.Context, system, user s
 		}
 		temperature := 0.3
 		client := &auxiliary.Client{Tasks: s.tasks, Config: settings, Providers: s.providers, Transports: s.transports,
-			Credentials: s.credentials, State: s.learned}
+			Credentials: s.credentials}
 		return client.Complete(ctx, auxiliary.Request{Task: DescribeTask, Messages: auxiliary.Prompt(system, user), MaxTokens: 400,
 			Temperature: &temperature})
 	}
@@ -292,22 +296,6 @@ func (s *service) Describe(ctx context.Context, request *profilev1.DescribeReque
 			Description: outcome.Description})
 	}
 	return response, nil
-}
-
-func (s *service) PurgeIdentity(_ context.Context, request *profilev1.PurgeIdentityRequest) (*profilev1.PurgeIdentityResponse, error) {
-	done, err := s.profiles.PurgeIdentity(request.GetName())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.PurgeIdentityResponse{Failed: done.Failed, Settled: done.Settled}, nil
-}
-
-func (s *service) MigrateIdentity(_ context.Context, request *profilev1.MigrateIdentityRequest) (*profilev1.MigrateIdentityResponse, error) {
-	done, err := s.profiles.MigrateIdentity(request.GetOld(), request.GetNew())
-	if err != nil {
-		return nil, refusal(err)
-	}
-	return &profilev1.MigrateIdentityResponse{Done: done.Done, Failed: done.Failed, Settled: done.Settled}, nil
 }
 
 func (s *service) Export(ctx context.Context, request *profilev1.ExportRequest) (*profilev1.ExportResponse, error) {

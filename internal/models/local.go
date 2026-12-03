@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -144,18 +146,14 @@ func (s *state) probeDisk(kind, key string) any {
 func (s *state) saveProbe(kind, key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := s.file(probeCache)
 	now := float64(time.Now().UnixNano()) / 1e9
-	data := map[string]any{}
-	for name, raw := range readJSON(path) {
-		if entry, ok := raw.(map[string]any); ok {
-			if ts, ok := entry["ts"].(float64); ok && now-ts < probeDiskTTL.Seconds() {
-				data[name] = entry
-			}
-		}
+	fresh := func(entry map[string]any) bool {
+		ts, ok := entry["ts"].(float64)
+		return ok && now-ts < probeDiskTTL.Seconds()
 	}
-	data[kind+":"+key] = map[string]any{"value": value, "ts": now}
-	writeJSON(path, data)
+	if err := updateCache(s.file(probeCache), fresh, kind+":"+key, map[string]any{"value": value, "ts": now}); err != nil {
+		log.Debug().Err(err).Msg("failed to save the probe disk cache")
+	}
 }
 
 type verdict struct {

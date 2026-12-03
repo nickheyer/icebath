@@ -218,18 +218,12 @@ func (s *state) endpointDisk(normalized string) (map[string]Row, bool) {
 func (s *state) saveEndpoint(normalized string, rows map[string]Row) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := s.file(endpointCache)
-	data := map[string]any{}
 	now := float64(time.Now().UnixNano()) / 1e9
-	for key, value := range readJSON(path) {
-		if entry, ok := value.(map[string]any); ok {
-			if at, ok := entry["at"].(float64); ok && now-at < endpointTTL.Seconds() {
-				data[key] = entry
-			}
-		}
+	fresh := func(entry map[string]any) bool {
+		at, ok := entry["at"].(float64)
+		return ok && now-at < endpointTTL.Seconds()
 	}
-	data[normalized] = map[string]any{"at": now, "models": rows}
-	if err := writeJSON(path, data); err != nil {
+	if err := updateCache(s.file(endpointCache), fresh, normalized, map[string]any{"at": now, "models": rows}); err != nil {
 		log.Debug().Err(err).Msg("failed to save endpoint model metadata disk cache")
 	}
 }

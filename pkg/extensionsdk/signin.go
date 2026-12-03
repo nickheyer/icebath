@@ -363,7 +363,7 @@ func (s SignInMethod) bind() (*binding, error) {
 // What a password manager answers for a session that ended or never began, which locks it again until the person unlocks it
 var ErrManagerLocked = errors.New("The password manager is locked.")
 
-// One login a password manager holds: its id there, title, when it was made, the name it signs in with, every address saved on it, and
+// One account a password manager holds: its id there, title, when it was made, the name it signs in with, every address saved on it, and
 // whether it keeps an authenticator key
 type Login struct {
 	ID       string
@@ -374,9 +374,9 @@ type Login struct {
 	OTP      bool
 }
 
-// Password manager the autofill vault reads website logins from beside its own store, which a person turns on in the settings of the vault
-// as one of icebath's own; the agent sees the handles of its logins alone, never their passwords. It hands over every login of a person,
-// so icebath takes it only from an extension the catalog lists as official or verified, whose manifest grants the kind logins:
+// Password manager the autofill vault reads website accounts from beside its own store, which a person turns on in the settings of the
+// vault as one of icebath's own; the agent sees the handles of its accounts alone, never their passwords. It hands over every account of a
+// person, so icebath takes it only from an extension the catalog lists as official or verified, whose manifest grants the kind logins:
 //
 //	grants:
 //	  kinds: [logins]
@@ -397,7 +397,7 @@ type Login struct {
 //
 //	func main() { extensionsdk.Main() }
 type PasswordManager struct {
-	// Name of its settings and of the handles of its logins, in lower case letters, digits and underscores, and what a person calls it
+	// Name of its settings and of the handles of its accounts, in lower case letters, digits and underscores, and what a person calls it
 	Name  string
 	Title string
 	About string
@@ -405,14 +405,14 @@ type PasswordManager struct {
 	Needs []string
 	// Signs in with the master password, answering the session token later calls carry; nil for a manager that works with no unlock
 	Unlock func(ctx context.Context, master string) (string, error)
-	// Logins with a site; ErrManagerLocked for a session that ended
+	// Accounts with a site; ErrManagerLocked for a session that ended
 	Logins func(ctx context.Context, session string) ([]Login, error)
-	// Password of a login, and its current one time code, empty for one with none; nil Code for a manager without codes
+	// Password of an account, and its current one time code, empty for one with none; nil Code for a manager without codes
 	Password func(ctx context.Context, session, id string) (string, error)
 	Code     func(ctx context.Context, session, id string) (string, error)
 }
 
-// A secret of a login as the protocol carries it, locked for a session that ended
+// A secret of an account as the protocol carries it, locked for a session that ended
 func secretOf(value string, err error) (proto.Message, error) {
 	if errors.Is(err, ErrManagerLocked) {
 		return &protocolv1.LoginsSecret{Locked: true}, nil
@@ -429,7 +429,7 @@ func (p PasswordManager) bind() (*binding, error) {
 		return nil, err
 	}
 	if p.Logins == nil || p.Password == nil {
-		return nil, fmt.Errorf("password manager %s needs to list its logins and to give their passwords", name)
+		return nil, fmt.Errorf("password manager %s needs Logins to list its accounts and Password to give their passwords", name)
 	}
 	spec := &protocolv1.PasswordManager{Name: name, Title: p.Title, About: p.About, Needs: variables(p.Needs), Unlocks: p.Unlock != nil}
 	return &binding{noun: "password manager", key: name, spec: spec, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {

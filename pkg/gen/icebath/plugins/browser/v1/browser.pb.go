@@ -21,7 +21,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Names no profile: what it lists are facts of the computer the server runs on, read from no profile's settings, the same for every window
+// Names no profile: what it lists are facts of the computer the server runs on, read from no profile's settings, the same for every
+// terminal
 type InstalledRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

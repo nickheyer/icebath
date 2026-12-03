@@ -131,7 +131,7 @@ func (p *page) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the Codex app…")
+				p.hub.Busy("Reading the Codex app...")
 				return tea.Batch(p.read(func() tea.Cmd {
 					p.hub.Quiet()
 					return nil
@@ -400,7 +400,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	case r.provider != nil:
 		return p.turn(r.provider)
 	case r.account:
-		p.hub.Busy("Reading Codex's sign-in…")
+		p.hub.Busy("Reading Codex's sign-in...")
 		return p.read(func() tea.Cmd {
 			p.hub.Quiet()
 			return nil
@@ -420,7 +420,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 
 // Installs Codex, or updates it to the release icebath was made with
 func (p *page) install() tea.Cmd {
-	p.hub.Busy("Installing Codex…")
+	p.hub.Busy("Installing Codex...")
 	return tui.Call(p.hub, func() (*codexappserverv1.InstallResponse, error) {
 		return p.service.Install(p.kit.Env.Ctx, &codexappserverv1.InstallRequest{Profile: p.profile})
 	}, func(done *codexappserverv1.InstallResponse) tea.Cmd {
@@ -434,9 +434,9 @@ func (p *page) install() tea.Cmd {
 func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 	on := !provider.GetOn()
 	if on {
-		p.hub.Busy("Putting " + provider.GetTitle() + " on the Codex app…")
+		p.hub.Busy("Putting " + provider.GetTitle() + " on the Codex app...")
 	} else {
-		p.hub.Busy("Taking " + provider.GetTitle() + " off the Codex app…")
+		p.hub.Busy("Taking " + provider.GetTitle() + " off the Codex app...")
 	}
 	return tui.Call(p.hub, func() (*codexappserverv1.UseResponse, error) {
 		return p.service.Use(p.kit.Env.Ctx, &codexappserverv1.UseRequest{Profile: p.profile, Provider: provider.GetName(), On: on})
@@ -447,7 +447,7 @@ func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 
 // Starts a sign-in of Codex's own: the page to open is copied, and the code to type there said, while Codex waits for it to finish
 func (p *page) signIn(device bool) tea.Cmd {
-	p.hub.Busy("Starting the sign-in…")
+	p.hub.Busy("Starting the sign-in...")
 	return tui.Call(p.hub, func() (*codexappserverv1.SignInResponse, error) {
 		return p.service.SignIn(p.kit.Env.Ctx, &codexappserverv1.SignInRequest{Profile: p.profile, Device: device})
 	}, func(started *codexappserverv1.SignInResponse) tea.Cmd {
@@ -463,7 +463,7 @@ func (p *page) signIn(device bool) tea.Cmd {
 func (p *page) signOut(l *cards.List) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Sign Codex out? Sessions on the Codex app can't go on until it is signed in again.", Verb: "Sign out"},
 		func() tea.Cmd {
-			p.hub.Busy("Signing Codex out…")
+			p.hub.Busy("Signing Codex out...")
 			return tui.Call(p.hub, func() (*codexappserverv1.SignOutResponse, error) {
 				return p.service.SignOut(p.kit.Env.Ctx, &codexappserverv1.SignOutRequest{Profile: p.profile})
 			}, func(*codexappserverv1.SignOutResponse) tea.Cmd {
@@ -519,7 +519,7 @@ func (p *page) servers() tea.Cmd {
 
 // Lists Codex's own plugins and MCP servers, read from Codex
 func (p *page) extras() tea.Cmd {
-	p.hub.Busy("Asking Codex what it brings…")
+	p.hub.Busy("Asking Codex what it brings...")
 	return tui.Call(p.hub, func() (*codexappserverv1.ExtrasResponse, error) {
 		return p.service.Extras(p.kit.Env.Ctx, &codexappserverv1.ExtrasRequest{Profile: p.profile})
 	}, func(extras *codexappserverv1.ExtrasResponse) tea.Cmd {

@@ -205,17 +205,16 @@ func Number(value any) float64 {
 	return cast.ToFloat64(value)
 }
 
-// Speed a service speaks at: the call's own, else the service's setting or tts.speed by the one rule of values kept both ways; false when
-// none is set
+// Speed returns the call's speed, else the service's speed setting, else tts.speed.
 func (j *Job) Speed(request Request, own string) (float64, bool) {
 	if request.Speed > 0 {
 		return request.Speed, true
 	}
-	ownSpeed := 0.0
-	if own != "" {
-		ownSpeed = j.Float(own)
+	key := own
+	if key == "" {
+		key = speedKey
 	}
-	if speed := Either(max(0, ownSpeed), max(0, j.Float(speedKey))); speed > 0 {
+	if speed := j.Float(key); speed > 0 {
 		return speed, true
 	}
 	return 1, false
@@ -237,15 +236,8 @@ func Key(section, name string) string {
 	return section + "." + name
 }
 
-// Configured choice of a kind of service, as written, empty when only its default holds
+// Chosen returns the service the setting picks, in normal form.
 func Chosen(cfg *config.Config, key string) string {
-	_, setting, ok := cfg.Setting(key)
-	if !ok {
-		return ""
-	}
-	if source, _ := cfg.Source(setting); source == config.FromDefault {
-		return ""
-	}
 	return Normal(cfg.GetString(key))
 }
 

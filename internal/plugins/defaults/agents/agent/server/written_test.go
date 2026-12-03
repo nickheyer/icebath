@@ -7,6 +7,7 @@ import (
 
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // The model a session runs on is told as the settings write it, ${NAME} and all, to the API, in /status and to editors, while the session
@@ -31,7 +32,7 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 	if !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") || strings.Contains(said, "`a3`") {
 		t.Errorf("/status says %q", said)
 	}
-	// The model new chats use and the models picked for the provider, written as references
+	// The model new sessions use and the models picked for the provider, written as references
 	if err := settings.Set(agentconfig.Model, "${ICEBATH_TEST_MAIN_MODEL}"); err != nil {
 		t.Fatal(err)
 	}
@@ -41,10 +42,20 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 	if _, model := agent.Answers().Main(settings); model != "${ICEBATH_TEST_MAIN_MODEL}" {
 		t.Errorf("the API is told the profile answers with %q", model)
 	}
-	if said, err = agent.Status(id); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_MAIN_MODEL}`") || strings.Contains(said, "`a2`") {
+	// The session that ran keeps the model it was fixed with, as written, whatever the profile says later
+	if said, err = agent.Status(id); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") ||
+		strings.Contains(said, "${ICEBATH_TEST_MAIN_MODEL}") || strings.Contains(said, "`a3`") {
+		t.Errorf("/status of the session that ran says %q, %v", said, err)
+	}
+	// A session made after the change takes the profile's model as written
+	made, err := store.Create(context.Background(), &sessionsv1.Session{Directory: t.TempDir(), Profile: "default", Source: "testapp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said, err = agent.Status(made.GetId()); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_MAIN_MODEL}`") || strings.Contains(said, "`a2`") {
 		t.Errorf("/status says %q, %v", said, err)
 	}
-	session, err := store.Get(context.Background(), id)
+	session, err := store.Get(context.Background(), made.GetId())
 	if err != nil {
 		t.Fatal(err)
 	}

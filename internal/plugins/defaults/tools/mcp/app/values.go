@@ -28,7 +28,7 @@ const (
 // a row says whether it is set
 func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 	name := server.GetName()
-	return s.valueList("Values", Screen+":"+name+":values", "Values that the settings of "+name+" read as ${NAME}, such as API keys.",
+	return s.valueList("Values", Screen+":"+name+":values", "Values and keys that the settings of "+name+" read as ${NAME}.",
 		"The settings of "+name+" read no values now.", false, func() []string { return s.find(name).GetValues() })
 }
 
@@ -36,7 +36,7 @@ func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 // still be removed, and one can be set before a server reads it
 func (s *servers) allValues() tea.Cmd {
 	// Keyed apart from the page of any server, as no server's name is empty
-	return s.valueList("Values", Screen+"::values", "Values that the settings of your servers read as ${NAME}, such as API keys.",
+	return s.valueList("Values", Screen+"::values", "Values and keys that the settings of your servers read as ${NAME}.",
 		"No value is kept, and no server reads one.", true, func() []string { return s.names })
 }
 
@@ -116,21 +116,21 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Pick:    true,
-		Search:  "Search values",
 		Intro:   func() []string { return []string{about} },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
 			shown = names()
 			rows := make([][]string, len(shown))
 			for i, value := range shown {
-				state := render.Warm("Not set", t)
+				// A missing value has the warning mark and no words. A kept value shows dots, the same as every secret.
+				mark, state := render.Warm(t.Glyphs.Warn, t), ""
 				switch s.valueState(value) {
 				case valueKept:
-					state = "Set"
+					mark, state = "", "••••••••"
 				case valueEnvironment:
-					state = render.Dim("From the environment", t)
+					mark, state = "", render.Dim("env", t)
 				}
-				rows[i] = []string{value, "", state}
+				rows[i] = []string{value, mark, state}
 			}
 			return rows
 		},
@@ -152,9 +152,9 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 
 // Asks the name of a new value, then its text
 func (s *servers) newValue() tea.Cmd {
-	field := cards.Field{Label: "Name", Help: "The name that settings read it by as ${NAME}, such as GITHUB_TOKEN.", Check: func(typed string) string {
+	field := cards.Field{Label: "Name", Help: "The name that settings read it by as ${NAME}.", Check: func(typed string) string {
 		if !valueName.MatchString(strings.TrimSpace(typed)) {
-			return "Use letters, digits and underscores, and do not start with a digit."
+			return "letters, digits and underscores"
 		}
 		return ""
 	}}
@@ -166,13 +166,13 @@ var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Asks the value of a name, hidden as it is typed
 func (s *servers) askValue(variable string) tea.Cmd {
-	field := cards.Field{Label: variable, Kind: cards.FieldSecret, Help: "The text put in place of ${" + variable + "} in the settings, such as an API key."}
+	field := cards.Field{Label: variable, Kind: cards.FieldSecret, Help: "The text put in place of ${" + variable + "} in the settings."}
 	return s.kit.Ask(s.hub, variable, field, "Save", func(text string) tea.Cmd { return s.setValue(variable, text) })
 }
 
 // Sets a value the settings of servers read, or removes it when empty, through the one function that keeps values
 func (s *servers) setValue(variable, value string) tea.Cmd {
-	s.hub.Busy("Saving…")
+	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.SetValueResponse, error) {
 		return s.service.SetValue(s.kit.Env.Ctx, &mcpv1.SetValueRequest{Profile: s.profile, Name: variable, Value: value})
 	}, func(*mcpv1.SetValueResponse) tea.Cmd {
@@ -187,7 +187,7 @@ func (s *servers) setValue(variable, value string) tea.Cmd {
 // Tools of a server as a tick list: the server is asked for its tools, and each one, or every one the list shows, turned on or off for new
 // sessions
 func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
-	s.hub.Busy("Asking " + server.GetName() + " for its tools…")
+	s.hub.Busy("Asking " + server.GetName() + " for its tools...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
 		return s.service.Probe(s.kit.Env.Ctx, &mcpv1.ProbeRequest{Profile: s.profile, Name: server.GetName()})
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
@@ -301,7 +301,6 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			Primary: "hub.use",
 			Pick:    true,
 			Bar:     len(found) > 8,
-			Search:  "Search tools",
 			Intro: func() []string {
 				return []string{"Tools of " + server.GetName() + " that the agent may use in new sessions."}
 			},

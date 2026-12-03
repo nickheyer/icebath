@@ -290,12 +290,12 @@ func processLines(e *entry) []string {
 			"reach you): %s. Re-launch in this session anything you still need.", len(e.Orphaned), strings.Join(parts, ", ")))
 	}
 	for _, u := range e.Unread {
-		code := "None"
+		finished := "finished"
 		if u.Code != nil {
-			code = fmt.Sprint(*u.Code)
+			finished = fmt.Sprintf("finished (exit code %d)", *u.Code)
 		}
-		lines = append(lines, fmt.Sprintf("Child's process %s `%s` finished (exit code %s) but the child never read its result. Output tail:\n%s", u.Process,
-			strs.Head(u.Command, 100), code, u.Tail))
+		lines = append(lines, fmt.Sprintf("Child's process %s `%s` %s but the child never read its result. Output tail:\n%s", u.Process,
+			strs.Head(u.Command, 100), finished, u.Tail))
 	}
 	return lines
 }
@@ -322,7 +322,7 @@ func (a *Agent) modelRejected(cfg *config.Config, results []*entry) []string {
 		named(delegationconfig.Model), cmp.Or(named(delegationconfig.Provider), "configured provider")),
 		"Every task in this batch failed for this reason before doing any work.",
 		"Check Model under Subagents in /settings."}
-	if len(cfg.GetStringSlice(delegationconfig.Fallbacks)) == 0 {
+	if len(delegationconfig.SubagentFallbacks(cfg)) == 0 {
 		lines = append(lines, "No fallback chain is configured, so no failover was attempted.")
 	}
 	return lines

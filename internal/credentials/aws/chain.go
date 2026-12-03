@@ -274,8 +274,9 @@ type session struct {
 	once   sync.Once
 	files  *files
 	failed error
-	// When the shared files last changed as they were read
-	read string
+	// When the shared files last changed as they were read, and whether both had settled then (fsx.Settled)
+	read    string
+	settled bool
 }
 
 func (s *session) env(name string) string {
@@ -302,29 +303,31 @@ func (s *session) profileName() string {
 
 func (s *session) shared() (*files, error) {
 	s.once.Do(func() {
-		s.read = s.changed()
+		s.read, s.settled = s.changed()
 		s.files, s.failed = load(s.env("AWS_CONFIG_FILE"), s.env("AWS_SHARED_CREDENTIALS_FILE"), s.env)
 	})
 	return s.files, s.failed
 }
 
-// When each shared file last changed and its size, so a change to either is seen
-func (s *session) changed() string {
+// Version of each shared file as fsx.Version stamps it, so a change to either is seen, a file put in its place too; and whether both had
+// settled (fsx.Settled), as a write in place within the same tick of the file's times leaves its version as it was
+func (s *session) changed() (string, bool) {
 	var out strings.Builder
+	all := true
 	for _, path := range []string{file(s.env("AWS_CONFIG_FILE"), "config", s.env), file(s.env("AWS_SHARED_CREDENTIALS_FILE"), "credentials", s.env)} {
-		if info, err := os.Stat(path); err == nil {
-			fmt.Fprintf(&out, "%d:%d;", info.ModTime().UnixNano(), info.Size())
-		} else {
-			out.WriteString("-;")
-		}
+		version, settled := fsx.Settled(path)
+		out.WriteString(version + ";")
+		all = all && settled
 	}
-	return out.String()
+	return out.String(), all
 }
 
-// Whether a shared file changed since the chain read them, so a chain built again reads what they say now
+// Whether a shared file changed since the chain read them, or had changed too lately then for its version to tell a later write, so a
+// chain built again reads what they say now
 func (c *Chain) Stale() bool {
 	c.s.shared()
-	return c.s.changed() != c.s.read
+	now, _ := c.s.changed()
+	return !c.s.settled || now != c.s.read
 }
 
 // Values of a profile, the config and credentials files merged; an unknown named profile is an error and an absent default is empty
@@ -887,11 +890,11 @@ func run(ctx context.Context, s *session, command string) (Keys, error) {
 		return Keys{}, &Error{Source: "custom-process", Message: err.Error(), Err: err}
 	}
 	if version, ok := raw["Version"].(float64); !ok || version != 1 {
-		shown := "none"
+		gave := "no version"
 		if v, ok := raw["Version"]; ok {
-			shown = fmt.Sprint(v)
+			gave = fmt.Sprintf("version %v", v)
 		}
-		return Keys{}, &Error{Source: "custom-process", Message: fmt.Sprintf("The AWS credential_process gave version %s, but only version 1 is understood.", shown)}
+		return Keys{}, &Error{Source: "custom-process", Message: fmt.Sprintf("The AWS credential_process gave %s, but only version 1 is understood.", gave)}
 	}
 	for _, key := range []string{"AccessKeyId", "SecretAccessKey"} {
 		if _, ok := raw[key]; !ok {
@@ -1902,7 +1905,10 @@ func Identity(ctx context.Context, env httpx.Env, keys Keys, at Endpoint) (strin
 	if err := xml.Unmarshal(data, &parsed); err != nil {
 		return "", err
 	}
-	return cmp.Or(parsed.Arn, "unknown"), nil
+	if parsed.Arn == "" {
+		return "", errors.New("AWS answered without saying who these credentials belong to.")
+	}
+	return parsed.Arn, nil
 }
 
 // Names of the profiles of the shared config and credentials files, those the variables name or else those in ~/.aws, in order of the

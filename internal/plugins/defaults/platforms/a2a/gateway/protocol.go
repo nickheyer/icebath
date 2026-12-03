@@ -292,10 +292,12 @@ type tasks struct {
 	order    []string
 	held     map[string]*task
 	watching map[string][]chan struct{}
+	// made wakes the orphan watch as a task starts.
+	made chan struct{}
 }
 
 func newTasks() *tasks {
-	return &tasks{held: map[string]*task{}, watching: map[string][]chan struct{}{}}
+	return &tasks{held: map[string]*task{}, watching: map[string][]chan struct{}{}, made: make(chan struct{}, 1)}
 }
 
 func (s *tasks) create(id, context, peer string) task {
@@ -304,6 +306,10 @@ func (s *tasks) create(id, context, peer string) task {
 	made := &task{ID: id, Context: context, Peer: peer, State: submitted, Created: time.Now()}
 	s.held[id] = made
 	s.order = append(s.order, id)
+	select {
+	case s.made <- struct{}{}:
+	default:
+	}
 	return *made
 }
 
@@ -457,12 +463,29 @@ func (s *tasks) takePush(id string) string {
 	return address
 }
 
-// Fails the tasks that have stood unended for longer than the limit and that nothing waits on, and gives their ids
-func (s *tasks) orphans(limit time.Duration, active func(id string) bool) []string {
+// orphans fails unwaited tasks past the limit, and returns when the next one is due.
+func (s *tasks) orphans(limit time.Duration, active func(id string) bool) ([]string, time.Time) {
 	s.mu.Lock()
 	var stale []string
+	var next time.Time
+	soon := func(at time.Time) {
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	now := time.Now()
 	for _, id := range s.order {
-		if one := s.held[id]; !ended(one.State) && time.Since(one.Created) > limit && !active(id) {
+		one := s.held[id]
+		if ended(one.State) {
+			continue
+		}
+		switch due := one.Created.Add(limit); {
+		case due.After(now):
+			soon(due)
+		case active(id):
+			// Its request still waits and ends it soon, so it is checked again later
+			soon(now.Add(orphanEvery))
+		default:
 			stale = append(stale, id)
 		}
 	}
@@ -473,5 +496,5 @@ func (s *tasks) orphans(limit time.Duration, active func(id string) bool) []stri
 			out = append(out, id)
 		}
 	}
-	return out
+	return out, next
 }

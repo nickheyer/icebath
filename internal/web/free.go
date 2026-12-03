@@ -51,14 +51,18 @@ func FreeMCP(ctx context.Context, cfg *config.Config, endpoint, tool string, arg
 	return "", FreeErrorf("MCP response contained no text content")
 }
 
-// Whether free plans may answer when a backend has no key
+// Whether the free ring may answer: the main service is Free, or Automatic
 func FreeOn(cfg *config.Config) bool {
-	return cfg.GetBool(webconfig.FreeFallback)
+	switch Main(cfg) {
+	case webconfig.Free, webconfig.Auto:
+		return true
+	}
+	return false
 }
 
-// Whether a failed call to a backend is tried again on the free ring, never while free plans are off
+// Whether a failed call to a chosen backend is tried again on the free ring
 func rescueOn(cfg *config.Config) bool {
-	return cfg.GetBool(webconfig.FreeRescue) && FreeOn(cfg)
+	return cfg.GetBool(webconfig.FreeRescue)
 }
 
 // Plan pinned for the backend in web.provider_tier: free, paid, or auto
@@ -73,7 +77,7 @@ func Tier(cfg *config.Config, name string) string {
 	return webconfig.Auto
 }
 
-// Whether a call to the backend goes to its free plan: pinned free, or with no key while free plans are on, never when pinned paid
+// Whether a call to the backend goes to its own free plan: pinned free, or with no key, never when pinned paid
 func Keyless(cfg *config.Config, name, key string) bool {
 	switch Tier(cfg, name) {
 	case webconfig.Free:
@@ -81,7 +85,7 @@ func Keyless(cfg *config.Config, name, key string) bool {
 	case webconfig.Paid:
 		return false
 	}
-	return strings.TrimSpace(key) == "" && FreeOn(cfg)
+	return strings.TrimSpace(key) == ""
 }
 
 // Failure of a call to a free plan that the vendor or its endpoint reported
@@ -126,7 +130,8 @@ func failover(message string) bool {
 
 // Free ring in the order a call starting at the backend walks it, without those pinned paid. A backend chosen or pinned free starts it
 // where it is, the start of the ring when it is not on it; any other backend on the ring starts it where it is too, so the one picked
-// answers first; anything else enters it at a random place
+// answers first; anything else enters it at a random place. While neither Free, Automatic nor Fallback lets other services answer, the
+// backend's own free plan is the whole walk
 func (r *Registry) order(cfg *config.Config, name string) []Backend {
 	ring := r.ring(cfg, 0)
 	at := slices.IndexFunc(ring, func(backend Backend) bool { return backend.Name == name })
@@ -134,7 +139,10 @@ func (r *Registry) order(cfg *config.Config, name string) []Backend {
 	if at < 0 && Tier(cfg, name) != webconfig.Free && !Picked(cfg, name) && len(ring) > 0 {
 		start = -1
 	}
-	return slices.DeleteFunc(r.ring(cfg, start), func(backend Backend) bool { return Tier(cfg, backend.Name) == webconfig.Paid })
+	others := FreeOn(cfg) || rescueOn(cfg)
+	return slices.DeleteFunc(r.ring(cfg, start), func(backend Backend) bool {
+		return Tier(cfg, backend.Name) == webconfig.Paid || !others && backend.Name != name
+	})
 }
 
 // Search on the free ring from the backend named, going on to the next while one is throttled or refuses. An error a backend returns

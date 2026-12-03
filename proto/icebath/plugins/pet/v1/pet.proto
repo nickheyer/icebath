@@ -9,7 +9,7 @@ service PetService {
   rpc List(ListRequest) returns (ListResponse);
   // Pets of the index the profile names, each marked when it is installed
   rpc Index(IndexRequest) returns (IndexResponse);
-  // Installs a pet: one of the index by its name, one at an address, or one of a file the window hands over
+  // Installs a pet: one of the index by its name, one at an address, or one of a file the terminal hands over
   rpc Install(InstallRequest) returns (PetResponse);
   // Shows the pet in the profile, installing it from the index first when no pet of the name is installed
   rpc Choose(NameRequest) returns (PetResponse);
@@ -21,9 +21,9 @@ service PetService {
   rpc Rename(RenameRequest) returns (PetResponse);
   // An installed pet as a zip of its folder
   rpc Export(NameRequest) returns (ExportResponse);
-  // The sheet a pet is drawn from, its bytes left out when the window holds that revision already
+  // The sheet a pet is drawn from, its bytes left out when the terminal holds that revision already
   rpc Sheet(SheetRequest) returns (SheetResponse);
-  // How a window draws the pet, which the doctor and the report of the installation say
+  // How a terminal draws the pet, which the doctor and the report of the installation say
   rpc Drawn(DrawnRequest) returns (DrawnResponse);
   // Downloads again the pets that were downloaded once and whose files are gone, such as after a restore
   rpc Refetch(RefetchRequest) returns (RefetchResponse);
@@ -190,7 +190,7 @@ message Pet {
 }
 
 message ListRequest {
-  // Profile whose choice of pet is told, the window's when empty
+  // Profile whose choice of pet is told, the terminal's when empty
   string profile = 1;
 }
 
@@ -288,24 +288,24 @@ message SheetRequest {
   string profile = 1;
   // Pet of the sheet, the one the profile shows when empty
   string name = 2;
-  // Revision of the sheet the window holds, empty for none
+  // Revision of the sheet the terminal holds, empty for none
   string known = 3;
 }
 
 message SheetResponse {
   Pet pet = 1;
-  // Bytes of the sheet, empty when the window holds its revision already
+  // Bytes of the sheet, empty when the terminal holds its revision already
   bytes data = 2;
 }
 
 message DrawnRequest {
   string profile = 1;
-  // Pet drawn, how the settings ask for it to be drawn, how the window draws it, and what the window's terminal is found to draw
+  // Pet drawn, how the settings ask for it to be drawn, how the terminal draws it, and what its terminal program is found to draw
   string name = 2;
   string asked = 3;
   string drawn = 4;
   repeated string draws = 5;
-  // Terminal the window runs in, as it is named
+  // Terminal program it runs in, as it is named
   string terminal = 6;
 }
 

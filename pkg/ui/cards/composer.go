@@ -625,6 +625,16 @@ func (c *Composer) Release() { c.ta.EndSelection() }
 // Selects the whole prompt
 func (c *Composer) SelectAll() { c.ta.SelectAll() }
 
+// CopySelection copies the prompt's selected text, and reports false when nothing is selected.
+func (c *Composer) CopySelection() (tea.Cmd, bool) {
+	if !c.ta.HasSelection() {
+		return nil, false
+	}
+	text := c.ta.SelectedText()
+	n := strings.Count(text, "\n") + 1
+	return tea.Batch(clip.Copy(text), wm.Notify(lang.N(n, "Copied %d line.", "Copied %d lines.", n), wm.Success)), true
+}
+
 // Place of the cursor in the prompt, counted in runes from its start
 func (c *Composer) Offset() int { return c.snap().cursor }
 
@@ -808,7 +818,11 @@ func (c *Composer) SetMinRows(n int) {
 // Rows the composer wants, two at least unless set lower, growing with the wrapped text only. The completion popup floats over the rows above the composer
 // (see Popup) so opening, narrowing or closing it never moves the layout
 func (c *Composer) Height() int {
-	return max(c.ta.Height(), c.minRows)
+	rows := max(c.ta.Height(), c.minRows)
+	if c.noted() {
+		rows++
+	}
+	return rows
 }
 
 // Reports whether the input is empty with nothing attached
@@ -1556,22 +1570,26 @@ func (c *Composer) sendLabel() (string, int) {
 	return c.pill.label, c.pill.width
 }
 
-// Empty prompt line, the mark then how to reach commands and the palette, all muted
+// placeholder returns the empty prompt line: the mark alone.
 func (c *Composer) placeholder(w int) string {
 	t := c.theme
 	prompt := t.TextDim
 	if c.focused {
 		prompt = t.Accent
 	}
-	hint := c.Hint
-	if stashed := c.stashHint(); stashed != "" {
-		hint = stashed
+	return render.Fit(lipgloss.NewStyle().Foreground(prompt).Render(c.ta.Prompt), w, t)
+}
+
+// noted reports whether a state of the prompt has its line above the prompt: a hint a screen set, or messages put aside.
+// The row stays while the state lasts, so nothing moves when the line's words come and go.
+func (c *Composer) noted() bool { return c.Hint != "" || c.stash.Len() > 0 }
+
+// noteText returns the words of the line above the prompt.
+func (c *Composer) noteText() string {
+	if c.Hint != "" {
+		return c.Hint
 	}
-	if hint == "" {
-		hint = lang.T("Type / for commands, or %s for the command palette", c.keys.Display("palette"))
-	}
-	line := lipgloss.NewStyle().Foreground(prompt).Render(c.ta.Prompt) + lipgloss.NewStyle().Foreground(t.TextDim).Render(hint)
-	return render.Fit(line, w, t)
+	return c.stashHint()
 }
 
 // Fits the input beside the send button at width w, wrapping the text there so the height reads true
@@ -1602,12 +1620,6 @@ func (c *Composer) inputKey(w, h, iw int) inputKey {
 	key := inputKey{w: w, h: h, iw: iw, value: c.ta.Value(), line: c.ta.Line(), col: c.ta.Column(), scroll: c.ta.ScrollYOffset(),
 		height: c.ta.Height(), focused: c.ta.Focused(), hint: c.Hint, themed: c.themed}
 	key.from, key.to, key.selected = c.ta.Selection()
-	if stashed := c.stashHint(); key.value == "" && stashed != "" {
-		key.hint = stashed
-	}
-	if key.value == "" && key.hint == "" {
-		key.hint = lang.T("Type / for commands, or %s for the command palette", c.keys.Display("palette"))
-	}
 	if s := c.search; s != nil {
 		key.search, key.label, key.query, key.caret = true, c.searchLabel(), s.query.Value(), s.query.Cursor()
 	}
@@ -1620,20 +1632,28 @@ func (c *Composer) View(w, h int) string {
 	rows := max(h, 1)
 	button, bw := c.sendLabel()
 	iw := c.fit(w, bw)
-	c.button.y, c.shown = 0, rows
-	key := c.inputKey(w, h, iw)
+	// A state's line stands above the input as a row of its own
+	top := 0
+	if c.noted() && rows > 1 {
+		top = 1
+	}
+	c.button.y, c.shown = top, rows-top
+	key := c.inputKey(w, h-top, iw)
 	if !c.drawn.ok || c.drawn.key != key {
-		c.drawn = inputShot{ok: true, key: key, rows: c.input(rows, iw)}
+		c.drawn = inputShot{ok: true, key: key, rows: c.input(rows-top, iw)}
 		c.drawn.cut = c.cut
 		// The cursor follows from what the rows were drawn for, so it is placed once with them and handed out again while they stand
 		c.drawn.cursor = c.ta.Cursor()
 	}
 	c.cut = c.drawn.cut
 	input := c.drawn.rows
-	parts := make([]string, 0, max(h, len(input)))
+	parts := make([]string, 0, max(h, len(input)+top))
+	if top == 1 {
+		parts = append(parts, render.Fit(render.Dim(c.noteText(), c.theme), w, c.theme))
+	}
 	parts = append(parts, input...)
-	if c.button.w > 0 && len(parts) > 0 {
-		parts[0] += " " + button
+	if c.button.w > 0 && len(parts) > top {
+		parts[top] += " " + button
 	}
 	for len(parts) < h {
 		parts = append(parts, "")
@@ -1808,9 +1828,10 @@ func (c *Composer) Cursor() *tea.Cursor {
 	if !c.focused {
 		return nil
 	}
+	// The input starts below the state's line, which button.y counts
 	if c.search != nil {
 		_, caret := c.search.query.Line(max(c.width-c.searchLabelWidth(), 1))
-		return tea.NewCursor(c.searchLabelWidth()+caret, 0)
+		return tea.NewCursor(c.searchLabelWidth()+caret, c.button.y)
 	}
 	var cur *tea.Cursor
 	if s := &c.drawn; s.ok && c.inputKey(s.key.w, s.key.h, s.key.iw) == s.key {
@@ -1822,7 +1843,7 @@ func (c *Composer) Cursor() *tea.Cursor {
 	} else if cur = c.ta.Cursor(); cur == nil {
 		return nil
 	}
-	cur.Y -= c.cut
+	cur.Y += c.button.y - c.cut
 	return cur
 }
 
@@ -1850,7 +1871,7 @@ func (c *Composer) Status() string {
 		parts = append(parts, folded)
 	}
 	if n := len(c.reading) + unread; n > 0 {
-		parts = append(parts, lang.N(n, "reading %s image…", "reading %s images…", said.Number(n)))
+		parts = append(parts, lang.N(n, "reading %s image...", "reading %s images...", said.Number(n)))
 	}
 	if n := c.stash.Len(); n > 0 {
 		parts = append(parts, lang.N(n, "%s message put aside", "%s messages put aside", said.Number(n)))

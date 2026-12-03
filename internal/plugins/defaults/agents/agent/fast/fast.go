@@ -3,26 +3,9 @@ package fast
 import (
 	"sync"
 	"time"
-)
 
-// Speeds that ask for the faster tier for a while rather than with every request, as the provider host names their tiers: for a while
-// after each message a person sends, and the same on a chat's first reply alone
-const (
-	Auto = "auto"
-	Cold = "cold"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 )
-
-const (
-	// How long the window stays open while no setting says
-	Length = time.Minute
-	// How long a model whose provider refused the faster tier is not asked for it again
-	Again = time.Hour
-)
-
-// Whether the tier opens a window rather than asking with every request
-func Bounded(tier string) bool {
-	return tier == Auto || tier == Cold
-}
 
 // The while during which the requests of a session ask for the faster tier, where its speed opens one
 type Window struct {
@@ -38,7 +21,7 @@ func (w *Window) Begin(tier string, first, watched bool, length time.Duration, n
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.until, w.length = time.Time{}, 0
-	if !Bounded(tier) || !watched || tier == Cold && !first || length <= 0 {
+	if !provider.BoundedTier(tier) || !watched || tier == provider.SpeedCold && !first || length <= 0 {
 		return false
 	}
 	w.until, w.length = now.Add(length), length
@@ -79,64 +62,4 @@ func (w *Window) Close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.until, w.length = time.Time{}, 0
-}
-
-// Models whose provider refused the faster tier for the session's account, which its requests leave it out for until Again passed
-type Latch struct {
-	mu     sync.Mutex
-	models map[string]time.Time
-}
-
-// Marks the model refused from now on, true when it was not marked already
-func (l *Latch) Mark(model string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if model == "" || l.held(model, now) {
-		return false
-	}
-	if l.models == nil {
-		l.models = map[string]time.Time{}
-	}
-	l.models[model] = now.Add(Again)
-	return true
-}
-
-// Whether requests to the model leave the faster tier out now
-func (l *Latch) Latched(model string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.held(model, now)
-}
-
-// When the model is asked for the faster tier again, zero for one that is not left out
-func (l *Latch) Until(model string, now time.Time) time.Time {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.held(model, now) {
-		return time.Time{}
-	}
-	return l.models[model]
-}
-
-// Every model left out now, with when it is asked for the faster tier again
-func (l *Latch) Held(now time.Time) map[string]time.Time {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := map[string]time.Time{}
-	for model := range l.models {
-		if l.held(model, now) {
-			out[model] = l.models[model]
-		}
-	}
-	return out
-}
-
-// Whether the model is left out now, a mark whose time passed let go of, l.mu held
-func (l *Latch) held(model string, now time.Time) bool {
-	until, ok := l.models[model]
-	if ok && !now.Before(until) {
-		delete(l.models, model)
-		return false
-	}
-	return ok
 }

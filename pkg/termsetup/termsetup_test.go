@@ -44,7 +44,7 @@ func bindingsIn(t *testing.T, data []byte) []map[string]any {
 
 func TestEditors(t *testing.T) {
 	vscode, _ := Find("vscode")
-	t.Run("a file made where there is none, alpha's five bindings", func(t *testing.T) {
+	t.Run("a file made where there is none, two bindings", func(t *testing.T) {
 		plan := Setup(vscode, system("linux", nil, nil, nil))
 		if plan.Refused != "" || len(plan.Changes) != 1 {
 			t.Fatalf("plan %+v", plan)
@@ -54,7 +54,7 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("change %+v", change)
 		}
 		got := bindingsIn(t, change.After)
-		want := []string{"shift+enter", "ctrl+enter", "cmd+enter", "cmd+z", "shift+cmd+z"}
+		want := []string{"shift+enter", "ctrl+enter"}
 		if len(got) != len(want) || !slices.Equal(plan.Missing, want) {
 			t.Fatalf("wrote %v, missing %v", got, plan.Missing)
 		}
@@ -68,7 +68,7 @@ func TestEditors(t *testing.T) {
 			t.Fatalf("shift+enter sends %q", got[0]["args"])
 		}
 	})
-	t.Run("the person's file keeps its comments and entries, a backup first, cmd+c first on macOS", func(t *testing.T) {
+	t.Run("the person's file keeps its comments and entries, a backup first, nothing on cmd on macOS", func(t *testing.T) {
 		file := "/home/u/Library/Application Support/Code/User/keybindings.json"
 		mine := "// my keys\n[\n  {\"key\": \"ctrl+k\", \"command\": \"workbench.action.terminal.clear\"},\n]\n"
 		plan := Setup(vscode, system("darwin", nil, map[string]string{file: mine}, nil))
@@ -77,7 +77,7 @@ func TestEditors(t *testing.T) {
 		}
 		after := string(plan.Changes[0].After)
 		got := bindingsIn(t, plan.Changes[0].After)
-		if !strings.HasPrefix(after, "// my keys\n[") || len(got) != 7 || got[0]["key"] != "cmd+c" || got[6]["key"] != "ctrl+k" {
+		if !strings.HasPrefix(after, "// my keys\n[") || len(got) != 3 || got[0]["key"] != "shift+enter" || got[2]["key"] != "ctrl+k" {
 			t.Fatalf("wrote\n%s", after)
 		}
 		// Undo takes out exactly what was added

@@ -41,6 +41,7 @@ func registerFormKeys(km *keys.Map) {
 		{ID: "form.prev", Context: FormContext, Label: "previous", Doc: "Move to the previous field", Default: []string{"up", "shift+tab"}, Quiet: true},
 		{ID: "form.submit", Context: FormContext, Label: "submit", Doc: "Submit the form", Default: []string{"ctrl+s"}},
 		{ID: "form.cancel", Context: FormContext, Label: "cancel", Doc: "Close the form without saving", Default: []string{"esc"}},
+		{ID: "form.empty", Context: FormContext, Label: "empty", Doc: "Empty the selected field", Default: []string{"ctrl+l"}},
 		{ID: "form.enter", Context: FormTextContext, Label: "next", Doc: "Go to the next field, or submit from the last one", Default: []string{"enter"}},
 		{ID: "form.complete", Context: FormTextContext, Label: "complete", Doc: "Complete the path typed into the field", Default: []string{"tab"},
 			Quiet: true},
@@ -70,6 +71,10 @@ const (
 	FieldNote
 	// Button that runs something of the caller's when pressed
 	FieldButton
+	// FieldList is a list of items, changed in an editor over the form.
+	// Items from a known set are ticked, and any other item is typed.
+	// Its value is what ItemsValue makes, and ItemsOf reads it.
+	FieldList
 )
 
 // One choice of a field, the value sent and the words shown
@@ -87,10 +92,13 @@ type Field struct {
 	Help string
 	Kind FieldKind
 	// Text of the field, the value of a choice, true or false for a switch
-	Value       string
-	Choices     []Choice
-	Required    bool
-	Placeholder string
+	Value    string
+	Choices  []Choice
+	Required bool
+	// Unset lets a choice be left without a value, which the empty key does.
+	Unset bool
+	// Unit is the unit a number or a length of time is typed in, shown dim after the field.
+	Unit string
 	// Kept behind the more options row until it is opened
 	More bool
 	// A choice made in the picker of the caller whatever the number of choices, such as one that ticks several values
@@ -99,12 +107,17 @@ type Field struct {
 	Says func(value string) string
 	// The text it opens with is selected, so the first key typed replaces it and a key that moves the cursor keeps it
 	Select bool
-	// Says what is wrong with a value, empty when it is fine
+	// Check says what is wrong with a value, empty when it is fine.
+	// A list field checks each typed item with it.
 	Check func(value string) string
+	// Ordered lets a list's items move up and down.
+	// Adding is what a list's add row says, such as "Add a skill".
+	Ordered bool
+	Adding  string
 	// A path of this computer of that kind, which tab completes, the last one of text that names several as PATH separates its folders;
 	// none for text that is no path
 	Path PathKind
-	// Folder a relative path typed into the field is read in, and completed from, such as the one a chat works in; the window's when empty
+	// Folder a relative path typed into the field is read in, and completed from, such as the one a session works in; the terminal's when empty
 	Base string
 }
 
@@ -128,6 +141,9 @@ type FormSpec struct {
 	Changed func(f *Form, field Field) tea.Cmd
 	// Runs a button field when it is pressed
 	Press func(f *Form, field Field) tea.Cmd
+	// Item returns how the caller asks for a list field's item, such as with a picker.
+	// A nil asker has the item typed.
+	Item func(f *Form, field Field) func(heading, was string, done func(item string) tea.Cmd) tea.Cmd
 	// Keymap context of the form's own actions and those actions by id
 	Context string
 	Actions map[string]func(f *Form) tea.Cmd
@@ -222,7 +238,7 @@ var _ interface {
 } = (*Form)(nil)
 
 // Words said under a field whose tab waits on a folder being read
-const formReading = "Reading the folder…"
+const formReading = "Reading the folder..."
 
 // Whether a tab waits on a folder for the text in the field under the cursor
 func (f *Form) reading() bool {
@@ -547,6 +563,10 @@ func (f *Form) Hints() []wm.Hint {
 	default:
 		hints = []wm.Hint{{Action: "form.toggle", Label: lang.T("change")}, {Action: "form.submit", Label: send}}
 	}
+	// A choice or a list has no text to delete, so its button says which key empties it
+	if fd := f.field(); fd != nil && (fd.Kind == FieldChoice || fd.Kind == FieldList) && emptiable(fd) {
+		hints = append(hints, wm.Hint{Action: "form.empty"})
+	}
 	return append(hints, f.spec.Hints...)
 }
 
@@ -613,13 +633,13 @@ func (f *Form) submit() tea.Cmd {
 		switch v := strings.TrimSpace(fd.Value); {
 		case fd.Kind == FieldNote, fd.Kind == FieldButton:
 		case fd.Required && v == "":
-			problem = lang.T("This can't be empty.")
+			problem = lang.T("required")
 		case fd.Kind == FieldNumber && v != "":
 			if _, err := strconv.ParseFloat(v, 64); err != nil {
-				problem = lang.T("Enter a number.")
+				problem = lang.T("a number")
 			}
 		}
-		if problem == "" && fd.Check != nil && fd.Kind != FieldNote && fd.Kind != FieldButton {
+		if problem == "" && fd.Check != nil && fd.Kind != FieldNote && fd.Kind != FieldButton && fd.Kind != FieldList {
 			problem = fd.Check(fd.Value)
 		}
 		if problem != "" {
@@ -693,8 +713,50 @@ func (f *Form) toggle() tea.Cmd {
 		if f.spec.Press != nil {
 			return f.spec.Press(f, *fd)
 		}
+	case FieldList:
+		return f.openList(*fd)
 	}
 	return nil
+}
+
+// openList opens a list field's editor over the form.
+// Each change goes into the field at once.
+func (f *Form) openList(fd Field) tea.Cmd {
+	id := fd.ID
+	spec := ItemsSpec{Title: fd.Label, Glyph: f.env.Theme.Glyphs.Settings, Key: "form:" + f.spec.Title + ":" + id, Adding: fd.Adding,
+		Ordered: fd.Ordered, Words: func(item string) string { return itemWords(fd, item) },
+		Held: func() []string { return ItemsOf(f.Value(id)) },
+		Store: func(items []string, _ ItemsChange, then func()) tea.Cmd {
+			cmd := f.Commit(id, ItemsValue(items))
+			if then != nil {
+				then()
+			}
+			return cmd
+		},
+		Field: Field{Label: fd.Label, Help: fd.Help, Check: fd.Check, Path: fd.Path, Base: fd.Base}}
+	if fd.Help != "" {
+		spec.Intro = func() []string { return []string{fd.Help} }
+	}
+	if len(fd.Choices) > 0 {
+		choices := fd.Choices
+		spec.Choices = func() []Choice { return choices }
+	}
+	if f.spec.Item != nil {
+		spec.Ask = f.spec.Item(f, fd)
+	}
+	return stack(f, NewItems(f.env, spec))
+}
+
+// itemWords returns how a list field's item reads.
+// A choice's label comes first, then what Says makes, then the item itself.
+func itemWords(fd Field, item string) string {
+	if at := slices.IndexFunc(fd.Choices, func(c Choice) bool { return c.Value == item }); at >= 0 && fd.Choices[at].Label != "" {
+		return fd.Choices[at].Label
+	}
+	if fd.Says != nil {
+		return fd.Says(item)
+	}
+	return item
 }
 
 // Takes a message, every one of which may change what the form holds and, through the callbacks it runs, what other cards show, but the
@@ -796,6 +858,8 @@ func (f *Form) act(id string) tea.Cmd {
 		return f.moveTo(f.next(f.focus, 1))
 	case "form.toggle":
 		return f.toggle()
+	case "form.empty":
+		return f.empty()
 	case "form.choice.next", "form.choice.prev":
 		d := 1
 		if id == "form.choice.prev" {
@@ -815,6 +879,48 @@ func (f *Form) act(id string) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// CopySelection copies the selected field's text while all of it is selected, and reports false otherwise.
+func (f *Form) CopySelection() (tea.Cmd, bool) {
+	e := f.edit()
+	if e == nil {
+		return nil, false
+	}
+	cmd, ok := e.Action("text.copy")
+	if ok {
+		f.rev++
+	}
+	return cmd, ok
+}
+
+// SelectAll selects the text of the selected field, so the next key replaces it.
+func (f *Form) SelectAll() {
+	if e := f.edit(); e != nil {
+		e.SelectAll()
+		f.rev++
+	}
+}
+
+// emptiable reports whether the empty key clears the field, a choice only when it may be left unset and a list when it is not required.
+func emptiable(fd *Field) bool {
+	return fd != nil && fd.Value != "" && (typed(fd.Kind) || fd.Kind == FieldChoice && fd.Unset || fd.Kind == FieldList && !fd.Required)
+}
+
+// empty clears the selected field: its typed text or its choice.
+func (f *Form) empty() tea.Cmd {
+	fd := f.field()
+	if !emptiable(fd) {
+		return nil
+	}
+	if e := f.edit(); e != nil {
+		e.SetValue("")
+		f.sync()
+		return f.changed(*fd)
+	}
+	fd.Value = ""
+	delete(f.errs, fd.ID)
+	return f.changed(*fd)
 }
 
 // Places the cursor on the row painted at line y, a second click changing it, or pages and jumps for a click on the scrollbar
@@ -937,8 +1043,20 @@ func (f *Form) lay(w int) []formLine {
 		if only && i > 0 {
 			out = append(out, formLine{row: -1, cursor: -1})
 		}
-		value, cursor := f.valueCell(fd, vw, focused)
-		line := formLine{text: mark + label + " " + value, row: i, cursor: -1}
+		// After the value on its own row, so nothing below it moves: the unit a number is typed in, then why the value was refused
+		tail := ""
+		if fd.Unit != "" {
+			tail += " " + render.Dim(fd.Unit, t)
+		}
+		if refused := f.errs[fd.ID]; refused != "" {
+			tail += " " + render.Bad(refused, t)
+		}
+		cw := max(vw-ansi.StringWidth(ansi.Strip(tail)), 8)
+		value, cursor := f.valueCell(fd, cw, focused)
+		if tail != "" {
+			value = padRight(value, cw)
+		}
+		line := formLine{text: mark + label + " " + value + tail, row: i, cursor: -1}
 		if cursor >= 0 {
 			line.cursor = 2 + lw + 1 + cursor
 		}
@@ -946,11 +1064,8 @@ func (f *Form) lay(w int) []formLine {
 		under := ""
 		switch {
 		case only:
-			// A form of typed fields says under every field what to type there, always, and a refusal above that
+			// A form of typed fields says under every field what to type there, always
 			var said []string
-			if f.errs[fd.ID] != "" {
-				said = append(said, render.Bad(f.errs[fd.ID], t))
-			}
 			if focused && f.reading() {
 				said = append(said, Spinning(lang.T(formReading), f.since, t))
 			}
@@ -961,8 +1076,6 @@ func (f *Form) lay(w int) []formLine {
 				said = append(said, dimLines(fd.Help, t))
 			}
 			under = strings.Join(said, "\n")
-		case f.errs[fd.ID] != "":
-			under = render.Bad(f.errs[fd.ID], t)
 		case focused && f.reading():
 			under = Spinning(lang.T(formReading), f.since, t)
 			if fd.Help != "" {
@@ -1023,9 +1136,17 @@ func (f *Form) valueCell(fd Field, vw int, focused bool) (string, int) {
 		} else if fd.Says != nil && label != "" {
 			label = fd.Says(label)
 		}
-		if label == "" {
-			label = render.Dim(fd.Placeholder, t)
+		if focused {
+			return render.Paint(lipgloss.NewStyle().Foreground(t.Accent), "‹ ") + label + render.Paint(lipgloss.NewStyle().Foreground(t.Accent), " ›"), -1
 		}
+		return label, -1
+	case FieldList:
+		items := ItemsOf(fd.Value)
+		said := make([]string, len(items))
+		for i, item := range items {
+			said[i] = itemWords(fd, item)
+		}
+		label := render.Truncate(strings.Join(said, ", "), max(vw-4, 1), t)
 		if focused {
 			return render.Paint(lipgloss.NewStyle().Foreground(t.Accent), "‹ ") + label + render.Paint(lipgloss.NewStyle().Foreground(t.Accent), " ›"), -1
 		}
@@ -1035,24 +1156,14 @@ func (f *Form) valueCell(fd Field, vw int, focused bool) (string, int) {
 	if fd.Kind == FieldSecret {
 		text = strings.Repeat("•", len([]rune(text)))
 	}
-	// Nothing that was not typed shows in a field of a form of typed fields: what empty means is said under it
-	placeholder := fd.Placeholder
-	if f.typedOnly() {
-		placeholder = ""
-	}
+	// A field shows what was typed into it and nothing else
 	if !focused {
-		if text == "" {
-			return render.Dim(placeholder, t), -1
-		}
 		return render.Truncate(text, vw, t), -1
 	}
 	cell, cursor, selected := text, ansi.StringWidth(text), false
 	if e := f.editOf(fd.ID); e != nil {
 		cell, cursor = e.Line(vw - 1)
 		selected = e.Whole()
-	}
-	if text == "" && placeholder != "" {
-		cell = render.Dim(render.Truncate(placeholder, vw, t), t)
 	}
 	pad := strings.Repeat(" ", max(vw-ansi.StringWidth(ansi.Strip(cell)), 0))
 	box := lipgloss.NewStyle().Background(t.Ghost)

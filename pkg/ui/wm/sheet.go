@@ -64,8 +64,9 @@ func (m *Model) Attach(card, sheet Card) tea.Cmd {
 		return m.ShowOverlay(sheet)
 	}
 	s := m.newEntry(sheet, nil)
-	s.host = host
+	s.host, s.of = host, card
 	host.sheets = append(host.sheets, s)
+	m.barGen++
 	cmds := []tea.Cmd{sheet.Init()}
 	if len(host.sheets) == 1 {
 		cmds = append(cmds, m.showSheet(host))
@@ -93,6 +94,7 @@ func (m *Model) Detach(sheet Card) tea.Cmd {
 	host := s.host
 	i := slices.Index(host.sheets, s)
 	host.sheets = slices.Delete(host.sheets, i, i+1)
+	m.barGen++
 	cmds := []tea.Cmd{m.send(s, FocusMsg{})}
 	if i == 0 && len(host.sheets) > 0 {
 		cmds = append(cmds, m.showSheet(host))
@@ -111,6 +113,31 @@ func (m *Model) dropSheets(host *entry) tea.Cmd {
 		cmds = append(cmds, m.send(s, FocusMsg{}), m.send(s, ClosedMsg{}))
 	}
 	host.sheets = nil
+	m.barGen++
+	return tea.Batch(cmds...)
+}
+
+// Drops the sheets attached for one card of the host, each told it lost its place, the next sheet left coming into view
+func (m *Model) dropSheetsOf(host *entry, c Card) tea.Cmd {
+	var cmds []tea.Cmd
+	firstGone := len(host.sheets) > 0 && host.sheets[0].of == c
+	kept := host.sheets[:0]
+	for _, s := range host.sheets {
+		if s.of != c {
+			kept = append(kept, s)
+			continue
+		}
+		cmds = append(cmds, m.send(s, FocusMsg{}), m.send(s, ClosedMsg{}))
+	}
+	clear(host.sheets[len(kept):])
+	host.sheets = kept
+	m.barGen++
+	if firstGone && len(kept) > 0 {
+		cmds = append(cmds, m.showSheet(host))
+	}
+	if len(kept) == 0 && host.urgency == Pulse {
+		host.urgency = Calm
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -382,17 +409,32 @@ func (m *Model) FocusAttention() tea.Cmd {
 	return m.nudge()
 }
 
-// Bar lanes and notice with every sheet waiting outside the focused card counted: a workspace holding one reads as blocked, and the notice names the
-// card and the sheet with the number waiting behind it. Asked on every frame, it makes nothing while no sheet waits and keeps one map of lanes
-func (m *Model) withSheets(st Status) Status {
+// Lanes of the spaces from the cards the app reports waiting and the sheets waiting outside the focused card: a space holding such a card
+// or sheet reads as blocked, and the notice names the card and the sheet with the number waiting behind it unless the app raised one. Made
+// each time the bar is laid out, in one map of lanes kept from time to time
+func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
+	if m.sheetLanes == nil {
+		m.sheetLanes = map[*Workspace]Lane{}
+	}
+	lanes := m.sheetLanes
+	clear(lanes)
 	focused := m.focused()
-	// The first sheet in view in a card other than the focused one, in the order of the workspaces and their cards, and how many sheets
-	// wait in such cards
+	// The first sheet in view in a card other than the focused one, in the order of the spaces and their cards, and how many sheets wait
+	// in such cards
 	var first *entry
 	waiting := 0
+	detail := lang.T("waiting")
 	for _, ws := range m.spaces {
+		lane := Lane{}
 		for _, list := range [2][]*entry{ws.tiles, ws.floats} {
 			for _, e := range list {
+				if e.closing {
+					continue
+				}
+				// A space flags a card in it that waits on the person; what works and what finished the session entries say
+				if signalOf(st, e.card) == Blocked {
+					lane.Signal, lane.Detail = Blocked, detail
+				}
 				if e == focused || len(e.sheets) == 0 {
 					continue
 				}
@@ -400,39 +442,29 @@ func (m *Model) withSheets(st Status) Status {
 					first = e.sheets[0]
 				}
 				waiting += len(e.sheets)
+				lane.Signal, lane.Detail = Blocked, detail
 			}
 		}
-	}
-	if first == nil {
-		return st
-	}
-	if m.sheetLanes == nil {
-		m.sheetLanes = map[*Workspace]Lane{}
-	}
-	lanes := m.sheetLanes
-	clear(lanes)
-	for ws, l := range st.Lanes {
-		lanes[ws] = l
-	}
-	detail := lang.T("waiting")
-	for _, ws := range m.spaces {
-		for _, list := range [2][]*entry{ws.tiles, ws.floats} {
-			for _, e := range list {
-				if e == focused || len(e.sheets) == 0 {
-					continue
-				}
-				if l := lanes[ws]; l.Signal != Blocked {
-					l.Signal, l.Detail = Blocked, detail
-					lanes[ws] = l
-				}
-			}
+		if lane != (Lane{}) {
+			lanes[ws] = lane
 		}
 	}
-	st.Lanes = lanes
-	if st.Notice.Text == "" {
+	if first != nil && st.Notice.Text == "" {
 		st.Notice = Notice{Text: m.sheetNotice(first), Signal: Blocked, More: waiting - 1, Action: "window.attention"}
 	}
-	return st
+	return st, lanes
+}
+
+// Signal the app reports for the card, the strongest of its tabs for a tab group
+func signalOf(st Status, c Card) Signal {
+	if g, grouped := c.(*Tabs); grouped {
+		var out Signal
+		for _, tab := range g.cards {
+			out = max(out, st.Cards[tab])
+		}
+		return out
+	}
+	return st.Cards[c]
 }
 
 // Words of the waiting item a sheet makes, with the titles of the card and the sheet they were made from
