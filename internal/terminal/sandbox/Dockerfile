@@ -1,5 +1,5 @@
 # Icebath sandbox with Python, Node, an Xfce desktop over TigerVNC, Playwright Chromium and cua-driver
-FROM python:3.14-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash ca-certificates curl git openssh-client less nano procps unzip xz-utils build-essential \
