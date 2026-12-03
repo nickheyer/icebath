@@ -1,0 +1,25 @@
+MenuBar=Disabled
+StatusBar=Disabled
+
+[Desktop Entry]
+DefaultProfile=Tour.profile
+
+[General]
+ConfigVersion=1
+
+[KonsoleWindow]
+AllowMenuAccelerators=false
+RememberWindowSize=false
+ShowMenuBarByDefault=false
+ShowWindowTitleOnTitleBar=false
+
+[MainWindow]
+MenuBar=Disabled
+StatusBar=Disabled
+
+[Notification Messages]
+CloseAllTabs=true
+CloseSingleTab=true
+
+[TabBar]
+TabBarVisibility=AlwaysHideTabBar
