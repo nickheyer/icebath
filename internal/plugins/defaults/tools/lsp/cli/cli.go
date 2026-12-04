@@ -99,9 +99,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	all := &cobra.Command{
 		Use:   "install-all",
 		Short: "Install available language servers and report missing dependencies",
-		Long: "Installs each missing language server that icebath can install, then lists what each remaining server needs.",
-			
-		Args: cobra.NoArgs,
+		Long:  "Installs each missing language server that icebath can install, then lists what each remaining server needs.",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return installed(cmd, service, &lspv1.InstallRequest{All: true})
 		},

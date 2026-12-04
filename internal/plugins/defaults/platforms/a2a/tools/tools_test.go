@@ -147,7 +147,7 @@ func TestA2ATools(t *testing.T) {
 	}
 	old := call("a2a_discover", map[string]any{"url": server.URL + "/coder"})
 	if old != "Agent: Coder\nDescription: \nURL: "+server.URL+"/coder/rpc\nProtocol: v0.3 (pre-1.0 card)\nStreaming: false  Push: false  Auth required: no\nSkills (0):" ||
-		len(asked) != 1 || !strings.HasPrefix(asked[0], "a2a:"+server.URL+" The agent wants to read the agent card of "+server.URL+"/coder") {
+		len(asked) != 1 || !strings.HasPrefix(asked[0], "a2a:"+server.URL+" The agent wants to read the agent card for "+server.URL+"/coder") {
 		t.Errorf("the card at an address reads %q after asking %v", old, asked)
 	}
 	allow = false
@@ -160,7 +160,7 @@ func TestA2ATools(t *testing.T) {
 	}
 	allow = true
 	for args, want := range map[string]string{"": `Error: "url" is required`, "nobody": `Error: "nobody" is neither an http(s):// URL nor one of the Other agents`,
-		server.URL + "/missing": "Error: discovery failed — HTTP 500 from " + server.URL + "/missing."} {
+		server.URL + "/missing": "Error: discovery failed: HTTP 500 from " + server.URL + "/missing."} {
 		if got := call("a2a_discover", map[string]any{"url": args}); !strings.HasPrefix(got, want) {
 			t.Errorf("discovering %q gave %q", args, got)
 		}
@@ -203,13 +203,13 @@ func TestA2ATools(t *testing.T) {
 	if got := call("a2a_history", nil); !strings.HasPrefix(got, `Error: "context_id" is required`) {
 		t.Errorf("no conversation reads %q", got)
 	}
-	if got := call("a2a_list", nil); !strings.Contains(got, "\n\nPersisted conversations (1) — recall with a2a_history:\n  - "+conversation+"\n\nMetrics: 2 in / 2 out, ") {
+	if got := call("a2a_list", nil); !strings.Contains(got, "\n\nPersisted conversations (1), recall with a2a_history:\n  - "+conversation+"\n\nMetrics: 2 in / 2 out, ") {
 		t.Errorf("the conversations are listed as %q", got)
 	}
 
 	// An agent that needs more says so, in the conversation it names, and an agent of an older card answers at the address its card names
 	if more := call("a2a_call", map[string]any{"agent": "scout", "message": "which one do you mean"}); more != "[scout · context ctx-theirs · input-required]\n"+
-		"The red one or the blue one?\n\n(The peer needs more input — answer by calling a2a_call again with context_id \"ctx-theirs\".)" {
+		"The red one or the blue one?\n\n(The peer needs more input. Answer by calling a2a_call again with context_id \"ctx-theirs\".)" {
 		t.Errorf("an agent that needs more reads %q", more)
 	}
 	if coded := call("a2a_call", map[string]any{"agent": "coder", "message": "sort a list"}); !strings.HasSuffix(coded, "]\nA much longer answer from the coder about sort a list") ||
@@ -222,7 +222,7 @@ func TestA2ATools(t *testing.T) {
 		want string
 	}{
 		{map[string]any{"agent": "scout"}, `Error: both "agent" and "message" are required.`},
-		{map[string]any{"agent": "nobody", "message": "hi"}, `Error: unknown agent "nobody". It is none of the Other agents in the A2A settings`},
+		{map[string]any{"agent": "nobody", "message": "hi"}, `Error: unknown agent "nobody". It is not one of the Other agents in the A2A settings`},
 		{map[string]any{"agent": "scout", "message": "explode"}, `Peer "scout" returned an error: boom`},
 		{map[string]any{"agent": "busy", "message": "hi"}, `Error: peer "busy" rate limited us (HTTP 429). Retry later.`},
 	} {

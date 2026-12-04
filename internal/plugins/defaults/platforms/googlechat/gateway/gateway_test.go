@@ -241,7 +241,7 @@ func TestGoogleChatSubscription(t *testing.T) {
 	command.Text = "/setup-files start"
 	inSpace := command
 	inSpace.Chat = got.Chat
-	if reply, handled := a.Command(ctx, inSpace); !handled || !strings.Contains(reply, "alone") {
+	if reply, handled := a.Command(ctx, inSpace); !handled || !strings.Contains(reply, "direct chat") {
 		t.Errorf("the command in a shared space was answered %q", reply)
 	}
 	reply, _ := a.Command(ctx, command)
@@ -256,7 +256,7 @@ func TestGoogleChatSubscription(t *testing.T) {
 		t.Errorf("the sign-in asks for %v", asked)
 	}
 	command.Text = "/setup-files http://localhost:1/?state=OTHER&code=CODE"
-	if reply, _ := a.Command(ctx, command); !strings.Contains(reply, "another sign-in") {
+	if reply, _ := a.Command(ctx, command); !strings.Contains(reply, "earlier sign-in") {
 		t.Errorf("a code of another sign-in was answered %q", reply)
 	}
 	command.Text = "/setup-files http://localhost:1/?state=" + asked.Get("state") + "&code=CODE&scope=x"

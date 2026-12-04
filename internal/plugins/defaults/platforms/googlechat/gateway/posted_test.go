@@ -19,7 +19,7 @@ func TestGoogleChatPostsAtAnotherAddress(t *testing.T) {
 	_, _, queued, _ := connected(t, map[string]any{chatconfig.Subscription: "s"})
 	answer := httptest.NewRecorder()
 	gateway.Webhook(queued).Posted(answer, httptest.NewRequest(http.MethodPost, "/api/platforms/googlechat/events", strings.NewReader("{}")))
-	if answer.Code != http.StatusNotFound || !strings.Contains(answer.Body.String(), "takes no posts") {
+	if answer.Code != http.StatusNotFound || !strings.Contains(answer.Body.String(), "does not accept posts") {
 		t.Errorf("an app that reads its queue answered a post with %d %q", answer.Code, answer.Body)
 	}
 	// One that Google posts to takes the posts handed to it from the address of the HTTP API, with nothing listening of its own

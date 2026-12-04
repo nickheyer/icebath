@@ -437,7 +437,7 @@ func TestFeishuRefusals(t *testing.T) {
 	api.noSocket = 1000040350
 	api.mu.Unlock()
 	link, _ = gatewaytest.Link(t, gatewaytest.Config(t, register, values), platform)
-	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "as many connections") {
+	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "connection limit") {
 		t.Errorf("an app with too many connections gave %v", err)
 	}
 	values[feishuconfig.Connection] = feishuconfig.Webhook
