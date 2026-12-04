@@ -20,7 +20,7 @@ while [ "$count" -gt 0 ]; do
 done
 
 if ! command -v go >/dev/null 2>&1; then
-	printf 'Building icebath needs Go, the version go.mod names or newer: https://go.dev/dl\n' >&2
+	printf 'Building icebath needs Go v1.27 or later: https://go.dev/dl\n' >&2
 	exit 1
 fi
 

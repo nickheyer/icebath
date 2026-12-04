@@ -38,17 +38,16 @@ func connection(_ context.Context, cfg *config.Config) ([]security.Finding, erro
 	if !on(cfg) || cfg.GetBool(ircconfig.TLS) || httpx.Loopback(server) {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.Medium, Title: "IRC is reached unencrypted",
-		About: "Encrypted is off, so every message of the chats crosses the network to " + server + " where others on it read it.",
-		Fix:   "Turn Encrypted on in the settings of IRC, with the port the server takes encrypted connections on, often 6697."}
+	finding := security.Finding{Severity: security.Medium, Title: "IRC traffic is unencrypted",
+		About: "TLS is disabled. Chat messages are sent to " + server + " unencrypted and can be intercepted.",
+		Fix:   "Enable TLS in IRC settings and use the server's TLS port, usually 6697."}
 	if cfg.GetString(ircconfig.ServerPassword) != "" || cfg.GetString(ircconfig.NickServPassword) != "" {
 		finding.Severity = security.High
-		finding.About = "Encrypted is off, so the passwords of the server and of NickServ, and every message of the chats, cross the network " +
-			"to " + server + " where others on it read them."
+		finding.About = "TLS is disabled. Server and NickServ passwords and chat messages are sent to " + server + " unencrypted and can be intercepted."
 	}
 	_, setting, _ := cfg.Setting(ircconfig.TLS)
 	if source, _ := cfg.Source(setting); source != config.FromEnvironment {
-		finding.Repairs = "Turns Encrypted on. Set the port the server takes encrypted connections on if it is not the one set."
+		finding.Repairs = "Enables TLS. Set the server's TLS port if it differs from the current port."
 		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(ircconfig.TLS, true); err != nil {
 				return "", err

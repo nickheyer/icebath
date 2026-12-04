@@ -19,10 +19,10 @@ const questionContext = "agent.question"
 
 var questionKeys = []keys.Action{
 	{ID: "agent.question.toggle", Context: questionContext, Label: "tick", Doc: "Tick or untick the choice", Default: []string{"space"}},
-	{ID: "agent.question.next", Context: questionContext, Label: "next question", Doc: "Go to the next question", Default: []string{"tab"}},
-	{ID: "agent.question.prev", Context: questionContext, Label: "previous question", Doc: "Go to the question before", Default: []string{"shift+tab"}},
+	{ID: "agent.question.next", Context: questionContext, Label: "next", Doc: "Go to the next question", Default: []string{"tab"}},
+	{ID: "agent.question.prev", Context: questionContext, Label: "previous", Doc: "Go to the question before", Default: []string{"shift+tab"}},
 	{ID: "agent.question.skip", Context: questionContext, Label: "skip", Doc: "Skip this question", Default: []string{"s"}},
-	{ID: "agent.question.type", Context: questionContext, Label: "type answer", Doc: "Type your own answer in the message box", Default: []string{"o"}},
+	{ID: "agent.question.type", Context: questionContext, Label: "type", Doc: "Type your own answer in the message box", Default: []string{"o"}},
 }
 
 // Questions the agent waits on, asked in the window in place of the prompt: one question open at a time among the others, its choices picked
@@ -104,7 +104,7 @@ func (q *inquiry) Hints() []wm.Hint {
 		answer = "answer and send"
 	}
 	if !q.question().GetSecret() && q.row == len(q.question().GetChoices()) {
-		answer = "type answer"
+		answer = "type"
 	}
 	hints := []wm.Hint{{Action: "palette.pick", Label: answer}}
 	if q.question().GetSecret() {

@@ -125,17 +125,15 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 		if verify == "off" || verify == "false" || verify == "no" || verify == "0" {
 			name := s.name
 			out = append(out, security.Finding{Key: s.name + "/certificate", Severity: security.High,
-				Title: "The certificate of the MCP server " + s.name + " is not checked",
-				About: "Verify is off for it, so anyone between this computer and the server can pass for it, read what the agent sends and " +
-					"answer the agent's calls with whatever they like.",
-				Fix: "Clear Verify in the advanced settings of the server in /mcp, or give it the file of the authority that signed its " +
-					"certificate.",
-				Repairs: "Clears Verify, so the certificate of " + s.name + " is checked again.",
+				Title:   "The TLS certificate for MCP server " + s.name + " is not verified",
+				About:   "Certificate verification is disabled. An attacker could impersonate the server, read requests and return malicious tool responses.",
+				Fix:     "Reset certificate verification in the server's advanced /mcp settings, or provide its CA certificate file.",
+				Repairs: "Resets verification so the certificate for " + s.name + " is verified again.",
 				Repair: func(context.Context) (string, error) {
 					if err := cfg.SetNamed(mcpconfig.Servers, nil, name, "ssl_verify"); err != nil {
 						return "", err
 					}
-					return "The certificate of the MCP server " + name + " is checked now.", nil
+					return "The TLS certificate for MCP server " + name + " is now verified.", nil
 				}})
 		}
 	}

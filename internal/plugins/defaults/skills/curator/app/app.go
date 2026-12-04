@@ -32,7 +32,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupAbilities,
 		Order: 61,
 		Title: "Curator",
-		Short: "Tidy up the skills the agent wrote",
+		Short: "Maintain agent-written skills",
 		Slash: []string{"curator"},
 		Usage: "[@profile] [run|preview|stop|pause|resume|skills|runs|changes|snapshots|archive|delete|<skill>|<pin|unpin|lock|unlock|adopt|archive|restore> <skill>]",
 		Area:  curatorconfig.Key,

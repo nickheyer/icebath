@@ -42,7 +42,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{Use: "start", Short: "Start the key proxy", Long: "Starts iron-proxy in the background with the settings that setup wrote.",
 			Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return e.start(cmd) }},
 		&cobra.Command{Use: "stop", Short: "Stop the key proxy", Long: "Stops the iron-proxy that is running.", Args: cobra.NoArgs, RunE: e.stop},
-		&cobra.Command{Use: "restart", Short: "Stop the key proxy if it runs, then start it",
+		&cobra.Command{Use: "restart", Short: "Restart the key proxy",
 			Long: "Stops the running iron-proxy and starts it again. Use restart after you run setup again or change an API key, because the proxy " +
 				"reads your real keys only when it starts.",
 			Args: cobra.NoArgs, RunE: e.restart},
@@ -51,7 +51,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				"changed API keys still need a restart, because the proxy reads them only when it starts.",
 			Args: cobra.NoArgs, RunE: e.reload},
 		e.status(),
-		&cobra.Command{Use: "disable", Short: "Turn the key proxy off and stop it",
+		&cobra.Command{Use: "disable", Short: "Disable and stop the key proxy",
 			Long: "Turns off Hide and stops the proxy, as turning it off in /proxy does.", Args: cobra.NoArgs,
 			RunE: e.disable},
 		&cobra.Command{Use: "config", Short: "Print the path of proxy.yaml", Long: "Prints where the proxy.yaml that setup wrote is kept.",
@@ -115,7 +115,7 @@ func table(c *cli.Console, mappings []*egressv1.Mapping, envHeader, hostsHeader 
 func (e egress) setup() *cobra.Command {
 	var port int
 	var fromBitwarden, noBitwarden, rotate, restart, noRestart bool
-	command := &cobra.Command{Use: "setup", Short: "Set up the key proxy and turn it on",
+	command := &cobra.Command{Use: "setup", Short: "Configure and enable the key proxy",
 		Long: "Finds the API keys of the providers you use, installs iron-proxy, makes its CA certificate and a stand-in token for each provider, " +
 			"writes proxy.yaml, then starts the proxy. Run setup again after you add a provider. Tokens you have are kept unless you pass " +
 			"--rotate-tokens, so running sandboxes keep working.\n\nA proxy that is running stops while setup writes the new settings, and starts " +
@@ -293,7 +293,7 @@ func (e egress) reload(cmd *cobra.Command, _ []string) error {
 
 func (e egress) status() *cobra.Command {
 	show := false
-	command := &cobra.Command{Use: "status", Short: "Show the state of the key proxy and its tokens",
+	command := &cobra.Command{Use: "status", Short: "Show proxy status and tokens",
 		Long: "Shows whether iron-proxy is installed and running, where its files are, and which environment variable each stand-in token " +
 			"replaces. Tokens are shortened unless you pass --show-tokens.",
 		Args: cobra.NoArgs,

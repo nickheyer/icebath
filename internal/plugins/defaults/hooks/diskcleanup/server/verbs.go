@@ -35,22 +35,20 @@ type From struct {
 }
 
 // What /disk-cleanup help answers, alpha's words
-const guide = "/disk-cleanup — ephemeral-file cleanup\n" +
+const guide = "/disk-cleanup — remove temporary files\n" +
 	"\n" +
-	"Subcommands:\n" +
-	"  status                     Per-category breakdown + top-10 largest\n" +
-	"  dry-run                    Preview what run/deep would delete\n" +
-	"  run (or quick)             Run safe cleanup now (no prompts)\n" +
-	"  deep                       Run, then list items that need confirmation\n" +
-	"  delete <path>              Delete one tracked item that needs confirmation\n" +
-	"  track <path> [category]    Manually add a path to tracking\n" +
-	"  forget <path>              Stop tracking a path (does not delete)\n" +
+	"  status                  Show category totals and the ten largest items\n" +
+	"  dry-run                 Preview cleanup candidates\n" +
+	"  run (or quick)          Clean eligible files without prompting\n" +
+	"  deep                    Clean eligible files and list items needing confirmation\n" +
+	"  delete <path>           Delete a tracked item that requires confirmation\n" +
+	"  track <path> [category] Track a path manually\n" +
+	"  forget <path>            Stop tracking a path without deleting it\n" +
 	"\n" +
 	"Categories: temp | test | research | download | chrome-profile | cron-output | other\n" +
 	"\n" +
-	"Only what the agent made in the profile's folder, icebath- entries of the temporary folder and the folders set for disk cleanup is\n" +
-	"tracked; never a file you changed since, a file a git repository tracks, or what a feature of icebath keeps.\n" +
-	"Test files are tracked as the agent writes them and cleaned when its reply ends."
+	"Cleanup tracks agent-created files in the profile folder, icebath- entries in the temporary folder, and configured cleanup folders. It excludes files you have since changed, Git-tracked files and files managed by icebath features.\n" +
+	"Agent-created test files are tracked as they are written and cleaned when the reply ends."
 
 // A verb of /disk-cleanup: its names, what it takes, whether it only reads, and what it does
 type verb struct {

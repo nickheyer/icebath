@@ -177,7 +177,7 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 			}
 			return []string{actAbout(entry, account, rows[i].name)}
 		},
-		Empty: func() string { return "This account is no longer there." },
+		Empty: func() string { return "This account was removed." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			_, account := current()
 			if account == nil || i < 0 || i >= len(rows) {
@@ -223,13 +223,13 @@ func troubleOf(entry *providerv1.Provider, account *providerv1.Account) string {
 	}
 	switch account.GetStatus() {
 	case "limited":
-		return "It reached a limit" + resets + ". Another account is used meanwhile, when there is one."
+		return "Rate limited" + resets + ". Using another account if available."
 	case "needs_sign_in":
-		return "Its sign-in ran out" + resets + ". Sign in again to use it."
+		return "Sign-in expired" + resets + ". Sign in again to use it."
 	case "dead":
-		return entry.GetDisplayName() + " refused it for good. Connect it again with a new key or sign-in."
+		return entry.GetDisplayName() + " rejected this account. Reconnect with a new key or sign in again."
 	case "unavailable":
-		return cmp.Or(account.GetMissing(), "It has no API key or sign-in to use.")
+		return cmp.Or(account.GetMissing(), "No API key or active sign-in.")
 	}
 	return ""
 }
@@ -245,27 +245,27 @@ func (p *providers) actCells(entry *providerv1.Provider, account *providerv1.Acc
 		if account.GetCredentialOrigin() == providerv1.Origin_ORIGIN_UNSPECIFIED {
 			return []string{"Sign in", "", ""}
 		}
-		return []string{"Sign in again", "", ""}
+		return []string{"Reconnect", "", ""}
 	case actKey:
-		return []string{"Change the API key", "", ""}
+		return []string{"Edit key", "", ""}
 	case actRenew:
 		if expires := account.GetExpires(); expires != nil {
-			return []string{"Renew the sign-in", "", render.Dim("Lasts until "+provider.Clock(expires.AsTime()), t)}
+			return []string{"Renew", "", render.Dim("Lasts until "+provider.Clock(expires.AsTime()), t)}
 		}
-		return []string{"Renew the sign-in", "", ""}
+		return []string{"Renew", "", ""}
 	case actForget:
-		return []string{"Forget the limit", "", ""}
+		return []string{"Retry", "", ""}
 	case actTurns:
 		if account.GetRotate() {
-			return []string{"Takes turns", "", "On"}
+			return []string{"Rotation", "", "On"}
 		}
-		return []string{"Takes turns", "", "Off"}
+		return []string{"Rotation", "", "Off"}
 	case actUp:
 		return []string{"Move up", "", ""}
 	case actDown:
 		return []string{"Move down", "", ""}
 	case actKeep:
-		return []string{"Keep the key in icebath", "", render.Dim("Now read from "+account.GetKeyEnv(), t)}
+		return []string{"Store key", "", render.Dim("Now read from "+account.GetKeyEnv(), t)}
 	case actRename:
 		return []string{"Rename", "", ""}
 	}
@@ -280,13 +280,13 @@ func actAbout(entry *providerv1.Provider, account *providerv1.Account, name stri
 	case actSignIn:
 		return "Sign in to " + entry.GetDisplayName() + " for this account."
 	case actKey:
-		return "Give this account another API key, or the variable that holds one."
+		return "Enter a new API key or its environment variable."
 	case actRenew:
-		return "Get a fresh sign-in from " + entry.GetDisplayName() + " now."
+		return "Renew the sign-in with " + entry.GetDisplayName() + " now."
 	case actForget:
-		return "Try this account again with the next request, before its limit lifts."
+		return "Retry this account on the next request, before the rate limit resets."
 	case actTurns:
-		return "Take turns with the other accounts of " + entry.GetDisplayName() + " that take turns."
+		return "Rotate requests with other accounts of " + entry.GetDisplayName() + " in the rotation."
 	case actUp:
 		return "Try this account before " + all[max(place-1, 0)].GetTitle() + "."
 	case actDown:
@@ -312,9 +312,9 @@ func actVerb(account *providerv1.Account, name string) string {
 		return "forget"
 	case actTurns:
 		if account.GetRotate() {
-			return "turn off"
+			return "disable"
 		}
-		return "turn on"
+		return "enable"
 	case actUp:
 		return "move up"
 	case actDown:
@@ -382,9 +382,9 @@ func (p *providers) doAct(l *cards.List, entry *providerv1.Provider, account *pr
 
 // Connects an account again as a job: its key or the variable of one for a key, else its ways to sign in, then that way's step
 func (p *providers) reconnect(entry *providerv1.Provider, account *providerv1.Account, key bool) tea.Cmd {
-	title := "Sign in again"
+	title := "Reconnect"
 	if key {
-		title = "Change the API key"
+		title = "Edit key"
 	}
 	ways := slices.DeleteFunc(p.ways(entry), func(w way) bool { return (w.key || w.variable) != key })
 	if len(ways) == 0 {

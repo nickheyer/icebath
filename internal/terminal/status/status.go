@@ -26,10 +26,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	backend, err := r.terminal.Configured(cfg)
 	if err != nil {
-		return []status.Section{{Name: status.Tools, Rows: []status.Row{{Label: "Commands run", Value: "Nowhere", Mark: status.Bad,
+		return []status.Section{{Name: status.Tools, Rows: []status.Row{{Label: "Command environment", Value: "Unavailable", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
-	place := status.Row{Label: "Commands run", Value: strs.Filled(backend.Where, backend.Title), Mark: status.Good}
+	place := status.Row{Label: "Command environment", Value: strs.Filled(backend.Where, backend.Title), Mark: status.Good}
 	if err := r.terminal.Check(cfg); err != nil {
 		place.Mark = status.Bad
 		place.Notes = append(place.Notes, strs.Full(err.Error()))
@@ -69,13 +69,13 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	if ask.Depth == status.Deep && backend.Remote {
 		if machine := strings.TrimSpace(r.terminal.Probe(ctx, cfg, backend)); machine != "" {
-			place.Rows = append(place.Rows, status.Row{Label: "Its machine", Value: machine})
+			place.Rows = append(place.Rows, status.Row{Label: "Host", Value: machine})
 		} else {
-			place.Rows = append(place.Rows, status.Row{Label: "Its machine", Value: "Did not answer", Mark: status.Bad})
+			place.Rows = append(place.Rows, status.Row{Label: "Host", Value: "No response", Mark: status.Bad})
 		}
 	}
 	rows := []status.Row{place}
-	start := status.Row{Label: "Commands start in", Value: "The session's folder"}
+	start := status.Row{Label: "Working folder", Value: "Session folder"}
 	if folder := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); folder != "" {
 		start.Value = folder
 	}

@@ -32,7 +32,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	var asJSON bool
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "Show whether the agent desktop runs and who controls it",
+		Short: "Show agent desktop status and control mode",
 		Long: "Shows whether the agent desktop of this profile is installed and running, and whether the agent or a person controls it. The " +
 			"exit status is 1 while it is not running.",
 		Args: cobra.NoArgs,
@@ -85,12 +85,12 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 			return nil
 		},
 	}
-	stop.Flags().BoolVar(&force, "force", false, "Stop the agent desktop even while a person controls it")
+	stop.Flags().BoolVar(&force, "force", false, "Stop the desktop even while someone is using it")
 	var yes bool
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "Install the programs the agent desktop needs",
-		Long:  "Installs TigerVNC and the core of the Xfce desktop with the package manager of this computer, after asking.",
+		Short: "Install desktop dependencies",
+		Long:  "Installs TigerVNC and core Xfce packages through the system package manager after confirmation.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return installScreen(cmd, service, named(cmd, *profile), yes)

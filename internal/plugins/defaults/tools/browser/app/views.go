@@ -265,7 +265,7 @@ func vaultResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Show
 		case r.Fill != nil && r.Fill.Filled > 0:
 			shown.Rows = append(shown.Rows, render.Dim("Filled the password", look))
 		case r.Fill != nil:
-			shown.Rows = append(shown.Rows, toolsapp.Notes(look, strs.Full(strs.Filled(r.Fill.Error, "No field took the password")))...)
+			shown.Rows = append(shown.Rows, toolsapp.Notes(look, strs.Full(strs.Filled(r.Fill.Error, "No matching password field")))...)
 		}
 		return shown
 	}

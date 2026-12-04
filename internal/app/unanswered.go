@@ -87,8 +87,8 @@ func (a *App) askAgain() {
 
 // The screen whose key asks again what the server did not answer in time, ready while a call waits on the person
 func (a *App) againScreen() tui.Screen {
-	return tui.Screen{ID: askAgainScreen, Title: "Ask again", Short: "Ask the server again for what it did not answer in time",
-		Actions: []keys.Action{keys.Leading("", "open."+askAgainScreen, "ask again", "Ask the server again for what it did not answer in time", "W")},
+	return tui.Screen{ID: askAgainScreen, Title: "Ask again", Short: "Retry the timed-out server request",
+		Actions: []keys.Action{keys.Leading("", "open."+askAgainScreen, "ask again", "Retry the timed-out server request", "W")},
 		Ready:   func(*tui.Kit) bool { return a.unanswered() },
 		Open: func(*tui.Kit, string) tea.Cmd {
 			a.askAgain()

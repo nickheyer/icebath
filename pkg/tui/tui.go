@@ -351,7 +351,7 @@ func (k *Kit) Changed(key, value string) tea.Cmd {
 		used, err := k.read(key)
 		return func() tea.Cmd {
 			if err != nil {
-				log.Warn().Str("key", key).Err(err).Msg("A setting that changed could not be read for use")
+				log.Warn().Str("key", key).Err(err).Msg("Could not load the updated setting")
 				return nil
 			}
 			return k.changed(key, used)
@@ -715,7 +715,7 @@ func (k *Kit) follow(screen Screen) tea.Cmd {
 			value, err := k.read(key)
 			return func() tea.Cmd {
 				if err != nil {
-					log.Warn().Str("key", key).Err(err).Msg("A setting a screen follows could not be read")
+					log.Warn().Str("key", key).Err(err).Msg("Could not load a screen setting")
 					return nil
 				}
 				k.values[key] = value
@@ -1098,7 +1098,7 @@ func (w *Window) Run() error {
 	}
 	// A panic of the window goes into the log with where it happened, before Bubble Tea gives the terminal back and prints it there alone
 	program.OnPanic(func(value any) {
-		log.Error().Str("panic", fmt.Sprint(value)).Str("stack", string(debug.Stack())).Msg("The terminal of icebath ended on a panic")
+		log.Error().Str("panic", fmt.Sprint(value)).Str("stack", string(debug.Stack())).Msg("The icebath terminal crashed")
 	})
 	// A stop signal from outside suspends the window to the shell with the line the key that suspends it writes
 	program.SuspendLine(m.suspended)
@@ -1474,7 +1474,7 @@ func suspendRefused() string {
 	if runtime.GOOS == "windows" {
 		return lang.T("Suspending to the shell is not supported on Windows.")
 	}
-	return lang.T("Suspending to the shell needs job control, and the shell that started icebath has none.")
+	return lang.T("The shell that started icebath does not support job control.")
 }
 
 // Title of the command that suspends the window to the shell, none on Windows: no job control takes it there, so the palette leaves it

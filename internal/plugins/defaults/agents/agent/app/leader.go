@@ -23,7 +23,7 @@ var leading = []keys.Action{
 	{ID: queueDropAction, Context: keys.Session, Label: "drop queued", Doc: "Take out the waiting message the prompt is changing"},
 	keys.Leading("session", "open.chat", "new session", "Start a new session beside this one", "n"),
 	keys.Leading("session", "open."+sessionsScreen, "sessions", "Open another session in this window", "s", "b"),
-	keys.Leading("session", "session.model", "model", "Choose the model of this session", "m"),
+	keys.Leading("session", "session.model", "model", "Choose this session's model", "m"),
 	keys.Leading("session", agentsAction, "subagents", "Show the subagents this session started", "a"),
 	keys.Leading("session", "agent.yolo", "skip approvals", "Run commands without asking in this session, or ask again", "Y"),
 	keys.Leading("session", "agent.dock", "fold processes", "Fold the list of background processes, or unfold it", "B"),

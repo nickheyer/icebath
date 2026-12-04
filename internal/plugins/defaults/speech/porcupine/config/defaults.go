@@ -6,9 +6,9 @@ import (
 )
 
 func Register(cfg *config.Config) {
-	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.Wake, Title: "Porcupine", About: "Hears a few fixed keywords, with a free Picovoice key",
+	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.Wake, Title: "Porcupine", About: "Wake-word detection with a free Picovoice key",
 		Order: 30, Settings: []config.Setting{
-			{Key: Keyword, Title: "Keyword", About: "The word Porcupine listens for.",
-				Help: "One of Porcupine's built-in keywords, or the path of a .ppn keyword file.", Default: DefaultKeyword},
+			{Key: Keyword, Title: "Keyword", About: "Wake word for Porcupine.",
+				Help: "Use a built-in keyword or a path to a .ppn keyword file.", Default: DefaultKeyword},
 		}}})
 }

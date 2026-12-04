@@ -13,12 +13,12 @@ func Register(cfg *config.Config) {
 		About:  "Requests to providers that use the Anthropic messages API",
 		Order:  20,
 		Settings: []config.Setting{
-			{Key: MaxTokens, Title: "Max output", About: "The most tokens one reply may take when the request sets no limit.",
-				Help: "Empty takes the model's limit.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
-			{Key: Fallbacks, Title: "Use fallback model", About: "Let the Anthropic API answer a refused request with its own fallback model.",
+			{Key: MaxTokens, Title: "Max output", About: "Default output token limit when a request does not specify one.",
+				Help: "Leave empty to use the model limit.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
+			{Key: Fallbacks, Title: "Provider fallback", About: "Allow Anthropic to use its fallback model for rejected requests.",
 				Default: false, Advanced: true},
-			{Key: BedrockBaseURL, Title: "Claude on Bedrock address", About: "The address Claude on Bedrock is reached at.",
-				Help: "Empty takes the region's address.", Default: "", Empty: true, Env: []string{BedrockBaseURLEnv}, Advanced: true},
+			{Key: BedrockBaseURL, Title: "Bedrock URL", About: "API URL for Claude on Bedrock.",
+				Help: "Leave empty to use the region default.", Default: "", Empty: true, Env: []string{BedrockBaseURLEnv}, Advanced: true},
 		},
 	}})
 }

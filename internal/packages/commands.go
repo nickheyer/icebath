@@ -1332,7 +1332,7 @@ func (h *Packages) resetSet(ctx context.Context, cfg *config.Config, e *Extra, v
 		return true, nil
 	}
 	r.Line(e.Title+" uses the packages this build pins again.", ToneGood)
-	receiptOf(ctx).step(e.Title, true, "Put back", "")
+	receiptOf(ctx).step(e.Title, true, "Restore", "")
 	standing, err := h.extraStanding(e, CurrentTarget())
 	if err != nil || !standing.installed() {
 		return err == nil, err

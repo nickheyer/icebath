@@ -34,9 +34,9 @@ const refresh = 5 * time.Second
 const shownJobs = 12
 
 var pageKeys = []keys.Action{
-	{ID: "teams.switch", Context: pageContext, Label: "on or off", Doc: "Turn the summaries of Teams meetings on or off", Default: []string{"o"}},
+	{ID: "teams.switch", Context: pageContext, Label: "toggle", Doc: "Turn the summaries of Teams meetings on or off", Default: []string{"o"}},
 	{ID: "teams.maintain", Context: pageContext, Label: "renew", Doc: "Renew the subscriptions now", Default: []string{"m"}},
-	{ID: "teams.retry", Context: pageContext, Label: "try again", Doc: "Try the newest failed meeting again", Default: []string{"r"}},
+	{ID: "teams.retry", Context: pageContext, Label: "retry", Doc: "Try the newest failed meeting again", Default: []string{"r"}},
 	{ID: "teams.summary", Context: pageContext, Label: "summary", Doc: "Read the newest summary", Default: []string{"v"}},
 	{ID: "teams.settings", Context: pageContext, Label: "settings", Doc: "Open the settings of Teams meetings", Default: []string{"s"}},
 }
@@ -96,12 +96,12 @@ func (p *page) open(words string) tea.Cmd {
 			"teams.settings": func(*cards.Page) tea.Cmd { return p.settings() },
 		},
 		Hints: func(*cards.Page) []wm.Hint {
-			turn := "turn on"
+			turn := "enable"
 			if p.standing.GetEnabled() {
-				turn = "turn off"
+				turn = "disable"
 			}
 			return []wm.Hint{{Action: "teams.switch", Label: turn}, {Action: "teams.maintain", Label: "renew"},
-				{Action: "teams.retry", Label: "try again"}, {Action: "teams.summary", Label: "summary"}, {Action: "teams.settings", Label: "settings"}}
+				{Action: "teams.retry", Label: "retry"}, {Action: "teams.summary", Label: "summary"}, {Action: "teams.settings", Label: "settings"}}
 		},
 		Frame: func() (int, bool) {
 			if p.loaded {
@@ -270,10 +270,10 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 		return nil
 	}
 	on := !p.standing.GetEnabled()
-	question := cards.Question{Text: "Stop summarizing Teams meetings?", Verb: "Turn off"}
+	question := cards.Question{Text: "Stop summarizing Teams meetings?", Verb: "Disable"}
 	if on {
 		question = cards.Question{Text: "Send the transcript of each Teams meeting Microsoft tells of to the helper model of meeting summaries, " +
-			"and its summary to the places of the settings?", Verb: "Turn on"}
+			"and its summary to the places of the settings?", Verb: "Enable"}
 	}
 	card.Confirm(question, func() tea.Cmd {
 		p.hub.Busy("Changing it...")

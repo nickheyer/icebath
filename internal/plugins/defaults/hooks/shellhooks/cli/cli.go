@@ -68,7 +68,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	list := &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List your hooks and webhooks and how each stands",
+		Short:   "List hooks, webhooks and their status",
 		Long:    "Lists every hook by event with the tools it runs for, its time limit and whether it is allowed, then every webhook.",
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return listed(cmd, service) },
@@ -76,7 +76,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var tool, file string
 	test := &cobra.Command{
 		Use:   "test <event>",
-		Short: "Run the hooks of an event on a sample event",
+		Short: "Test hooks with a sample event",
 		Long: "Runs every hook set on the event once, with a made-up event as its input, and shows what each one answers. Use test to try a " +
 			"hook before the agent runs it for real.",
 		Example: "  icebath hooks test pre_tool_call --for-tool terminal\n  icebath hooks test pre_llm_call --payload-file event.json",
@@ -87,7 +87,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	test.Flags().StringVar(&file, "payload-file", "", "JSON file whose fields are added to the sample event")
 	revoke := &cobra.Command{
 		Use:   "revoke <command>",
-		Short: "Stop allowing a hook's command",
+		Short: "Revoke approval for a hook command",
 		Long: "Takes the command off the hooks you allowed, so it no longer runs and icebath asks again before it does. The hook stays in " +
 			"your settings.",
 		Example: "  icebath hooks revoke ~/.config/icebath/hooks/lint.sh",
@@ -143,7 +143,7 @@ func add(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	var block bool
 	command := &cobra.Command{
 		Use:   "add <event> <command>",
-		Short: "Add a hook, then allow it",
+		Short: "Add and approve a hook",
 		Long: "Adds a hook that runs the command on the event, then asks whether to allow it. A hook runs only once it is allowed, and runs " +
 			"with your full rights.",
 		Example: "  icebath hooks add pre_tool_call ~/hooks/check.sh --tools terminal\n  icebath hooks add session_start \"notify-send 'Session started'\"",
@@ -193,7 +193,7 @@ func edit(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	var block bool
 	command := &cobra.Command{
 		Use:   "edit <event> <command>",
-		Short: "Change the command, tools, time limit or blocking of a hook",
+		Short: "Edit hook commands, tool filters, timeouts and blocking behavior",
 		Long: "Changes what the flags give of the hook that runs the command on the event. An empty --tools runs it for every tool, and a " +
 			"--time-limit of 0 puts back 60 seconds. A hook you allowed stays allowed with its new command.",
 		Example: "  icebath hooks edit pre_tool_call ~/hooks/check.sh --tools 'terminal|write_file' --time-limit 30",
@@ -313,7 +313,7 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	added.Flags().StringArrayVar(&events, "event", nil, "An event it posts, such as post_tool_call")
 	set := &cobra.Command{
 		Use:   "set <webhook> <field> <value>",
-		Short: "Change the address, events, name, tools, time limit or secret of a webhook",
+		Short: "Edit webhook settings",
 		Long: "Changes one field of the webhook: address, events (names joined by commas), name, tools (a pattern of tool names), time-limit " +
 			"(seconds), secret or secret-variable. An empty value puts the default back.",
 		Example: "  icebath hooks webhooks set https://example.com/hooks events post_tool_call,session_end\n" +

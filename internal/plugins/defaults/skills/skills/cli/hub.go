@@ -122,7 +122,7 @@ func browse(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var source string
 	command := &cobra.Command{
 		Use:   "browse",
-		Short: "Browse every skill you can install, page by page",
+		Short: "Browse available skills",
 		Long:  "Lists the skills of every registry icebath knows, page by page. --source shows the skills of one source only.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -545,7 +545,7 @@ func audit(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var deep bool
 	command := &cobra.Command{
 		Use:   "audit [name]",
-		Short: "Scan your hub skills for risks again",
+		Short: "Rescan installed hub skills for risks",
 		Long: "Runs the security scan again on the skills you installed from the hub, or on the one you name. With --deep, audit also " +
 			"analyzes the code of Python files.",
 		Args: cobra.MaximumNArgs(1),
@@ -654,7 +654,7 @@ func snapshot(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var force bool
 	load := &cobra.Command{
 		Use:     "import <input>",
-		Short:   "Install the skills that a snapshot file lists",
+		Short:   "Install skills from a snapshot",
 		Long:    "Adds the skill sources and installs the skills that a snapshot file lists.",
 		Example: "  icebath skills snapshot import skills.json",
 		Args:    cobra.ExactArgs(1),

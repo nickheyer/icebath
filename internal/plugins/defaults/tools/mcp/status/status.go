@@ -73,7 +73,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			item.Notes = append(item.Notes, "It lacks "+strs.And(server.Missing)+".")
 		}
 		if server.Extension != "" {
-			item.Rows = append(item.Rows, status.Row{Label: "From the extension", Value: server.Extension})
+			item.Rows = append(item.Rows, status.Row{Label: "Extension", Value: server.Extension})
 		}
 		if server.Transport != "" {
 			item.Rows = append(item.Rows, status.Row{Label: "Transport", Value: server.Transport})

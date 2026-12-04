@@ -76,9 +76,9 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 			}
 			switch l := lines[i]; {
 			case l.tool != nil && l.tool.GetDisabled():
-				return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+				return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 			case l.tool != nil:
-				return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+				return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 			case l.setting != nil:
 				return c.options.Hints(l.setting)
 			}
@@ -229,7 +229,7 @@ func (c *catalog) lineDetail(l line, cut bool) []string {
 	case l.section != "":
 		return []string{strs.Full(c.options.Info(l.section).GetDescription())}
 	case l.advanced != "":
-		return []string{"Settings that few people change."}
+		return nil
 	}
 	return []string{strs.Full(c.options.Info(l.area).GetDescription())}
 }
@@ -290,7 +290,7 @@ func (c *catalog) sectionPage(key string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if i >= len(shown) {
-				return []string{"Settings that few people change."}
+				return nil
 			}
 			return c.options.Detail(shown[i], view.Cut(i, 2))
 		},

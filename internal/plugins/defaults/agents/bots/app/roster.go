@@ -138,7 +138,7 @@ func (l *lobby) group(bot *botsv1.Bot) string {
 	case bot.GetPeer() != "":
 		return "Peer " + bot.GetPeer()
 	}
-	return "This icebath"
+	return "Installed version"
 }
 
 // Opens the page of the bot over the roster
@@ -300,10 +300,10 @@ func (l *lobby) add() tea.Cmd {
 	for i, name := range l.others {
 		choices[i] = tui.Choice{ID: name, Title: name}
 	}
-	return l.d.kit.PickFrom(l.hub, "Make a bot", []string{"Which profile becomes a bot its teammates can message?"}, "Next", choices, "",
+	return l.d.kit.PickFrom(l.hub, "Create bot", []string{"Which profile becomes a bot its teammates can message?"}, "Next", choices, "",
 		func(choice tui.Choice) tea.Cmd {
 			field := cards.Field{Label: "Title", Value: choice.ID, Select: true, Help: "What its teammates and this screen call it."}
-			return l.d.kit.AskAny(l.hub, "Title of the bot", field, "Make bot",
+			return l.d.kit.AskAny(l.hub, "Title of the bot", field, "Create",
 				func(title string) tea.Cmd {
 					return act(l.d, l.hub, "Making the bot...", func(ctx context.Context) (*botsv1.AddResponse, error) {
 						return l.d.service.Add(ctx, &botsv1.AddRequest{Name: choice.ID, Title: &title})
@@ -336,7 +336,7 @@ func (l *lobby) remove(bot *botsv1.Bot) tea.Cmd {
 		return l.hub.Fail("A bot of a peer is taken off on that icebath.")
 	}
 	l.list.Confirm(cards.Question{Text: "Take @" + bot.GetHandle() + " off the roster? Its profile and its Bot Session stay.",
-		Verb: "Take off"}, func() tea.Cmd {
+		Verb: "Remove"}, func() tea.Cmd {
 		return act(l.d, l.hub, "Taking it off...", func(ctx context.Context) (*botsv1.RemoveResponse, error) {
 			return l.d.service.Remove(ctx, &botsv1.RemoveRequest{Bot: bot.GetHandle()})
 		}, func(*botsv1.RemoveResponse) string {

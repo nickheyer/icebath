@@ -167,7 +167,7 @@ func (c *chat) rewindPicker() tea.Cmd {
 		Shared:  []string{rewindContext},
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"Go back to one of your messages. Change it and send it, and everything after it is taken back. Typing goes on in the message box."}
+			return []string{"Edit an earlier message in the message box. Sending it removes everything after it."}
 		},
 		Columns: []render.Column{{Right: true}, {Flex: 1}, {}, {Right: true}},
 		Rows: func() [][]string {

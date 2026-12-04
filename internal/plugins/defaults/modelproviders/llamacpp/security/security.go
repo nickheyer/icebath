@@ -126,8 +126,8 @@ func (c checks) folder(context.Context, *config.Config) ([]security.Finding, err
 	var out []security.Finding
 	for _, place := range []struct{ key, path, what string }{
 		{"models", c.engine.ModelsDir(), "the models folder"},
-		{"assets", c.engine.AssetsDir(), "the folder of the companions of the models"},
-		{"state", c.engine.Dir(), "the folder of the presets of the local model server"},
+		{"assets", c.engine.AssetsDir(), "the model assets folder"},
+		{"state", c.engine.Dir(), "the local model server's presets folder"},
 	} {
 		if !fsx.IsDir(place.path) {
 			continue

@@ -24,8 +24,8 @@ func Register(host *security.Security, mo *monitoring.Monitoring) {
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "monitoring.cleartext", Title: "Where monitoring sends", Global: true, Run: c.cleartext},
-		{Name: "monitoring.scrape", Title: "Who reads the measures", Global: true, Run: c.scrape},
+		{Name: "monitoring.cleartext", Title: "Monitoring transport", Global: true, Run: c.cleartext},
+		{Name: "monitoring.scrape", Title: "Metrics access", Global: true, Run: c.scrape},
 	}
 }
 
@@ -50,13 +50,11 @@ func (c checks) cleartext(context.Context, *config.Config) ([]security.Finding, 
 		if !plain {
 			continue
 		}
-		finding := security.Finding{Key: signal, Severity: security.Low, Title: "Monitoring sends the " + signal + " to another computer unencrypted",
-			About: "What icebath measures of itself crosses the network where others on it can read how busy the agent is and when it " +
-				"runs.", Fix: "Give the collector an address of https in /settings monitoring, or reach it through a tunnel."}
+		finding := security.Finding{Key: signal, Severity: security.Low, Title: "Monitoring sends " + signal + " over an unencrypted connection",
+			About: "Unencrypted telemetry exposes agent activity to anyone who can intercept network traffic.", Fix: "Use HTTPS for the collector in /settings monitoring, or connect through a secure tunnel."}
 		if len(target.Headers) > 0 {
 			finding.Severity = security.High
-			finding.About = "The headers of the requests, which carry the key of the collector, cross the network unencrypted, where others " +
-				"on it can read them and send to the collector as you, and they can read how busy the agent is."
+			finding.About = "Unencrypted requests expose the collector key and agent activity. Anyone who intercepts the key can submit data as you."
 		}
 		findings = append(findings, finding)
 	}
@@ -70,13 +68,13 @@ func (c checks) scrape(_ context.Context, cfg *config.Config) ([]security.Findin
 		!security.Listening(cfg.GetString(serverconfig.Address)) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The measures are served to every computer that reaches the server",
-		About: "Anyone who reaches the server reads how busy the agent is, which chat apps and jobs it runs and when, with no token.",
-		Fix:   "Set Who may read to With the token in /settings monitoring.", Repairs: "Sets Who may read to With the token.",
+	return []security.Finding{{Severity: security.Medium, Title: "Metrics are publicly accessible",
+		About: "Anyone who can reach the server can read agent activity, chat app and job metrics without a token.",
+		Fix:   "Set Access to Token required in /settings monitoring.", Repairs: "Sets metrics Access to Token required.",
 		Repair: func(context.Context) (string, error) {
 			if err := root.Set(monitoringconfig.Access, monitoringconfig.Token); err != nil {
 				return "", err
 			}
-			return "The measures are served to whoever gives the token now. Copy it in /monitoring.", nil
+			return "Metrics now require a token. Copy it from /monitoring.", nil
 		}}}, nil
 }

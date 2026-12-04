@@ -38,9 +38,9 @@ func backdrop() config.Sections {
 	var sections config.Sections
 	for i, size := range brand.Sizes() {
 		title := strs.Capital(sizeNames[size])
-		when := "When there is less room."
+		when := "Used in smaller windows."
 		if cols, rows := size.Room(); cols > 0 {
-			when = "When there is room for " + strconv.Itoa(cols) + " by " + strconv.Itoa(rows) + " cells."
+			when = "Used when the window fits " + strconv.Itoa(cols) + " by " + strconv.Itoa(rows) + " cells."
 		}
 		art, logo := brand.Slot{Size: size}, brand.Slot{Logo: true, Size: size}
 		sections = append(sections, config.Section{
@@ -49,7 +49,7 @@ func backdrop() config.Sections {
 			Into:   Theme,
 			Order:  i + 1,
 			Title:  title,
-			About:  "Art and logo of " + sizeNames[size] + " windows",
+			About:  "Art and logo for " + sizeNames[size] + " windows",
 			Settings: []config.Setting{
 				{Key: BackdropKey(art), Title: title + " art", About: when, Default: brand.Default(art), Empty: true, Picks: PickPicture},
 				{Key: BackdropKey(logo), Title: title + " logo", About: when, Default: brand.Default(logo), Empty: true, Picks: PickPicture},

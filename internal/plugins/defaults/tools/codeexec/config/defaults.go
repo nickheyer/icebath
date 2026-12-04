@@ -15,16 +15,16 @@ func Register(cfg *config.Config) {
 		About:  "Python scripts that the agent writes to call tools",
 		Order:  80,
 		Settings: []config.Setting{
-			{Key: Mode, Title: "Folder", About: "Which folder the agent's scripts run in.", Default: Project, Options: config.Options(
-				config.Option{Value: Project, Title: "Project", About: "Your working folder, with its own environment"},
-				config.Option{Value: Strict, Title: "Scratch", About: "A temporary folder, apart from your project"},
+			{Key: Mode, Title: "Folder", About: "Working folder for agent scripts.", Default: Project, Options: config.Options(
+				config.Option{Value: Project, Title: "Project", About: "Project folder and environment"},
+				config.Option{Value: Strict, Title: "Scratch", About: "Temporary folder separate from the project"},
 			)},
-			{Key: MaxToolCalls, Title: "Calls", About: "The most tool calls that one script may make.", Default: 50, Counts: "calls"},
-			{Key: MaxSessionKernels, Title: "Sessions", About: "How many code sessions may stay open at the same time.", Default: 4,
+			{Key: MaxToolCalls, Title: "Call limit", About: "Maximum tool calls per script.", Default: 50, Counts: "calls"},
+			{Key: MaxSessionKernels, Title: "Session limit", About: "Maximum concurrent code sessions.", Default: 4,
 				Counts: "sessions", Least: config.Num(1)},
-			{Key: Timeout, Title: "Timeout", About: "How long one script may run before it is stopped.", Default: 5 * time.Minute,
+			{Key: Timeout, Title: "Timeout", About: "Maximum script runtime.", Default: 5 * time.Minute,
 				Min: config.Bound(time.Second), Advanced: true},
-			{Key: KernelIdleTimeout, Title: "Idle", About: "How long an unused code session stays open.", Default: 30 * time.Minute,
+			{Key: KernelIdleTimeout, Title: "Idle timeout", About: "Close code sessions after this much inactivity.", Default: 30 * time.Minute,
 				Min: config.Bound(time.Second), Advanced: true},
 		},
 	}})

@@ -38,8 +38,8 @@ const Screen = "chatapps"
 const appsContext = "chatapps"
 
 var appsKeys = []keys.Action{
-	{ID: "chatapps.connect", Context: appsContext, Label: "connect", Doc: "Connect the chat app in hand again", Default: []string{"c"}},
-	{ID: "chatapps.turn", Context: appsContext, Label: "on or off", Doc: "Turn the chat app in hand on or off", Default: []string{"t"}},
+	{ID: "chatapps.connect", Context: appsContext, Label: "connect", Doc: "Connect the selected chat app again", Default: []string{"c"}},
+	{ID: "chatapps.turn", Context: appsContext, Label: "toggle", Doc: "Enable or disable the selected chat app", Default: []string{"t"}},
 	{ID: "chatapps.people", Context: appsContext, Label: "people", Doc: "See who may write to your chat apps", Default: []string{"p"}},
 }
 
@@ -61,7 +61,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   51,
 		Title:   "Chat apps",
-		Short:   "Which chat apps are connected, and what the others wait for",
+		Short:   "Connect and manage chat apps",
 		Slash:   []string{"chatapps"},
 		Aliases: []string{"apps", "platforms"},
 		Usage:   "[@profile]",
@@ -138,7 +138,7 @@ func (c *chats) open() tea.Cmd {
 // Asks the id of the chat as typed, with the thread after a colon
 func (c *chats) typed(current string) tea.Cmd {
 	field := cards.Field{ID: "chat", Label: "Chat", Value: current, Required: true,
-		Help: "The id of the chat, with the id of a thread or a topic after a colon for one of those."}
+		Help: "Enter a chat ID or chat:thread for a specific thread or topic."}
 	return c.kit.Ask(c.hub, cmp.Or(c.ask.Title, "Chat"), field, cmp.Or(c.ask.Verb, "Choose"), func(text string) tea.Cmd {
 		return c.done(strings.TrimSpace(text))
 	})
@@ -480,20 +480,20 @@ func (p *page) detail(a *gatewayv1.App) []string {
 		}
 		lines = append(lines, said+".")
 	case gatewayv1.State_STATE_CONNECTING:
-		lines = append(lines, title+" is being connected.")
+		lines = append(lines, title+" is connecting.")
 	case gatewayv1.State_STATE_FAILED:
-		lines = append(lines, title+" is not connected. "+strs.Full(cmp.Or(a.GetProblem(), "The last try failed")))
+		lines = append(lines, title+" is not connected. "+strs.Full(cmp.Or(a.GetProblem(), "The last connection attempt failed")))
 		if next := a.GetNext(); next != nil {
 			if until := time.Until(next.AsTime()); until > 0 {
-				lines = append(lines, render.Dim("It is tried again in "+strs.About(until)+". Connect it now once you put right what was wrong.", t))
+				lines = append(lines, render.Dim("Retrying in "+strs.About(until)+". After resolving the issue, use Connect to retry sooner.", t))
 			}
 		}
 	case gatewayv1.State_STATE_INCOMPLETE:
-		lines = append(lines, title+" is turned on and lacks something it needs to connect.", render.Dim("Open its settings to fill in what is missing.", t))
+		lines = append(lines, title+" needs additional settings to connect.", render.Dim("Open Settings to complete setup.", t))
 	case gatewayv1.State_STATE_ELSEWHERE:
-		lines = append(lines, title+" is set up. Another icebath of this computer keeps its connection.")
+		lines = append(lines, title+" is connected through another icebath instance on this computer.")
 	default:
-		lines = append(lines, strs.Full(cmp.Or(a.GetAbout(), title)), render.Dim("It is turned off. Open it to set it up.", t))
+		lines = append(lines, strs.Full(cmp.Or(a.GetAbout(), title)), render.Dim("Disabled. Open to configure.", t))
 	}
 	return lines
 }
@@ -505,20 +505,20 @@ func (p *page) hints(i int) []wm.Hint {
 		return []wm.Hint{people}
 	}
 	if p.rows[i].GetNeeds() != "" {
-		return []wm.Hint{{Action: "hub.use", Label: "install"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+		return []wm.Hint{{Action: "hub.use", Label: "install"}, {Action: "chatapps.turn", Label: "disable"}, people}
 	}
 	if p.rows[i].GetRemedy() != nil {
-		return []wm.Hint{{Action: "hub.use", Label: "fix"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+		return []wm.Hint{{Action: "hub.use", Label: "fix"}, {Action: "chatapps.turn", Label: "disable"}, people}
 	}
 	switch p.rows[i].GetState() {
 	case gatewayv1.State_STATE_OFF:
-		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "turn on"}, people}
+		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "enable"}, people}
 	case gatewayv1.State_STATE_INCOMPLETE:
-		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+		return []wm.Hint{{Action: "hub.use", Label: "set up"}, {Action: "chatapps.turn", Label: "disable"}, people}
 	case gatewayv1.State_STATE_ELSEWHERE:
-		return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+		return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.turn", Label: "disable"}, people}
 	}
-	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.connect", Label: "connect again"}, {Action: "chatapps.turn", Label: "turn off"}, people}
+	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.connect", Label: "reconnect"}, {Action: "chatapps.turn", Label: "disable"}, people}
 }
 
 // Action on the app in hand, nothing when no app is
@@ -555,15 +555,15 @@ func (p *page) use(a *gatewayv1.App) tea.Cmd {
 	}
 	// An app that lacks a switch turns it on, once the person agrees
 	if remedy := a.GetRemedy(); remedy != nil {
-		p.list.Confirm(cards.Question{Text: remedy.GetAsk(), Verb: "Turn on"}, func() tea.Cmd { return p.remedy(a) })
+		p.list.Confirm(cards.Question{Text: remedy.GetAsk(), Verb: "Enable"}, func() tea.Cmd { return p.remedy(a) })
 		return p.hub.PopTo(p.list)
 	}
 	choices := []tui.Choice{{ID: "settings", Title: "Settings", Detail: "What " + a.GetTitle() + " connects with, and who may write there"}}
 	if a.GetState() != gatewayv1.State_STATE_ELSEWHERE {
-		choices = append(choices, tui.Choice{ID: "connect", Title: "Connect again", Detail: "Drop the connection and make it anew"})
+		choices = append(choices, tui.Choice{ID: "connect", Title: "Connect again", Detail: "Reconnect to the chat app"})
 	}
 	choices = append(choices, tui.Choice{ID: "people", Title: "People", Detail: "Who may write to your chat apps"},
-		tui.Choice{ID: "off", Title: "Turn off", Detail: "Stop answering there, keeping what is set up"})
+		tui.Choice{ID: "off", Title: "Disable", Detail: "Disconnect while keeping the configuration"})
 	return p.kit.PickFrom(p.hub, a.GetTitle(), p.detail(a)[:1], "Open", choices, "", func(choice tui.Choice) tea.Cmd {
 		switch choice.ID {
 		case "settings":
@@ -645,7 +645,7 @@ func (p *page) turn(a *gatewayv1.App) tea.Cmd {
 	if a.GetState() == gatewayv1.State_STATE_OFF {
 		return set(true, "Turning "+a.GetTitle()+" on...", a.GetTitle()+" is turned on.")
 	}
-	p.list.Confirm(cards.Question{Text: "Turn " + a.GetTitle() + " off? Your agent stops answering there. What you set up is kept.", Verb: "Turn off"},
+	p.list.Confirm(cards.Question{Text: "Turn " + a.GetTitle() + " off? Your agent stops answering there. What you set up is kept.", Verb: "Disable"},
 		func() tea.Cmd { return set(false, "Turning "+a.GetTitle()+" off...", a.GetTitle()+" is turned off.") })
 	return p.hub.PopTo(p.list)
 }

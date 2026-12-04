@@ -41,7 +41,7 @@ var hatchKeys = []keys.Action{
 	{ID: "hatch.next", Context: hatchContext, Label: "next look", Doc: "Highlight the look after", Default: []string{"right"}, Quiet: true},
 	{ID: "hatch.another", Context: hatchContext, Label: "another look", Doc: "Draw one more look to pick from", Default: []string{"a"}},
 	{ID: "hatch.preview", Context: hatchContext, Label: "preview", Doc: "Watch the pet that hatched go through its moves", Default: []string{"p"}},
-	{ID: "hatch.resume", Context: hatchContext, Label: "go on", Doc: "Go on with a hatch that stopped or failed", Default: []string{"r"}},
+	{ID: "hatch.resume", Context: hatchContext, Label: "continue", Doc: "Go on with a hatch that stopped or failed", Default: []string{"r"}},
 	{ID: "hatch.discard", Context: hatchContext, Label: "let go", Doc: "Stop the hatch, or let go of the pet it made", Default: []string{"d"}},
 	{ID: "hatch.new", Context: hatchContext, Label: "new", Doc: "Describe another pet to hatch", Default: []string{"n"}},
 }
@@ -130,7 +130,7 @@ func (c *companion) hatchScreen() tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   31,
 		Title:   "Hatch",
-		Short:   "Make a pet of your own from what you describe, drawn by your image service",
+		Short:   "Create a pet from a description using your image service",
 		Slash:   []string{"hatch"},
 		Usage:   "[description|cancel|status]",
 		Actions: hatchKeys,
@@ -639,7 +639,7 @@ func (p *hatchPage) start(f *cards.Form, values map[string]string) tea.Cmd {
 			}
 			p.at = 0
 			return tea.Batch(p.hub.Close(f), c.watch(started.GetHatch()),
-				p.hub.Done("Hatching "+started.GetHatch().GetTitle()+". It goes on if you leave, and /hatch brings you back."))
+				p.hub.Done("Hatching "+started.GetHatch().GetTitle()+". You can leave while this runs. Return with /hatch."))
 		}
 	})
 }
@@ -794,7 +794,7 @@ func (p *hatchPage) frame() (int, bool) {
 func (p *hatchPage) hints() []wm.Hint {
 	switch it := p.c.hatch.it; it.GetState() {
 	case hatchPicking:
-		return []wm.Hint{{Action: "hatch.use", Label: "hatch this look"}, {Action: "hatch.another"}, {Action: "hatch.discard"}}
+		return []wm.Hint{{Action: "hatch.use", Label: "hatch"}, {Action: "hatch.another"}, {Action: "hatch.discard"}}
 	case hatchReady:
 		return []wm.Hint{{Action: "hatch.use", Label: "keep"}, {Action: "hatch.preview"}, {Action: "hatch.discard"}}
 	case hatchStopped, hatchFailed:
@@ -802,7 +802,7 @@ func (p *hatchPage) hints() []wm.Hint {
 	case hatchDrawing, hatchHatching:
 		return []wm.Hint{{Action: "hatch.discard", Label: "stop"}}
 	}
-	return []wm.Hint{{Action: "hatch.new", Label: "hatch a pet"}}
+	return []wm.Hint{{Action: "hatch.new", Label: "hatch"}}
 }
 
 // Moves the highlight among the looks drawn
@@ -840,7 +840,7 @@ func (p *hatchPage) pick() tea.Cmd {
 		return nil
 	}
 	look := drawn[max(0, min(p.at, len(drawn)-1))]
-	return p.call("Starting on the moves...", fmt.Sprintf("Drawing the moves of look %d. It goes on if you leave.", look+1),
+	return p.call("Starting on the moves...", fmt.Sprintf("Animating look %d. You can leave while this runs.", look+1),
 		func(ctx context.Context, id string) (*petv1.HatchResponse, error) {
 			return p.c.service.Pick(ctx, &petv1.PickRequest{Id: id, Look: look})
 		})

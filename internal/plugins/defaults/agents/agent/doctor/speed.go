@@ -21,14 +21,10 @@ func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	var out []doctor.Finding
 	switch {
 	case err != nil:
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Speed is set to " + word + ", which is no speed icebath knows, so " +
-			"requests go at normal speed", Key: "unknown", Fix: "Pick Normal, Slow, Fast, Ultrafast, Automatic or First reply only for Speed " +
-			"in /settings agent."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Speed is set to " + word + ", which is unrecognized. Requests use normal speed", Key: "unknown", Fix: "Choose Normal, Slow, Fast, Ultrafast, Automatic or First reply only in /settings agent."})
 	case tier == "":
 	case tier == "flex":
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Speed is Slow, which a session takes only when it chooses it itself, so new " +
-			"sessions go at normal speed", Key: "slow", Fix: "Type /fast slow in a session that can wait, or set Slow as the speed of a job, a batch, " +
-			"the subagents or a helper model, which take it on their own."})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Slow speed requires an explicit session choice. New sessions use normal speed", Key: "slow", Fix: "Use /fast slow in a session, or select Slow for a job, batch, subagent or helper model."})
 	default:
 		asked := tier
 		if provider.BoundedTier(tier) {
@@ -36,30 +32,27 @@ func (c checks) speed(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		}
 		if route, err := c.agent.MainRoute(cfg); err == nil && len(provider.TierFields(route.Model, route.Spec, route.BaseURL, asked)) == 0 {
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: route.Model + " has no " + provider.TierWord(asked) + " tier on " +
-				route.Provider + ", so its requests go at normal speed", Key: "untiered", Fix: "The faster tiers are those of Anthropic's own " +
-				"API for Claude, of OpenAI's own for its GPT and o models, of xAI's for Grok 4.6, of Google's Gemini API, of Bedrock and of " +
-				"Microsoft Foundry for the models each serves at one. Pick such a model with /model, or set Speed to Normal."})
+				route.Provider + "; requests use normal speed", Key: "untiered", Fix: "Choose a model and provider that support faster tiers with /model, or set Speed to Normal."})
 		}
 		if provider.BoundedTier(tier) && cfg.GetDuration(agentconfig.FastWindow) <= 0 {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Fast window is zero, so " + provider.SpeedTitle(word) +
-				" speed is never fast", Key: "window", Fix: "Give Fast window a length in /settings agent, or set Speed to Normal."})
+				" speed never activates", Key: "window", Fix: "Set a positive Fast window in /settings agent, or set Speed to Normal."})
 		}
 	}
 	// Speed of the subagents, on the provider and model the subagent settings name, else the main ones
 	speed := cfg.GetString(delegationconfig.ServiceTier)
 	if model, where, untiered := c.providers.Untiered(cfg, cfg.GetString(delegationconfig.Provider), cfg.GetString(delegationconfig.Model),
 		speed); untiered {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Speed of the subagents is " + speed + ", which " + model + " does not have " +
-			"on " + where, Detail: "subagents go at normal speed", Key: "subagents",
-			Fix: "Set Speed under Subagents in /settings back to As the agent or to Normal, or give subagents a model that has it."})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Subagent speed is " + speed + ", which " + model + " does not have " +
+			"on " + where, Detail: "Subagents use normal speed", Key: "subagents",
+			Fix: "Set subagent Speed to inherit from the agent or use Normal, or choose a model that supports this speed."})
 	}
 	for _, s := range c.agent.Slowed(cfg.Profile()) {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "The provider refused the faster tier of " + s.Model + " for the account, " +
-			"so a session asks for the usual one", Detail: "asked again at " + s.Until.Local().Format(time.TimeOnly), Key: "refused:" + s.Model,
-			Fix: "Ask the provider for fast mode capacity on the account, or set Speed to Normal."})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "The provider rejected the faster tier for " + s.Model + " on this account. Sessions use the normal tier", Detail: "Next retry: " + s.Until.Local().Format(time.TimeOnly), Key: "refused:" + s.Model,
+			Fix: "Request fast mode capacity from the provider, or set Speed to Normal."})
 	}
 	if len(out) == 0 && tier != "" {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The model of new sessions is asked for the faster tier as Speed says"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "New sessions request the configured faster tier"})
 	}
 	return out, nil
 }

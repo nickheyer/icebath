@@ -1,7 +1,5 @@
 #!/bin/sh
-# Checks a folder of WinGet manifests before they are submitted: each file against the schema of the type and version it names, the files
-# against each other, and against the release itself: every installer downloads with its digest and holds the program at the path the
-# manifest names, built for the architecture it declares, and every address and the icon answer as the manifest says
+# Checks a folder of WinGet manifests before they are submitted
 set -eu
 [ $# -eq 1 ] || { printf 'usage: validate.sh <manifest dir>\n' >&2; exit 2; }
 dir=$1
@@ -62,6 +60,10 @@ for f in "$dir"/*.yaml; do
     if grep -n '@[A-Z0-9_]*@' "$f" >&2; then
         fail "$f keeps a marker of its template"
     fi
+    # The fields winget-cli marks RequireVerifiedPublisher, which the schemas allow and the community repository refuses
+    if grep -nE '^[[:space:]]*(- )?(Icons|Agreement|DownloadCommandProhibited):' "$f" >&2; then
+        fail "$f carries a field WinGet takes from verified publishers only"
+    fi
 done
 [ "$versions" = 1 ] && [ "$installers" = 1 ] && [ "$defaults" = 1 ] ||
     fail "$dir holds $versions version, $installers installer and $defaults defaultLocale manifests, and one of each is needed"
@@ -96,7 +98,7 @@ while read -r arch url sum; do
     printf 'validate: %s %s holds %s for %s\n' "$arch" "$(basename "$url")" "$inner" "$built"
 done < "$work/installers"
 
-# Every address of the locale answers, and the icon is the one its digest names
+# Every address of the locale answers
 for key in PublisherUrl PublisherSupportUrl PackageUrl LicenseUrl CopyrightUrl ReleaseNotesUrl; do
     url=$(field "$key" "$locale")
     [ -z "$url" ] || curl -fsSL --retry 3 -o /dev/null "$url" || fail "$key $url does not answer"
@@ -104,11 +106,4 @@ done
 awk '/DocumentUrl: / { sub(/.*DocumentUrl: */, ""); print }' "$locale" | while read -r url; do
     curl -fsSL --retry 3 -o /dev/null "$url" || fail "DocumentUrl $url does not answer"
 done
-icon_url=$(awk '/IconUrl: / { sub(/.*IconUrl: */, ""); print; exit }' "$locale")
-icon_sum=$(awk '/IconSha256: / { sub(/.*IconSha256: */, ""); gsub(/"/, ""); print; exit }' "$locale")
-if [ -n "$icon_url" ]; then
-    curl -fsSL --retry 3 -o "$work/icon" "$icon_url" || fail "IconUrl $icon_url does not answer"
-    got=$(sha256sum "$work/icon" | cut -d' ' -f1 | tr 'a-f' 'A-F')
-    [ -z "$icon_sum" ] || [ "$got" = "$(printf '%s' "$icon_sum" | tr 'a-f' 'A-F')" ] || fail "the icon $icon_url has the sha256 $got, the manifest says $icon_sum"
-fi
 printf 'validate: %s %s at manifest %s matches its schemas and its release\n' "$id" "$version" "$manifest"

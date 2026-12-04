@@ -48,7 +48,7 @@ const readOnlyContext = "session.readonly"
 
 // Actions of a session window: its model, and the clone of a session it may not write
 var sessionKeys = []keys.Action{
-	{ID: "session.model", Context: keys.Session, Label: "model", Doc: "Choose the model of this session"},
+	{ID: "session.model", Context: keys.Session, Label: "model", Doc: "Choose this session's model"},
 	{ID: "session.clone", Context: readOnlyContext, Label: "clone", Doc: "Clone this session into a new session of this terminal",
 		Default: []string{"enter"}},
 }
@@ -168,7 +168,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupSessions,
 			Order:   10,
 			Title:   "New session",
-			Short:   "Start a session on this profile or another",
+			Short:   "Start a session with any profile",
 			Actions: chatKeys,
 			Where:   chatPlaces,
 			Startup: true,
@@ -269,7 +269,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupSessions,
 			Order: 22,
 			Title: "Go to the waiting session",
-			Short: "Open the session that waits for you",
+			Short: "Open the session waiting for your input",
 			Ready: func(*tui.Kit) bool { return d.registry != nil && d.registry.waiting() != nil },
 			Open: func(kit *tui.Kit, _ string) tea.Cmd {
 				d.at(kit)

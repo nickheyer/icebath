@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		Order:  10,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Browser Use API key.",
-				Help: "Get one at browser-use.com. With no browser service chosen, this key opens pages in Browser Use.", Default: "",
+				Help: "Get a key at browser-use.com. Used by default when no browser service is selected.", Default: "",
 				Env: []string{APIKeyEnv}, Secret: true},
 		},
 	}})

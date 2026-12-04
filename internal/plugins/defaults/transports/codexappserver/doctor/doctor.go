@@ -173,11 +173,11 @@ func (c checks) folder(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		var read map[string]any
 		if err := toml.Unmarshal(data, &read); err != nil {
 			findings = append(findings, doctor.Finding{Status: doctor.Fail, Text: "Codex can't read its settings", Key: "settings",
-				Detail: fmt.Sprintf("%s: %v", settings, err), Fix: "Put right or remove " + settings + ", as Codex stops at its start until then."})
+				Detail: fmt.Sprintf("%s: %v", settings, err), Fix: "Repair or remove " + settings + ". Codex cannot start until this is resolved."})
 		}
 	}
 	if len(findings) == 0 {
-		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "Codex keeps its threads in its folder", Detail: folder})
+		findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "Codex thread storage is available", Detail: folder})
 	}
 	return findings, nil
 }

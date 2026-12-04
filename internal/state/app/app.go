@@ -44,7 +44,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupApp,
 		Order: 40,
 		Title: "Server",
-		Short: "Use icebath on another computer, or let apps reach this one",
+		Short: "Manage local and remote server connections",
 		Slash: []string{"server"},
 		Usage: "[@profile]",
 		Area:  serverconfig.Key,

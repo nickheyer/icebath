@@ -144,9 +144,9 @@ func (s *extensions) projectsPage() tea.Cmd {
 			case rows[i].here && (e.GetState() == "waiting" || e.GetState() == "changed"):
 				hints = append(hints, wm.Hint{Action: "hub.use", Label: "allow"})
 			case e.GetState() == "on":
-				hints = append(hints, wm.Hint{Action: "extensions.toggle", Label: "turn off"})
+				hints = append(hints, wm.Hint{Action: "extensions.toggle", Label: "disable"})
 			case e.GetState() == "off":
-				hints = append(hints, wm.Hint{Action: "extensions.toggle", Label: "turn on"})
+				hints = append(hints, wm.Hint{Action: "extensions.toggle", Label: "enable"})
 			}
 			if rows[i].here && len(e.GetSettings()) > 0 {
 				hints = append(hints, wm.Hint{Action: "hub.use", Label: "settings"})
@@ -227,7 +227,7 @@ func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension,
 	f := s.kit.Flow(s.hub, "Allow "+strs.Filled(e.GetTitle(), e.GetName()))
 	choices := []tui.Choice{
 		{ID: "allow", Title: "Allow it", Detail: "For its files as they are; it asks again once they change", Verb: "Allow"},
-		{ID: "off", Title: "Keep it off", Detail: "It stays off until you turn it on here", Verb: "Keep off"},
+		{ID: "off", Title: "Disable", Detail: "It stays off until you turn it on here", Verb: "Disable"},
 	}
 	question := strings.Join(append([]string{"The project at " + e.GetRoot() + " keeps this extension."}, e.GetReview()...), "\n")
 	return f.PickVerb(question, choices, "off", "Allow", func(choice tui.Choice) tea.Cmd {

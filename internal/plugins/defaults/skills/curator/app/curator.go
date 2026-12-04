@@ -129,7 +129,7 @@ func (p *page) open(target string) tea.Cmd {
 			case r.setting != nil:
 				return p.options.Detail(r.setting, p.root.Cut(i, 2))
 			}
-			return []string{"Settings of the curator that few people change."}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:  map[string]bool{"hub.refresh": true},
@@ -290,7 +290,7 @@ func (p *page) historyJobs() []*job {
 			run: func(*cards.List) tea.Cmd { return p.runs() }},
 		{title: "Changes", about: "Every change to your skills, by whom, and taking one back", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.changes("") }},
-		{title: "Snapshots", about: "Copies of your skills taken before runs, and putting them back", verb: "open",
+		{title: "Snapshots", about: "Restore skill snapshots taken before runs", verb: "open",
 			run: func(*cards.List) tea.Cmd { return p.snapshots() }},
 	}
 }
@@ -570,7 +570,7 @@ func (p *page) runs() tea.Cmd {
 				case run.GetPreview():
 					kind = "Preview"
 				case run.GetUndone():
-					kind = render.Dim("Put back", t)
+					kind = render.Dim("Restore", t)
 				}
 				rows = append(rows, []string{render.When(run.GetStarted().AsTime()), kind, run.GetSummary()})
 			}
@@ -649,7 +649,7 @@ func (p *page) runPage(id string) tea.Cmd {
 			if run == nil || run.GetPreview() || run.GetUndone() || !p.state.GetLogged() {
 				return hints
 			}
-			return append(hints, wm.Hint{Action: "hub.remove", Label: "put back"})
+			return append(hints, wm.Hint{Action: "hub.remove", Label: "restore"})
 		},
 		Actions: map[string]func(*cards.Page) tea.Cmd{
 			"hub.use": func(*cards.Page) tea.Cmd {
@@ -664,7 +664,7 @@ func (p *page) runPage(id string) tea.Cmd {
 					return nil
 				}
 				pg.Confirm(cards.Question{Text: "Put back every change of the run of " + render.When(run.GetStarted().AsTime()) + "? Skills it archived come " +
-					"back and merges are undone.", Verb: "Put back"}, func() tea.Cmd {
+					"back and merges are undone.", Verb: "Restore"}, func() tea.Cmd {
 					return p.call("Putting back...", func() (*curatorv1.ChangeResponse, error) {
 						return p.service.Undo(p.kit.Env.Ctx, &curatorv1.UndoRequest{Profile: p.profile, Id: id})
 					})
@@ -1004,7 +1004,7 @@ func (p *page) changes(skill string) tea.Cmd {
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {
 			case i >= 0 && i < len(changes):
-				return []wm.Hint{{Action: "hub.use", Label: "take back"}}
+				return []wm.Hint{{Action: "hub.use", Label: "undo"}}
 			case i == len(changes) && older():
 				return []wm.Hint{{Action: "hub.use", Label: "read"}}
 			}
@@ -1021,7 +1021,7 @@ func (p *page) changes(skill string) tea.Cmd {
 				}
 				c := changes[i]
 				l.Confirm(cards.Question{Text: "Take back “" + actionWords(c.GetAction()) + " " + c.GetSkill() + "” of " + render.When(c.GetWhen().AsTime()) + "?",
-					Verb: "Take back"}, func() tea.Cmd {
+					Verb: "Undo"}, func() tea.Cmd {
 					p.hub.Busy("Taking back...")
 					request := &curatorv1.RevertRequest{Profile: p.profile, Id: c.GetId()}
 					return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
@@ -1133,9 +1133,9 @@ func (p *page) matches(f *tui.Flow, purge bool, verb string, days int, names []s
 func curatorPages(kit *tui.Kit, service curatorv1connect.CuratorServiceClient, name string) []tui.Page {
 	pages := []tui.Page{
 		{Title: "Skills", About: "Pin, lock, archive or bring back each skill", Words: "pin unpin lock unlock adopt archive restore", Argument: "skills"},
-		{Title: "Runs", About: "What each run of the curator did, and putting one back", Words: "history undo", Argument: "runs"},
-		{Title: "Changes", About: "Every change to your skills, and taking one back", Words: "ledger undo", Argument: "changes"},
-		{Title: "Snapshots", About: "Copies of your skills taken before runs, and putting them back", Words: "backup rollback restore",
+		{Title: "Runs", About: "Review or undo curator runs", Words: "history undo", Argument: "runs"},
+		{Title: "Changes", About: "Review or undo skill changes", Words: "ledger undo", Argument: "changes"},
+		{Title: "Snapshots", About: "Restore skill snapshots taken before runs", Words: "backup rollback restore",
 			Argument: snapshotsArg},
 	}
 	return append(pages, tui.Remembered("curator:"+name, func() []tui.Page { return skillPages(kit, service, name) })...)
@@ -1206,7 +1206,7 @@ var provenances = map[string]string{"agent": "Written by the agent", "learn": "M
 
 // Who a skill comes from and whether the curator tends it
 func provenanceWords(s *curatorv1.Skill) string {
-	from := cmp.Or(provenances[s.GetProvenance()], "One of your own")
+	from := cmp.Or(provenances[s.GetProvenance()], "Custom")
 	switch {
 	case s.GetNeeded():
 		return from + ". A scheduled job, a bundle or every session loads it, so the curator leaves it as it is."

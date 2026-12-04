@@ -60,17 +60,17 @@ func (c checks) deliveries(_ context.Context, cfg *config.Config) ([]doctor.Find
 		case q.State == runner.DeliveryWaiting && time.Since(q.Created) > time.Hour:
 			finding := doctor.Finding{Status: doctor.Note, Text: "A result of " + title + " has waited " + strs.Rounded(time.Since(q.Created)) +
 				" to be delivered to " + q.Address, Detail: strs.Line(cmp.Or(q.Held, q.Err)), Key: "waiting:" + id,
-				Fix: "It is tried again on its own. Check that " + q.Address + " is set up, or drop it in /runs."}
+				Fix: "Delivery retries automatically. Check that " + q.Address + " is configured, or discard the result in /runs."}
 			out = append(out, finding)
 		case time.Since(q.Updated) > lookBack:
 		case q.State == runner.DeliveryFailed:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A result of " + title + " was given up at " + q.Address,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A result of " + title + " could not be delivered to " + q.Address,
 				Detail: strs.Line(q.Err), Key: "given:" + id, Repair: resend,
-				Fix: "Put right what kept " + q.Address + " from taking it, then send it again in /runs."})
+				Fix: "Resolve the delivery error at " + q.Address + ", then resend from /runs."})
 		case q.State == runner.DeliveryUnknown:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A result of " + title + " may not have reached " + q.Address,
 				Detail: strs.Line(q.Err), Key: "unknown:" + id, Repair: resend,
-				Fix: "Look whether " + q.Address + " has it. Send it again in /runs only if it does not, as the place may get it twice."})
+				Fix: "Check whether " + q.Address + " received the result. Resend from /runs only if it did not, to avoid duplicates."})
 		}
 	}
 	return out, nil
@@ -92,8 +92,8 @@ func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		titles[key] = cmp.Or(titles[key], a.Title, a.Origin, a.Source)
 		cut := a.Status == runner.AttemptInterrupted && a.Halt != runner.HaltAsked && time.Since(a.Claimed) < lookBack
 		if cut && !slices.ContainsFunc(attempts, func(b runner.Attempt) bool { return b.Run == a.Run && b.Number > a.Number }) {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: titles[key] + " was cut off as an icebath ended and not taken up",
-				Detail: strs.Line(a.Error), Key: "cut:" + a.Run, Fix: "Run it again if its work is still wanted."})
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: titles[key] + " was interrupted by shutdown and has not resumed",
+				Detail: strs.Line(a.Error), Key: "cut:" + a.Run, Fix: "Run it again if the work is still needed."})
 		}
 		switch {
 		case ended[key] || a.Status == runner.AttemptClaimed || a.Status == runner.AttemptRunning || a.Status == runner.AttemptMissed:
@@ -106,7 +106,7 @@ func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	for key, count := range streak {
 		if count >= failing && key.origin != "" {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: titles[key] + " failed its last " + strs.Count(count, "attempt"),
-				Key: "failing:" + key.source + ":" + key.origin, Fix: "Open its runs in /runs to read why, and put that right."})
+				Key: "failing:" + key.source + ":" + key.origin, Fix: "Open /runs to review and resolve the error."})
 		}
 	}
 	return out, nil
@@ -133,24 +133,24 @@ func (c checks) services(context.Context, *config.Config) ([]doctor.Finding, err
 		up := c.repair(standing.Name, runner.VerbUp, pid)
 		switch {
 		case standing.Gone != "":
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: standing.Title + " stays down" + where, Detail: standing.Gone,
-				Fix: "Put right what it says, then bring it up in /services.", Repair: up, Key: "gone:" + key})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: standing.Title + " has stopped" + where, Detail: standing.Gone,
+				Fix: "Resolve the reported error, then start it in /services.", Repair: up, Key: "gone:" + key})
 		case standing.Failing >= dying:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: standing.Title + " keeps dying" + where,
-				Detail: strs.Count(standing.Failing, "run") + " in a row ended within ten seconds, the last: " + standing.Last.Cause,
-				Fix:    "Read why in the log of icebath, put it right, then start it again in /services.",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: standing.Title + " keeps crashing" + where,
+				Detail: strs.Count(standing.Failing, "run") + " in a row ended within ten seconds. Last error: " + standing.Last.Cause,
+				Fix:    "Check the icebath log, resolve the error, then restart it in /services.",
 				Repair: c.repair(standing.Name, runner.VerbRestart, pid), Key: "dying:" + key})
 		case standing.Late:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: standing.Title + " did not stop within its time" + where,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: standing.Title + " exceeded its shutdown timeout" + where,
 				Detail: "Stopping for " + strs.Rounded(time.Since(standing.Since)),
-				Fix:    "It is left to end. If it stays so, stop icebath and start it again.", Key: "late:" + key})
+				Fix:    "Shutdown is still pending. Restart icebath if it remains stuck.", Key: "late:" + key})
 		case standing.Up && !standing.Stopping && !standing.Ready && time.Since(standing.Since) > unreadyFor:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: standing.Title + " is not ready" + where,
-				Detail: cmp.Or(standing.Unready, "It says nothing of why."), Fix: "Put right what it says; it is ready once it is.",
+				Detail: cmp.Or(standing.Unready, "No reason reported."), Fix: "Resolve the reported issue so the service can become ready.",
 				Key: "unready:" + key})
 		case standing.Held:
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: standing.Title + " is down, as a person took it down" + where,
-				Fix: "Bring it up in /services when you want it back.", Repair: up, Key: "held:" + key})
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: standing.Title + " was stopped manually" + where,
+				Fix: "Start it in /services when needed.", Repair: up, Key: "held:" + key})
 		}
 	}
 	return out, nil

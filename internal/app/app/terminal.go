@@ -22,7 +22,7 @@ const (
 )
 
 var setupKeys = []keys.Action{
-	{ID: setupWrite, Context: setupContext, Label: "make the changes", Doc: "Make the changes the plan of /terminal-setup shows",
+	{ID: setupWrite, Context: setupContext, Label: "apply", Doc: "Apply the terminal setup plan",
 		Default: []string{"enter"}},
 }
 
@@ -34,7 +34,7 @@ func terminalSetupScreen() tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   65,
 		Title:   "Terminal setup",
-		Short:   "Make your terminal send every key the app needs",
+		Short:   "Configure terminal keyboard support",
 		Slash:   []string{"terminal-setup"},
 		Usage:   "[" + strings.Join(terminalIDs(), "|") + "|undo [terminal]]",
 		Actions: setupKeys,
@@ -172,7 +172,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 			if !changing(plans) {
 				return nil
 			}
-			return []wm.Hint{{Action: setupWrite, Label: "make the changes"}}
+			return []wm.Hint{{Action: setupWrite, Label: "apply"}}
 		},
 	})
 	var cmd tea.Cmd

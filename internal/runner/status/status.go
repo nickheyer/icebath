@@ -37,7 +37,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			failed++
 		}
 	}
-	runs := status.Row{Label: "Runs", Value: strs.Agreeing(len(live), "run", "goes on", "go on") + " now", Mark: status.Plain}
+	runs := status.Row{Label: "Runs", Value: strs.Agreeing(len(live), "run", "goes on", "continue") + " now", Mark: status.Plain}
 	if len(live) == 0 {
 		runs.Value = "None going on"
 	}

@@ -44,17 +44,17 @@ const (
 )
 
 var botsKeys = []keys.Action{
-	{ID: "bots.send", Context: botsContext, Label: "message", Doc: "Send the bot in hand a message, which it answers in its Bot Session",
+	{ID: "bots.send", Context: botsContext, Label: "message", Doc: "Send a message to the selected bot",
 		Default: []string{"m"}},
-	{ID: "bots.chat", Context: botsContext, Label: "open session", Doc: "Open the Bot Session of the bot in hand", Default: []string{"o"}},
-	{ID: "bots.fresh", Context: botsContext, Label: "new Bot Session",
-		Doc: "Put the Bot Session of the bot in hand aside, so its next message starts a new one", Default: []string{"n"}},
-	{ID: "bots.unpause", Context: botsContext, Label: "unpause",
-		Doc:     "Let the messages of other bots into the Bot Session of the bot in hand again before the pause of its loop guard is over",
+	{ID: "bots.chat", Context: botsContext, Label: "open", Doc: "Open the selected bot's session", Default: []string{"o"}},
+	{ID: "bots.fresh", Context: botsContext, Label: "new",
+		Doc: "Start a new session on the bot's next message", Default: []string{"n"}},
+	{ID: "bots.unpause", Context: botsContext, Label: "resume",
+		Doc:     "Resume incoming bot messages before the loop cooldown ends",
 		Default: []string{"u"}},
-	{ID: "bots.stop", Context: botsContext, Label: "stop", Doc: "Stop the message in hand, which waits or is being answered",
+	{ID: "bots.stop", Context: botsContext, Label: "stop", Doc: "Cancel the selected queued or active message",
 		Default: []string{"s"}},
-	{ID: "bots.resend", Context: botsContext, Label: "send again", Doc: "Send the message in hand again, one that did not get through",
+	{ID: "bots.resend", Context: botsContext, Label: "resend", Doc: "Retry the selected failed message",
 		Default: []string{"r"}},
 }
 
@@ -71,7 +71,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   26,
 		Title:   "Bots",
-		Short:   "The profiles that are bots, which message each other, and the bots of your peers",
+		Short:   "Manage local and remote bots and their messages",
 		Slash:   []string{"bots"},
 		Usage:   "[open <bot>|<command> ...]",
 		Actions: botsKeys,
@@ -138,9 +138,9 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 // Opens the Bot Session of the bot in the window, made when it has none: the dialog of the bots leaves and the window goes to the session
 func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
-		return hub.Fail("The Bot Session of a bot of a peer is on that icebath. Send it a message from here instead.")
+		return hub.Fail("This bot's session is on the remote icebath. Send it a message from here.")
 	}
-	hub.Busy("Opening the Bot Session of @" + bot.GetHandle() + "...")
+	hub.Busy("Opening the session for @" + bot.GetHandle() + "...")
 	ctx := d.kit.Env.Ctx
 	return tui.AsyncTo(hub, func() func() tea.Cmd {
 		chat, err := d.service.Chat(ctx, &botsv1.ChatRequest{Bot: bot.GetHandle()})

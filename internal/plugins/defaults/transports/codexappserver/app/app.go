@@ -46,7 +46,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupModels,
 		Order: 70,
 		Title: "Codex app",
-		Short: "Have the Codex program do the agent's work",
+		Short: "Run the agent through Codex",
 		Slash: []string{codexappconfig.Screen},
 		Usage: "[@profile]",
 		Area:  codexappconfig.Key,
@@ -334,7 +334,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of the Codex app that few people change."}
+	return nil
 }
 
 // What is known of Codex's own account: who is signed in, on what plan, and how much of each limit is used
@@ -380,9 +380,9 @@ func (p *page) hints(i int) []wm.Hint {
 	case r.program:
 		return []wm.Hint{{Action: "hub.use", Label: "update"}}
 	case r.provider != nil && r.provider.GetOn():
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 	case r.provider != nil:
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case r.account:
 		return []wm.Hint{{Action: "hub.use", Label: "read"}}
 	case r.act != nil:

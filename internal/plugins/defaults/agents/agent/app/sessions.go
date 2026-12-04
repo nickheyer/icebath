@@ -43,7 +43,7 @@ var sessionsKeys = []keys.Action{
 	{ID: "agent.sessions.pin", Context: sessionsContext, Label: "pin", Doc: "Pin the session, or unpin it"},
 	{ID: "agent.sessions.archive", Context: sessionsContext, Label: "archive", Doc: "Archive the session, or bring it back"},
 	{ID: "agent.sessions.archived", Context: sessionsContext, Label: "show archived", Doc: "Show archived sessions too, or hide them"},
-	{ID: "agent.sessions.export", Context: sessionsContext, Label: "save to file", Doc: "Save the session to a file"},
+	{ID: "agent.sessions.export", Context: sessionsContext, Label: "export", Doc: "Save the session to a file"},
 	{ID: "agent.sessions.prune", Context: sessionsContext, Label: "delete old", Doc: "Delete sessions you have not used for a while"},
 	{ID: "agent.sessions.new", Context: sessionsContext, Label: "new session", Doc: "Start a new session"},
 	{ID: "agent.sessions.more", Context: sessionsContext, Label: "more", Doc: "Show everything you can do with the session and the list", Default: []string{"ctrl+o"}},
@@ -52,7 +52,7 @@ var sessionsKeys = []keys.Action{
 	keys.Leading("sessions", "agent.sessions.pin", "pin", "Pin the session, or unpin it", "ctrl+p"),
 	keys.Leading("sessions", "agent.sessions.archive", "archive", "Archive the session, or bring it back", "ctrl+a"),
 	keys.Leading("sessions", "agent.sessions.archived", "show archived", "Show archived sessions too, or hide them", "ctrl+v"),
-	keys.Leading("sessions", "agent.sessions.export", "save to file", "Save the session to a file", "ctrl+f"),
+	keys.Leading("sessions", "agent.sessions.export", "export", "Save the session to a file", "ctrl+f"),
 	keys.Leading("sessions", "agent.sessions.prune", "delete old", "Delete sessions you have not used for a while", "ctrl+d"),
 	keys.Leading("sessions", "agent.sessions.new", "new session", "Start a new session", "ctrl+n"),
 }
@@ -318,7 +318,7 @@ func (b *browser) more(row *listing) tea.Cmd {
 				deed{"Open in a new space", own, "agent.sessions.space", "open", func() tea.Cmd { return b.space(session) }})
 		}
 		deeds = append(deeds, deed{"Clone into a new session", own, "agent.sessions.clone", "clone", func() tea.Cmd { return b.clone(r) }},
-			deed{"Save to a file", own, "agent.sessions.export", "save", func() tea.Cmd { return b.export(r) }})
+			deed{"Export", own, "agent.sessions.export", "save", func() tea.Cmd { return b.export(r) }})
 		if b.writable(r) {
 			pin := deed{"Pin to the top of the list", own, "agent.sessions.pin", "pin", func() tea.Cmd { return b.pin(r) }}
 			if session.GetPinned() {
@@ -326,7 +326,7 @@ func (b *browser) more(row *listing) tea.Cmd {
 			}
 			archive := deed{"Archive", own, "agent.sessions.archive", "archive", func() tea.Cmd { return b.archive(r) }}
 			if session.GetArchived() {
-				archive.title, archive.verb = "Bring back from the archive", "bring back"
+				archive.title, archive.verb = "Bring back from the archive", "restore"
 			}
 			deeds = append(deeds, deed{"Rename", own, "hub.rename", "rename", func() tea.Cmd { return b.rename(r) }}, pin, archive)
 			switch {
@@ -874,7 +874,7 @@ func (b *browser) remove(row listing) tea.Cmd {
 
 // Saves the session to a file in the steps of the one save flow (save.go)
 func (b *browser) export(row listing) tea.Cmd {
-	return b.desk.saveFlow(b.desk.kit.Flow(b.hub, "Save to a file"), row.session.GetProfile(), row.session.GetId(), b.name(row))
+	return b.desk.saveFlow(b.desk.kit.Flow(b.hub, "Export"), row.session.GetProfile(), row.session.GetId(), b.name(row))
 }
 
 // Opens the delete job of Session storage, the one place old sessions are deleted

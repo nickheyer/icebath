@@ -65,17 +65,11 @@
 "One row a year, from %s to %s.": "1 年ごとに 1 行、%s から %s まで。"
 "now": "現在"
 "peak": "ピーク"
-"No desktop clipboard is reachable from this terminal.": "この端末からはデスクトップのクリップボードにアクセスできません。"
 "The clipboard image was not attached. %s": "クリップボードの画像は添付されませんでした。%s"
 "The pasted image was not attached. %s": "貼り付けた画像は添付されませんでした。%s"
 "Attached the clipboard image, %s by %s pixels, %s.": "クリップボードの画像を添付しました（%s × %s ピクセル、%s）。"
 "Attached the pasted image, %s by %s pixels, %s.": "貼り付けた画像を添付しました（%s × %s ピクセル、%s）。"
 "%s takes it back.": "%s で元に戻せます。"
-"It is %s, more than the %s an image may be.": "サイズが %s あり、画像の上限 %s を超えています。"
-"It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.": "モデルが読める画像（PNG、JPEG、GIF、WebP、BMP、TIFF など）ではありません。"
-"It is %s by %s pixels, more than an image may be.": "%s × %s ピクセルあり、画像の上限を超えています。"
-"It could not be read as an image.": "画像として読み込めませんでした。"
-"It could not be made a PNG the model reads.": "モデルが読める PNG に変換できませんでした。"
 "It could not be read.": "読み込めませんでした。"
 "%s (%s by %s pixels, %s)": "%s（%s × %s ピクセル、%s）"
 "%s was not attached. %s": "%s は添付されませんでした。%s"
@@ -96,12 +90,7 @@
   other: "%s を添付"
 "reading %s image... ⟨plural⟩ reading %s images...":
   other: "画像 %s 枚を読み込み中..."
-"Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
-  other: "貼り付けた %s 行をチップにまとめました。メッセージと一緒にすべて送信されます。"
 "%s unfolds it.": "%s で展開します。"
-"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message. ⟨plural⟩ The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.":
-  other: "貼り付けたテキストは %s 行あり、メッセージ欄に収まらないため、まとめたままにします。それでもメッセージと一緒にすべて送信されます。"
-"The text holds a label, so it stays unfolded.": "テキストにラベルが含まれるため、展開したままにします。"
 "%s paste folded ⟨plural⟩ %s pastes folded":
   other: "貼り付け %s 件をまとめ済み"
 "%[1]s, %[2]s": "%[1]s、%[2]s"
@@ -115,22 +104,13 @@
 "%sh ago": "%s 時間前"
 "%s day ago ⟨plural⟩ %s days ago":
   other: "%s 日前"
-"The messages put aside in this session could not be read. %s": "このセッションで退避したメッセージを読み込めませんでした。%s"
-"The message was put aside. %s brings it back.": "メッセージを退避しました。%s で戻せます。"
-"There is nothing typed to put aside.": "退避する入力がありません。"
 "Deleted the message put aside: %s": "退避したメッセージを削除しました: %s"
 "No message is put aside.": "退避したメッセージはありません。"
 "Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
   other: "退避したメッセージ %s 件を削除しました。"
-"No message is put aside. %s puts the one you are typing aside.": "退避したメッセージはありません。%s で入力中のメッセージを退避できます。"
-"There is no message %[1]s put aside. Only %[2]s message is put aside. ⟨plural⟩ There is no message %[1]s put aside. Only %[2]s messages are put aside.":
-  other: "%[1]s 番目の退避メッセージはありません。退避しているのは %[2]s 件だけです。"
-"What you were typing was put aside in its place.": "入力中だった内容を代わりに退避しました。"
 "%s brings back: %s": "%s で復元: %s"
 "%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
   other: "%[1]s で退避したメッセージ %[2]s 件を表示"
-"Put aside, %[1]s message · %[2]s closes ⟨plural⟩ Put aside, %[1]s messages · %[2]s closes":
-  other: "退避中のメッセージ %[1]s 件 · %[2]s で閉じる"
 "(images only)": "(画像のみ)"
 "%s up": "%s 上へ"
 "%s down": "%s 下へ"
@@ -171,6 +151,26 @@
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath をサスペンドしました。`fg` を実行すると icebath が戻ります。"
 "Replies under way wait until then.": "進行中の返信はそれまで待機します。"
 "Suspending to the shell is not supported on Windows.": "シェルへのサスペンドは Windows ではサポートされていません。"
-"Suspending to the shell needs job control, and the shell that started icebath has none.": "シェルへのサスペンドにはジョブ制御が必要ですが、icebath を起動したシェルにはありません。"
 "%s session ⟨plural⟩ %s sessions":
   other: "%s 件のセッション"
+"The desktop clipboard is unavailable.": "この端末からはデスクトップのクリップボードにアクセスできません。"
+"The image is %s; the limit is %s.": "サイズが %s あり、画像の上限 %s を超えています。"
+"Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "モデルが読める画像（PNG、JPEG、GIF、WebP、BMP、TIFF など）ではありません。"
+"The image is %s by %s pixels and exceeds the pixel limit.": "%s × %s ピクセルあり、画像の上限を超えています。"
+"Could not read the image.": "画像として読み込めませんでした。"
+"Could not convert the image to PNG.": "モデルが読める PNG に変換できませんでした。"
+"Collapsed %s pasted line. The full text will be sent. ⟨plural⟩ Collapsed %s pasted lines. The full text will be sent.":
+  other: "貼り付けた %s 行をチップにまとめました。メッセージと一緒にすべて送信されます。"
+"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent. ⟨plural⟩ The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.":
+  other: "貼り付けたテキストは %s 行あり、メッセージ欄に収まらないため、まとめたままにします。それでもメッセージと一緒にすべて送信されます。"
+"Text containing a label cannot be collapsed.": "テキストにラベルが含まれるため、展開したままにします。"
+"Could not load this session's drafts. %s": "このセッションで退避したメッセージを読み込めませんでした。%s"
+"Draft saved. %s restores it.": "メッセージを退避しました。%s で戻せます。"
+"No text to save as a draft.": "退避する入力がありません。"
+"No saved drafts. %s saves the current message.": "退避したメッセージはありません。%s で入力中のメッセージを退避できます。"
+"Draft %[1]s does not exist. There is only %[2]s saved draft. ⟨plural⟩ Draft %[1]s does not exist. There are only %[2]s saved drafts.":
+  other: "%[1]s 番目の退避メッセージはありません。退避しているのは %[2]s 件だけです。"
+"Your current text was saved as a draft.": "入力中だった内容を代わりに退避しました。"
+"%[1]s draft · %[2]s closes ⟨plural⟩ %[1]s drafts · %[2]s closes":
+  other: "退避中のメッセージ %[1]s 件 · %[2]s で閉じる"
+"The shell that started icebath does not support job control.": "シェルへのサスペンドにはジョブ制御が必要ですが、icebath を起動したシェルにはありません。"

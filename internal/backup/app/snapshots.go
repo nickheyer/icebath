@@ -38,7 +38,7 @@ func (s *snapshots) open() tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {Flex: 1}, {}},
 		Intro: func() []string {
-			return []string{"A snapshot holds the settings, sessions and keys of every profile, quick to take and to write back."}
+			return []string{"Snapshots save each profile's settings, sessions and keys for quick recovery."}
 		},
 		Rows: func() [][]string {
 			var out [][]string
@@ -46,8 +46,8 @@ func (s *snapshots) open() tea.Cmd {
 				out = append(out, s.cells(one))
 			}
 			if s.loaded && s.err == nil {
-				out = append(out, []string{"Take a snapshot", "", "", render.Dim(t.Glyphs.Forward, t)},
-					[]string{"Remove old ones", "", "", ""})
+				out = append(out, []string{"Create snapshot", "", "", render.Dim(t.Glyphs.Forward, t)},
+					[]string{"Prune", "", "", ""})
 			}
 			return out
 		},
@@ -62,18 +62,18 @@ func (s *snapshots) open() tea.Cmd {
 				return s.detail(one)
 			}
 			if i == len(s.snapshots()) {
-				return []string{"Take a snapshot of every profile now, under a label you give it."}
+				return []string{"Save a named snapshot of all profiles."}
 			}
-			return []string{fmt.Sprintf("Keep the newest %d, as the settings say.", s.listed.GetKept())}
+			return []string{fmt.Sprintf("Keep the newest %d snapshots.", s.listed.GetKept())}
 		},
 		Empty: func() string { return tui.Waiting(s.loaded, s.err, "") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if s.at(i) == nil {
-				return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "take one"}}
+				return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "create"}}
 			}
 			return []wm.Hint{{Action: "hub.use", Label: "restore"}, {Action: "hub.remove", Label: "remove"},
-				{Action: "hub.add", Label: "take one"}}
+				{Action: "hub.add", Label: "create"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(l *cards.List, i int) tea.Cmd {
@@ -127,7 +127,7 @@ func (s *snapshots) at(i int) *backupv1.Snapshot {
 func (s *snapshots) cells(one *backupv1.Snapshot) []string {
 	t := s.kit.Env.Theme
 	if one.GetProblem() != "" {
-		return []string{one.GetId(), "", "", render.Warm("Does not read", t)}
+		return []string{one.GetId(), "", "", render.Warm("Unreadable", t)}
 	}
 	size := strs.Size(float64(one.GetBytes()))
 	if len(one.GetFailed()) > 0 {
@@ -139,7 +139,7 @@ func (s *snapshots) cells(one *backupv1.Snapshot) []string {
 // Words of why a snapshot was taken
 func snapshotReason(why string) string {
 	if why == "snapshot" {
-		return "By hand"
+		return "Manual"
 	}
 	return reason(why)
 }
@@ -152,7 +152,7 @@ func (s *snapshots) detail(one *backupv1.Snapshot) []string {
 	}
 	parts := slices.Clone(one.GetProfiles())
 	if one.GetShared() {
-		parts = append(parts, "what they share")
+		parts = append(parts, "shared data")
 	}
 	lines := []string{one.GetId(), render.Dim(fmt.Sprintf("%s of %s, %s.", strs.Count(int(one.GetFiles()), "file"), strs.And(parts),
 		strs.Size(float64(one.GetBytes()))), t)}
@@ -160,7 +160,7 @@ func (s *snapshots) detail(one *backupv1.Snapshot) []string {
 		lines = append(lines, render.Warm("Could not be taken: "+strings.Join(failed[:min(3, len(failed))], "; "), t))
 	}
 	if skipped := one.GetSkipped(); len(skipped) > 0 {
-		lines = append(lines, render.Dim("Left out for their size: "+strings.Join(skipped[:min(3, len(skipped))], ", "), t))
+		lines = append(lines, render.Dim("Skipped due to size: "+strings.Join(skipped[:min(3, len(skipped))], ", "), t))
 	}
 	return lines
 }
@@ -188,15 +188,15 @@ func (s *snapshots) load() tea.Cmd {
 // Asks a label and takes a snapshot under it
 func (s *snapshots) take() tea.Cmd {
 	field := cards.Field{ID: "label", Label: "Label"}
-	return s.kit.AskAny(s.hub, "Take a snapshot", field, "Take it", func(label string) tea.Cmd {
+	return s.kit.AskAny(s.hub, "Create snapshot", field, "Create", func(label string) tea.Cmd {
 		s.hub.Busy("Taking a snapshot...")
 		return tui.Call(s.hub, func() (*backupv1.SnapshotResponse, error) {
 			return s.service.Snapshot(s.kit.Env.Ctx, &backupv1.SnapshotRequest{Label: label})
 		}, func(taken *backupv1.SnapshotResponse) tea.Cmd {
 			if taken.GetSnapshot() == nil {
-				return tea.Batch(s.hub.Say("There was nothing to take a snapshot of.", cards.NoteInfo), s.load())
+				return tea.Batch(s.hub.Say("No data to snapshot.", cards.NoteInfo), s.load())
 			}
-			return tea.Batch(s.hub.Done("Took the snapshot "+taken.GetSnapshot().GetId()+"."), s.load())
+			return tea.Batch(s.hub.Done("Created snapshot "+taken.GetSnapshot().GetId()+"."), s.load())
 		})
 	})
 }

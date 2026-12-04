@@ -11,11 +11,11 @@ func Register(cfg *config.Config) {
 		Parent: skillsconfig.Key,
 		Into:   skillsconfig.Key,
 		Title:  "Bundled skills",
-		About:  "Skills that come with icebath and stay up to date",
+		About:  "Skills included with icebath",
 		Order:  40,
 		Settings: []config.Setting{
-			{Key: Path, Title: "Bundled", About: "The folder that the skills icebath comes with are copied from.",
-				Help: "Empty uses the copy built into icebath.", Default: "", Empty: true,
+			{Key: Path, Title: "Bundled", About: "Source folder for bundled skills.",
+				Help: "Leave empty to use the built-in copy.", Default: "", Empty: true,
 				Env: []string{"ICEBATH_BUNDLED_SKILLS"}, Path: &config.Path{Kind: config.PathFolder, Exists: true}, Advanced: true},
 		},
 	}})

@@ -441,7 +441,7 @@ func (c *catalog) detail(r row, cut bool) []string {
 	case r.search:
 		return c.searchDetail()
 	}
-	return []string{"Settings that few people change."}
+	return nil
 }
 
 // Buttons for the row in hand
@@ -455,12 +455,12 @@ func (c *catalog) hints(i int) []wm.Hint {
 	case r.set != nil && r.set.GetOwn():
 		return []wm.Hint{{Action: "hub.use", Label: "change"}}
 	case r.set != nil:
-		return []wm.Hint{{Action: "hub.use", Label: "make your own"}}
+		return []wm.Hint{{Action: "hub.use", Label: "customize"}}
 	case r.tool != nil:
 		if r.tool.GetDisabled() {
-			return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+			return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 		}
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 	case r.setting != nil:
 		return c.options.Hints(r.setting)
 	case r.search:

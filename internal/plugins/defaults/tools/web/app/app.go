@@ -344,7 +344,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.blocked:
 		return []string{"Sites that web tools and the browser never open."}
 	}
-	return []string{"Settings of web search that few people change."}
+	return nil
 }
 
 // What the service is used for now, a sentence; empty while it is not in use

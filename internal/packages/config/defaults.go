@@ -12,7 +12,7 @@ func Register(cfg *config.Config) {
 			Group: config.GroupApp,
 			Order: 50,
 			Settings: []config.Setting{
-				{Key: LazyInstalls, Title: "Download when needed", About: "Let a tool offer to download a program it lacks, which you agree to first.",
+				{Key: LazyInstalls, Title: "Download when needed", About: "Offer to download missing programs after your approval.",
 					Default: true, Env: []string{"ICEBATH_LAZY_INSTALLS"}},
 			},
 		},
@@ -20,10 +20,10 @@ func Register(cfg *config.Config) {
 			Key:    PathKey,
 			Global: true,
 			Title:  "On your PATH",
-			About:  "Commands of the programs icebath installed, for any program",
+			About:  "Make installed commands available to other programs",
 			Into:   Key,
 			Settings: []config.Setting{
-				{Key: LinkPrograms, Title: "Link commands", About: "Put the commands of the programs icebath installed on your PATH.",
+				{Key: LinkPrograms, Title: "Link commands", About: "Add installed commands to PATH.",
 					Help: "Links the commands into the icebath command's folder, so any program finds them. The container image always " +
 						"links them.", Default: false},
 			},

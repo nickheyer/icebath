@@ -32,10 +32,9 @@ func cleartext(_ context.Context, cfg *config.Config) ([]security.Finding, error
 	if !target.Enabled || !security.Cleartext(target.Base) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: "Traces go to Langfuse over plain HTTP",
-		About: "The keys of the Langfuse project and the prompts, replies and tool results of the sessions of this profile cross the network " +
-			"to " + security.Shown(target.Shown) + " unencrypted, so anyone on the way can read them and send traces as you.",
-		Fix: "Set Address under Langfuse in the settings to the https address of the Langfuse, or put it behind a proxy that adds HTTPS."}}, nil
+	return []security.Finding{{Severity: security.High, Title: "Langfuse traces use unencrypted HTTP",
+		About: "Langfuse project keys, session prompts, replies and tool results are sent to " + security.Shown(target.Shown) + " unencrypted. Anyone who intercepts them can read session content and submit traces as you.",
+		Fix:   "Use an HTTPS URL in Langfuse settings or connect through an HTTPS proxy."}}, nil
 }
 
 // Traces that carry all the text of sessions, what memory and files put before the model among it, only the profile's own keys masked

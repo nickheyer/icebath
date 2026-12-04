@@ -13,12 +13,12 @@ const (
 const CredentialsPath = "credentials_path"
 
 // Field of an account that names its service account key: the file its sign-in reads, which the account keeps by its whole path
-var KeyFile = config.Setting{Key: CredentialsPath, Title: "Key", About: "The JSON key file of a Google service account.",
+var KeyFile = config.Setting{Key: CredentialsPath, Title: "Key", About: "Google service account JSON key file.",
 	Default: "", Path: &config.Path{Kind: config.PathFile, Exists: true}}
 
 // Field of an account that names the Google Cloud project its requests are made for, over the provider's
-var AccountProject = config.Setting{Key: Project, Title: "Project", About: "The ID of the Google Cloud project this account's requests are made for.",
-	Help: "Empty takes the provider's project, else the one of the key.", Default: "", Empty: true, Custom: true}
+var AccountProject = config.Setting{Key: Project, Title: "Project", About: "Google Cloud project ID for this account.",
+	Help: "Leave empty to use the provider project, then the key's project as a fallback.", Default: "", Empty: true, Custom: true}
 
 // Settings of a provider, below its name; the project also of each account, which wins
 const (

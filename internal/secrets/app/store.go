@@ -219,9 +219,9 @@ func (p *page) storeCells(name string, r storeRow) []string {
 	switch r.act {
 	case turn:
 		if source.GetEnabled() {
-			return []string{"Turn off", "", ""}
+			return []string{"Disable", "", ""}
 		}
-		return []string{"Turn on", "", ""}
+		return []string{"Enable", "", ""}
 	case setup:
 		return []string{"Set up", opens, ""}
 	case variables:
@@ -250,9 +250,9 @@ func (p *page) storeHints(name string, r storeRow) []wm.Hint {
 	switch r.act {
 	case turn:
 		if source.GetEnabled() {
-			return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+			return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 		}
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case setup, variables, part, preview:
 		return []wm.Hint{{Action: "hub.use", Label: "open"}}
 	case fetch:
@@ -414,7 +414,7 @@ func (p *page) partPage(name, section string) tea.Cmd {
 
 // What a fetch would do with each variable, and did once it ran, in words
 var outcomes = map[string]string{"export": "Sets it", "override": "Replaces your value", "skip_set": "Keeps your value",
-	"skip_token": "Keeps it, as it holds the token of a store", "unresolved": "Not found in the store", "exported": "Set",
+	"skip_token": "Preserved: secret-store token", "unresolved": "Not found in the store", "exported": "Set",
 	"overrode": "Replaced your value"}
 
 // What a fetch does with a variable in words, for an outcome the page has no words of its own for too
@@ -422,7 +422,7 @@ func outcome(action string) string {
 	if said, ok := outcomes[action]; ok {
 		return said
 	}
-	return "Left as it is"
+	return "Unchanged"
 }
 
 // Opens a page that fetches the store without setting anything and lists what the fetch would do with each variable, with a key that

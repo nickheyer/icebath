@@ -36,12 +36,12 @@ func saveFormat(name string) string {
 
 // Kinds of file a session is saved as
 var saveFormats = []tui.Choice{
-	{ID: export.FormatMD, Title: "Markdown", Detail: "The messages as text you can read"},
-	{ID: export.FormatJSONL, Title: "JSONL", Detail: "Every message with all its details, a backup icebath can bring back"},
-	{ID: export.FormatHTML, Title: "HTML", Detail: "One page to open in a browser"},
+	{ID: export.FormatMD, Title: "Markdown", Detail: "Readable conversation text"},
+	{ID: export.FormatJSONL, Title: "JSONL", Detail: "Complete session backup for import into icebath"},
+	{ID: export.FormatHTML, Title: "HTML", Detail: "Web page"},
 	{ID: export.FormatQMD, Title: "Quarto", Detail: "Markdown for Quarto"},
-	{ID: export.FormatTrace, Title: "Trace", Detail: "The Claude Code format of the Hugging Face trace viewer"},
-	{ID: export.FormatTrajectory, Title: "Trajectory", Detail: "The ShareGPT turns that training tools read"},
+	{ID: export.FormatTrace, Title: "Trace", Detail: "Claude Code format for the Hugging Face trace viewer"},
+	{ID: export.FormatTrajectory, Title: "Trajectory", Detail: "ShareGPT format for training tools"},
 }
 
 // A line a save told, in its tone
@@ -66,7 +66,7 @@ func joined(lines []saveLine) (string, bool) {
 // line in its tone
 func (d *desk) save(ctx context.Context, profile, id, format, file, workDir string, redact bool) ([]saveLine, error) {
 	if file = strings.TrimSpace(file); file == "-" {
-		return nil, errors.New("Name a file, or leave it out for the exports folder.")
+		return nil, errors.New("Enter a file path, or leave empty to use the exports folder.")
 	}
 	masked := format == export.FormatTrace || format == export.FormatTrajectory
 	stream, err := d.sessions.Save(ctx, &sessionsv1.SaveRequest{Format: format, Session: id, Profile: profile, Output: file,
@@ -95,13 +95,13 @@ func (d *desk) save(ctx context.Context, profile, id, format, file, workDir stri
 func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
 	kit, hub := d.kit, flow.Hub()
 	secrets := []tui.Choice{
-		{ID: "hide", Title: "Hide them", Detail: "API keys and other secrets are replaced with a mark"},
-		{ID: "keep", Title: "Keep them", Detail: "The file holds them as they are"},
+		{ID: "hide", Title: "Redact", Detail: "Replace API keys and other secrets with placeholders"},
+		{ID: "keep", Title: "Keep", Detail: "Include secrets in the exported file"},
 	}
 	file := cards.Field{ID: "file", Label: "File"}
-	return flow.Pick("Which kind of file?", saveFormats, "", func(format tui.Choice) tea.Cmd {
-		return flow.Pick("What happens to the API keys and other secrets in it?", secrets, "", func(secret tui.Choice) tea.Cmd {
-			return flow.Ask("Where should the file go?", []cards.Field{file}, "Save", func(values map[string]string) tea.Cmd {
+	return flow.Pick("Choose an export format.", saveFormats, "", func(format tui.Choice) tea.Cmd {
+		return flow.Pick("Choose how to handle secrets.", secrets, "", func(secret tui.Choice) tea.Cmd {
+			return flow.Ask("Choose a destination.", []cards.Field{file}, "Save", func(values map[string]string) tea.Cmd {
 				var workDir string
 				if kit.Env.WorkDir != nil {
 					workDir = kit.Env.WorkDir()
@@ -147,13 +147,13 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	id := c.id
 	switch {
 	case id == "":
-		c.say(echo, "This window has no session yet, so there is nothing to save.")
+		c.say(echo, "No session to export.")
 		return nil, true
 	case !c.log.conversed():
-		c.say(echo, "This session has no messages yet, so there is nothing to save.")
+		c.say(echo, "No messages to export.")
 		return nil, true
 	case len(words) == 0:
-		return c.desk.saveFlow(c.kit.FlowAlone("Save to a file"), c.on(), id, c.Title()), true
+		return c.desk.saveFlow(c.kit.FlowAlone("Export"), c.on(), id, c.Title()), true
 	}
 	format := saveFormat(words[0])
 	if format == "" {
@@ -186,7 +186,7 @@ func (c *chat) branch(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/branch " + argument)
 	switch {
 	case c.id == "":
-		c.say(echo, "This window has no session yet, so there is nothing to clone.")
+		c.say(echo, "No session to clone.")
 		return nil, true
 	case !c.log.conversed():
 		c.say(echo, "This session has no messages yet. Send one first, then clone it.")

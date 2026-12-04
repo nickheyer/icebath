@@ -276,18 +276,18 @@ func (c checks) disk(_ context.Context, _ *config.Config) ([]doctor.Finding, err
 	}
 	if free < almostFull {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The disk of the models folder is almost full", Key: "full",
-			Detail: engine.Size(free) + " free", Fix: "Delete models you no longer use in /local, or set Models folder there to a larger disk."}}, nil
+			Detail: engine.Size(free) + " free", Fix: "Delete unused models in /local, or move the models folder to a larger disk."}}, nil
 	}
 	for _, f := range c.engine.Fits() {
 		if !f.Recommended || f.Downloaded != "" {
 			continue
 		}
 		if need := f.Entry.DownloadSize(f.Variant); need+almostFull > free {
-			return []doctor.Finding{{Status: doctor.Warn, Text: "The disk of the models folder has no room for the pick of this computer",
+			return []doctor.Finding{{Status: doctor.Warn, Text: "Not enough disk space for the recommended model",
 				Key: "small", Detail: fmt.Sprintf("%s needs %s, and %s is free", f.Entry.Name, engine.Size(need), engine.Size(free)),
-				Fix: "Delete models you no longer use in /local, or set Models folder there to a larger disk."}}, nil
+				Fix: "Delete unused models in /local, or move the models folder to a larger disk."}}, nil
 		}
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The disk of the models folder has room", Key: "room",
+	return []doctor.Finding{{Status: doctor.Good, Text: "The models folder has enough disk space", Key: "room",
 		Detail: engine.Size(free) + " free at " + dir}}, nil
 }

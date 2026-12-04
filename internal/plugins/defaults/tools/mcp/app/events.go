@@ -161,7 +161,7 @@ func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 
 // First lines of the page: what the area is, and in the warm colour why servers can't deliver events now
 func (s *subscriptions) intro() []string {
-	lines := []string{"Runs the agent starts each time an MCP server tells of an event it was subscribed to."}
+	lines := []string{"Agent runs triggered by subscribed MCP events."}
 	if why := s.events.GetUnreachable(); why != "" {
 		lines = append(lines, render.Warm(why, s.kit.Env.Theme))
 	}
@@ -248,7 +248,7 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 		lines = append(lines, render.Warm(strs.Line(tried)+".", t))
 	}
 	if sub.GetGranted() {
-		lines = append(lines, render.Dim("You allowed this event for good, so the agent subscribes to it again without asking.", t))
+		lines = append(lines, render.Dim("This event is always allowed. The agent can subscribe without asking again.", t))
 	}
 	return lines
 }
@@ -257,10 +257,10 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 // the agent subscribes again without asking
 func (s *subscriptions) allowed(grant *mcpv1.EventGrant) []string {
 	t := s.kit.Env.Theme
-	given := "You allowed the agent to subscribe to this event for good"
+	given := "This event is always allowed"
 	if at := grant.GetApprovedAt(); at != nil {
 		given += " " + render.On(at.AsTime())
 	}
 	return []string{strs.Line(given) + ", its results going to " + grant.GetDeliver() + ".",
-		render.Warm("No subscription to it runs now, and the agent subscribes to it again without asking you.", t)}
+		render.Warm("No active subscription. The agent can subscribe again without asking.", t)}
 }

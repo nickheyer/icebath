@@ -53,12 +53,12 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupAutomation,
 		Order: 60,
 		Title: "Runs",
-		Short: "See and stop replies that run with nobody watching",
+		Short: "Monitor and stop unattended runs",
 		Slash: []string{"runs"},
 		Usage: "[@profile]",
 		Where: map[string]string{runsContext: "runs"},
 		Actions: []keys.Action{{ID: "runs.clone", Context: runsContext, Label: "clone",
-			Doc: "Clone the session of the run into a new session of this terminal", Default: []string{"ctrl+t"}}},
+			Doc: "Duplicate this run's session in the current terminal", Default: []string{"ctrl+t"}}},
 		Pickers: map[string]tui.Picker{runnerconfig.PickDeliver: {
 			Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 				return (&picker{kit: kit, hub: hub, service: service, ask: ask, known: known}).open()
@@ -225,7 +225,7 @@ func (r *runs) open() tea.Cmd {
 		},
 		Group: func(i int) string {
 			if i < r.live {
-				return "Going on"
+				return "In progress"
 			}
 			return "Ended"
 		},
@@ -260,10 +260,10 @@ func (r *runs) open() tea.Cmd {
 			case i < r.live:
 				out = append(out, wm.Hint{Action: "hub.remove", Label: "stop"})
 			case len(waiting(r.rows[i])) > 0:
-				out = append(out, wm.Hint{Action: "hub.remove", Label: "drop results"})
+				out = append(out, wm.Hint{Action: "hub.remove", Label: "clear"})
 			}
 			if len(again(r.rows[i])) > 0 {
-				out = append(out, wm.Hint{Action: "hub.edit", Label: "send again"})
+				out = append(out, wm.Hint{Action: "hub.edit", Label: "resend"})
 			}
 			return out
 		},

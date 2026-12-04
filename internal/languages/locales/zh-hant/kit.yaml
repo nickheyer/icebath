@@ -65,17 +65,11 @@
 "One row a year, from %s to %s.": "每年一列，從%s到%s。"
 "now": "現在"
 "peak": "高峰"
-"No desktop clipboard is reachable from this terminal.": "從此終端機無法存取桌面剪貼簿。"
 "The clipboard image was not attached. %s": "剪貼簿中的圖片未附加。%s"
 "The pasted image was not attached. %s": "貼上的圖片未附加。%s"
 "Attached the clipboard image, %s by %s pixels, %s.": "已附加剪貼簿中的圖片，%s × %s 像素，%s。"
 "Attached the pasted image, %s by %s pixels, %s.": "已附加貼上的圖片，%s × %s 像素，%s。"
 "%s takes it back.": "按 %s 復原。"
-"It is %s, more than the %s an image may be.": "大小為 %s，超過圖片允許的 %s。"
-"It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.": "這不是模型能讀取的圖片，例如 PNG、JPEG、GIF、WebP、BMP 或 TIFF。"
-"It is %s by %s pixels, more than an image may be.": "尺寸為 %s × %s 像素，超過圖片允許的大小。"
-"It could not be read as an image.": "無法將其當作圖片讀取。"
-"It could not be made a PNG the model reads.": "無法將其轉換為模型能讀取的 PNG。"
 "It could not be read.": "無法讀取。"
 "%s (%s by %s pixels, %s)": "%s（%s × %s 像素，%s）"
 "%s was not attached. %s": "%s 未附加。%s"
@@ -96,12 +90,7 @@
   other: "已附加 %s"
 "reading %s image... ⟨plural⟩ reading %s images...":
   other: "正在讀取 %s 張圖片..."
-"Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
-  other: "已將貼上的 %s 行摺疊為一個標籤。它會隨訊息完整送出。"
 "%s unfolds it.": "按 %s 展開。"
-"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message. ⟨plural⟩ The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.":
-  other: "貼上的內容有 %s 行，超出訊息框的容量，因此保持摺疊。它仍會隨訊息完整送出。"
-"The text holds a label, so it stays unfolded.": "文字中包含標籤，因此保持展開。"
 "%s paste folded ⟨plural⟩ %s pastes folded":
   other: "已摺疊 %s 處貼上"
 "%[1]s, %[2]s": "%[1]s，%[2]s"
@@ -115,22 +104,13 @@
 "%sh ago": "%s 小時前"
 "%s day ago ⟨plural⟩ %s days ago":
   other: "%s 天前"
-"The messages put aside in this session could not be read. %s": "無法讀取此工作階段中暫存的訊息。%s"
-"The message was put aside. %s brings it back.": "訊息已暫存。按 %s 叫回。"
-"There is nothing typed to put aside.": "沒有可暫存的輸入內容。"
 "Deleted the message put aside: %s": "已刪除暫存的訊息：%s"
 "No message is put aside.": "沒有暫存的訊息。"
 "Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
   other: "已刪除 %s 則暫存的訊息。"
-"No message is put aside. %s puts the one you are typing aside.": "沒有暫存的訊息。按 %s 暫存正在輸入的訊息。"
-"There is no message %[1]s put aside. Only %[2]s message is put aside. ⟨plural⟩ There is no message %[1]s put aside. Only %[2]s messages are put aside.":
-  other: "沒有第 %[1]s 則暫存的訊息。只暫存了 %[2]s 則訊息。"
-"What you were typing was put aside in its place.": "正在輸入的內容已代替它被暫存。"
 "%s brings back: %s": "%s 叫回：%s"
 "%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
   other: "按 %[1]s 瀏覽 %[2]s 則暫存的訊息"
-"Put aside, %[1]s message · %[2]s closes ⟨plural⟩ Put aside, %[1]s messages · %[2]s closes":
-  other: "已暫存 %[1]s 則訊息 · 按 %[2]s 關閉"
 "(images only)": "（僅圖片）"
 "%s up": "%s 向上"
 "%s down": "%s 向下"
@@ -171,6 +151,26 @@
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath 已暫停。執行 `fg` 可讓 icebath 回來。"
 "Replies under way wait until then.": "進行中的回覆會等到那時。"
 "Suspending to the shell is not supported on Windows.": "Windows 不支援暫停到 shell。"
-"Suspending to the shell needs job control, and the shell that started icebath has none.": "暫停到 shell 需要工作控制，而啟動 icebath 的 shell 沒有工作控制。"
 "%s session ⟨plural⟩ %s sessions":
   other: "%s 個工作階段"
+"The desktop clipboard is unavailable.": "從此終端機無法存取桌面剪貼簿。"
+"The image is %s; the limit is %s.": "大小為 %s，超過圖片允許的 %s。"
+"Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "這不是模型能讀取的圖片，例如 PNG、JPEG、GIF、WebP、BMP 或 TIFF。"
+"The image is %s by %s pixels and exceeds the pixel limit.": "尺寸為 %s × %s 像素，超過圖片允許的大小。"
+"Could not read the image.": "無法將其當作圖片讀取。"
+"Could not convert the image to PNG.": "無法將其轉換為模型能讀取的 PNG。"
+"Collapsed %s pasted line. The full text will be sent. ⟨plural⟩ Collapsed %s pasted lines. The full text will be sent.":
+  other: "已將貼上的 %s 行摺疊為一個標籤。它會隨訊息完整送出。"
+"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent. ⟨plural⟩ The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.":
+  other: "貼上的內容有 %s 行，超出訊息框的容量，因此保持摺疊。它仍會隨訊息完整送出。"
+"Text containing a label cannot be collapsed.": "文字中包含標籤，因此保持展開。"
+"Could not load this session's drafts. %s": "無法讀取此工作階段中暫存的訊息。%s"
+"Draft saved. %s restores it.": "訊息已暫存。按 %s 叫回。"
+"No text to save as a draft.": "沒有可暫存的輸入內容。"
+"No saved drafts. %s saves the current message.": "沒有暫存的訊息。按 %s 暫存正在輸入的訊息。"
+"Draft %[1]s does not exist. There is only %[2]s saved draft. ⟨plural⟩ Draft %[1]s does not exist. There are only %[2]s saved drafts.":
+  other: "沒有第 %[1]s 則暫存的訊息。只暫存了 %[2]s 則訊息。"
+"Your current text was saved as a draft.": "正在輸入的內容已代替它被暫存。"
+"%[1]s draft · %[2]s closes ⟨plural⟩ %[1]s drafts · %[2]s closes":
+  other: "已暫存 %[1]s 則訊息 · 按 %[2]s 關閉"
+"The shell that started icebath does not support job control.": "暫停到 shell 需要工作控制，而啟動 icebath 的 shell 沒有工作控制。"

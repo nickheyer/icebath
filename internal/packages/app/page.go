@@ -61,8 +61,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Primary: "hub.use",
 		Pick:    true,
 		Intro: func() []string {
-			return []string{"Programs icebath downloads for its features, kept apart from the ones you install. Every profile of this computer runs the " +
-				"same copy of each, at the version pinned for all of them."}
+			return []string{"Programs installed and managed by icebath. All profiles share the same pinned versions, separate from your system installations."}
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -289,7 +288,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of Programs that few people change."}
+	return nil
 }
 
 // Opens a program's page, runs a job, changes an option or opens the advanced options

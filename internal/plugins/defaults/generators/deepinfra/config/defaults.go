@@ -10,12 +10,12 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: generationconfig.ImageKey,
 		Title:  "DeepInfra",
-		About:  "Open image models hosted by DeepInfra, with a DeepInfra account",
+		About:  "Image generation through your DeepInfra account",
 		Order:  70,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "The DeepInfra model that makes images.", Help: "Empty takes the first model DeepInfra lists.",
+			{Key: Model, Title: "Model", About: "DeepInfra image model.", Help: "Leave empty to use the first available DeepInfra model.",
 				Default: "", Empty: true, Env: []string{"DEEPINFRA_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Name)},
-			{Key: BaseURL, Title: "Address", About: "The address DeepInfra image requests go to.", Help: "Empty takes the DeepInfra provider's address.",
+			{Key: BaseURL, Title: "Address", About: "URL for DeepInfra image requests.", Help: "Leave empty to use the DeepInfra provider URL.",
 				Default: "", Empty: true, Advanced: true},
 		},
 	}})
@@ -23,10 +23,10 @@ func Register(cfg *config.Config) {
 		Key:    VideoKey,
 		Parent: generationconfig.VideoKey,
 		Title:  "DeepInfra",
-		About:  "Open video models hosted by DeepInfra, with a DeepInfra account",
+		About:  "Video generation through your DeepInfra account",
 		Order:  40,
 		Settings: []config.Setting{
-			{Key: VideoModel, Title: "Model", About: "The DeepInfra model that makes videos.", Help: "Empty takes the first model DeepInfra lists.",
+			{Key: VideoModel, Title: "Model", About: "DeepInfra video model.", Help: "Leave empty to use the first available DeepInfra model.",
 				Default: "", Empty: true, Picks: generationconfig.VideoModelOf(Name)},
 		},
 	}})

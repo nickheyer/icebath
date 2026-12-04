@@ -24,20 +24,20 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	cfg := ask.Config
-	row := status.Row{Label: "HTTP API", Value: "Turned off", Mark: status.Off}
+	row := status.Row{Label: "HTTP API", Value: "Disabled", Mark: status.Off}
 	if cfg.GetBool(apiconfig.Enabled) {
-		row = status.Row{Label: "HTTP API", Value: "Answers while the server runs, as " + strs.Filled(cfg.GetString(apiconfig.ModelName),
+		row = status.Row{Label: "HTTP API", Value: "Available while the server runs, using model name " + strs.Filled(cfg.GetString(apiconfig.ModelName),
 			cfg.Profile()), Mark: status.Good}
-		runs := status.Row{Label: "At once", Value: "Any number of requests"}
+		runs := status.Row{Label: "Concurrent requests", Value: "Unlimited"}
 		if most := cfg.GetInt(apiconfig.MaxRuns); most > 0 {
 			runs.Value = "Up to " + strs.Count(most, "request")
 		}
 		row.Rows = append(row.Rows, runs)
 		if origins := cfg.GetStringSlice(apiconfig.CORSOrigins); len(origins) > 0 {
-			row.Rows = append(row.Rows, status.Row{Label: "Websites that may call it", Value: strs.And(origins)})
+			row.Rows = append(row.Rows, status.Row{Label: "Allowed origins", Value: strs.And(origins)})
 		}
 		if cfg.GetBool(apiconfig.DirectModels) {
-			row.Rows = append(row.Rows, status.Row{Label: "Models", Value: "A program may name any model of the providers"})
+			row.Rows = append(row.Rows, status.Row{Label: "Models", Value: "Clients can request any provider model"})
 		}
 		row.Rows = append(row.Rows, status.Row{Label: "Routes", Value: strs.Count(len(r.api.Routes()), "route")})
 	}

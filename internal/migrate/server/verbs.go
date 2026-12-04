@@ -35,28 +35,27 @@ const Usage = "[list] | plan|run <program> [--keys] [--overwrite|--rename] [--wi
 	"clean <program> [--dry] [--anyway] | prompt <program> | help"
 
 // What /migrate help answers
-const guide = "**/migrate** — bring in the setup of another agent program, such as its settings, keys, memory, skills and MCP servers.\n" +
+const guide = "**/migrate** — import another agent app's settings, credentials, memory, skills and MCP servers.\n" +
 	"\n" +
-	"  `/migrate`                     List the programs found on this computer and what this profile brought in of each\n" +
-	"  `/migrate plan <program>`      Show what would come in, from where, to where, and what it would overwrite\n" +
-	"  `/migrate run <program>`       Bring it in; a snapshot of every profile is taken first\n" +
-	"     `--keys`                    Bring keys, tokens and passwords too, into the profile's .env\n" +
-	"     `--overwrite`, `--rename`   Settle every conflict so, rather than keep what this profile holds\n" +
-	"     `--with <part>`, `--without <part>`  Take or leave a part, such as `--without sessions`\n" +
-	"     `--preset <name>`           Take a preset of the program's parts, such as OpenClaw's `user-data`\n" +
-	"     `--into <profile>`          Make a profile of its own for it\n" +
-	"     `--place <path>`            Read the setup kept there rather than where it was found\n" +
-	"     `--part <name>`             Take only that piece of a setup that holds several, such as one bot of a Grok Bot export\n" +
-	"     `--take <key>`, `--leave <key>`  Take or leave one thing, by the key its plan names\n" +
-	"     `--anyway`                  Go on while the program runs\n" +
-	"  `/migrate paste <program> <reply>`  Show the plan of an export pasted, such as one a Grok Bot wrote; `--run` brings it in\n" +
-	"  `/migrate again [<program>]`   Bring in again what changed at a source since it was brought in; `--anyway` goes on while it runs\n" +
-	"  `/migrate undo <program>`      Take the newest import of it back\n" +
-	"  `/migrate clean <program>`     Put the program's folder aside so nothing takes it up again, renamed and never removed; `--dry` says " +
-	"where, `--anyway` goes on while it runs\n" +
-	"  `/migrate prompt <program>`    The message to send the program so it writes its export\n" +
+	"  `/migrate`                     List detected apps and previous imports\n" +
+	"  `/migrate plan <program>`      Preview sources, destinations and conflicts\n" +
+	"  `/migrate run <program>`       Import after taking a snapshot of every profile\n" +
+	"     `--keys`                    Include keys, tokens and passwords in the profile's .env\n" +
+	"     `--overwrite`, `--rename`   Resolve conflicts by overwriting or renaming; default keeps existing values\n" +
+	"     `--with <part>`, `--without <part>`  Include or exclude a category, such as --without sessions\n" +
+	"     `--preset <name>`           Use a category preset, such as OpenClaw's user-data\n" +
+	"     `--into <profile>`          Import into a separate profile\n" +
+	"     `--place <path>`            Read from a custom source path\n" +
+	"     `--part <name>`             Select part of a multi-part export, such as one Grok Bot\n" +
+	"     `--take <key>`, `--leave <key>`  Include or exclude an item by its plan key\n" +
+	"     `--anyway`                  Continue while the source app is running\n" +
+	"  `/migrate paste <program> <reply>`  Preview a pasted export; --run imports it\n" +
+	"  `/migrate again [<program>]`   Import source changes since the last import; --anyway allows a running source app\n" +
+	"  `/migrate undo <program>`      Undo the latest import\n" +
+	"  `/migrate clean <program>`     Rename the source folder to prevent reuse without deleting it; --dry previews, --anyway allows a running source app\n" +
+	"  `/migrate prompt <program>`    Show the prompt to request an export\n" +
 	"\n" +
-	"Programs: %s. In a chat app only the list answers: the rest runs in the icebath app at this computer."
+	"Programs: %s. Chat apps can only list imports. Run other commands in the terminal app on this computer."
 
 // Options the verbs that read a setup take
 var asking = slash.Options{Flags: "keys overwrite rename anyway run dry", Values: "preset into place", Lists: "with without part take leave"}

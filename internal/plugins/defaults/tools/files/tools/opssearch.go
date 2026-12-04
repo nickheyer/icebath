@@ -47,7 +47,7 @@ var (
 	timeoutMarker    = regexp.MustCompile(`\n?\[Command timed out after [0-9]+s\]` + space + `*$`)
 	searchLine       = regexp.MustCompile(`^(?:([A-Za-z]:)?[^` + spaceChars + `:][^\n]*?[:\-][0-9]|[^` + spaceChars + `:][^` + spaceChars + `]*$)`)
 	permissionDenied = regexp.MustCompile(`^(rg|grep|find): (.+?): (?:IO error for operation on .+?: )?Permission denied(?: \(os error [0-9]+\))?$`)
-	findQuotes       = regexp.MustCompile("^['‘]|['’]$")
+	findQuotes       = regexp.MustCompile("^['‘]|['']$")
 	omittedLine      = regexp.MustCompile(`^rg: \.\.\. ([0-9,]+) more diagnostic lines? omitted$`)
 	contextSeparator = regexp.MustCompile(`-([0-9]+)-`)
 	matchLine        = regexp.MustCompile(`^([A-Za-z]:)?(.*?):([0-9]+):(.*)$`)

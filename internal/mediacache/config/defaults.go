@@ -14,8 +14,8 @@ func Register(cfg *config.Config) {
 		Group: config.GroupMedia,
 		Order: 30,
 		Settings: []config.Setting{
-			{Key: Retention, Title: "File keeping", About: "How long the files people send are kept for the agent to read.",
-				Help:    "Images, recordings, videos, documents and screenshots that nothing touched for this long are deleted, once an hour.",
+			{Key: Retention, Title: "Retention", About: "How long to keep unused media files.",
+				Help:    "Hourly cleanup deletes images, recordings, videos, documents, and screenshots not accessed within this period.",
 				Default: 24 * time.Hour, Empty: true, Min: config.Bound(0), Advanced: true},
 		},
 	}})

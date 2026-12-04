@@ -62,7 +62,7 @@ func shortcuts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 func forget(cfg *config.Config, action string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if action == "" {
-			return "Every key is back to its default.", cfg.Set(appconfig.Keys, nil)
+			return "All shortcuts reset to defaults.", cfg.Set(appconfig.Keys, nil)
 		}
 		return "The default keys of " + action + " are back.", cfg.SetNamed(appconfig.Keys, nil, action)
 	}

@@ -299,7 +299,7 @@ func checklist(cmd *cobra.Command, input *cli.Console, title string, labels []st
 func configure(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "config",
-		Short: "Turn skills on or off in a list",
+		Short: "Select which skills to enable",
 		Long: "Opens a list of the installed skills in this terminal, where you turn each skill on or off. config needs a terminal, so it does " +
 			"not run through a pipe.",
 		Args: cobra.NoArgs,
@@ -428,7 +428,7 @@ func reset(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var restore, yes bool
 	command := &cobra.Command{
 		Use:   "reset <name>",
-		Short: "Let a built-in skill you edited take updates again",
+		Short: "Resume updates for an edited built-in skill",
 		Long: "icebath stops updating a built-in skill once you edit it. reset clears that mark, so updates reach the skill again, and keeps " +
 			"your copy. With --restore, reset replaces your copy with the built-in version.",
 		Args: cobra.ExactArgs(1),
@@ -534,7 +534,7 @@ func optOut(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var remove, yes bool
 	command := &cobra.Command{
 		Use:   "opt-out",
-		Short: "Stop copying built-in skills into this profile",
+		Short: "Disable built-in skill syncing for this profile",
 		Long: "Stops icebath from copying its built-in skills into this profile. Skills already copied stay, unless you pass --remove to " +
 			"delete the ones you never edited. Skills you edited, and skills from the hub or your own folders, are never touched.",
 		Args: cobra.NoArgs,
@@ -586,7 +586,7 @@ func optIn(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	var sync bool
 	command := &cobra.Command{
 		Use:   "opt-in",
-		Short: "Copy built-in skills into this profile again",
+		Short: "Resume built-in skill syncing for this profile",
 		Long:  "Undoes opt-out, so icebath copies its built-in skills into this profile again. With --sync, opt-in copies them now.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -719,15 +719,15 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 	root.AddCommand(
 		&cobra.Command{
 			Use:   "list",
-			Short: "List the skill bundles",
-			Long:  "Lists every bundle with its slash command, how many skills it loads and what it is for.",
+			Short: "List skill bundles",
+			Long:  "Lists bundle commands, skill counts, and descriptions.",
 			Args:  cobra.NoArgs,
 			RunE:  func(cmd *cobra.Command, _ []string) error { return show(cmd) },
 		},
 		&cobra.Command{
 			Use:   "show <name>",
-			Short: "Show what a skill bundle holds",
-			Long:  "Shows one bundle's slash command, description, file, skills and instruction.",
+			Short: "Show bundle contents",
+			Long:  "Shows a bundle's command, description, file, skills, and instructions.",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				response, err := service.Bundles(cmd.Context(), &skillsv1.BundlesRequest{Scope: here(cmd.Context())})
@@ -772,7 +772,7 @@ func bundles(service skillsv1connect.SkillsServiceClient) *cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "reload",
-			Short: "Read the bundles folder again and report changes",
+			Short: "Refresh skill bundles and report changes",
 			Long:  "Reads the bundles folder again, for bundles you added or removed by hand, and reports what changed.",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {

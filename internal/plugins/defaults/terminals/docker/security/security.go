@@ -133,21 +133,19 @@ func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 			About: "Through it a command in the sandbox starts containers of its own with every right of this computer, so the sandbox holds " +
 				"nothing in.",
 			Fix:     "Take " + strings.Join(socket, ", ") + " out of Volumes in the settings of the Docker sandbox.",
-			Repairs: "Takes " + strings.Join(socket, ", ") + " out of Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, socket)})
+			Repairs: "Removes " + strings.Join(socket, ", ") + " from Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, socket)})
 	}
 	if len(wide) > 0 {
-		out = append(out, security.Finding{Key: "wide", Severity: security.High, Title: "The sandbox sees the whole computer or your home folder",
-			About: "Volumes mounts " + strings.Join(wide, ", ") + ", so a command in the sandbox reads and changes your files and keys as " +
-				"if no sandbox were there.",
-			Fix:     "Mount only the folders the work needs in Volumes of the settings of the Docker sandbox.",
-			Repairs: "Takes " + strings.Join(wide, ", ") + " out of Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, wide)})
+		out = append(out, security.Finding{Key: "wide", Severity: security.High, Title: "The sandbox has access to the host filesystem or your home folder",
+			About:   "Volumes mounts " + strings.Join(wide, ", ") + ", allowing sandbox commands to read and change host files and credentials.",
+			Fix:     "Limit Volumes in Docker sandbox settings to the folders needed for the task.",
+			Repairs: "Removes " + strings.Join(wide, ", ") + " from Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, wide)})
 	}
 	if len(keys) > 0 {
-		out = append(out, security.Finding{Key: "keys", Severity: security.High, Title: "The sandbox sees folders of keys",
-			About: "Volumes mounts " + strings.Join(keys, ", ") + ", folders that hold SSH, cloud or icebath keys, which a command in the " +
-				"sandbox reads and sends anywhere.",
-			Fix:     "Take them out of Volumes in the settings of the Docker sandbox, and hand the sandbox a key made for it alone.",
-			Repairs: "Takes " + strings.Join(keys, ", ") + " out of Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, keys)})
+		out = append(out, security.Finding{Key: "keys", Severity: security.High, Title: "The sandbox has access to credential folders",
+			About:   "Volumes mounts " + strings.Join(keys, ", ") + ", exposing SSH, cloud or icebath credentials to sandbox commands.",
+			Fix:     "Remove these folders from Volumes in Docker sandbox settings. Use a dedicated key for the sandbox.",
+			Repairs: "Removes " + strings.Join(keys, ", ") + " from Volumes.", Repair: without(cfg, dockerconfig.Volumes, listed, keys)})
 	}
 	return out, nil
 }
@@ -193,7 +191,7 @@ func flags(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		About: "Flags of the Docker sandbox hold " + strings.Join(gone, " ") + ", which give a command in it the rights of this computer, " +
 			"so the agent's commands are as free there as outside it.",
 		Fix:     "Take those out of Flags in the settings of the Docker sandbox.",
-		Repairs: "Takes " + strings.Join(gone, " ") + " out of Flags.",
+		Repairs: "Removes " + strings.Join(gone, " ") + " out of Flags.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(dockerconfig.ExtraArgs, kept); err != nil {
 				return "", err
@@ -224,5 +222,5 @@ func forward(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		About: "Forwarded passes these variables into the Docker sandbox, so a command the agent was tricked into there reads the keys and " +
 			"sends them anywhere.",
 		Fix:     "Take them out of Forwarded, and give the sandbox keys made for it alone in Variables.",
-		Repairs: "Takes " + strings.Join(keys, ", ") + " out of Forwarded.", Repair: without(cfg, dockerconfig.ForwardEnv, listed, keys)}}, nil
+		Repairs: "Removes " + strings.Join(keys, ", ") + " out of Forwarded.", Repair: without(cfg, dockerconfig.ForwardEnv, listed, keys)}}, nil
 }

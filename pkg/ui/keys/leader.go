@@ -177,7 +177,7 @@ func leaders() []Action {
 	leader.Refuse = refuseLeader
 	out := []Action{
 		leader,
-		Leading("window", "window.attention", "needs you", "Go to the window that waits on you", "g"),
+		Leading("window", "window.attention", "needs you", "Focus the window waiting for your input", "g"),
 		Leading("window", "view.start", "read", "Read, search and copy the text of this window", "v"),
 		Leading("window", "terminal.search", "find", "Search the text of this window", "/"),
 		Leading("window", "window.cycle", "next window", "Focus the next window", "o", "."),
@@ -198,13 +198,13 @@ func leaders() []Action {
 		Leading("layout", "window.shrink", "shrink", "Give the main windows less room", "-"),
 		Leading("layout", "layout.toggle", "layout", "Switch between the spiral and main column layouts", "w"),
 		Leading("layout", "layout.reset", "reset sizes", "Put the window sizes back", "r"),
-		Leading("layout", "layout.main.more", "more main", "Put one more window in the main column", ">"),
-		Leading("layout", "layout.main.fewer", "fewer main", "Put one window less in the main column", "<"),
-		Leading("layout", "layout.split", "flip split", "Turn the split of this window the other way", "S"),
+		Leading("layout", "layout.main.more", "more main", "Add a window to the main column", ">"),
+		Leading("layout", "layout.main.fewer", "fewer main", "Remove a window from the main column", "<"),
+		Leading("layout", "layout.split", "flip split", "Flip this window's split direction", "S"),
 		Leading("layout", "tabs.cycle", "next tab", "Show the next tab of this window", "tab"),
 		Leading("layout", "tabs.cycle.back", "previous tab", "Show the previous tab of this window", "shift+tab"),
 		Leading("layout", "tabs.join", "tab in", "Put this window into the one beside it as a tab", "I"),
-		Leading("layout", "tabs.split", "tab out", "Take the tab shown out into a window of its own", "O"),
+		Leading("layout", "tabs.split", "tab out", "Move this tab to its own window", "O"),
 		Leading("space", "workspace.new", "new space", "Open a new space", "c"),
 		Leading("space", "workspace.next", "next space", "Show the next space", "]"),
 		Leading("space", "workspace.prev", "previous space", "Show the previous space", "["),
@@ -228,7 +228,7 @@ func leaders() []Action {
 	}
 	literal := Leading("", "literal", "pass on", "Send the leader key itself to the window, for programs that use it")
 	literal.Refuse = refuseLiteral
-	cancel := quiet(Leading("", "cancel", "cancel", "Close the keys after the leader and do nothing", "esc", "ctrl+g"))
+	cancel := quiet(Leading("", "cancel", "cancel", "Close the shortcut menu", "esc", "ctrl+g"))
 	return append(out,
 		Leading("", "palette", "palette", "Open the command palette", "space", ":"),
 		Leading("", SuspendID, "suspend", "Suspend icebath to the shell, where fg brings it back", suspendKeys()...),

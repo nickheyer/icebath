@@ -167,8 +167,8 @@ func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1
 // Asks for a new access token, kept once Bitwarden takes it
 func (b *bitwarden) token(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	field := cards.Field{Label: "Token", Kind: cards.FieldSecret,
-		Help: tokenHelp + " It takes the place of the one in " + source.GetTokenEnv() + " once Bitwarden takes it."}
-	return p.Kit.Ask(p.Hub, "Replace the token", field, "Replace", func(token string) tea.Cmd {
+		Help: tokenHelp + " Replaces the token in " + source.GetTokenEnv() + " after Bitwarden verifies it."}
+	return p.Kit.Ask(p.Hub, "Replace token", field, "Replace", func(token string) tea.Cmd {
 		p.Hub.Busy("Checking the token with Bitwarden...")
 		return tui.Call(p.Hub, func() (*bitwardenv1.TokenResponse, error) {
 			return b.service.Token(p.Kit.Env.Ctx, &bitwardenv1.TokenRequest{Profile: p.Profile, Token: token, Verify: true})

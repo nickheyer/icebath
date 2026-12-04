@@ -55,14 +55,14 @@ const (
 )
 
 var kanbanKeys = []keys.Action{
-	{ID: "kanban.move", Context: boardContext, Label: "move", Doc: "Put the task in hand in another column", Default: []string{"m"}},
-	{ID: "kanban.comment", Context: boardContext, Label: "comment", Doc: "Add a note to the task in hand", Default: []string{"c"}},
-	{ID: "kanban.assign", Context: boardContext, Label: "assign", Doc: "Give the task in hand to a profile", Default: []string{"p"}},
+	{ID: "kanban.move", Context: boardContext, Label: "move", Doc: "Move the selected task to another column", Default: []string{"m"}},
+	{ID: "kanban.comment", Context: boardContext, Label: "comment", Doc: "Add a note to the selected task", Default: []string{"c"}},
+	{ID: "kanban.assign", Context: boardContext, Label: "assign", Doc: "Assign the selected task to a profile", Default: []string{"p"}},
 	{ID: "kanban.boards", Context: boardContext, Label: "boards", Doc: "Switch to another board or make a new one", Default: []string{"b"}},
 	{ID: "kanban.archived", Context: boardContext, Label: "archived", Doc: "Show or hide the archived tasks", Default: []string{"tab"}},
 	{ID: "kanban.events", Context: boardContext, Label: "events", Doc: "Follow the board's events as they happen", Default: []string{"w"}},
-	{ID: "kanban.done", Context: boardContext, Label: "done", Doc: "Mark the task in hand done, or reopen it", Default: []string{"d"}},
-	{ID: "kanban.session", Context: boardContext, Label: "session", Doc: "Open the worker session of the task in hand", Default: []string{"s"}},
+	{ID: "kanban.done", Context: boardContext, Label: "done", Doc: "Mark the selected task done, or reopen it", Default: []string{"d"}},
+	{ID: "kanban.session", Context: boardContext, Label: "session", Doc: "Open the worker session of the selected task", Default: []string{"s"}},
 }
 
 type screens struct{}
@@ -78,7 +78,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   59,
 		Title:   "Kanban",
-		Short:   "The shared task board: add, move, assign and close tasks",
+		Short:   "Manage tasks on the shared board",
 		Slash:   []string{"kanban"},
 		Aliases: []string{"board"},
 		Usage:   "[@profile] [events|<command> ...]",

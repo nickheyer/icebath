@@ -379,7 +379,7 @@ func flagRefusal(command *cobra.Command, err error) error {
 func (c *CLI) server() *cobra.Command {
 	return &cobra.Command{
 		Use:   "server",
-		Short: "Run icebath as a server that apps connect to",
+		Short: "Run the icebath server",
 		Long: "Runs icebath as a server on the address in /settings under Server, until you stop it. The app and the commands of icebath " +
 			"on another computer reach it after icebath connect, with the server's password. icebath makes a password the first time " +
 			"the server starts, and you find it in /settings under Server too.",

@@ -57,7 +57,7 @@ func inspect(path string) (string, int, int, error) {
 	}
 	if info.Size() > maxImage {
 		said := lang.Window()
-		return "", 0, 0, lang.Errorf("It is %s, more than the %s an image may be.", said.Size(float64(info.Size())), said.Size(maxImage))
+		return "", 0, 0, lang.Errorf("The image is %s; the limit is %s.", said.Size(float64(info.Size())), said.Size(maxImage))
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -67,10 +67,10 @@ func inspect(path string) (string, int, int, error) {
 	config, format, err := image.DecodeConfig(f)
 	switch {
 	case err != nil, imageReads[format] == "" && !imageMade[format]:
-		return "", 0, 0, lang.Errorf("It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.")
+		return "", 0, 0, lang.Errorf("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.")
 	case config.Width*config.Height > maxPixels:
 		said := lang.Window()
-		return "", 0, 0, lang.Errorf("It is %s by %s pixels, more than an image may be.", said.Number(config.Width), said.Number(config.Height))
+		return "", 0, 0, lang.Errorf("The image is %s by %s pixels and exceeds the pixel limit.", said.Number(config.Width), said.Number(config.Height))
 	}
 	return format, config.Width, config.Height, nil
 }
@@ -90,11 +90,11 @@ func readImage(path string) (Attachment, error) {
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return Attachment{}, lang.Errorf("It could not be read as an image.")
+		return Attachment{}, lang.Errorf("Could not read the image.")
 	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, decoded); err != nil {
-		return Attachment{}, lang.Errorf("It could not be made a PNG the model reads.")
+		return Attachment{}, lang.Errorf("Could not convert the image to PNG.")
 	}
 	return Attachment{Path: path, MediaType: "image/png", Data: out.Bytes()}, nil
 }

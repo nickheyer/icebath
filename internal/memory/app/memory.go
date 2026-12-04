@@ -246,7 +246,7 @@ func (p *memoryPage) detail(r memoryRow, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of Memory that few people change."}
+	return nil
 }
 
 func (p *memoryPage) hints(r memoryRow) []wm.Hint {
@@ -824,7 +824,7 @@ func memoryPages(kit *tui.Kit, service memoryv1connect.MemoryServiceClient, name
 	pages := []tui.Page{
 		{Title: memory.Title(memory.Notes), About: memory.About(memory.Notes), Words: "MEMORY.md entries", Argument: "notes"},
 		{Title: memory.Title(memory.User), About: memory.About(memory.User), Words: "USER.md profile entries", Argument: memory.User},
-		{Title: "Waiting", About: "Changes to memory that wait for your yes", Words: "pending approve reject", Argument: "pending"},
+		{Title: "Waiting", About: "Memory changes awaiting approval", Words: "pending approve reject", Argument: "pending"},
 	}
 	state, err := service.State(kit.Env.Ctx, &memoryv1.StateRequest{Profile: name})
 	if err != nil {

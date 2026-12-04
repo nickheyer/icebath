@@ -88,7 +88,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "computer-use",
 		GroupID: cli.GroupAbilities,
-		Short:   "Set up the program that lets the agent use a computer",
+		Short:   "Set up the computer use driver",
 		Long: "Computer use lets the agent see a screen and use the mouse and keyboard. Computer use runs through cua-driver, a program on the computer " +
 			"where icebath runs, which Programs installs. Use these commands to check cua-driver, grant it the permissions macOS asks for and run " +
 			"the agent desktop.",
@@ -110,7 +110,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var doctorJSON bool
 	doctor := &cobra.Command{
 		Use:   "doctor",
-		Short: "Run the health checks of cua-driver",
+		Short: "Check cua-driver health",
 		Long:  "Runs the health report of cua-driver and shows the result of each check. --include and --skip pick checks by name.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -123,7 +123,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	doctor.Flags().BoolVar(&doctorJSON, "json", false, "Print the report as JSON")
 	permissions := &cobra.Command{
 		Use:   "permissions",
-		Short: "Check or grant the macOS permissions computer use needs",
+		Short: "Manage macOS computer use permissions",
 		Long:  "On macOS, computer use needs the Accessibility and Screen Recording permissions. Check them with status and ask for them with grant.",
 		Args:  cobra.NoArgs,
 		RunE:  help,

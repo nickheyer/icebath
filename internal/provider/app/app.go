@@ -151,7 +151,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupModels,
 		Order: 40,
 		Title: "Model list",
-		Short: "Set where models come from and their limits",
+		Short: "Configure model catalogs and limits",
 		Area:  modelsconfig.Key,
 		Pages: func(kit *tui.Kit, name string) []tui.Page { return limitPages(kit, service, name) },
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -342,7 +342,7 @@ func (p *providers) warning() string {
 	if !p.loaded || len(p.rows) == 0 || slices.ContainsFunc(p.rows, Ready) {
 		return ""
 	}
-	return "None of your providers is ready yet. Open one to see what it needs."
+	return "No providers are ready. Open one to finish setup."
 }
 
 // Asks before a provider is removed, naming what goes with it, then removes it and says what was cleared

@@ -350,7 +350,7 @@ func (c *Composer) StashIn(dir, session string) tea.Cmd {
 				return nil
 			}
 			if err != nil {
-				return wm.Notify(lang.T("The messages put aside in this session could not be read. %s", strs.Full(lang.Error(err))), wm.Warn)
+				return wm.Notify(lang.T("Could not load this session's drafts. %s", strs.Full(lang.Error(err))), wm.Warn)
 			}
 			c.stash.under(older)
 			return c.keepStash()
@@ -409,7 +409,7 @@ func (c *Composer) pressStash() tea.Cmd {
 func (c *Composer) putAside() tea.Cmd {
 	c.attachments = nil
 	c.emptied()
-	said := lang.T("The message was put aside. %s brings it back.", c.keyOr("composer.stash", "/stash"))
+	said := lang.T("Draft saved. %s restores it.", c.keyOr("composer.stash", "/stash"))
 	return tea.Batch(c.persist(), c.keepStash(), wm.Notify(said, wm.Info))
 }
 
@@ -419,7 +419,7 @@ func (c *Composer) StashPrompt() tea.Cmd {
 		return nil
 	}
 	if !c.stash.Push(c.draftStashed()) {
-		return wm.Notify(lang.T("There is nothing typed to put aside."), wm.Info)
+		return wm.Notify(lang.T("No text to save as a draft."), wm.Info)
 	}
 	return c.putAside()
 }
@@ -457,7 +457,7 @@ func (c *Composer) ClearStash() tea.Cmd {
 // Opens the panel of the prompts put aside, a notice when nothing is put aside
 func (c *Composer) BrowseStash() tea.Cmd {
 	if !c.stash.Open() {
-		return wm.Notify(lang.T("No message is put aside. %s puts the one you are typing aside.", c.keyOr("composer.stash", "/stash")), wm.Info)
+		return wm.Notify(lang.T("No saved drafts. %s saves the current message.", c.keyOr("composer.stash", "/stash")), wm.Info)
 	}
 	c.comp = nil
 	return nil
@@ -467,8 +467,8 @@ func (c *Composer) BrowseStash() tea.Cmd {
 func (c *Composer) missing(i int) tea.Cmd {
 	if n := c.stash.Len(); n > 0 {
 		number := lang.Window().Number
-		return wm.Notify(lang.N(n, "There is no message %[1]s put aside. Only %[2]s message is put aside.",
-			"There is no message %[1]s put aside. Only %[2]s messages are put aside.", number(i+1), number(n)), wm.Warn)
+		return wm.Notify(lang.N(n, "Draft %[1]s does not exist. There is only %[2]s saved draft.",
+			"Draft %[1]s does not exist. There are only %[2]s saved drafts.", number(i+1), number(n)), wm.Warn)
 	}
 	return wm.Notify(lang.T("No message is put aside."), wm.Info)
 }
@@ -500,7 +500,7 @@ func (c *Composer) stashKey(id string) tea.Cmd {
 func (c *Composer) bringBack(entry Stashed) tea.Cmd {
 	var cmds []tea.Cmd
 	if c.stash.Push(c.draftStashed()) {
-		cmds = append(cmds, wm.Notify(lang.T("What you were typing was put aside in its place."), wm.Info))
+		cmds = append(cmds, wm.Notify(lang.T("Your current text was saved as a draft."), wm.Info))
 	}
 	c.attachments = nil
 	c.revision++
@@ -554,7 +554,7 @@ func (c *Composer) stashRows(w int) []string {
 	lit := lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice).Bold(true)
 	items := c.stash.entries
 	at := c.stash.Highlighted()
-	heading := " " + lang.N(len(items), "Put aside, %[1]s message · %[2]s closes", "Put aside, %[1]s messages · %[2]s closes",
+	heading := " " + lang.N(len(items), "%[1]s draft · %[2]s closes", "%[1]s drafts · %[2]s closes",
 		lang.Window().Number(len(items)), c.keyOr("composer.stash", "/stash"))
 	rows := []string{dim.Bold(true).Render(render.Fit(heading, w, t))}
 	from := 0

@@ -37,7 +37,7 @@ func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 func (s *servers) allValues() tea.Cmd {
 	// Keyed apart from the page of any server, as no server's name is empty
 	return s.valueList("Values", Screen+"::values", "Values and keys that the settings of your servers read as ${NAME}.",
-		"No value is kept, and no server reads one.", true, func() []string { return s.names })
+		"No saved values or references.", true, func() []string { return s.names })
 }
 
 // How the value stands as last read, not set for one the profile neither keeps nor any server reads
@@ -99,7 +99,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 				return nil
 			}
 			variable := shown[i]
-			l.Confirm(cards.Question{Text: "Remove the value of " + variable + "? A server that reads it can't connect until it is set again.",
+			l.Confirm(cards.Question{Text: "Remove the value of " + variable + "? Servers using this value will fail to connect until it is restored.",
 				Verb: "Remove", Deletes: true}, func() tea.Cmd { return s.setValue(variable, "") })
 			return nil
 		},
@@ -138,8 +138,8 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 			if i < 0 || i >= len(shown) {
 				return nil
 			}
-			return []string{"The text put in place of ${" + shown[i] + "}. It is never shown again once it is kept, and an environment variable " +
-				"of the same name wins over it."}
+			return []string{"The text put in place of ${" + shown[i] + "}. Hidden after saving. An environment variable " +
+				"with the same name overrides it."}
 		},
 		Empty:   func() string { return empty },
 		Free:    free,
@@ -152,7 +152,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 
 // Asks the name of a new value, then its text
 func (s *servers) newValue() tea.Cmd {
-	field := cards.Field{Label: "Name", Help: "The name that settings read it by as ${NAME}.", Check: func(typed string) string {
+	field := cards.Field{Label: "Name", Help: "Reference this value in settings as ${NAME}.", Check: func(typed string) string {
 		if !valueName.MatchString(strings.TrimSpace(typed)) {
 			return "letters, digits and underscores"
 		}
@@ -339,9 +339,9 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 				if i < 0 || i >= len(found) {
 					return nil
 				}
-				hint := wm.Hint{Action: "hub.use", Label: "turn on"}
+				hint := wm.Hint{Action: "hub.use", Label: "enable"}
 				if on[i] {
-					hint.Label = "turn off"
+					hint.Label = "disable"
 				}
 				return []wm.Hint{hint, {Action: "mcp.tools.all"}, {Action: "mcp.tools.none"}}
 			},

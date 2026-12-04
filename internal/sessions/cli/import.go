@@ -27,7 +27,7 @@ const importListed = 25
 
 func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var from string
-	command := &cobra.Command{Use: "import [path]", Short: "Bring in a session of another coding agent",
+	command := &cobra.Command{Use: "import [path]", Short: "Import a session from another coding agent",
 		Long: "Copies a conversation of another coding agent of the server's computer into icebath, so you can resume it from the sessions " +
 			"screen. Give the path of its file, or none to pick one from a list. icebath only reads those files and never changes them.",
 		Example: "  icebath sessions import\n  icebath sessions import --from codex",

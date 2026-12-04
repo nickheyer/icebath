@@ -35,7 +35,7 @@ func (p *page) runLines(run *hooksv1.Run) []string {
 	case run.GetExited():
 		out = append(out, render.Good("It ended well after "+took+".", t))
 	}
-	for _, stream := range []struct{ heading, text string }{{"What it printed", run.GetStdout()}, {"Its errors", run.GetStderr()}} {
+	for _, stream := range []struct{ heading, text string }{{"Output", run.GetStdout()}, {"Its errors", run.GetStderr()}} {
 		if text := strings.TrimRight(stream.text, "\n"); strings.TrimSpace(text) != "" {
 			out = append(out, "", render.Heading(stream.heading, t))
 			out = append(out, strings.Split(text, "\n")...)

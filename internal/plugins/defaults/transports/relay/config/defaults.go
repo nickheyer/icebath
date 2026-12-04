@@ -9,20 +9,19 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Relay",
-		About: "Your providers served to programs of yours that hold a key",
+		About: "Share provider access with authorized applications",
 		Group: config.GroupModels,
 		Order: 80,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Take requests", About: "Let programs of yours reach your providers through icebath.", Default: false,
-				Help: "Each program needs a key made on the page of the relay. Your providers' terms decide whether their subscriptions may serve " +
-					"other programs."},
-			{Key: Providers, Title: "Providers offered", About: "The providers programs may reach through the relay.", Default: []string{},
+			{Key: Enabled, Title: "Enabled", About: "Allow applications to access your providers through icebath.", Default: false,
+				Help: "Create a key for each application on the Relay page. Provider terms govern whether subscriptions can be used by other applications."},
+			{Key: Providers, Title: "Available providers", About: "Providers available through the relay.", Default: []string{},
 				Empty: true, Picks: providerconfig.PickProvider, Entry: &config.Entry{Noun: "provider"}},
-			{Key: Address, Title: "Address", About: "The address and port of this computer the relay takes requests at.",
-				Help: "Only this computer reaches an address that starts with 127.", Default: DefaultAddress,
+			{Key: Address, Title: "Address", About: "Local address and port for relay requests.",
+				Help: "Addresses starting with 127 are accessible only from this computer.", Default: DefaultAddress,
 				Apply: config.Restart, Advanced: true},
-			{Key: Remote, Title: "Other computers", About: "Let the relay take an address other computers reach.", Default: false,
-				Help:  "Every request still needs a key, sent in the clear without TLS. Turn it on only on a network you trust.",
+			{Key: Remote, Title: "Remote access", About: "Allow the relay to listen on a network-accessible address.", Default: false,
+				Help:  "Every request requires a key. Without TLS, keys are sent unencrypted. Enable only on a trusted network.",
 				Apply: config.Restart, Advanced: true},
 		},
 	}})

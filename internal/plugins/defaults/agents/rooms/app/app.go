@@ -62,16 +62,16 @@ const (
 )
 
 var roomsKeys = []keys.Action{
-	{ID: "rooms.stop", Context: roomsContext, Label: "stop", Doc: "Stop the work in the room in hand", Default: []string{"s"}},
+	{ID: "rooms.stop", Context: roomsContext, Label: "stop", Doc: "Stop the work in the selected room", Default: []string{"s"}},
 	{ID: "rooms.continue", Context: roomsContext, Label: "continue", Doc: "Let the discussion that paused go on", Default: []string{"c"}},
 	{ID: "rooms.disbanded", Context: roomsContext, Label: "disbanded", Doc: "Show or hide the disbanded rooms", Default: []string{"tab"}},
 	{ID: "rooms.approve", Context: roomsContext, Label: "approve once", Doc: "Let the member run what it asks to, this once",
 		Default: []string{"y"}},
 	{ID: "rooms.deny", Context: roomsContext, Label: "deny", Doc: "Refuse the member what it asks to run", Default: []string{"n"}},
-	{ID: "rooms.retry", Context: roomsContext, Label: "retry", Doc: "Have the reply in hand tried again", Default: []string{"r"}},
-	{ID: "rooms.discard", Context: roomsContext, Label: "discard", Doc: "Let go of the reply in hand, so the discussion goes on without it",
+	{ID: "rooms.retry", Context: roomsContext, Label: "retry", Doc: "Retry the selected reply", Default: []string{"r"}},
+	{ID: "rooms.discard", Context: roomsContext, Label: "discard", Doc: "Skip the selected reply and continue the discussion",
 		Default: []string{"d"}},
-	{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the file in hand in the folder this window works in",
+	{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the selected file to the current folder",
 		Default: []string{"w"}},
 	// The room's keys follow the leader, as a macOS terminal types a character for an alt chord
 	{ID: "rooms.room.page", Context: roomContext, Label: "room",
@@ -102,7 +102,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupSessions,
 		Order:   25,
 		Title:   "Rooms",
-		Short:   "Rooms where several profiles answer you together, one after another",
+		Short:   "Chat with several profiles in one room",
 		Slash:   []string{"rooms"},
 		Usage:   "[open <room>|<command> ...]",
 		Actions: roomsKeys,

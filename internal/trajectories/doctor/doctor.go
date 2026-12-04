@@ -62,11 +62,11 @@ func (c checks) jobs(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 					if _, err := c.trajectories.Continue(cfg, id); err != nil {
 						return "", err
 					}
-					return "The compression " + id + " goes on where it was.", nil
+					return "The compression " + id + " resumed from its last checkpoint.", nil
 				}})
 		case trajectories.Failed:
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The compression " + id + " failed", Detail: job.Reason,
-				Fix: "Put right what it says, then continue it on the Trajectories screen, or with /trajectory continue " + id + ".",
+				Fix: "Resolve the reported error, then resume on the Trajectories screen or with /trajectory continue " + id + ".",
 				Key: "failed:" + id})
 		}
 	}

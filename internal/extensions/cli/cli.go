@@ -40,7 +40,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return list(cmd, service) },
 	}
-	root.AddCommand(&cobra.Command{Use: "list", Short: "List the extensions of the profile and how each stands", Args: cobra.NoArgs,
+	root.AddCommand(&cobra.Command{Use: "list", Short: "List this profile's extensions and their status", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return list(cmd, service) }},
 		show(service), catalog(service), install(service), updates(service), update(service), turn(service, true), turn(service, false),
 		remove(service), verify(service), restart(service), widgets(service), widget(service), styles(service), watch(service))
@@ -135,7 +135,7 @@ func kindLabel(noun string, n int) string {
 func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <extension>",
-		Short: "Show one extension in full",
+		Short: "Show extension details",
 		Long: "Shows what the extension is, how it stands and why when it can't run, what it adds, such as its tools, commands, widgets and " +
 			"scheduled jobs, what it may do, the variables it still needs, and where it came from.",
 		Args: cobra.ExactArgs(1),
@@ -221,7 +221,7 @@ func catalog(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	var fresh bool
 	command := &cobra.Command{
 		Use:   "catalog",
-		Short: "List what the catalog offers the profile",
+		Short: "Browse available extensions",
 		Long: "Lists the extensions of the catalog by tier and name, with whether the profile installed each and why one can't be installed " +
 			"here, and the extensions the catalog pulled that the profile has. The catalog is read once a day unless --fresh is given.",
 		Args: cobra.NoArgs,
@@ -270,7 +270,7 @@ func install(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	var yes, anyway bool
 	command := &cobra.Command{
 		Use:   "install <source>",
-		Short: "Install an extension after a review of what it may do",
+		Short: "Review permissions and install an extension",
 		Long: "Fetches the extension a name of the catalog, owner/repo, a git address or the whole path of a folder names, shows what it is " +
 			"and may do, and installs it once you agree, asking for the values it needs. #folder picks a folder of a repository, and @ref " +
 			"or --ref a branch or tag. Something dangerous the scan finds stops it unless --anyway is given.",
@@ -409,7 +409,7 @@ func put(c *cli.Console, service extensionsv1connect.ExtensionServiceClient, pro
 func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "updates",
-		Short: "Look for newer files of every extension",
+		Short: "Check for extension updates",
 		Long: "Asks the source of each extension of the profile for newer files and lists the updates found, what each goes from and to. " +
 			"icebath extensions update puts one in after its review.",
 		Args: cobra.NoArgs,
@@ -446,7 +446,7 @@ func update(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	var yes, anyway bool
 	command := &cobra.Command{
 		Use:   "update <extension>",
-		Short: "Fetch an extension again from its source and put the new files in after their review",
+		Short: "Review and apply an extension update",
 		Long: "Fetches the extension again from where it came from, shows what it is and may do now, and puts the new files in place of " +
 			"those installed once you agree. Something dangerous the scan finds stops it unless --anyway is given.",
 		Args: cobra.ExactArgs(1),
@@ -538,7 +538,7 @@ func remove(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 func verify(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify <extension>",
-		Short: "Check an extension's files against those it was installed with",
+		Short: "Compare extension files with the installed version",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
@@ -558,7 +558,7 @@ func verify(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 func restart(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "restart <extension>",
-		Short: "Stop an extension's code and start it again",
+		Short: "Restart an extension",
 		Long:  "Stops the extension's code and starts it again at once, its failures of late forgotten.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -583,7 +583,7 @@ func shows(spec *protocolv1.Widget) string {
 func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "widgets",
-		Short: "List the widgets icebath and the extensions of the profile bring",
+		Short: "List built-in and extension widgets",
 		Long: "Lists the widgets icebath brings itself, under the extension name icebath, and those of the extensions that are on, each " +
 			"with the slash command that opens it in the app, the key icebath extensions widget draws it by, and where it shows.",
 		Args: cobra.NoArgs,
@@ -695,7 +695,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 func styles(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "styles",
-		Short: "List the styles the extensions of the profile bring",
+		Short: "List extension styles",
 		Long:  "Lists the color themes of the extensions that are on, which the app offers among its styles.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -721,7 +721,7 @@ func styles(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "watch",
-		Short: "Follow how the extensions of the profile stand as it changes",
+		Short: "Watch extension status changes",
 		Long: "Lists the extensions of the profile, then says each change as it happens, such as one turned on or off, started, stopped " +
 			"or failing, installed, updated or removed, until you stop it.",
 		Args: cobra.NoArgs,

@@ -104,13 +104,12 @@ func (c checks) chat(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		return nil, err
 	}
 	if !ruled {
-		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The prompt of the Bot Session of @" + bot.Handle +
-			" does not hold its teammates as they stand", Fix: "It is built again within half a minute while icebath runs; repair has it " +
-			"built again at its next message now.", Key: "teammates", Repair: func(ctx context.Context) (string, error) {
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The session prompt for @" + bot.Handle +
+			" has outdated teammate information", Fix: "It refreshes within 30 seconds while icebath runs. Select Repair to refresh it on the next message.", Key: "teammates", Repair: func(ctx context.Context) (string, error) {
 			if err := c.relay.Rule(ctx, name); err != nil {
 				return "", err
 			}
-			return "The prompt of the Bot Session is built again at its next message.", nil
+			return "The bot's session prompt will refresh on the next message.", nil
 		}})
 	}
 	standing, err := c.store.Standing(ctx, name)

@@ -342,7 +342,7 @@ func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	return f.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		name := strings.ToLower(strings.TrimSpace(values["name"]))
 		instructions := cards.Field{ID: "instructions", Label: "Instructions", Required: true,
-			Help: "What the agent is told to be and do."}
+			Help: "Describe the agent's role, behavior, and style."}
 		return f.Ask("", []cards.Field{instructions}, "Add", func(values map[string]string) tea.Cmd {
 			text := strings.TrimSpace(values["instructions"])
 			return p.keepEntry(agentconfig.Personalities, name, "{system_prompt: "+yamlText(text)+"}", func() tea.Cmd {
@@ -405,7 +405,7 @@ func (p *agentPage) personality(name string) tea.Cmd {
 			everyday, _ := p.options.Entry(agentconfig.Personalities, name)
 			rows = append(rows, optionRows(p.options, "", everyday...)...)
 			cells, open, ok := p.options.EntryAdvanced(agentconfig.Personalities, name)
-			rows = append(rows, advancedRow(cells, open, ok, "Settings of the personality that few people change.")...)
+			rows = append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Take the personality " + name + " out of icebath."},
 				hints: []wm.Hint{{Action: "hub.use", Label: "remove"}}, use: func(l *cards.List) tea.Cmd { return p.removePersonality(l, name) }})
 		},

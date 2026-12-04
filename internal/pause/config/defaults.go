@@ -6,15 +6,15 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Emergency stop",
-		About: "Hold everything icebath does by itself",
+		About: "Pause automatic activity",
 		Group: config.GroupSafety,
 		Order: 5,
 		Settings: []config.Setting{
-			{Key: Interrupt, Title: "Stop work going on", About: "Stop the replies and runs going on when icebath is paused.",
-				Help:    "Off, what goes on ends by itself and nothing new starts. Work cut short waits for its turn again where its feature allows.",
+			{Key: Interrupt, Title: "Stop active work", About: "Stop active replies and runs when pausing icebath.",
+				Help:    "When disabled, let active work finish but block new work. Interrupted tasks are requeued where supported.",
 				Default: true},
-			{Key: Chats, Title: "From chat apps", About: "Let people of the chat apps pause icebath and lift the stop.",
-				Help:    "Those a chat app lets run every command, or pause and unpause by name. Off, only the app and its windows can.",
+			{Key: Chats, Title: "From chat apps", About: "Allow authorized chat users to pause and resume icebath.",
+				Help:    "Requires permission for all commands or for pause and unpause. When disabled, only the terminal app can pause or resume.",
 				Default: true},
 		},
 	}})

@@ -32,9 +32,9 @@ const pageContext = "langfuse"
 const refresh = 3 * time.Second
 
 var pageKeys = []keys.Action{
-	{ID: "langfuse.switch", Context: pageContext, Label: "on or off", Doc: "Turn sending the traces to Langfuse on or off", Default: []string{"o"}},
+	{ID: "langfuse.switch", Context: pageContext, Label: "toggle", Doc: "Turn sending the traces to Langfuse on or off", Default: []string{"o"}},
 	{ID: "langfuse.test", Context: pageContext, Label: "test", Doc: "Send a test trace to Langfuse", Default: []string{"t"}},
-	{ID: "langfuse.flush", Context: pageContext, Label: "send now", Doc: "Send the traces that wait now", Default: []string{"f"}},
+	{ID: "langfuse.flush", Context: pageContext, Label: "send", Doc: "Send the traces that wait now", Default: []string{"f"}},
 	{ID: "langfuse.settings", Context: pageContext, Label: "settings", Doc: "Open the settings of Langfuse", Default: []string{"s"}},
 }
 
@@ -51,7 +51,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupMore,
 		Order:   70,
 		Title:   "Langfuse",
-		Short:   "Where the traces of your sessions go in Langfuse",
+		Short:   "Configure Langfuse tracing",
 		Slash:   []string{"langfuse"},
 		Usage:   "[@profile]",
 		Actions: pageKeys,
@@ -96,12 +96,12 @@ func (p *page) open() tea.Cmd {
 			"langfuse.settings": func(*cards.Page) tea.Cmd { return p.settings() },
 		},
 		Hints: func(*cards.Page) []wm.Hint {
-			turn := "turn on"
+			turn := "enable"
 			if p.standing.GetEnabled() {
-				turn = "turn off"
+				turn = "disable"
 			}
 			return []wm.Hint{{Action: "langfuse.switch", Label: turn}, {Action: "langfuse.test", Label: "test"},
-				{Action: "langfuse.flush", Label: "send now"}, {Action: "langfuse.settings", Label: "settings"}}
+				{Action: "langfuse.flush", Label: "send"}, {Action: "langfuse.settings", Label: "settings"}}
 		},
 		Frame: func() (int, bool) {
 			if p.loaded {
@@ -267,11 +267,11 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 		return nil
 	}
 	on := !p.standing.GetEnabled()
-	question := cards.Question{Text: "Stop sending the traces of this profile to " + p.standing.GetAddress() + "?", Verb: "Turn off"}
+	question := cards.Question{Text: "Stop sending the traces of this profile to " + p.standing.GetAddress() + "?", Verb: "Disable"}
 	busy := "Turning it off..."
 	if on {
 		question = cards.Question{Text: "Send the prompts, replies, tool calls and results of this profile's sessions to " + p.standing.GetAddress() +
-			", carrying " + p.standing.GetCarried() + "?", Verb: "Turn on"}
+			", carrying " + p.standing.GetCarried() + "?", Verb: "Enable"}
 		busy = "Turning it on..."
 	}
 	card.Confirm(question, func() tea.Cmd {

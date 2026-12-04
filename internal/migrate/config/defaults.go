@@ -6,16 +6,16 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Other agents",
-		About: "Bringing in the setup of another agent program",
+		About: "Import settings and sessions from other agents",
 		Group: config.GroupApp,
 		Order: 46,
 		Settings: []config.Setting{
-			{Key: Offer, Title: "Offer at first start", About: "Say so when another agent's setup is found as a profile first starts.",
-				Help: "Bring one in with /migrate whenever you like.", Default: false},
-			{Key: Snapshot, Title: "Snapshot first", About: "Take a quick snapshot of every profile before an import changes anything.",
-				Help: "An import can also be taken back from the Migrate page or with /migrate undo.", Default: true},
-			{Key: Sessions, Title: "Sessions brought in", About: "How many sessions of a program one import brings, the newest first.",
-				Help: "A session imported before is never brought in twice.", Default: 200, Counts: "sessions",
+			{Key: Offer, Title: "Import prompt", About: "Offer to import detected agent settings when a profile first starts.",
+				Help: "You can also import anytime with /migrate.", Default: false},
+			{Key: Snapshot, Title: "Backup before import", About: "Back up all profiles before importing.",
+				Help: "Undo an import from the Migrate page or with /migrate undo.", Default: true},
+			{Key: Sessions, Title: "Session limit", About: "Maximum sessions to import, newest first.",
+				Help: "Previously imported sessions are skipped.", Default: 200, Counts: "sessions",
 				Least: config.Num(0), Most: config.Num(100000)},
 		},
 	}})

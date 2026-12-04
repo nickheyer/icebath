@@ -204,7 +204,7 @@ func (n *founding) handles(chosen []pick) tea.Cmd {
 		fields = append(fields,
 			cards.Field{ID: "handle" + at, Label: "Handle of " + each.String(), Value: each.handle(), Required: true, Check: handled,
 				Help: "What it is addressed by after an @: letters and digits, and . _ : - after the first"},
-			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: each.handle(), Help: "What you read for it"})
+			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: each.handle(), Help: "Sources"})
 	}
 	return n.flow.Ask("How each member is addressed and what you read for it", fields, "Create", func(values map[string]string) tea.Cmd {
 		members := make([]*roomsv1.Member, len(chosen))

@@ -69,17 +69,11 @@
 "One row a year, from %s to %s.": "Een ry per jaar, van %s tot %s."
 "now": "nou"
 "peak": "piek"
-"No desktop clipboard is reachable from this terminal.": "Geen knipbord van die werkskerm is van hierdie terminaal af bereikbaar nie."
 "The clipboard image was not attached. %s": "Die prent op die knipbord is nie aangeheg nie. %s"
 "The pasted image was not attached. %s": "Die geplakte prent is nie aangeheg nie. %s"
 "Attached the clipboard image, %s by %s pixels, %s.": "Die prent op die knipbord is aangeheg, %s by %s pieksels, %s."
 "Attached the pasted image, %s by %s pixels, %s.": "Die geplakte prent is aangeheg, %s by %s pieksels, %s."
 "%s takes it back.": "%s maak dit ongedaan."
-"It is %s, more than the %s an image may be.": "Dit is %s, meer as die %s wat 'n prent mag wees."
-"It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.": "Dit is nie 'n prent wat die model kan lees nie, soos PNG, JPEG, GIF, WebP, BMP of TIFF."
-"It is %s by %s pixels, more than an image may be.": "Dit is %s by %s pieksels, meer as wat 'n prent mag wees."
-"It could not be read as an image.": "Dit kon nie as 'n prent gelees word nie."
-"It could not be made a PNG the model reads.": "Dit kon nie in 'n PNG omgesit word wat die model lees nie."
 "It could not be read.": "Dit kon nie gelees word nie."
 "%s (%s by %s pixels, %s)": "%s (%s by %s pieksels, %s)"
 "%s was not attached. %s": "%s is nie aangeheg nie. %s"
@@ -103,14 +97,7 @@
 "reading %s image... ⟨plural⟩ reading %s images...":
   one: "lees %s prent..."
   other: "lees %s prente..."
-"Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
-  one: "%s geplakte reël is in 'n skyfie toegevou. Dit gaan heel saam met die boodskap."
-  other: "%s geplakte reëls is in 'n skyfie toegevou. Dit gaan heel saam met die boodskap."
 "%s unfolds it.": "%s vou dit oop."
-"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message. ⟨plural⟩ The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.":
-  one: "Die geplakte teks het %s reël, meer as wat die boodskapkassie hou, dus bly dit toegevou. Dit gaan steeds heel saam met die boodskap."
-  other: "Die geplakte teks het %s reëls, meer as wat die boodskapkassie hou, dus bly dit toegevou. Dit gaan steeds heel saam met die boodskap."
-"The text holds a label, so it stays unfolded.": "Die teks bevat 'n etiket, dus bly dit oopgevou."
 "%s paste folded ⟨plural⟩ %s pastes folded":
   one: "%s plaksel toegevou"
   other: "%s plaksels toegevou"
@@ -128,26 +115,15 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "%s dag gelede"
   other: "%s dae gelede"
-"The messages put aside in this session could not be read. %s": "Die boodskappe wat in hierdie sessie opsy gesit is, kon nie gelees word nie. %s"
-"The message was put aside. %s brings it back.": "Die boodskap is opsy gesit. %s bring dit terug."
-"There is nothing typed to put aside.": "Daar is niks getik om opsy te sit nie."
 "Deleted the message put aside: %s": "Die boodskap wat opsy gesit is, is uitgevee: %s"
 "No message is put aside.": "Geen boodskap is opsy gesit nie."
 "Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
   one: "%s boodskap wat opsy gesit is, is uitgevee."
   other: "%s boodskappe wat opsy gesit is, is uitgevee."
-"No message is put aside. %s puts the one you are typing aside.": "Geen boodskap is opsy gesit nie. %s sit die een wat jy tik opsy."
-"There is no message %[1]s put aside. Only %[2]s message is put aside. ⟨plural⟩ There is no message %[1]s put aside. Only %[2]s messages are put aside.":
-  one: "Daar is geen boodskap %[1]s opsy gesit nie. Net %[2]s boodskap is opsy gesit."
-  other: "Daar is geen boodskap %[1]s opsy gesit nie. Net %[2]s boodskappe is opsy gesit."
-"What you were typing was put aside in its place.": "Wat jy besig was om te tik, is in die plek daarvan opsy gesit."
 "%s brings back: %s": "%s bring terug: %s"
 "%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
   one: "%[1]s blaai deur %[2]s boodskap wat opsy gesit is"
   other: "%[1]s blaai deur %[2]s boodskappe wat opsy gesit is"
-"Put aside, %[1]s message · %[2]s closes ⟨plural⟩ Put aside, %[1]s messages · %[2]s closes":
-  one: "Opsy gesit, %[1]s boodskap · %[2]s sluit"
-  other: "Opsy gesit, %[1]s boodskappe · %[2]s sluit"
 "(images only)": "(slegs prente)"
 "%s up": "%s op"
 "%s down": "%s af"
@@ -189,7 +165,31 @@
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath is opgeskort. Voer `fg` uit om icebath terug te bring."
 "Replies under way wait until then.": "Antwoorde wat aan die gang is, wag tot dan."
 "Suspending to the shell is not supported on Windows.": "Opskort na die dop word nie op Windows ondersteun nie."
-"Suspending to the shell needs job control, and the shell that started icebath has none.": "Opskort na die dop het taakbeheer nodig, en die dop wat icebath begin het, het dit nie."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s sessie"
   other: "%s sessies"
+"The desktop clipboard is unavailable.": "Geen knipbord van die werkskerm is van hierdie terminaal af bereikbaar nie."
+"The image is %s; the limit is %s.": "Dit is %s, meer as die %s wat 'n prent mag wees."
+"Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Dit is nie 'n prent wat die model kan lees nie, soos PNG, JPEG, GIF, WebP, BMP of TIFF."
+"The image is %s by %s pixels and exceeds the pixel limit.": "Dit is %s by %s pieksels, meer as wat 'n prent mag wees."
+"Could not read the image.": "Dit kon nie as 'n prent gelees word nie."
+"Could not convert the image to PNG.": "Dit kon nie in 'n PNG omgesit word wat die model lees nie."
+"Collapsed %s pasted line. The full text will be sent. ⟨plural⟩ Collapsed %s pasted lines. The full text will be sent.":
+  one: "%s geplakte reël is in 'n skyfie toegevou. Dit gaan heel saam met die boodskap."
+  other: "%s geplakte reëls is in 'n skyfie toegevou. Dit gaan heel saam met die boodskap."
+"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent. ⟨plural⟩ The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.":
+  one: "Die geplakte teks het %s reël, meer as wat die boodskapkassie hou, dus bly dit toegevou. Dit gaan steeds heel saam met die boodskap."
+  other: "Die geplakte teks het %s reëls, meer as wat die boodskapkassie hou, dus bly dit toegevou. Dit gaan steeds heel saam met die boodskap."
+"Text containing a label cannot be collapsed.": "Die teks bevat 'n etiket, dus bly dit oopgevou."
+"Could not load this session's drafts. %s": "Die boodskappe wat in hierdie sessie opsy gesit is, kon nie gelees word nie. %s"
+"Draft saved. %s restores it.": "Die boodskap is opsy gesit. %s bring dit terug."
+"No text to save as a draft.": "Daar is niks getik om opsy te sit nie."
+"No saved drafts. %s saves the current message.": "Geen boodskap is opsy gesit nie. %s sit die een wat jy tik opsy."
+"Draft %[1]s does not exist. There is only %[2]s saved draft. ⟨plural⟩ Draft %[1]s does not exist. There are only %[2]s saved drafts.":
+  one: "Daar is geen boodskap %[1]s opsy gesit nie. Net %[2]s boodskap is opsy gesit."
+  other: "Daar is geen boodskap %[1]s opsy gesit nie. Net %[2]s boodskappe is opsy gesit."
+"Your current text was saved as a draft.": "Wat jy besig was om te tik, is in die plek daarvan opsy gesit."
+"%[1]s draft · %[2]s closes ⟨plural⟩ %[1]s drafts · %[2]s closes":
+  one: "Opsy gesit, %[1]s boodskap · %[2]s sluit"
+  other: "Opsy gesit, %[1]s boodskappe · %[2]s sluit"
+"The shell that started icebath does not support job control.": "Opskort na die dop het taakbeheer nodig, en die dop wat icebath begin het, het dit nie."

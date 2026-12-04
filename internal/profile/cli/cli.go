@@ -119,7 +119,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "profile",
 		GroupID: cli.GroupApp,
-		Short:   "Manage your profiles, separate sets of settings and sessions",
+		Short:   "Manage profiles with separate settings and sessions",
 		Long: "A profile is a separate set of settings, providers and sessions, such as one for work and one for home. With no subcommand, " +
 			"profile shows the profile in use. Put -p NAME before any command to use a profile for that one run.",
 		Example: "  icebath profile create work --clone\n  icebath profile use work\n  icebath -p work",
@@ -127,7 +127,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		RunE:    c.status,
 	}
 	root.AddCommand(&cobra.Command{Use: "list", Short: "List your profiles", Long: "Lists every profile and marks the one in use.", Args: cobra.NoArgs, RunE: c.list},
-		&cobra.Command{Use: "use <profile_name>", Short: "Make a profile the one icebath opens with",
+		&cobra.Command{Use: "use <profile_name>", Short: "Set the default startup profile",
 			Long: "Makes the profile the one a new icebath terminal opens with when nothing picks another. Terminals open now stay on their " +
 				"profile. -p picks a profile for one run only.",
 			Args: cobra.ExactArgs(1), RunE: c.use},
@@ -470,7 +470,7 @@ func (c *commandSet) describe() *cobra.Command {
 	var auto, overwrite, all, clear bool
 	cmd := &cobra.Command{
 		Use:   "describe [profile_name]",
-		Short: "Show or set what a profile is for",
+		Short: "Show or edit a profile description",
 		Long: "Shows the description of a profile, sets it with --text, or takes it away with --clear. --auto has the helper model write one " +
 			"from the profile's skills and model. The kanban board reads these descriptions to decide which profile takes a task.",
 		Example: "  icebath profile describe work --text \"Backend work in Go\"\n  icebath profile describe --auto --all\n" +
@@ -597,7 +597,7 @@ func (c *commandSet) alias() *cobra.Command {
 	var aliasName string
 	cmd := &cobra.Command{
 		Use:   "alias <profile_name>",
-		Short: "Make a command that opens icebath on a profile",
+		Short: "Create a launcher command for a profile",
 		Long: "Makes a small command named after the profile, such as work, that runs icebath on that profile. --name gives the command " +
 			"another name, and --remove deletes it.",
 		Example: "  icebath profile alias work\n  icebath profile alias work --remove",
@@ -736,7 +736,7 @@ func (c *commandSet) importArchive() *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
 		Use:     "import <archive>",
-		Short:   "Make a profile from an archive",
+		Short:   "Import a profile from an archive",
 		Long:    "Creates a profile from an archive that export wrote, with an alias command when its name is free.",
 		Example: "  icebath profile import work.tar.gz --name work-copy",
 		Args:    cobra.ExactArgs(1),
@@ -901,7 +901,7 @@ func (c *commandSet) update() *cobra.Command {
 	var forceConfig, yes bool
 	cmd := &cobra.Command{
 		Use:   "update <profile_name>",
-		Short: "Update an installed profile from where it came from",
+		Short: "Update a profile from its source",
 		Long: "Pulls the distribution that the profile was installed from again and applies its changes. Your sessions, keys and other data " +
 			"stay. Your settings file stays too, unless you pass --force-config.",
 		Args: cobra.ExactArgs(1),
@@ -945,12 +945,12 @@ func (c *commandSet) update() *cobra.Command {
 			m := updated.GetPlan().GetManifest()
 			say(out, "\n✓ Updated %s to version %s.", m.GetName(), m.GetVersion())
 			if updated.GetPlan().GetPreservesConfig() {
-				say(out, "  Its settings file config.yaml was left as it is.")
+				say(out, "  Kept the existing config.yaml.")
 			} else {
-				say(out, "  Its settings file config.yaml was replaced with the distribution's.")
+				say(out, "  Replaced config.yaml with the distribution version.")
 			}
 			if updated.GetPlan().GetHasCron() {
-				say(out, "  Its scheduled jobs in cron/jobs.json were updated too.")
+				say(out, "  Updated scheduled jobs in cron/jobs.json.")
 			}
 			return nil
 		},

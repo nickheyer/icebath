@@ -22,14 +22,10 @@ const usage = "[status|run|preview|stop|pause|resume|runs|undo <run>|changes [sk
 	"<pin|unpin|lock|unlock|adopt|archive|restore> <skill>|prune <days>|purge <days>|snapshots|backup [reason]|rollback [snapshot] [folder]]"
 
 // What /curator says when asked what it takes
-const guide = "/curator tends the skills the agent wrote: it marks idle ones stale, archives those nobody used and, when you let it, " +
-	"merges skills that overlap. With nothing after it, it says how it stands.\n" +
-	"/curator run tidies them now and preview says what a run would do. stop, pause and resume hold it. runs lists what each run did, " +
-	"undo <run> puts one back, changes [skill] lists the changes to skills and revert <change> takes one back.\n" +
-	"pin, unpin, lock, unlock, adopt, archive and restore act on one skill. prune <days> archives skills unused that long, purge <days> " +
-	"deletes skills archived that long ago.\n" +
-	"snapshots lists the copies of the skills taken before runs, backup [reason] takes one now, and rollback [snapshot] [folder] puts " +
-	"every skill, or the skill of the folder, back as the snapshot (the newest when none is named) holds it."
+const guide = "/curator maintains agent-written skills: it marks idle skills as stale, archives unused skills and optionally merges overlapping skills. With no arguments, it shows status.\n" +
+	"Use run to start cleanup or preview to see planned changes. stop, pause and resume control the curator. runs shows run history, undo <run> reverses a run, changes [skill] shows edits, and revert <change> reverses one edit.\n" +
+	"pin, unpin, lock, unlock, adopt, archive and restore each act on one skill. prune <days> archives skills unused for that many days; purge <days> deletes skills archived that long ago.\n" +
+	"snapshots lists backups taken before runs. backup [reason] creates one. rollback [snapshot] [folder] restores all skills or a selected skill folder, using the latest snapshot when none is specified."
 
 // Runs and changes the lists of the command show, newest first
 const shown = 10
@@ -221,7 +217,7 @@ func (c commands) runs(cfg *config.Config) string {
 		case run.Preview:
 			kind = "Preview"
 		case run.Undone:
-			kind = "Put back"
+			kind = "Restore"
 		}
 		lines = append(lines, fmt.Sprintf("- `%s` %s, %s: %s", run.ID, kind, render.Relative(run.Started), run.Summary()))
 	}

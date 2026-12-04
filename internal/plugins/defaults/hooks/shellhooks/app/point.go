@@ -44,13 +44,13 @@ func (p *page) firedLines(event string) []string {
 func (p *page) pointLines(event string) []string {
 	t := p.kit.Env.Theme
 	described := p.point(event)
-	lines := []string{render.Dim(strs.Full(shellconfig.PointOf(event).About), t), "", render.Heading("What fires it", t)}
+	lines := []string{render.Dim(strs.Full(shellconfig.PointOf(event).About), t), "", render.Heading("Trigger", t)}
 	lines = append(lines, p.firedLines(event)...)
 	if example := strings.TrimRight(described.GetExample(), "\n"); example != "" {
 		lines = append(lines, "", render.Heading("What a hook reads on its input", t))
 		lines = append(lines, strings.Split(example, "\n")...)
 	}
-	lines = append(lines, "", render.Heading("What its answer may do", t))
+	lines = append(lines, "", render.Heading("Response actions", t))
 	if len(described.GetAnswers()) == 0 {
 		return append(lines, render.Dim("Nothing: the event only tells what happened, and what a hook prints is not read.", t))
 	}

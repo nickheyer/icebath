@@ -13,8 +13,8 @@ func Register(cfg *config.Config) {
 		About:  "Requests to providers that use OpenAI chat completions",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: ReasoningEcho, Title: "Send reasoning back", About: "Send the earlier reasoning of the model back with each request.",
-				Help: "Only some providers need this.", Default: false, Advanced: true},
+			{Key: ReasoningEcho, Title: "Include reasoning", About: "Include earlier model reasoning in subsequent requests.",
+				Help: "Required by some providers.", Default: false, Advanced: true},
 		},
 	}})
 }

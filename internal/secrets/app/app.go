@@ -329,7 +329,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of Secret stores that few people change."}
+	return nil
 }
 
 // What a store does, said under its row, and what it lacks

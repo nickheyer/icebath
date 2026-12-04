@@ -21,10 +21,10 @@ func Register(host *status.Status, ga *access.Access) {
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	waiting, err := r.access.Pending(cfg)
-	pending := status.Row{Label: "Waiting to be let in", Value: people(len(waiting)), Mark: status.Warn,
+	pending := status.Row{Label: "Access requests", Value: people(len(waiting)), Mark: status.Warn,
 		Notes: []string{"Approve or deny them in /pairing."}}
 	if err != nil {
-		pending = status.Row{Label: "Waiting to be let in", Value: "Can't be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
+		pending = status.Row{Label: "Access requests", Value: "Could not load", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
 	}
 	if ask.Depth == status.Brief {
 		if err == nil && len(waiting) == 0 {
@@ -32,7 +32,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		return []status.Section{{Name: status.Chats, Rows: []status.Row{pending}}}
 	}
-	row := status.Row{Label: "Who may write"}
+	row := status.Row{Label: "Chat access"}
 	for _, app := range r.access.Apps(cfg) {
 		if app.On {
 			row.Rows = append(row.Rows, status.Row{Label: app.Title, Value: r.access.Summary(cfg, app.Name)})
@@ -49,7 +49,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if opening.Title != "" {
 			where = opening.Title + " " + where
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Open", Value: "Whoever writes is let in " + where, Mark: status.Warn})
+		row.Rows = append(row.Rows, status.Row{Label: "Open", Value: "Anyone can message the bot " + where, Mark: status.Warn})
 	}
 	rows := []status.Row{row}
 	if err != nil || len(waiting) > 0 {

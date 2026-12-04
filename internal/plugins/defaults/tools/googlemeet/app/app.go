@@ -67,7 +67,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAbilities,
 		Order:   85,
 		Title:   "Google Meet",
-		Short:   "Have a bot join a call and write down what is said",
+		Short:   "Join and transcribe calls with a bot",
 		Slash:   []string{"meet"},
 		Usage:   "[@profile] [join <address>|say <text>|transcript|leave|calls|signin|signed|signout]",
 		Actions: pageKeys,
@@ -163,7 +163,7 @@ func (p *page) hints(*cards.Page) []wm.Hint {
 	standing := p.status.GetStanding()
 	switch {
 	case standing.GetSigning():
-		out = append(out, wm.Hint{Action: "meet.signed", Label: "done signing in"})
+		out = append(out, wm.Hint{Action: "meet.signed", Label: "done"})
 	case standing.GetSignedIn():
 		out = append(out, wm.Hint{Action: "meet.signout", Label: "sign out"})
 	default:
@@ -473,7 +473,7 @@ func (p *page) joinForm(read map[string]string) tea.Cmd {
 			{ID: "mode", Label: "Mode", Kind: cards.FieldChoice, Value: read[meetconfig.Mode], Choices: []cards.Choice{
 				{Value: meetconfig.Transcribe, Label: "Listen", Meaning: "Writes down what is said, its microphone off"},
 				{Value: meetconfig.Speak, Label: "Listen and speak", Meaning: "Also says what it is asked, in the profile's voice"}}},
-			{ID: "duration", Label: "Stays at most", Value: spelled(read[meetconfig.Duration]), Help: "A number with s, m or h."},
+			{ID: "duration", Label: "Duration limit", Value: spelled(read[meetconfig.Duration]), Help: "A number with s, m or h."},
 			{ID: "deliver", Label: "Summary to", Value: read[meetconfig.Deliver], More: true, Help: "Places as scheduled jobs name them."},
 			{ID: "node", Label: "Peer", More: true, Help: "A peer to run the bot on, as /peers names it, or auto."},
 		},
@@ -536,11 +536,11 @@ func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then 
 // Asks what the bot is to say in its call
 func (p *page) say() tea.Cmd {
 	if !p.live() || p.call().GetMode() != meetconfig.Speak {
-		return p.hub.Fail("The bot speaks only in a call it joined to speak in.")
+		return p.hub.Fail("Join a call with speaking enabled first.")
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
-		Title:  "Say in the call",
-		Fields: []cards.Field{{ID: "text", Label: "Say", Required: true, Help: "What the bot says aloud in the call."}},
+		Title:  "Speak in call",
+		Fields: []cards.Field{{ID: "text", Label: "Say", Required: true, Help: "Text to speak aloud in the call."}},
 		Submit: "Say",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
 			request := &googlemeetv1.SayRequest{Profile: p.profile, Node: p.status.GetNode(), Text: strings.TrimSpace(values["text"])}

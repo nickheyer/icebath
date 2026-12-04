@@ -134,8 +134,8 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	hooks, _, err := c.hooks.Hooks(cfg)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The webhooks of the profile can't be read", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Fix or move away the file of the webhooks in the folder of the profile."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Cannot read this profile's webhooks", Detail: doctor.Said(err), Key: "unread",
+			Fix: "Repair or move aside the webhook file in the profile folder."}}, nil
 	}
 	active := 0
 	var out []doctor.Finding
@@ -168,14 +168,14 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 	listener := c.hooks.Listener(cfg)
 	switch {
 	case !listener.GetEnabled():
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The profile has webhooks, but the listener of this computer is off",
-			Fix: "Turn the listener on in /webhooks; no event reaches them until then.", Key: "off"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "This profile has webhooks, but the listener is disabled",
+			Fix: "Enable the listener in /webhooks to receive events.", Key: "off"})
 	case !listener.GetListening():
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The listener of the webhooks does not listen", Detail: listener.GetProblem(),
-			Fix: "Check the address of the listener in /webhooks, and that no other program holds its port.", Key: "deaf"})
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The webhook listener could not start", Detail: listener.GetProblem(),
+			Fix: "Check the listener address in /webhooks and make sure its port is available.", Key: "deaf"})
 	case !listener.GetServed():
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Nothing runs the events of the webhooks of this profile",
-			Fix: "Start icebath server, or keep a terminal of icebath on this profile open.", Key: "unserved"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No service is processing this profile's webhook events",
+			Fix: "Start icebath server or keep this profile open in the terminal app.", Key: "unserved"})
 	default:
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(active, "webhook", "takes", "take") + " events",
 			Detail: listener.GetAddress()})

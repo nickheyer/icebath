@@ -28,8 +28,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	cfg, levels, heap := ask.Config, r.diagnostics.Levels(), r.diagnostics.Heap()
-	memory := status.Row{Label: "Memory of icebath", Value: strs.Size(float64(heap)) + " of live heap, of " + strs.Size(float64(levels.Budget)) +
-		" it may use", Notes: []string{"What it may use comes from " + levels.From + "."}}
+	memory := status.Row{Label: "Memory usage", Value: strs.Size(float64(heap)) + " live heap / " + strs.Size(float64(levels.Budget)) +
+		" budget", Notes: []string{"Budget source: " + levels.From + "."}}
 	switch {
 	case !cfg.GetBool(diagnosticsconfig.Watch):
 		memory.Mark = status.Off
@@ -49,13 +49,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			total += dump.Size
 		}
 		kept = status.Row{Label: "Memory dumps", Value: strs.Count(len(dumps), "dump") + ", " + strs.Size(float64(total)) + ", in " +
-			fsx.Tilde(r.diagnostics.Folder()), Notes: []string{"The newest from " + strs.Rounded(time.Since(dumps[0].At)) + " ago. /heapdump " +
-			"list lists them."}}
+			fsx.Tilde(r.diagnostics.Folder()), Notes: []string{"Latest: " + strs.Rounded(time.Since(dumps[0].At)) + " ago. Use /heapdump list to view all dumps."}}
 	}
 	rows = append(rows, kept)
 	if path := strings.TrimSpace(cfg.GetString(diagnosticsconfig.CPUProfile)); path != "" {
 		rows = append(rows, status.Row{Label: "CPU profile", Value: "Written to " + path, Mark: status.Good,
-			Notes: []string{"Every icebath process profiles its processor time while CPU profile names a file, a second one beside it."}})
+			Notes: []string{"While CPU profiling is enabled, each icebath process writes a separate profile file."}})
 	}
 	return []status.Section{{Name: status.Computer, Rows: rows}}
 }

@@ -100,7 +100,7 @@ func (p *plan) open() tea.Cmd {
 			if len(p.source.GetFields()) > 0 {
 				hints = append(hints, wm.Hint{Action: "migrate.value", Label: "value"})
 			}
-			return append(hints, wm.Hint{Action: "migrate.run", Label: "bring in"})
+			return append(hints, wm.Hint{Action: "migrate.run", Label: "import"})
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"migrate.take":   p.on(p.take),
@@ -422,7 +422,7 @@ func (p *plan) optionOff(id string) bool {
 func (p *plan) into() tea.Cmd {
 	field := cards.Field{ID: "into", Label: "Profile", Value: p.ask.GetInto(),
 		Help: "A new profile made for it, which takes no key of this one."}
-	return p.kit.AskAny(p.hub, "Bring it into", field, "Plan", func(name string) tea.Cmd {
+	return p.kit.AskAny(p.hub, "Destination", field, "Plan", func(name string) tea.Cmd {
 		p.ask.Into = strings.TrimSpace(name)
 		return p.load("Planning...")
 	})
@@ -498,7 +498,7 @@ func (p *plan) run() tea.Cmd {
 			return p.service.Apply(p.kit.Env.Ctx, request)
 		}, ended, again)
 	}
-	p.list.Confirm(cards.Question{Text: question, Verb: "Bring in"}, func() tea.Cmd { return bring(len(p.planned.GetRunning()) > 0) })
+	p.list.Confirm(cards.Question{Text: question, Verb: "Import"}, func() tea.Cmd { return bring(len(p.planned.GetRunning()) > 0) })
 	return nil
 }
 
@@ -562,7 +562,7 @@ func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, err
 // The outcome of a job, offering to go on anyway when the service refused it because the program runs and anyway can start it so
 func busy(outcome tui.Outcome, anyway func() tea.Cmd) tui.Outcome {
 	if anyway != nil && connect.CodeOf(outcome.Err) == connect.CodeAborted {
-		outcome.Next = &tui.Next{Label: "go on anyway", Run: anyway}
+		outcome.Next = &tui.Next{Label: "continue", Run: anyway}
 	}
 	return outcome
 }

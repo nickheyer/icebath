@@ -23,17 +23,17 @@ type Verbs struct {
 const Usage = "[fix|live|offline|all|list] [area|check…] | fix <finding> | dismiss <finding> | restore <finding> | help"
 
 // What /doctor help answers
-const guide = "**/doctor** — check this install of icebath and repair what can be repaired.\n" +
+const guide = "**/doctor** — diagnose and repair your icebath installation.\n" +
 	"\n" +
-	"  `/doctor`                 Run every check and say what is wrong and what to do\n" +
-	"  `/doctor <area|check>…`   Run only those, such as `/doctor models`, `/doctor cron` or `/doctor sessions.store`\n" +
-	"  `/doctor fix`             Repair what can be repaired, then check again\n" +
-	"  `/doctor fix <finding>`   Repair one finding, named as the report names it, such as `sessions.store/index`\n" +
-	"  `/doctor live`            Make real calls too, such as a short reply of each model of the fallback chain\n" +
-	"  `/doctor offline`         Leave out the checks that reach the network\n" +
-	"  `/doctor all`             Show every finding, those that are fine too\n" +
-	"  `/doctor list`            List the checks without running them\n" +
-	"  `/doctor dismiss <finding>`  Accept a finding as it is, so the doctor no longer counts it; `restore` takes that back\n" +
+	"  `/doctor`                    Run checks and show problems with suggested fixes\n" +
+	"  `/doctor <area|check>…`      Run selected checks, such as models, cron or sessions.store\n" +
+	"  `/doctor fix`                Apply available repairs, then check again\n" +
+	"  `/doctor fix <finding>`      Repair a finding by its report ID, such as sessions.store/index\n" +
+	"  `/doctor live`               Include live calls, such as a short reply from each fallback model\n" +
+	"  `/doctor offline`            Skip network checks\n" +
+	"  `/doctor all`                Include successful checks in the report\n" +
+	"  `/doctor list`               List checks without running them\n" +
+	"  `/doctor dismiss <finding>` Exclude an accepted finding from the count; restore includes it again\n" +
 	"\n" +
 	"Areas: %s."
 

@@ -28,11 +28,11 @@ const Screen = "peers"
 const peersContext = "peers"
 
 var peerKeys = []keys.Action{
-	{ID: "peers.check", Context: peersContext, Label: "check", Doc: "Ask the peer in hand whether it answers and takes its key",
+	{ID: "peers.check", Context: peersContext, Label: "check", Doc: "Ask the selected peer whether it answers and takes its key",
 		Default: []string{"c"}},
-	{ID: "peers.run", Context: peersContext, Label: "run", Doc: "Start a run at the peer in hand that answers what you write",
+	{ID: "peers.run", Context: peersContext, Label: "run", Doc: "Start a run at the selected peer that answers what you write",
 		Default: []string{"r"}},
-	{ID: "peers.runs", Context: peersContext, Label: "runs", Doc: "See and stop the runs started at the peer in hand",
+	{ID: "peers.runs", Context: peersContext, Label: "runs", Doc: "See and stop the runs started at the selected peer",
 		Default: []string{"s"}},
 }
 
@@ -52,7 +52,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   45,
 		Title:   "Peers",
-		Short:   "Other icebaths this profile reaches, and runs started there",
+		Short:   "Manage remote icebath connections and runs",
 		Slash:   []string{"peers"},
 		Usage:   "[@profile]",
 		Actions: peerKeys,
@@ -254,13 +254,13 @@ func fields(peer *peersv1.Peer, adding bool) []cards.Field {
 	var out []cards.Field
 	if adding {
 		out = append(out, cards.Field{ID: "name", Label: "Name", Required: true,
-			Help: "What you call it: lower case letters, digits, dashes and underscores"})
+			Help: "Use lowercase letters, digits, dashes, and underscores."})
 	}
 	key := cards.Field{ID: "key", Label: "Key", Kind: cards.FieldSecret,
-		Help: "The key of the API of its profile, API_SERVER_KEY in the .env of that profile there"}
+		Help: "API_SERVER_KEY from the remote profile's .env file."}
 	return append(out,
 		cards.Field{ID: "url", Label: "Address", Value: peer.GetUrl(), Required: true, Check: webAddress},
-		cards.Field{ID: "profile", Label: "Profile there", Value: peer.GetProfile()},
+		cards.Field{ID: "profile", Label: "Remote profile", Value: peer.GetProfile()},
 		cards.Field{ID: "note", Label: "Note", Value: peer.GetNote()},
 		key)
 }
@@ -268,7 +268,7 @@ func fields(peer *peersv1.Peer, adding bool) []cards.Field {
 // Asks for a new peer and adds it
 func (p *page) add() tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Add a peer")
-	return flow.Ask("Another icebath this profile reaches, and the key its profile takes", fields(nil, true), "Add",
+	return flow.Ask("Remote icebath server, profile, and API key", fields(nil, true), "Add",
 		func(values map[string]string) tea.Cmd {
 			return p.save(&peersv1.Peer{Name: values["name"], Url: values["url"], Profile: values["profile"], Note: values["note"]},
 				values["key"], "Added")
@@ -340,7 +340,7 @@ func (p *page) start(peer *peersv1.Peer) tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Run at "+peer.GetName())
 	return flow.Ask("A run at "+peer.GetName()+" answers what you write and goes on while you do something else", []cards.Field{
 		{ID: "text", Label: "Prompt", Required: true},
-		{ID: "profile", Label: "Profile there", More: true},
+		{ID: "profile", Label: "Remote profile", More: true},
 		{ID: "session", Label: "Session there", More: true},
 	}, "Start", func(values map[string]string) tea.Cmd {
 		target := peer.GetName()

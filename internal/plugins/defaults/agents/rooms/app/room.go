@@ -975,7 +975,7 @@ func (r *room) band(w int) []string {
 			strs.Full(tui.Reason(r.err)), t))
 	}
 	if r.found.GetDisbanded() != nil && r.gone == "" {
-		lines = append(lines, render.Dim("This room was disbanded for good. Its log stays readable for a while.", t))
+		lines = append(lines, render.Dim("This room is permanently closed. Its log remains available temporarily.", t))
 	}
 	if status.GetStalled() {
 		text := "The members could not be given their replies"

@@ -261,7 +261,7 @@ func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserSer
 			}
 		}
 		// Automatic follows this computer in the list, and is current while the setting reads auto
-		auto := tui.Choice{ID: browserconfig.Auto, Title: browserconfig.AutoTitle, Detail: "A cloud browser a key is held for, else this computer"}
+		auto := tui.Choice{ID: browserconfig.Auto, Title: browserconfig.AutoTitle, Detail: "Use a configured cloud browser, otherwise a local browser"}
 		if len(choices) > 0 {
 			auto.Group = choices[0].Group
 		}

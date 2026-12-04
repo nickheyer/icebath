@@ -1,22 +1,12 @@
-# icebath as a server on this Linux computer, in its image, on the host's network, keeping its settings and data in the folder icebath uses
-# on this computer, so the app you run here and the server in the container share them.
-#
-#   ICEBATH_UID=$(id -u) ICEBATH_GID=$(id -g) docker compose up -d
-#
-# ICEBATH_UID and ICEBATH_GID are your user's ids: the server runs as them and the files it writes stay yours. Put them, and any keys the
-# server reads from its environment, in a .env file beside this one. ICEBATH_DATA names another folder than ~/.config/icebath, and
-# ICEBATH_PORT the port the server listens on when /server gives it another than 7433, so the health check asks it there.
 name: icebath
 
 services:
   icebath:
     image: ghcr.io/nickheyer/icebath:latest
-    # docker compose build makes the image from this checkout instead
     build:
       context: .
     container_name: icebath
     restart: unless-stopped
-    # The server listens at its own address, 127.0.0.1:7433 unless /server says another, and the host's network makes that the host's
     network_mode: host
     environment:
       ICEBATH_UID: ${ICEBATH_UID:?Set ICEBATH_UID to the id of your user, which id -u prints}
@@ -26,10 +16,7 @@ services:
         required: false
     volumes:
       - ${ICEBATH_DATA:-~/.config/icebath}:/opt/data
-      # The Docker terminal starts its sandboxes on this computer's Docker. Whoever reaches this socket controls every container here, so
-      # the server's account joins the group that owns it; take the line out to run commands without the Docker terminal
       - /var/run/docker.sock:/var/run/docker.sock
-    # A stop lets the runs going on finish and the services stop before the container is ended
     stop_grace_period: 60s
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:${ICEBATH_PORT:-7433}/healthz"]

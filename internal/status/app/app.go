@@ -37,7 +37,7 @@ var systemKeys = []keys.Action{
 	{ID: "system.copy", Context: systemContext, Label: "copy", Doc: "Copy the report as it shows, as text", Default: []string{"c"}},
 	{ID: "system.summary", Context: systemContext, Label: "summary", Doc: "Show the setup summary to paste when you ask for help",
 		Default: []string{"s"}},
-	{ID: "system.debug", Context: systemContext, Label: "debug report", Doc: "Make a debug report to share when you ask for help",
+	{ID: "system.debug", Context: systemContext, Label: "report", Doc: "Make a debug report to share when you ask for help",
 		Default: []string{"r"}},
 	{ID: "system.summarycopy", Context: dumpContext, Label: "copy", Doc: "Copy the setup summary", Default: []string{"c"}},
 	{ID: "system.keys", Context: dumpContext, Label: "keys", Doc: "Show the ends of keys in the setup summary, or only whether each is set",
@@ -57,7 +57,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   65,
 		Title:   "System",
-		Short:   "See how this install stands: icebath, models, chat apps, the server and the rest",
+		Short:   "View installation, provider, chat app and server status",
 		Slash:   []string{"system"},
 		Usage:   "[all|deep] [section] | dump [keys] [@profile]",
 		Actions: systemKeys,
@@ -167,7 +167,7 @@ func (p *page) open(words string) tea.Cmd {
 				all, deep = "one screen", "not deep"
 			}
 			return []wm.Hint{{Action: "system.all", Label: all}, {Action: "system.deep", Label: deep}, {Action: "system.copy", Label: "copy"},
-				{Action: "system.summary", Label: "summary"}, {Action: "system.debug", Label: "debug report"},
+				{Action: "system.summary", Label: "summary"}, {Action: "system.debug", Label: "report"},
 				{Action: "hub.refresh", Label: "again"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{

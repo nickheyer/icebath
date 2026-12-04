@@ -79,7 +79,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupApp,
 			Order:   30,
 			Title:   "Pets",
-			Short:   "The pet beside the windows: pick, install, preview and hatch pets",
+			Short:   "Choose, install, preview and create pets",
 			Slash:   []string{"pet", "pets"},
 			Usage:   "[show|off|list|install <name or address>|<name>|size <n>|draw <way>|rename [name] <title>|remove [name]|export [name] [file]|info]",
 			Actions: petKeys,

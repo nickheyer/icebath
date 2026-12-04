@@ -17,13 +17,13 @@ func Register(cfg *config.Config) {
 		About:  "Web search through Grok with your xAI account",
 		Order:  100,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "The model that runs the searches.", Help: "Searches run on the xAI account you connected.", Default: DefaultModel,
+			{Key: Model, Title: "Model", About: "Model for web searches.", Help: "Uses your connected xAI account.", Default: DefaultModel,
 				Picks: providerconfig.ModelOf("xai", web.XAIOAuth)},
-			{Key: AllowedDomains, Title: "Allowed", About: "The only sites that searches may use.",
-				Help: "At most five. Cannot be set together with Excluded.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},
-			{Key: ExcludedDomains, Title: "Excluded", About: "Sites that searches through Grok leave out.",
-				Help: "At most five. Cannot be set together with Allowed.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},
-			{Key: Timeout, Title: "Timeout", About: "How long to wait for one search.", Default: 90 * time.Second, Advanced: true},
+			{Key: AllowedDomains, Title: "Allowed sites", About: "Restrict searches to these sites.",
+				Help: "Maximum five sites. Cannot be combined with Excluded sites.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},
+			{Key: ExcludedDomains, Title: "Excluded sites", About: "Sites to exclude from Grok searches.",
+				Help: "Maximum five sites. Cannot be combined with Allowed sites.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},
+			{Key: Timeout, Title: "Timeout", About: "Maximum time for a search.", Default: 90 * time.Second, Advanced: true},
 		},
 	}})
 }

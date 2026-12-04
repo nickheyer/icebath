@@ -54,20 +54,19 @@ type From struct {
 const usage = "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] [--search <words>] [--older]"
 
 // The words of /logs a person uses, each with what it does
-const guide = "**/logs** — read the logs of icebath and of what it runs.\n" +
+const guide = "**/logs** — read icebath and service logs.\n" +
 	"\n" +
-	"  `/logs`                  The last records of the log of icebath\n" +
-	"  `/logs list`             The logs, each with its size and when it was written\n" +
-	"  `/logs <log> [<lines>]`  The last records of one log, such as errors, gateway or tool_calls\n" +
-	"  `--level <level>`        Records from debug, info, warn or error up\n" +
-	"  `--component <part>`     Records of one part, such as gateway, telegram or mcp\n" +
-	"  `--session <id>`         Records of one session, by its id or the start of it\n" +
-	"  `--since <time>`         Records from a time on: 30m, 2h, 1d, 2026-12-01 09:30 or 09:30\n" +
-	"  `--search <words>`       Records that hold every word\n" +
-	"  `--older`                The files the log turned over to as well\n" +
+	"  `/logs`                  Recent icebath log entries\n" +
+	"  `/logs list`             Log files, sizes and modification times\n" +
+	"  `/logs <log> [<lines>]`   Recent entries from errors, gateway, tool_calls or another log\n" +
+	"  `--level <level>`        Minimum level: debug, info, warn or error\n" +
+	"  `--component <part>`     Filter by component, such as gateway, telegram or mcp\n" +
+	"  `--session <id>`         Filter by session ID or prefix\n" +
+	"  `--since <time>`         Entries since 30m, 2h, 1d, 2026-12-01 09:30 or 09:30\n" +
+	"  `--search <words>`       Entries containing every search word\n" +
+	"  `--older`                Include rotated log files\n" +
 	"\n" +
-	"Away from the terminal app the command admins read the logs of this profile alone, every secret, email address and phone number masked. The Logs " +
-	"screen of the terminal app follows a log as it grows."
+	"In chat apps, only command admins can read logs, limited to this profile. Secrets, email addresses and phone numbers are masked. Use the terminal app's Logs screen to follow live output."
 
 // What words of /logs ask for
 type Asked struct {

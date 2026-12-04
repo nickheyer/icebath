@@ -83,9 +83,9 @@ func (p *page) run(title string, request *lspv1.InstallRequest) tea.Cmd {
 		case in.outcome == nil && failure != "":
 			return tui.Outcome{Err: errors.New(failure)}
 		case !ended:
-			return tui.Outcome{Err: errors.New("The install stopped without saying whether it worked.")}
+			return tui.Outcome{Err: errors.New("Installation ended without a result.")}
 		case in.outcome == nil:
-			return tui.Outcome{Err: errors.New("The install stopped without saying what it came to.")}
+			return tui.Outcome{Err: errors.New("Installation ended without a result.")}
 		}
 		return in.told()
 	}, p.load)

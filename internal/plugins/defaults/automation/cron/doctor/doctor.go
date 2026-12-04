@@ -226,13 +226,13 @@ func (c checks) clock(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 // Whether the jobs of the profile read, and the folder they are kept in takes writes
 func (c checks) store(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if _, err := c.scheduler.List(cfg); err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The scheduled jobs of the profile can't be read", Detail: doctor.Said(err),
-			Fix: "Fix or move away cron/jobs.json in the folder of the profile; none of its jobs runs until then.", Key: "unread"}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Cannot read this profile's scheduled jobs", Detail: doctor.Said(err),
+			Fix: "Repair or move aside cron/jobs.json in the profile folder. Jobs cannot run until this is resolved.", Key: "unread"}}, nil
 	}
 	if err := c.scheduler.Writable(cfg); err != nil {
 		dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cron")
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The folder of the scheduled jobs takes no writes", Detail: doctor.Said(err),
-			Fix: "Make " + dir + " writable by the user icebath runs as, or free some disk space: runs are not kept until then.",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The scheduled jobs folder is not writable", Detail: doctor.Said(err),
+			Fix: "Make " + dir + " writable by the icebath user, or free disk space. Runs cannot be saved until this is resolved.",
 			Key: "unwritable"}}, nil
 	}
 	return nil, nil
@@ -270,14 +270,14 @@ func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
 	switch {
 	case job.FailureStreak >= 3:
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " failed its last " + strs.Count(job.FailureStreak, "run"),
-			Detail: strs.Line(job.LastError), Fix: open + " Fix what the error says, or pause the job.", Key: key("failing")})
+			Detail: strs.Line(job.LastError), Fix: open + " Resolve the reported error or pause the job.", Key: key("failing")})
 	case job.LastStatus == "error":
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " failed its last run", Detail: strs.Line(job.LastError),
 			Fix: open, Key: key("failed")})
 	}
 	if job.LastDeliveryError != "" {
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last result of " + name + " was not delivered",
-			Detail: strs.Line(job.LastDeliveryError), Fix: "Check where " + name + " delivers to in /cron.", Key: key("undelivered")})
+			Detail: strs.Line(job.LastDeliveryError), Fix: "Check the delivery destination for " + name + " in /cron.", Key: key("undelivered")})
 	}
 	if active && job.NoAgent && job.Script == "" {
 		out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " runs no agent and has no script, so it does nothing",

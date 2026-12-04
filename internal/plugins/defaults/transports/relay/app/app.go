@@ -48,7 +48,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupModels,
 		Order: 80,
 		Title: "Relay",
-		Short: "Let programs of yours use your providers through icebath",
+		Short: "Expose your providers to other apps through icebath",
 		Slash: []string{relayconfig.Name},
 		Usage: "[@profile]",
 		Area:  relayconfig.Key,
@@ -271,7 +271,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of the relay that few people change."}
+	return nil
 }
 
 func (p *page) hints(i int) []wm.Hint {
@@ -298,7 +298,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 		return p.options.Change(r.turn)
 	case r.turn != nil:
 		// Turning it on lends the sign-ins, so the terms are said first
-		l.Confirm(cards.Question{Text: "Take requests? " + relayconfig.Notice, Verb: "Turn on"}, func() tea.Cmd {
+		l.Confirm(cards.Question{Text: "Take requests? " + relayconfig.Notice, Verb: "Enable"}, func() tea.Cmd {
 			return tea.Batch(p.options.Change(r.turn), p.read(nil))
 		})
 		return nil
@@ -338,7 +338,7 @@ func (p *page) reach(name string, choices []cards.Choice) tea.Cmd {
 		Help: "Every provider when none is picked."}
 	return p.kit.AskAny(p.hub, "Providers of "+name, field, "Next", func(named string) tea.Cmd {
 		providers := cards.ItemsOf(named)
-		return p.kit.AskAny(p.hub, "Limit of "+name, cards.Field{Label: "Requests a minute"}, "Make key", func(limit string) tea.Cmd {
+		return p.kit.AskAny(p.hub, "Limit of "+name, cards.Field{Label: "Requests a minute"}, "Generate", func(limit string) tea.Cmd {
 			n, err := strconv.Atoi(strings.TrimSpace(strs.Filled(limit, "0")))
 			if err != nil || n < 0 {
 				return p.hub.Fail("The requests a minute are a whole number, 0 for no limit.")

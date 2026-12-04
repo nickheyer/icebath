@@ -800,7 +800,7 @@ func (p *picker) detail(row *offer) []string {
 	}
 	switch {
 	case d != nil && d.Reasoning != nil && !d.GetReasoning():
-		more = append(more, "Takes no reasoning effort")
+		more = append(more, "Reasoning effort unsupported")
 	case len(d.GetEfforts()) > 0:
 		var efforts []string
 		for _, effort := range d.GetEfforts() {
@@ -856,7 +856,7 @@ func (p *picker) effortList(row *offer) *cards.List {
 	if now != "" {
 		keep = provider.EffortTitle(now)
 	}
-	levels = append(levels, level{"Keep the effort as it is", "", keep})
+	levels = append(levels, level{"Keep current effort", "", keep})
 	inUse := slices.IndexFunc(levels, func(l level) bool { return l.value != "" && l.value == now })
 	if inUse < 0 {
 		inUse = len(levels) - 1
@@ -1047,7 +1047,7 @@ func pickAccount(kit *tui.Kit, service providerv1connect.ProviderServiceClient, 
 				continue
 			}
 			if slices.ContainsFunc(entry.GetAccounts(), (*providerv1.Account).GetRotate) {
-				choices = append(choices, tui.Choice{ID: providerconfig.Rotation, Title: "Take turns", Detail: "The accounts that take turns"})
+				choices = append(choices, tui.Choice{ID: providerconfig.Rotation, Title: "Rotation", Detail: "The accounts that take turns"})
 			}
 			for _, account := range entry.GetAccounts() {
 				choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: account.GetState()})

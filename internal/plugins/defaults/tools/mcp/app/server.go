@@ -27,9 +27,9 @@ const (
 
 // The ways a server connects as a list to pick from
 var ways = []tui.Choice{
-	{ID: byCommand, Title: "Local command", Detail: "It runs here and talks over its input and output"},
-	{ID: byAddress, Title: "Web address", Detail: "It is reached over the web"},
-	{ID: bySignin, Title: "Address with sign-in", Detail: "It is reached over the web, and you sign in to it in your browser"},
+	{ID: byCommand, Title: "Local command", Detail: "Local command using standard input and output"},
+	{ID: byAddress, Title: "Web address", Detail: "Remote server URL"},
+	{ID: bySignin, Title: "Address with sign-in", Detail: "Remote server with browser sign-in"},
 }
 
 // How a server connects
@@ -152,7 +152,7 @@ func (s *servers) state(server *mcpv1.Server) []string {
 	case "Failed":
 		said = "Couldn't connect."
 	case "Off":
-		said = "Off, so new sessions don't load it."
+		said = "Disabled for new sessions."
 	case "Needs values":
 		said = "Needs values that are not set: " + strings.Join(server.GetMissing(), ", ") + "."
 	case "Not signed in":
@@ -160,7 +160,7 @@ func (s *servers) state(server *mcpv1.Server) []string {
 	case "Starts on first use":
 		said = "Starts the first time the agent uses one of its tools."
 	case "Resting until used":
-		said = "Resting. It starts again when the agent uses one of its tools."
+		said = "Idle. Starts when the agent needs a tool."
 	default:
 		said = strs.Full(server.GetShown())
 	}
@@ -180,20 +180,20 @@ func (s *servers) lines(name string) []entry {
 	if server == nil {
 		return nil
 	}
-	toggle := &step{"Turn off", "New sessions stop loading it.", "turn off", func(*cards.List) tea.Cmd { return s.toggle(server) }}
+	toggle := &step{"Disable", "New sessions stop loading it.", "disable", func(*cards.List) tea.Cmd { return s.toggle(server) }}
 	if !server.GetEnabled() {
-		toggle = &step{"Turn on", "New sessions load it.", "turn on", func(*cards.List) tea.Cmd { return s.toggle(server) }}
+		toggle = &step{"Enable", "New sessions load it.", "enable", func(*cards.List) tea.Cmd { return s.toggle(server) }}
 	}
 	out := []entry{{act: toggle}}
 	if server.GetOauth() {
 		signin := &step{"Sign in", "Signs in with the browser on this computer.", "sign in", func(*cards.List) tea.Cmd { return s.signin(server, "") }}
 		if server.GetSignedIn() {
-			signin.title = "Sign in again"
+			signin.title = "Reconnect"
 		}
 		out = append(out, entry{act: signin}, entry{act: &step{"Sign in with a code", "Signs in on another device with a code, for a computer " +
 			"without a browser.", "sign in", func(*cards.List) tea.Cmd { return s.signin(server, "device") }}})
 	}
-	out = append(out, entry{act: &step{"Test", "Connects to it once and counts its tools.", "test", func(*cards.List) tea.Cmd { return s.test(server) }}},
+	out = append(out, entry{act: &step{"Test", "Connect once and count available tools.", "test", func(*cards.List) tea.Cmd { return s.test(server) }}},
 		entry{tools: true})
 	if len(server.GetValues()) > 0 {
 		out = append(out, entry{values: true})
@@ -205,7 +205,7 @@ func (s *servers) lines(name string) []entry {
 	}
 	out = append(out, entry{advanced: true})
 	if server.GetExtension() == "" {
-		out = append(out, entry{act: &step{"Remove", "Removes it, with its sign-in and any files it downloaded.", "remove",
+		out = append(out, entry{act: &step{"Remove", "Remove the server, its sign-in and downloaded files.", "remove",
 			func(l *cards.List) tea.Cmd { return s.remove(l, server) }}})
 	}
 	return out
@@ -285,13 +285,13 @@ func (s *servers) entryDetail(e entry, cut bool) []string {
 	case e.act != nil:
 		return []string{e.act.about}
 	case e.tools:
-		return []string{"Which of its tools the agent may use in new sessions."}
+		return []string{"Tools available to new sessions."}
 	case e.values:
 		return []string{"API keys and other values its settings read as ${NAME}."}
 	case e.connects:
-		return []string{"A command on this computer, an address, or an address with sign-in."}
+		return []string{"Local command or remote URL, with optional sign-in."}
 	}
-	return []string{"Time limits, costs, and what the server may ask of the agent's model and of you."}
+	return []string{"Timeouts, costs and permissions for model requests and user input."}
 }
 
 // What enter does on a row of a server's page
@@ -342,7 +342,7 @@ func (s *servers) reconnect(server *mcpv1.Server, to string) tea.Cmd {
 	}
 	f := s.kit.Flow(s.hub, "Connection")
 	if to == byCommand {
-		return f.Ask("What runs the server on this computer.", commandFields(), "Save", func(values map[string]string) tea.Cmd {
+		return f.Ask("Enter the command that starts the server.", commandFields(), "Save", func(values map[string]string) tea.Cmd {
 			for _, field := range mcpconfig.Only(true) {
 				delete(settings, field)
 			}
@@ -376,7 +376,7 @@ func commandFields() []cards.Field {
 			}
 			return ""
 		}},
-		{ID: "args", Label: "Arguments", Help: "The words after it, split as a shell splits a line.",
+		{ID: "args", Label: "Arguments", Help: "Command arguments using shell quoting.",
 			Check: func(typed string) string {
 				if _, err := strs.Shell(typed); err != nil {
 					return err.Error()

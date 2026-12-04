@@ -252,7 +252,7 @@ func (d *desk) methodPage(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows,
 			if inUse {
 				rows = append(rows, pageRow{cells: []string{"In use", "", ""}, detail: []string{"Subagents run with this method."}})
 			} else {
-				rows = append(rows, pageRow{cells: []string{"Use it", "", ""}, detail: []string{"Run subagents with this method."},
+				rows = append(rows, pageRow{cells: []string{"Use", "", ""}, detail: []string{"Run subagents with this method."},
 					hints: []wm.Hint{{Action: "hub.use", Label: "use"}},
 					use: func(*cards.List) tea.Cmd {
 						return tea.Batch(hub.Close(page), picked(ask, quoted(method.ID)))

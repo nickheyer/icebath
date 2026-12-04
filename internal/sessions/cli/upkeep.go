@@ -274,7 +274,7 @@ func addOptimizeStorage(parent *cobra.Command, at func(*cobra.Command) *run) {
 
 func addRepair(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var checkOnly, noBackup, force bool
-	command := &cobra.Command{Use: "repair", Short: "Repair a damaged session store so sessions show again",
+	command := &cobra.Command{Use: "repair", Short: "Repair a damaged session store",
 		Long: "Mends a session database whose layout is damaged, such as one that says table messages_fts already exists, which makes " +
 			"session lists come back empty. repair backs the database up first, keeps every session and message and rebuilds the search " +
 			"index when needed.",
@@ -312,7 +312,7 @@ func addRecover(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var source, output, workDir, report string
 	var inspectOnly, allowPartial bool
 	var chunk int
-	command := &cobra.Command{Use: "recover", Short: "Rescue the sessions of a damaged store into a new one",
+	command := &cobra.Command{Use: "recover", Short: "Recover sessions from a damaged store into a new one",
 		Long: "Rescues what can be read from a damaged session database into a new database, without changing the damaged one. recover copies " +
 			"the database and its journal files before it opens anything. recover rebuilds the sessions and messages in the new database and " +
 			"makes the search index again. icebath never swaps the new database in for you.",
@@ -329,11 +329,11 @@ func addRecover(parent *cobra.Command, at func(*cobra.Command) *run) {
 		}}
 	command.Flags().StringVar(&source, "source", "", "Damaged session database or backup to read")
 	command.MarkFlagRequired("source")
-	command.Flags().StringVar(&output, "output", "", "Path of the new database to write, needed unless --inspect-only")
-	command.Flags().BoolVar(&inspectOnly, "inspect-only", false, "Only report which tables can be read, without writing a new database")
-	command.Flags().StringVar(&workDir, "work-dir", "", "Folder for the temporary copy of the source, instead of beside the output")
+	command.Flags().StringVar(&output, "output", "", "Output database path; required unless --inspect-only")
+	command.Flags().BoolVar(&inspectOnly, "inspect-only", false, "Report readable tables without creating a database")
+	command.Flags().StringVar(&workDir, "work-dir", "", "Working folder for a temporary source copy; defaults to the output folder")
 	command.Flags().IntVar(&chunk, "chunk-size", 1000, "Rows saved in each batch")
-	command.Flags().BoolVar(&allowPartial, "allow-partial", false, "Rescue what it can past damaged rows, noting every range it skips")
-	command.Flags().StringVar(&report, "report", "", "Path of the JSON report, instead of the output's name with .recovery.json")
+	command.Flags().BoolVar(&allowPartial, "allow-partial", false, "Continue past damaged rows and report skipped ranges")
+	command.Flags().StringVar(&report, "report", "", "JSON report path; defaults to the output path plus .recovery.json")
 	parent.AddCommand(command)
 }

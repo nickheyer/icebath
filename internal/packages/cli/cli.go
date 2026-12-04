@@ -231,7 +231,7 @@ var states = map[packagesv1.State]string{packagesv1.State_STATE_ABSENT: "not ins
 func list(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the programs and how each stands",
+		Short: "List managed programs and their status",
 		Long:  "Lists every program icebath can install on this computer, under the feature that needs it, with how each stands.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -260,7 +260,7 @@ func list(service packagesv1connect.PackageServiceClient) *cobra.Command {
 func install(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:     "install [names...]",
-		Short:   "Install programs, or the usual ones when you name none",
+		Short:   "Install selected programs or the default set",
 		Long:    "Installs the programs you name. With no names, install sets up every program icebath needs and the ones it installs by default.",
 		Example: "  icebath pm install\n  icebath pm install chromium",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -289,7 +289,7 @@ func remove(service packagesv1connect.PackageServiceClient) *cobra.Command {
 func check(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check [names...]",
-		Short: "Check programs and repair what no longer works",
+		Short: "Check and repair installed programs",
 		Long: "Checks the programs you name, or every installed one, and installs again what lost its files, fails its checks or changed since " +
 			"it installed.",
 		Example: "  icebath pm check\n  icebath pm check chromium",
@@ -305,7 +305,7 @@ func update(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	var look bool
 	cmd := &cobra.Command{
 		Use:   "update [names...]",
-		Short: "Move programs to their newest versions",
+		Short: "Update programs to their latest versions",
 		Long: "Moves the programs you name to the newest versions upstream offers and installs them. A program made of Python packages moves " +
 			"to the newest packages it allows. With no names, update moves every program, installs again those built with older Python packages " +
 			"than icebath pins, and updates the Python and Node packages the features of the profile installed. --check says what would change " +
@@ -386,7 +386,7 @@ func pin(service packagesv1connect.PackageServiceClient) *cobra.Command {
 func clean(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "clean",
-		Short: "Delete downloads that nothing uses",
+		Short: "Delete unused downloads",
 		Long:  "Deletes the downloaded files and old Python environments that no installed program uses, to free disk space.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -420,7 +420,7 @@ func env(service packagesv1connect.PackageServiceClient) *cobra.Command {
 func history(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "history",
-		Short: "Print what the past installs, checks and updates of the profile did",
+		Short: "Show installation, check and update history",
 		Long:  "Prints what each past run of the profile did, newest first: each step, any warning or refusal, and how it ended.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

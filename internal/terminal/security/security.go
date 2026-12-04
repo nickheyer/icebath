@@ -22,9 +22,9 @@ func Register(host *security.Security) {
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "terminal.sudo", Title: "The sudo password", Run: sudo},
-		{Name: "terminal.passthrough", Title: "Keys commands see", Run: passthrough},
-		{Name: "terminal.files", Title: "Files sandboxes are given", Run: files},
+		{Name: "terminal.sudo", Title: "Saved sudo password", Run: sudo},
+		{Name: "terminal.passthrough", Title: "Command credentials", Run: passthrough},
+		{Name: "terminal.files", Title: "Sandbox credential files", Run: files},
 	}
 }
 
@@ -33,33 +33,32 @@ func sudo(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if cfg.GetString(terminalconfig.SudoPassword) == "" {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.High, Title: "Your sudo password is kept for the agent's commands",
-		About: "Any command the agent runs can use it to take every right on this computer, so a prompt that tricks the agent runs as root " +
-			"with nobody typing a password.",
-		Fix: "Clear Sudo in the settings of the terminal, and you are asked for the password once in each session that needs it."}
+	finding := security.Finding{Severity: security.High, Title: "The agent can use your saved sudo password",
+		About: "Any agent command can use the saved password to run as root. A malicious prompt could gain full access without asking you for a password.",
+		Fix:   "Clear Sudo in Terminal settings to enter the password once per session when needed."}
 	_, setting, _ := cfg.Setting(terminalconfig.SudoPassword)
 	switch source, variable := cfg.Source(setting); {
 	case source == config.FromFile:
-		finding.Repairs = "Clears Sudo, so the password is asked for in each session that needs it."
+		finding.Repairs = "Clears the saved sudo password. Sessions will ask for it when needed."
 		finding.Repair = func(context.Context) (string, error) {
 			if err := cfg.Set(terminalconfig.SudoPassword, nil); err != nil {
 				return "", err
 			}
-			return "Sudo is cleared.", nil
+			return "The saved sudo password was cleared.", nil
 		}
 	case source == config.FromEnvironment && cfg.EnvOrigin(variable) == "":
-		finding.Fix = "Take " + variable + " out of the .env of the profile and of the environment icebath starts in."
+		finding.Fix = "Remove " + variable + " from the profile's .env file and the environment used to start icebath."
 		if _, held := cfg.Dotenv()[variable]; held {
-			finding.Repairs = "Takes " + variable + " out of the .env of the profile."
+			finding.Repairs = "Removes " + variable + " from the profile's .env file."
 			finding.Repair = func(context.Context) (string, error) {
 				if _, err := cfg.RemoveEnv(variable); err != nil {
 					return "", err
 				}
-				return variable + " is out of the .env. Start icebath without it in the environment too.", nil
+				return variable + " was removed from .env. Also remove it from the environment before restarting icebath.", nil
 			}
 		}
 	case source == config.FromEnvironment:
-		finding.Fix = "Take " + variable + " out of the secret store that supplies it, " + cfg.EnvOrigin(variable) + "."
+		finding.Fix = "Remove " + variable + " from its secret store: " + cfg.EnvOrigin(variable) + "."
 	}
 	return []security.Finding{finding}, nil
 }
@@ -84,7 +83,7 @@ func passthrough(_ context.Context, cfg *config.Config) ([]security.Finding, err
 		About: "Passthrough in the settings of the terminal hands these variables to every command the agent runs, so a command it was " +
 			"tricked into can read the keys and send them anywhere.",
 		Fix:     "Take them out of Passthrough, and hand a key to the one command that needs it when it needs it.",
-		Repairs: "Takes " + strings.Join(secret, ", ") + " out of Passthrough.",
+		Repairs: "Removes " + strings.Join(secret, ", ") + " out of Passthrough.",
 		Repair: func(context.Context) (string, error) {
 			kept := slices.DeleteFunc(slices.Clone(listed), func(name string) bool { return slices.Contains(secret, strings.TrimSpace(name)) })
 			if err := cfg.Set(terminalconfig.EnvPassthrough, kept); err != nil {

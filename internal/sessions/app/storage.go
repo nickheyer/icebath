@@ -274,7 +274,7 @@ func (s *storage) detail(r storageRow, cut bool) []string {
 	case r.setting != nil:
 		return s.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of Session storage that few people change."}
+	return nil
 }
 
 // Reads the stats and the agents imported from again, and the options, once a job changed them
@@ -783,7 +783,7 @@ func (s *storage) refresh() tea.Cmd {
 			note := strs.Count(n, "session") + " build their system prompt again on their next message."
 			switch {
 			case named != "" && n == 0:
-				note = "The session has no saved system prompt yet, so it builds one on its next message anyway."
+				note = "No saved system prompt. One will be built on the next message."
 			case named != "":
 				note = "The session builds its system prompt again on its next message."
 			case n == 1:
@@ -809,7 +809,7 @@ func (s *storage) prompts() tea.Cmd {
 				found := r.GetFindings()
 				switch {
 				case r.GetEmpty():
-					return tea.Batch(f.End(), s.hub.Done("The session has no saved system prompt, so there is nothing to clear."))
+					return tea.Batch(f.End(), s.hub.Done("No saved system prompt to clear."))
 				case len(found) == 0:
 					note := "Every saved system prompt has what its tools need."
 					if n := len(r.GetUnverifiable()); n == 1 {

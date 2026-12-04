@@ -33,10 +33,10 @@ var actions = []keys.Action{
 	{ID: "mcp.signin", Context: serversContext, Label: "sign in", Doc: "Sign in to the MCP server in the browser on this computer", Default: []string{"s"}},
 	{ID: "mcp.reload", Context: serversContext, Label: "reconnect", Doc: "Connect every MCP server again, so open sessions get your changes", Default: []string{"r"}},
 	// Typing filters the list of tools, so these keys follow the leader
-	{ID: "mcp.tools.all", Context: toolsContext, Label: "all", Doc: "Turn on every tool the list shows, those a search found while one is typed"},
-	{ID: "mcp.tools.none", Context: toolsContext, Label: "none", Doc: "Turn off every tool the list shows, those a search found while one is typed"},
-	keys.Leading("tools", "mcp.tools.all", "all on", "Turn on every tool the list shows", "ctrl+y"),
-	keys.Leading("tools", "mcp.tools.none", "all off", "Turn off every tool the list shows", "ctrl+u"),
+	{ID: "mcp.tools.all", Context: toolsContext, Label: "all", Doc: "Enable all listed tools, including only search matches when filtered"},
+	{ID: "mcp.tools.none", Context: toolsContext, Label: "none", Doc: "Disable all listed tools, including only search matches when filtered"},
+	keys.Leading("tools", "mcp.tools.all", "all on", "Enable all listed tools", "ctrl+y"),
+	keys.Leading("tools", "mcp.tools.none", "all off", "Disable all listed tools", "ctrl+u"),
 	{ID: "mcp.signin.open", Context: signinContext, Label: "open", Doc: "Open the sign-in link in the browser on this computer", Default: []string{"o"}},
 	{ID: "mcp.signin.copy", Context: signinContext, Label: "copy", Doc: "Copy the sign-in link", Default: []string{"c"}},
 	{ID: "mcp.signin.paste", Context: signinContext, Label: "paste", Doc: "Paste the address the browser ended on, if it could not reach icebath", Default: []string{"p"}},
@@ -46,7 +46,7 @@ var actions = []keys.Action{
 	{ID: "mcp.connection.paste", Context: connectionContext, Label: "paste", Doc: "Paste the address the browser ended on, if it could not reach icebath", Default: []string{"p"}},
 	{ID: "mcp.connection.retry", Context: connectionContext, Label: "retry", Doc: "Try the failed connection again", Default: []string{"r"}},
 	{ID: "mcp.connection.skip", Context: connectionContext, Label: "skip", Doc: "Go on without this server", Default: []string{"x"}},
-	{ID: "mcp.connection.continue", Context: connectionContext, Label: "continue", Doc: "Let the agent go on with the servers it has now", Default: []string{"enter"}},
+	{ID: "mcp.connection.continue", Context: connectionContext, Label: "continue", Doc: "Continue with the connected servers", Default: []string{"enter"}},
 }
 
 // Keys of the page of event subscriptions
@@ -102,7 +102,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupAbilities,
 			Order:   35,
 			Title:   "MCP events",
-			Short:   "See, pause and remove the subscriptions to events of MCP servers",
+			Short:   "Manage MCP event subscriptions",
 			Slash:   []string{"mcp-events"},
 			Usage:   "[@profile]",
 			Area:    mcpconfig.Key,
@@ -118,7 +118,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupAbilities,
 			Order: 40,
 			Title: "MCP connections",
-			Short: "Show the MCP connections the agent waits on",
+			Short: "Show pending MCP connections",
 			Slash: []string{"connections"},
 			Ready: func(*tui.Kit) bool { return watcher.kit != nil },
 			Open:  func(*tui.Kit, string) tea.Cmd { return watcher.reopen() },

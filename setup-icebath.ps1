@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
 if (-not (Get-Command go -CommandType Application -ErrorAction SilentlyContinue)) {
-    Write-Host 'x  Building icebath needs Go, the version go.mod names or newer: https://go.dev/dl' -ForegroundColor Red
+    Write-Host 'x  Building icebath needs Go v1.27 or later: https://go.dev/dl' -ForegroundColor Red
     exit 1
 }
 

@@ -40,7 +40,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupSafety,
 		Order: 5,
 		Title: "Emergency stop",
-		Short: "Hold everything icebath does by itself, and lift the stop",
+		Short: "Pause or resume background activity",
 		Start: w.start,
 		Open:  w.open,
 	}}

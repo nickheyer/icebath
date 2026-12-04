@@ -489,7 +489,7 @@ func (c *chat) SweepScroll(rows int) int {
 // editor, as /prompt does
 var compactKeys = []keys.Action{
 	{ID: "session.compact", Context: keys.Session, Label: "summarize", Doc: "Summarize older messages to make room, as /compress does"},
-	{ID: "session.editor", Context: keys.Session, Label: "editor", Doc: "Write the message in your editor, starting from what the prompt holds, as /prompt does"},
+	{ID: "session.editor", Context: keys.Session, Label: "editor", Doc: "Edit the current draft in your editor, like /prompt"},
 }
 
 // CopySelection copies the prompt's selected text, which the interrupt key does before it stops a reply.

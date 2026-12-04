@@ -86,7 +86,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 func addSearch(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var limit int
 	var oldest bool
-	search := &cobra.Command{Use: "search <words...>", Short: "Search the messages of your sessions",
+	search := &cobra.Command{Use: "search <words...>", Short: "Search session messages",
 		Long: "Searches what you and the agent wrote in every stored session and prints each match: its session, when it was written, who " +
 			"wrote it and the words around it. With -p, only the sessions of that profile are searched. Go on in a session a match is in " +
 			"from the Sessions screen of the terminal app, or with icebath -r and its id.",
@@ -389,7 +389,7 @@ func addRename(parent *cobra.Command, at func(*cobra.Command) *run) {
 }
 
 func addStats(parent *cobra.Command, at func(*cobra.Command) *run) {
-	parent.AddCommand(&cobra.Command{Use: "stats", Short: "Show how many sessions are kept and their size",
+	parent.AddCommand(&cobra.Command{Use: "stats", Short: "Show session counts and storage use",
 		Long: "Shows statistics of the session store, such as how many sessions and messages it holds and how much space it takes.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
@@ -651,7 +651,7 @@ func addRepairPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 func addRefreshPrompts(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var session string
 	var asJSON bool
-	command := &cobra.Command{Use: "refresh-prompts", Short: "Have sessions rebuild their system prompt",
+	command := &cobra.Command{Use: "refresh-prompts", Short: "Rebuild session system prompts",
 		Long: "After you change SOUL.md, skills or context files, refresh-prompts asks every session, or the one --session names, to rebuild " +
 			"its saved system prompt once, at its next message. History and session ids stay. Each refreshed session costs one miss of the " +
 			"prompt cache. refresh-prompts works while a server runs and across restarts.",

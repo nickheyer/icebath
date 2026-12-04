@@ -6,14 +6,14 @@ import (
 )
 
 func Register(cfg *config.Config) {
-	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "KittenTTS", About: "A small voice model that runs on this computer",
+	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "KittenTTS", About: "Compact speech model running locally",
 		Order: 100, Settings: []config.Setting{
-			{Key: Voice, Title: "Voice", About: "The KittenTTS voice that speaks.", Default: DefaultVoice},
-			{Key: Model, Title: "Model", About: "The KittenTTS model that speaks.", Default: DefaultModel},
-			{Key: Speed, Title: "Speed", About: "The speed the KittenTTS voice speaks at.",
+			{Key: Voice, Title: "Voice", About: "KittenTTS voice to use.", Default: DefaultVoice},
+			{Key: Model, Title: "Model", About: "KittenTTS speech model.", Default: DefaultModel},
+			{Key: Speed, Title: "Speed", About: "Speech speed multiplier.",
 				Help: "1 is normal speed.", Default: 0.0, Empty: true, Follows: speechconfig.Speed, Least: config.Num(0.1)},
-			{Key: CleanText, Title: "Tidy", About: "Tidy the text before KittenTTS speaks it.", Default: true},
-			{Key: MaxTextLength, Title: "Limit", About: "The most characters one request to KittenTTS takes.",
+			{Key: CleanText, Title: "Normalize text", About: "Normalize text before speech generation.", Default: true},
+			{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per KittenTTS request.",
 				Help: "Longer text is split into several requests.", Default: DefaultLimit, Counts: "characters", Least: config.Num(1),
 				Advanced: true},
 		}}})

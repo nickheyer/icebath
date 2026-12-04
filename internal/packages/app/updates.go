@@ -45,7 +45,7 @@ func changes(plan *packagesv1.UpdatesResponse) []string {
 func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 	var rows []updateRow
 	if len(changes(plan)) > 0 {
-		rows = append(rows, updateRow{update: true, cells: []string{"Update", "", "Make every change below"}})
+		rows = append(rows, updateRow{update: true, cells: []string{"Update", "", "Apply all"}})
 	}
 	for _, newer := range plan.GetPrograms() {
 		switch {

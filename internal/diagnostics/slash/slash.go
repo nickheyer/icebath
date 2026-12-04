@@ -28,7 +28,7 @@ func Register(registry *slash.Slash, di *diagnostics.Diagnostics) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "heapdump", Usage: usage, Help: "Write a dump of the memory of icebath, to find what holds it", Run: c.run},
+		{Name: "heapdump", Usage: usage, Help: "Save a heap profile to diagnose memory use", Run: c.run},
 	}
 }
 
@@ -48,19 +48,19 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	}
 	switch verb := strings.ToLower(strs.First(given.Words)); {
 	case len(given.Words) > 1:
-		return slash.Answered("", given.Wrong("/heapdump takes no more words."))
+		return slash.Answered("", given.Wrong("/heapdump takes no additional arguments."))
 	case verb == "list":
 		return c.list(), nil
 	case verb != "":
-		return slash.Answered("", given.Wrong("/heapdump takes list, or nothing to write a dump."))
+		return slash.Answered("", given.Wrong("Use /heapdump to save a dump or /heapdump list to list saved dumps."))
 	}
 	dump, err := c.diagnostics.Dump(diagnostics.Manual)
 	if err != nil {
 		return "", err
 	}
-	return "**Memory dump written**\n\n- Heap profile: " + fsx.Tilde(dump.Profile) + "\n- Memory facts: " + fsx.Tilde(dump.Facts) + "\n\n" +
-		"Read the profile with go tool pprof, or share both with the person who helps you. They hold the names of the code of icebath " +
-		"and its numbers, never what you or the agent wrote.", nil
+	return "**Memory dump written**\n\n- Heap profile: " + fsx.Tilde(dump.Profile) + "\n- Memory facts: " + fsx.Tilde(dump.Facts) + "\n" +
+		"\n" +
+		"Open the profile with go tool pprof, or share both files with support. They contain code symbols and memory statistics, without your messages or agent responses.", nil
 }
 
 // The newest dumps of the folder, each with its time, what wrote it and its size
@@ -68,7 +68,7 @@ func (c commands) list() string {
 	dumps := c.diagnostics.Dumps()
 	folder := fsx.Tilde(c.diagnostics.Folder())
 	if len(dumps) == 0 {
-		return "No memory dump is in " + folder + ". /heapdump writes one."
+		return "No memory dumps in " + folder + ". Use /heapdump to save one."
 	}
 	lines := []string{"**Memory dumps** in " + folder}
 	for _, dump := range dumps[:min(len(dumps), listed)] {
@@ -85,9 +85,9 @@ func (c commands) list() string {
 func said(trigger diagnostics.Trigger) string {
 	switch trigger {
 	case diagnostics.High:
-		return "the memory watch at its high level"
+		return "high memory threshold"
 	case diagnostics.Last:
-		return "the memory watch as icebath ended for lack of memory"
+		return "out-of-memory shutdown"
 	}
-	return "asked for"
+	return "manual"
 }

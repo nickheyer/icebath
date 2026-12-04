@@ -268,7 +268,7 @@ func (p *page) changeField(item *vaultv1.Item, field, value string, then func() 
 	}, func(changed *vaultv1.AddResponse) tea.Cmd {
 		title := fieldTitle(field, "")
 		if field == "identifier" {
-			title = "What it signs in with"
+			title = "Credentials"
 		}
 		return tea.Batch(p.hub.Done("Changed "+strs.Lower(title)+" of "+changed.GetItem().GetLabel()+"."), then(), p.load(nil))
 	})

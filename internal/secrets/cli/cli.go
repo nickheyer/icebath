@@ -155,7 +155,7 @@ func turn(service secretsv1connect.SecretServiceClient, on bool) *cobra.Command 
 
 // Shows the order the stores are asked in, or asks them in the order named
 func order(service secretsv1connect.SecretServiceClient) *cobra.Command {
-	return &cobra.Command{Use: "order [store...]", Short: "Show or change the order the stores are asked in",
+	return &cobra.Command{Use: "order [store...]", Short: "Show or change secret store priority",
 		Long: "With no store named, shows the order the stores are asked in. The first store to give a variable wins it. Naming stores asks " +
 			"them first in that order, and the others after them.",
 		Example: "  icebath secrets order bitwarden onepassword",

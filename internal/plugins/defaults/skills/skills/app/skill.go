@@ -139,9 +139,9 @@ func (s *screen) switchHints(skill *skillsv1.Skill) []wm.Hint {
 	case skill.GetEssential():
 		hints = append(hints, wm.Hint{Label: "always on"})
 	case skill.GetEnabled() && !slices.Contains(skill.GetDisabledOn(), surface):
-		hints = append(hints, wm.Hint{Action: "skills.turn", Label: "turn off"})
+		hints = append(hints, wm.Hint{Action: "skills.turn", Label: "disable"})
 	default:
-		hints = append(hints, wm.Hint{Action: "skills.turn", Label: "turn on"})
+		hints = append(hints, wm.Hint{Action: "skills.turn", Label: "enable"})
 	}
 	if skill.GetSource() == "hub" {
 		hints = append(hints, wm.Hint{Action: "hub.remove", Label: "uninstall"})
@@ -201,10 +201,10 @@ func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	if len(names) == 0 {
 		return nil
 	}
-	out := []*act{{title: "Turn all off", about: "The agent is offered none of these skills, in any app. Those always on stay on.", verb: "turn off",
+	out := []*act{{title: "Disable all", about: "The agent is offered none of these skills, in any app. Those always on stay on.", verb: "disable",
 		run: func(*cards.List) tea.Cmd { return s.switchSkills(names, false, "") }}}
 	if len(enabled) < len(names) {
-		out[0] = &act{title: "Turn all on", about: "The agent is offered every one of these skills again.", verb: "turn on",
+		out[0] = &act{title: "Enable all", about: "The agent is offered every one of these skills again.", verb: "enable",
 			run: func(*cards.List) tea.Cmd { return s.switchSkills(names, true, "") }}
 	}
 	if len(enabled) == 0 {
@@ -219,10 +219,10 @@ func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 			return everywhere[skill.GetName()] && slices.Contains(skill.GetDisabledOn(), p.app)
 		})
 		who := strings.TrimPrefix(p.where, "in ")
-		a := &act{title: "Turn all off " + p.where, about: "Only " + who + " stops offering these skills. The other apps keep them.", verb: "turn off",
+		a := &act{title: "Turn all off " + p.where, about: "Only " + who + " stops offering these skills. The other apps keep them.", verb: "disable",
 			run: func(*cards.List) tea.Cmd { return s.switchSkills(enabled, false, p.app) }}
 		if !on {
-			a = &act{title: "Turn all on " + p.where, about: strs.Capital(who) + " offers these skills again.", verb: "turn on",
+			a = &act{title: "Turn all on " + p.where, about: strs.Capital(who) + " offers these skills again.", verb: "enable",
 				run: func(*cards.List) tea.Cmd { return s.switchSkills(enabled, true, p.app) }}
 		}
 		out = append(out, a)
@@ -502,9 +502,9 @@ func (s *screen) deeds(name string) []deed {
 	}
 	var out []deed
 	if !skill.GetEssential() {
-		turn := deed{"Turn off", "The agent is never offered it, in any app.", "turn off", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
+		turn := deed{"Disable", "The agent is never offered it, in any app.", "disable", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
 		if !skill.GetEnabled() {
-			turn = deed{"Turn on", "The agent is offered it again.", "turn on", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
+			turn = deed{"Enable", "The agent is offered it again.", "enable", false, func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), "") }}
 		}
 		out = append(out, turn)
 	}
@@ -548,9 +548,9 @@ func (s *screen) apps(name string, skill *skillsv1.Skill) []deed {
 	for _, p := range s.places() {
 		turn := func(*cards.List) tea.Cmd { return s.toggle(s.skill(name), p.app) }
 		who := strings.TrimPrefix(p.where, "in ")
-		d := deed{"Turn off " + p.where, "Only " + who + " stops offering it. The other apps keep it.", "turn off", false, turn}
+		d := deed{"Turn off " + p.where, "Only " + who + " stops offering it. The other apps keep it.", "disable", false, turn}
 		if slices.Contains(skill.GetDisabledOn(), p.app) {
-			d = deed{"Turn on " + p.where, strs.Capital(who) + " offers it again.", "turn on", false, turn}
+			d = deed{"Turn on " + p.where, strs.Capital(who) + " offers it again.", "enable", false, turn}
 		}
 		out = append(out, d)
 	}
@@ -648,7 +648,7 @@ func readLines(response *skillsv1.ShowResponse, t theme.Theme) []string {
 func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 	choices := []tui.Choice{
 		{ID: "follow", Title: "Resume updates", Detail: "Your copy stays until the next update of " + name + " replaces it", Verb: "Reset"},
-		{ID: "restore", Title: "Restore the original", Detail: "Deletes your copy, after a question", Verb: "Put back"},
+		{ID: "restore", Title: "Restore the original", Detail: "Deletes your copy, after a question", Verb: "Restore"},
 	}
 	run := func(restore bool) tea.Cmd {
 		s.hub.Busy("Resetting " + name + "...")
@@ -664,7 +664,7 @@ func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 			return run(false)
 		}
 		l.Confirm(cards.Question{Text: "Put back the copy of " + name + " icebath comes with? Your copy and the changes in it are deleted.",
-			Verb: "Put back", Deletes: true}, func() tea.Cmd { return run(true) })
+			Verb: "Restore", Deletes: true}, func() tea.Cmd { return run(true) })
 		return nil
 	})
 }

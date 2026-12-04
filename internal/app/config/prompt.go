@@ -20,17 +20,17 @@ func prompt() config.Sections {
 		Key:    Prompt,
 		Parent: Key,
 		Title:  "Message box",
-		About:  "Long pastes and messages put aside",
+		About:  "Pasted text and saved drafts",
 		Order:  70,
 		Into:   config.GeneralKey,
 		Settings: []config.Setting{
-			{Key: FoldLines, Title: "Fold pastes from", About: "A paste of this many lines or more shows as one short chip.",
-				Help:    "The paste goes whole with the message. The paste key unfolds a chip to read or change it.",
+			{Key: FoldLines, Title: "Paste line threshold", About: "Collapse pasted text at this line count.",
+				Help:    "The full text is sent. Use the paste key to expand and edit it.",
 				Default: cards.DefaultFoldLines, Counts: "lines", Empty: true, Least: config.Num(1)},
-			{Key: FoldCharacters, Title: "Fold long pastes", About: "A paste of this many characters or more shows as one short chip.",
+			{Key: FoldCharacters, Title: "Paste character threshold", About: "Collapse pasted text at this character count.",
 				Default: cards.DefaultFoldCharacters, Counts: "characters", Empty: true, Least: config.Num(1)},
-			{Key: StashReturn, Title: "Bring back after send", About: "Bring back the message put aside last once the next one is sent.",
-				Help: "Off leaves it put aside until you press the stash key or type /stash.", Default: false},
+			{Key: StashReturn, Title: "Restore draft", About: "Restore the latest draft after sending a message.",
+				Help: "When disabled, restore it with the stash key or /stash.", Default: false},
 		},
 	}}
 }

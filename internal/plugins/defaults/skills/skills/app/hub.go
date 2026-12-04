@@ -212,7 +212,7 @@ func (s *screen) findSkills() tea.Cmd {
 		},
 		Free: map[string]bool{"hub.add": true, "skills.search": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
-			others := []wm.Hint{{Action: "skills.search", Label: "search"}, {Action: "hub.add", Label: "install by name"}}
+			others := []wm.Hint{{Action: "skills.search", Label: "search"}, {Action: "hub.add", Label: "install"}}
 			if i < 0 || i >= len(rows) {
 				return others
 			}
@@ -595,7 +595,7 @@ func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category stri
 	for _, category := range pending.GetCategories() {
 		choices = append(choices, tui.Choice{ID: category, Title: category, Verb: "Install"})
 	}
-	choices = append(choices, tui.Choice{ID: fresh, Title: "A new folder", Detail: "One you name"})
+	choices = append(choices, tui.Choice{ID: fresh, Title: "A new folder", Detail: "Custom folder"})
 	intro := []string{"The folder among your skills that " + pending.GetName() + " goes in."}
 	return s.kit.PickFrom(s.hub, "Folder", intro, "choose", choices, pending.GetCategory(), func(choice tui.Choice) tea.Cmd {
 		if choice.ID != fresh {

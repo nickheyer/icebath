@@ -130,13 +130,13 @@ func (u uses) updates(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		span := extensions.Short(found[name].From) + " to " + extensions.Short(found[name].To)
 		if review.Widened || len(asks) > 0 {
 			detail := strings.Join(append(added, asks...), " ")
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "An update of " + title + " waits and asks for more than you agreed to",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "An update for " + title + " requires additional permissions",
 				Detail: strs.Line(span + ": " + detail), Key: "widens:" + name,
-				Fix: "Update it in /extensions, which shows all it would do before anything is installed, or leave it as it is."})
+				Fix: "Review the changes in /extensions before updating, or keep the current version."})
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "An update of " + title + " waits and asks nothing new", Detail: span,
-			Key: "quiet:" + name, Fix: "Update it in /extensions, or let the doctor put it in.",
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "An update for " + title + " is available with no new permissions", Detail: span,
+			Key: "quiet:" + name, Fix: "Update it in /extensions or select Repair.",
 			Repair: func(ctx context.Context) (string, error) {
 				again, err := host.Update(ctx, cfg, name)
 				if err != nil {

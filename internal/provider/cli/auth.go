@@ -111,7 +111,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	flags.Float64Var(&add.timeout, "timeout", 0, "Time limit in seconds to sign in")
 
 	var onExhausted string
-	rotation := &cobra.Command{Use: "rotation <provider> [mode] [accounts...]", Short: "Show or change which accounts take turns",
+	rotation := &cobra.Command{Use: "rotation <provider> [mode] [accounts...]", Short: "Configure account rotation",
 		Long: "Shows which accounts of the provider take turns, or changes it. mode on makes the accounts you name take turns, every account " +
 			"when you name none, and the provider takes turns between them: each new session takes the account with the fewest sessions on " +
 			"it. off stops the ones you name, or with none makes the provider use the account in use alone. --on-exhausted sets what happens " +
@@ -138,7 +138,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 				"its number in auth list. For a key or sign-in found outside the accounts, remove leaves it out, as auth outside does.",
 			Args: cobra.ExactArgs(2),
 			RunE: run(func(a *auth, args []string) error { return a.remove(args[0], args[1]) })},
-		&cobra.Command{Use: "use <provider> <target>", Short: "Make an account the one a provider uses",
+		&cobra.Command{Use: "use <provider> <target>", Short: "Select a provider's default account",
 			Long: "Makes the account the one that the provider uses in this profile. Give @rotate as target to take turns between the " +
 				"accounts in the rotation instead.",
 			Example: "  icebath auth use anthropic work\n  icebath auth use anthropic @rotate",
@@ -150,13 +150,13 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 			Args: cobra.ExactArgs(3),
 			RunE: run(func(a *auth, args []string) error { return a.rename(args[0], args[1], args[2]) })},
 		rotation,
-		&cobra.Command{Use: "outside <provider> [source] [on|off]", Short: "Use a key or sign-in found outside icebath, or not",
+		&cobra.Command{Use: "outside <provider> [source] [on|off]", Short: "Enable or disable externally discovered credentials",
 			Long: "Lists the keys in variables and the sign-ins of other programs that the provider finds outside its accounts, each on or " +
 				"off. Name one with on or off to turn its use on or off.",
 			Example: "  icebath auth outside anthropic\n  icebath auth outside anthropic claude-code off",
 			Args:    cobra.RangeArgs(1, 3),
 			RunE:    run(func(a *auth, args []string) error { return a.outside(args[0], second(args), third(args)) })},
-		&cobra.Command{Use: "reset <provider> [target]", Short: "Forget the limits that accounts ran into",
+		&cobra.Command{Use: "reset <provider> [target]", Short: "Clear cached account limits",
 			Long: "Clears the mark that an account reached its limit, so the provider tries it again. With no target, reset clears every " +
 				"account of the provider.",
 			Args: cobra.RangeArgs(1, 2),
@@ -165,7 +165,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 			Long:    "Moves the account to the place you give, counted from 0. The provider tries the account at 0 first.",
 			Example: "  icebath auth priority anthropic work 0",
 			Args:    cobra.ExactArgs(3), RunE: run(func(a *auth, args []string) error { return a.priority(args[0], args[1], args[2]) })},
-		&cobra.Command{Use: "refresh <provider> [target]", Short: "Renew the sign-in of an OAuth account",
+		&cobra.Command{Use: "refresh <provider> [target]", Short: "Refresh OAuth credentials",
 			Long: "Renews the tokens of an account that signs in with OAuth and ends its wait before the next try. Name the account when the " +
 				"provider has more than one.",
 			Args: cobra.RangeArgs(1, 2),
@@ -1008,7 +1008,7 @@ func (a *auth) rotation(name string, args []string, onExhausted string) error {
 			a.say("%s has no accounts yet. Add one with `icebath auth add %s`.", p.GetDisplayName(), p.GetName())
 			return nil
 		}
-		a.console.Table([]string{"Account", "Key", "Takes turns"}, rows)
+		a.console.Table([]string{"Account", "Key", "Rotation"}, rows)
 		return nil
 	case mode != "on" && mode != "off":
 		return a.fail("%q is not a rotation mode. Use on or off.", mode)

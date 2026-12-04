@@ -56,7 +56,7 @@ func (d *desk) agentArea() tui.Screen {
 		Group:   tui.GroupModels,
 		Order:   10,
 		Title:   "Agent",
-		Short:   "Choose the model and how the agent works",
+		Short:   "Configure the agent and its default model",
 		Area:    agentconfig.Key,
 		Pickers: map[string]tui.Picker{auxiliaryconfig.PickEffort: d.effortPicker()},
 		Pages:   d.agentPages,
@@ -219,7 +219,7 @@ func (p *agentPage) accountUsed(held *agentv1.ChatResponse) string {
 			}
 			return entry.GetAccount()
 		case entry.GetRotate():
-			return "Take turns"
+			return "Rotation"
 		}
 		return "In order"
 	}
@@ -381,7 +381,7 @@ func (p *agentPage) rows() []pageRow {
 		rows = append(rows, openRow(p.kit, info.GetTitle(), inside(append(everyday, advanced...)), info.GetDescription()+".", p.loops))
 	}
 	cells, open, ok := p.options.OwnAdvanced(agentconfig.Key)
-	return append(rows, advancedRow(cells, open, ok, "Settings of the agent that few people change.")...)
+	return append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 }
 
 // What a row that opens a page says is inside: how many settings, and how many of them were changed
@@ -739,7 +739,7 @@ func (p *agentPage) prompt() tea.Cmd {
 				}
 			}
 			cells, open, ok := p.options.OwnAdvanced(agentconfig.PromptKey, agentconfig.Personality)
-			return append(rows, advancedRow(cells, open, ok, "Settings of the prompt that few people change.")...)
+			return append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 		},
 	})
 	p.options.Watch(list)
@@ -761,7 +761,7 @@ func (p *agentPage) loops() tea.Cmd {
 			everyday, _ := p.options.Own(agentconfig.LoopKey)
 			rows := optionRows(p.options, "", everyday...)
 			cells, open, ok := p.options.OwnAdvanced(agentconfig.LoopKey)
-			return append(rows, advancedRow(cells, open, ok, "Settings of tool loops that few people change.")...)
+			return append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 		},
 	})
 	p.options.Watch(list)

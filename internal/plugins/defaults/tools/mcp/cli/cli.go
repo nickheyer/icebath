@@ -103,7 +103,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var all bool
 	reauth := &cobra.Command{
 		Use:   "reauth [name]",
-		Short: "Sign in again to one MCP server, or all with --all",
+		Short: "Refresh MCP sign-in for one server or all with --all",
 		Long:  "Signs in again to the MCP server you name, or with --all to every server that uses OAuth, one at a time.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: with(func(r *run, args []string) error {
@@ -136,7 +136,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{Use: "test <name>", Short: "Connect to an MCP server and list its tools",
 			Long: "Connects to the MCP server and lists the tools it offers, to check that it works.", Args: cobra.ExactArgs(1),
 			RunE: with(func(r *run, args []string) error { return r.test(args[0]) })},
-		&cobra.Command{Use: "configure <name>", Aliases: []string{"config"}, Short: "Choose which tools of an MCP server the agent gets",
+		&cobra.Command{Use: "configure <name>", Aliases: []string{"config"}, Short: "Choose which MCP tools the agent can use",
 			Long: "Opens a list of the server's tools in this terminal, where you turn each tool on or off for the agent.", Args: cobra.ExactArgs(1),
 			RunE: with(func(r *run, args []string) error { return r.configure(args[0]) })},
 		login,
@@ -150,7 +150,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 func add(with func(do func(r *run, args []string) error) func(*cobra.Command, []string) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <name> (--url <endpoint> | --command <cmd> [--args <arg>...])",
-		Short: "Add an MCP server of your own",
+		Short: "Add a custom MCP server",
 		Long: "Adds a server that is not in the catalog. Give the address of an HTTP server with --url, or the command that runs a local server " +
 			"with --command. Put the arguments of the command after --args or --. A known server, such as codex, is in the catalog.",
 		Example: `  icebath mcp add ink --url "https://mcp.ml.ink/mcp"

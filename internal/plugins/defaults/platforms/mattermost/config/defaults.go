@@ -9,18 +9,17 @@ import (
 )
 
 // What of access Mattermost has: channels with threads, names people call the bot by, and other bots
-var Shape = access.Shape{Env: "MATTERMOST", Groups: true, Mentions: true, Bots: true, ID: "a user id, a user name or an email address"}
+var Shape = access.Shape{Env: "MATTERMOST", Groups: true, Mentions: true, Bots: true, ID: "a user ID, username, or email address"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: URL, Title: "Server", About: "The address of your Mattermost server.", Default: "", Starts: []string{"http://", "https://"},
+		{Key: URL, Title: "Server", About: "Mattermost server URL.", Default: "", Starts: []string{"http://", "https://"},
 			Env: []string{"MATTERMOST_URL"}},
-		{Key: Token, Title: "Token", About: "The access token of the bot's account.",
-			Help: "Make a bot account under Integrations, Bot Accounts, and copy the token that it is given.", Default: "", Secret: true,
+		{Key: Token, Title: "Token", About: "Bot account access token.",
+			Help: "Create an account under Integrations, Bot Accounts, and copy its token.", Default: "", Secret: true,
 			Env: []string{"MATTERMOST_TOKEN"}},
-		{Key: PublicURL, Title: "Public address", About: "The address that your Mattermost server reaches this computer at.",
-			Help: "With one, the bot has slash commands and buttons. A server that reaches it on its own network must allow it in its " +
-				"untrusted internal connections.", Default: "", Empty: true,
+		{Key: PublicURL, Title: "Public address", About: "URL where Mattermost can reach icebath.",
+			Help: "Required for slash commands and buttons. For local network access, add this address to the server's allowed untrusted internal connections.", Default: "", Empty: true,
 			Starts: []string{"http://", "https://"}, Env: []string{"MATTERMOST_PUBLIC_URL"}},
 	}
 	// What the agent's chats show of a reply as it runs is the middle tier, but for what the agent writes on the way to its answer, which
@@ -28,18 +27,17 @@ func Register(cfg *config.Config) {
 	settings = append(settings, gatewayconfig.Common(Name, "Mattermost", gatewayconfig.Has{Reactions: true, Threads: true, Private: true,
 		Tier: gatewayconfig.TierMedium, Display: map[string]any{gatewayconfig.LeafInterim: false}})...)
 	settings = append(settings,
-		config.Setting{Key: ActionsListen, Title: "Actions port",
-			About: "The address and port of this computer that takes the posts of the server.",
-			Help: "With none, the API of icebath takes them at /p/<profile>/api/platforms/mattermost/events, so the public address " +
-				"is the API's.", Default: "", Empty: true, Env: []string{"MATTERMOST_ACTIONS_LISTEN"}, Advanced: true},
-		config.Setting{Key: ActionsPath, Title: "Actions path", About: "The path of the address that the server posts to.",
+		config.Setting{Key: ActionsListen, Title: "Actions listener",
+			About: "Local address and port for Mattermost actions.",
+			Help:  "Leave empty to use /p/<profile>/api/platforms/mattermost/events on the built-in API. Set Public address to the API URL.", Default: "", Empty: true, Env: []string{"MATTERMOST_ACTIONS_LISTEN"}, Advanced: true},
+		config.Setting{Key: ActionsPath, Title: "Actions path", About: "Path for incoming Mattermost actions.",
 			Default: DefaultActionsPath, Starts: []string{"/"}, Env: []string{"MATTERMOST_ACTIONS_PATH"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "Mattermost",
-		About:    "A bot account on a Mattermost server",
+		About:    "Your Mattermost bot",
 		Order:    60,
 		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
 	}})

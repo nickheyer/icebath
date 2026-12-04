@@ -21,7 +21,7 @@ func themeScreen(settings configv1connect.ConfigServiceClient) tui.Screen {
 		Group: tui.GroupApp,
 		Order: 71,
 		Title: "Light or dark",
-		Short: "Wear the light style or the style, like the terminal or always",
+		Short: "Use a light or dark theme, or match your terminal",
 		Slash: []string{"theme"},
 		Usage: "[auto|light|dark]",
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -31,7 +31,7 @@ func themeScreen(settings configv1connect.ConfigServiceClient) tui.Screen {
 			case appconfig.ModeAuto, appconfig.ModeLight, appconfig.ModeDark:
 				return keep(kit, settings, appconfig.Mode, strconv.Quote(mode))
 			}
-			return kit.WM.Toast("Usage: /theme [auto|light|dark]. Auto wears the light style on a light terminal and the style on a dark one.",
+			return kit.WM.Toast("Usage: /theme [auto|light|dark]. Auto matches your terminal's background.",
 				wm.Warn, wm.DefaultToastTTL)
 		},
 	}
@@ -43,9 +43,9 @@ func wearing(kit *tui.Kit) string {
 	dark, told := kit.Dark()
 	switch {
 	case !told:
-		return "The app wears " + worn + ". The terminal has not said whether its background is light or dark."
+		return "Theme: " + worn + ". Terminal background could not be detected."
 	case dark:
-		return "The app wears " + worn + ". The terminal's background is dark."
+		return "Theme: " + worn + ". Your terminal has a dark background."
 	}
-	return "The app wears " + worn + ". The terminal's background is light."
+	return "Theme: " + worn + ". Your terminal has a light background."
 }

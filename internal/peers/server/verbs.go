@@ -37,19 +37,18 @@ func (v *Verbs) List(cfg *config.Config) ([]peers.Peer, string, error) {
 const overview = "[list|add|set|remove|check|run|status|stop|help] …"
 
 // The commands of /peers, each with what it does, and how to learn what one takes
-const guide = "**/peers** — other icebaths this profile reaches.\n" +
+const guide = "**/peers** — connect this profile to other icebath instances.\n" +
 	"\n" +
-	"  `list`                              The peers, each with its address and whether its key is kept\n" +
-	"  `add <name> <address> [options]`    Add a peer: --profile names the profile there, --note says what it is\n" +
-	"  `set <name> [options]`              Change a peer: --address, --profile, --note\n" +
-	"  `remove <name>`                     Take a peer out, with its key\n" +
-	"  `check <peer>`                      Whether the peer answers and takes its key\n" +
-	"  `run [options] <peer> <text>`       Start a run at the peer that answers the text, and leave it going\n" +
-	"  `status <peer> <run>`               How a run at the peer stands\n" +
-	"  `stop <peer> <run>`                 Stop a run at the peer\n" +
+	"  `list`                            List peers, addresses and saved key status\n" +
+	"  `add <name> <address> [options]`   Add a peer; --profile selects its profile, --note adds a description\n" +
+	"  `set <name> [options]`             Edit a peer with --address, --profile or --note\n" +
+	"  `remove <name>`                    Remove a peer and its key\n" +
+	"  `check <peer>`                     Check connectivity and authentication\n" +
+	"  `run [options] <peer> <text>`      Start a remote run in the background\n" +
+	"  `status <peer> <run>`              Show a remote run's status\n" +
+	"  `stop <peer> <run>`                Stop a remote run\n" +
 	"\n" +
-	"A key is given on the Peers screen, or in the .env of the profile as ICEBATH_PEER_ and the name in capitals. `/peers help <command>` " +
-	"shows what a command takes."
+	"Add keys on the Peers screen or in the profile's .env file as ICEBATH_PEER_ followed by the peer name in uppercase. Use /peers help <command> for syntax."
 
 // A verb of /peers: its name and the names it also answers to, what it takes as /peers help shows it, and what it does
 type verb struct {

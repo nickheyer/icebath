@@ -336,9 +336,9 @@ func (p *page) detail(r row, cut bool) []string {
 func (p *page) hints(r row) []wm.Hint {
 	switch {
 	case r.videos && p.state.GetOn():
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 	case r.videos:
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case r.auto && p.state.GetChosen() == "":
 		return nil
 	case r.auto:

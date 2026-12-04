@@ -34,9 +34,9 @@ const Screen = "language"
 const languageContext = "language"
 
 var languageKeys = []keys.Action{
-	{ID: "language.use", Context: languageContext, Label: "use", Doc: "Speak the language in hand in every window of the profile",
+	{ID: "language.use", Context: languageContext, Label: "use", Doc: "Use this language in all profile windows",
 		Default: []string{"enter"}},
-	{ID: "language.here", Context: languageContext, Label: "here", Doc: "Speak the language in hand in this window alone",
+	{ID: "language.here", Context: languageContext, Label: "here", Doc: "Use this language in this window",
 		Default: []string{"w"}},
 	{ID: "language.export", Context: languageContext, Label: "export",
 		Doc: "Write the texts the language lacks into the profile's own catalogs, for a translator", Default: []string{"e"}},
@@ -58,7 +58,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   16,
 		Title:   "Language",
-		Short:   "Choose the language icebath speaks to you in",
+		Short:   "Choose the interface language",
 		Slash:   []string{"language"},
 		Usage:   "[language|auto] [here]",
 		Actions: languageKeys,

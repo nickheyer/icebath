@@ -47,27 +47,27 @@ type Answer struct {
 }
 
 // The verbs of /projects, each with what it does, and how to learn what one takes
-const guide = "**/projects** — named groups of folders sessions work in.\n" +
+const guide = "**/projects** — organize session folders into named projects.\n" +
 	"\n" +
-	"  `list` [--all]             The projects, the one this session works in and the one new sessions start in\n" +
-	"  `show <project>`           One project whole\n" +
-	"  `create <name> [folder]…`  Make a project, of this session's folder when you name none, and move this session into it\n" +
-	"  `switch <project>`         Move this session into the project's main folder\n" +
-	"  `use <project>|none`       Start new sessions in the project, and move this session into it\n" +
-	"  `rename <project> <name>`  Give it another name\n" +
-	"  `describe <project> [text]`  Say what it is for, nothing to clear it\n" +
-	"  `icon <project> [mark]`    Set the mark shown before its name, nothing to clear it\n" +
-	"  `add <project> <folder>`   One more folder; --label L, --main\n" +
-	"  `remove <project> <folder>`  Take a folder out of it; the folder itself stays\n" +
-	"  `main <project> <folder>`  Make one of its folders the main one\n" +
-	"  `label <project> <folder> [label]`  Say what a folder is to it, nothing to clear it\n" +
-	"  `bind <project> <board>`   Link the new tasks of a board of the task board to it\n" +
-	"  `unbind <board>`           Link the new tasks of the board to no project\n" +
-	"  `archive <project>`        Hide it and stop matching its folders\n" +
-	"  `restore <project>`        Bring it back from the archive\n" +
-	"  `delete <project>`         Delete an archived project for good\n" +
+	"  `list [--all]`                List projects, including the active and default projects\n" +
+	"  `show <project>`              Show project details\n" +
+	"  `create <name> [folder]…`     Create a project and switch to it; defaults to the session's folder\n" +
+	"  `switch <project>`            Switch this session to the project's main folder\n" +
+	"  `use <project>|none`          Set the default project for new sessions and switch this session\n" +
+	"  `rename <project> <name>`     Rename a project\n" +
+	"  `describe <project> [text]`   Set or clear the description\n" +
+	"  `icon <project> [mark]`       Set or clear the icon\n" +
+	"  `add <project> <folder>`      Add a folder; supports --label L and --main\n" +
+	"  `remove <project> <folder>`   Remove a folder from the project without deleting it\n" +
+	"  `main <project> <folder>`     Set the main folder\n" +
+	"  `label <project> <folder> [label]`  Set or clear a folder label\n" +
+	"  `bind <project> <board>`      Assign new board tasks to the project\n" +
+	"  `unbind <board>`              Remove the project default for new board tasks\n" +
+	"  `archive <project>`           Hide a project and stop matching its folders\n" +
+	"  `restore <project>`           Restore an archived project\n" +
+	"  `delete <project>`            Permanently delete an archived project\n" +
 	"\n" +
-	"A project is named by its name, slug or id. `/projects help <command>` shows what a command takes."
+	"Identify projects by name, slug or ID. Use /projects help <command> for syntax."
 
 // What /projects help answers
 func (v *Verbs) Help() string {

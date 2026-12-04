@@ -81,7 +81,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Area:  skillsconfig.Key,
 		Where: map[string]string{context: "skills page"},
 		Actions: []keys.Action{
-			{ID: "skills.turn", Context: context, Label: "turn on/off", Doc: "Turn the skill in hand on or off", Default: []string{"t"}},
+			{ID: "skills.turn", Context: context, Label: "toggle", Doc: "Turn the selected skill on or off", Default: []string{"t"}},
 			// The list of the skill hub types into its filter, which uses ctrl+f
 			{ID: "skills.search", Context: context, Label: "search", Doc: "Search the registries of the skill hub", Default: []string{"ctrl+o"}},
 		},
@@ -536,7 +536,7 @@ func (s *screen) acts() []*act {
 			opens: true, run: func(*cards.List) tea.Cmd { return s.bundles() }},
 		{title: "Sources", value: strs.Count(len(s.taps), "source"), about: "GitHub repositories the skill hub searches besides its registries.",
 			verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.sources() }},
-		{title: "Trusted projects", value: strs.Count(len(s.state.GetTrusted()), "folder"), about: "Project folders whose own skills load.",
+		{title: "Trusted projects", value: strs.Count(len(s.state.GetTrusted()), "folder"), about: "Project folders allowed to provide skills.",
 			verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.trusted() }},
 	}
 	if a := s.trustThis(); a != nil {
@@ -651,12 +651,12 @@ func (s *screen) detail(r row, cut bool) []string {
 	case r.section != "":
 		return []string{described(s.options.Info(r.section).GetDescription())}
 	}
-	return []string{"Settings that few people change."}
+	return nil
 }
 
 // Buttons for the row in hand: what enter does, uninstall on a skill from the hub, reset on a changed option, then find skills
 func (s *screen) hints(i int) []wm.Hint {
-	find := wm.Hint{Action: "hub.add", Label: "find skills"}
+	find := wm.Hint{Action: "hub.add", Label: "browse"}
 	if i < 0 || i >= len(s.rows) {
 		return []wm.Hint{find}
 	}

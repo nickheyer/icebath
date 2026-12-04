@@ -25,7 +25,7 @@ func Register(registry *status.Registry, store *mail.Store, bots *roster.Roster)
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	local, err := r.bots.Local()
 	if err != nil {
-		return []status.Section{{Name: status.Chats, Rows: []status.Row{{Label: "Bots", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Chats, Rows: []status.Row{{Label: "Bots", Value: "Could not load", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	handles := make([]string, len(local))
@@ -34,7 +34,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	bots := status.Row{Label: "Bots", Value: strs.Count(len(local), "bot") + ": " + strings.Join(handles, ", "), Mark: status.Good}
 	if len(local) == 0 {
-		bots = status.Row{Label: "Bots", Value: "No profile is a bot", Mark: status.Off}
+		bots = status.Row{Label: "Bots", Value: "No bots registered", Mark: status.Off}
 	}
 	rows := []status.Row{bots, r.messages(ctx)}
 	if ask.Depth == status.Brief {
@@ -53,7 +53,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 func (r report) messages(ctx context.Context) status.Row {
 	going, err := r.store.List(ctx, mail.Filter{Statuses: []string{mail.Queued, mail.Running, mail.Ambiguous}, Limit: 500})
 	if err != nil {
-		return status.Row{Label: "Messages of the bots", Value: "Can't be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
+		return status.Row{Label: "Bot messages", Value: "Could not load", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
 	}
 	counts := map[string]int{}
 	for _, d := range going {
@@ -68,7 +68,7 @@ func (r report) messages(ctx context.Context) status.Row {
 	if n := counts[mail.Running]; n > 0 {
 		parts = append(parts, strs.Number(float64(n))+" being answered")
 	}
-	row := status.Row{Label: "Messages of the bots", Value: "None on the way", Mark: status.Plain}
+	row := status.Row{Label: "Bot messages", Value: "None pending", Mark: status.Plain}
 	if len(parts) > 0 {
 		row.Value = strings.Join(parts, ", ")
 	}
@@ -110,16 +110,16 @@ func (r report) bot(ctx context.Context, bot roster.Bot) status.Row {
 // The bots the peers of the profile tell of, and the peers whose bots could not be read
 func (r report) abroad(ctx context.Context, ask status.Ask) status.Row {
 	abroad, unreached := r.bots.Abroad(ctx, ask.Config)
-	row := status.Row{Label: "Bots of the peers", Value: strs.Count(len(abroad), "bot"), Mark: status.Good}
+	row := status.Row{Label: "Remote bots", Value: strs.Count(len(abroad), "bot"), Mark: status.Good}
 	if len(abroad) == 0 && len(unreached) == 0 {
-		row.Value, row.Mark = "No peer", status.Off
+		row.Value, row.Mark = "No peers", status.Off
 	}
 	for _, bot := range abroad {
 		row.Rows = append(row.Rows, status.Row{Label: "@" + bot.Handle, Value: bot.Name})
 	}
 	for _, peer := range unreached {
 		row.Mark = status.Warn
-		row.Rows = append(row.Rows, status.Row{Label: "The peer " + peer.Peer, Value: "Can't be read", Mark: status.Bad,
+		row.Rows = append(row.Rows, status.Row{Label: "Peer " + peer.Peer, Value: "Could not load", Mark: status.Bad,
 			Notes: []string{strs.Line(peer.Why)}})
 	}
 	return row

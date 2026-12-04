@@ -58,7 +58,7 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 					status = doctor.Warn
 				}
 				out = append(out, doctor.Finding{Status: status, Text: instance.Label() + "'s " + call.Title + " can't be called",
-					Detail: doctor.Said(call.Err), Key: key, Fix: "Do what the detail says in /providers or in your AWS settings."})
+					Detail: doctor.Said(call.Err), Key: key, Fix: "Resolve the reported error in /providers or your AWS settings."})
 				continue
 			}
 			at := call.Endpoint

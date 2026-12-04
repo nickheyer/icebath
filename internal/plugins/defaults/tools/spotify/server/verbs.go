@@ -34,27 +34,27 @@ type From struct {
 }
 
 // What /spotify help answers
-const guide = "**/spotify** — your Spotify account.\n" +
+const guide = "**/spotify** — control Spotify playback.\n" +
 	"\n" +
-	"  `status`                 Whether this profile is signed in, and what plays\n" +
-	"  `playing`                What plays now, and on which device\n" +
-	"  `play [what]`            Resume, or play a track, album, playlist or artist by name, URI or address (`--type album` and so on)\n" +
-	"  `pause`, `toggle`        Pause, or play and pause by turns\n" +
-	"  `next`, `previous`       Skip ahead or back\n" +
-	"  `volume [n|+n|-n]`       Say or set the volume, in percent\n" +
-	"  `shuffle [on|off]`       Turn shuffle on or off, or the other way when nothing follows\n" +
-	"  `repeat [off|track|context]`  How playback repeats\n" +
-	"  `seek <time>`            Go to a time of what plays, such as 1:30, or +15 and -15 seconds\n" +
-	"  `devices`                The Spotify devices of the account\n" +
-	"  `transfer <device>`      Move playback to a device, by its name; `--play` starts it there\n" +
-	"  `queue [add <what>]`     What plays next, or add a track or episode to it\n" +
-	"  `search <words>`         Look for tracks (`--type album` and so on, `--limit n`)\n" +
-	"  `recent [n]`             What played lately\n" +
-	"  `playlists [n]`          The playlists of the account\n" +
-	"  `signin [address]`       Sign in, or hand the sign-in the address your browser ended on\n" +
-	"  `signout`                Forget the sign-in of this profile\n" +
+	"  `status`                 Show sign-in and playback status\n" +
+	"  `playing`                Show the current track and device\n" +
+	"  `play [what]`            Resume or play by name, URI or URL; supports --type album, playlist or artist\n" +
+	"  `pause`, `toggle`        Pause or toggle playback\n" +
+	"  `next`, `previous`       Skip to the next or previous track\n" +
+	"  `volume [n|+n|-n]`       Show or adjust volume as a percentage\n" +
+	"  `shuffle [on|off]`       Set shuffle, or toggle it with no argument\n" +
+	"  `repeat [off|track|context]`  Show or set repeat mode\n" +
+	"  `seek <time>`            Seek to 1:30, or skip forward or back with +15 or -15 seconds\n" +
+	"  `devices`                List available devices\n" +
+	"  `transfer <device>`      Move playback to a named device; --play starts playback there\n" +
+	"  `queue [add <what>]`     Show the queue or add a track or episode\n" +
+	"  `search <words>`         Search tracks; supports --type album and other types, and --limit n\n" +
+	"  `recent [n]`             Show recently played tracks\n" +
+	"  `playlists [n]`          List your playlists\n" +
+	"  `signin [address]`       Sign in, or submit the final redirect URL from your browser\n" +
+	"  `signout`                Sign out of this profile\n" +
 	"\n" +
-	"Playing music from icebath needs Spotify Premium and Spotify open on a phone, computer or speaker."
+	"Playback requires Spotify Premium and Spotify open on a phone, computer or speaker."
 
 // A verb of /spotify: its name and the names it also answers to, what it takes, and what it does
 type verb struct {

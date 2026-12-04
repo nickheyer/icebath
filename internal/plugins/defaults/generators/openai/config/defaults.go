@@ -15,22 +15,22 @@ func Register(cfg *config.Config, providers *provider.Registry) {
 		Key:    Key,
 		Parent: generationconfig.ImageKey,
 		Title:  "OpenAI",
-		About:  "Images and edits from OpenAI, with an OpenAI account",
+		About:  "Image generation and editing through OpenAI",
 		Order:  10,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "The OpenAI model or quality tier that makes images.", Help: "Any OpenAI model ID works too.",
+			{Key: Model, Title: "Model", About: "OpenAI image model or quality tier.", Help: "You can also enter an OpenAI model ID.",
 				Default: DefaultModel, Env: []string{"OPENAI_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Name)},
-			{Key: Provider, Title: "Provider", About: "Which provider image requests go to.", Default: "", OptionsOf: endpoints, Advanced: true},
+			{Key: Provider, Title: "Provider", About: "Provider for image requests.", Default: "", OptionsOf: endpoints, Advanced: true},
 		},
 	}})
 	cfg.Register(config.Sections{{
 		Key:    CodexKey,
 		Parent: generationconfig.ImageKey,
 		Title:  "OpenAI via ChatGPT",
-		About:  "Images from OpenAI with your ChatGPT sign-in, no API key",
+		About:  "Image generation through your ChatGPT account",
 		Order:  20,
 		Settings: []config.Setting{
-			{Key: CodexModel, Title: "Model", About: "The quality tier of images made with your ChatGPT sign-in.", Default: DefaultModel,
+			{Key: CodexModel, Title: "Model", About: "Image quality tier for ChatGPT generation.", Default: DefaultModel,
 				Env: []string{"OPENAI_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Codex)},
 		},
 	}})

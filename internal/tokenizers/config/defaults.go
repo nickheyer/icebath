@@ -8,18 +8,18 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Tokenizers",
-		About: "How the tokens a model reads are counted",
+		About: "Token counting and tokenizer downloads",
 		Group: config.GroupModels,
 		Order: 60,
 		Settings: []config.Setting{
-			{Key: Fetch, Title: "Offer downloads", About: "Ask in the session before a model's tokenizer is downloaded, at its first count.",
-				Help:    "Until you agree, and while it is off, tokens are estimated from the length of the text.",
+			{Key: Fetch, Title: "Offer downloads", About: "Offer to download a tokenizer when first counting tokens for a model.",
+				Help:    "Without a tokenizer, estimates counts from text length.",
 				Default: true},
-			{Key: Hub, Title: "Model hub", About: "Where the tokenizers of open models are downloaded from.",
-				Help: "The Hugging Face hub, or a mirror of it that answers the same way.", Default: HubURL, Env: []string{"HF_ENDPOINT"},
+			{Key: Hub, Title: "Model hub", About: "Download source for open-model tokenizers.",
+				Help: "Use Hugging Face or a compatible mirror.", Default: HubURL, Env: []string{"HF_ENDPOINT"},
 				Advanced: true},
-			{Key: AskProvider, Title: "Ask the provider", About: "Have the provider count a request when no tokenizer of its model is here.",
-				Help: "Only when a choice rests on the exact number, which is when to summarize a long session.", Default: true, Advanced: true},
+			{Key: AskProvider, Title: "Provider counting", About: "Ask the provider to count tokens when no local tokenizer is available.",
+				Help: "Used when exact counts are needed to decide whether to summarize a session.", Default: true, Advanced: true},
 		},
 	}})
 }

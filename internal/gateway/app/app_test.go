@@ -82,9 +82,13 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	if cells := p.read(row("drum")); cells[1] != "Not connected" || cells[2] != "The token was refused" {
 		t.Errorf("an app that failed shows as %q", cells)
 	}
-	if detail := strings.Join(p.detail(row("drum")), "\n"); !strings.Contains(detail, "Drum is not connected. The token was refused.") ||
-		!strings.Contains(detail, "It is tried again in ") {
+	if detail := p.detail(row("drum")); len(detail) != 2 || !strings.Contains(detail[0], "The token was refused.") {
 		t.Errorf("an app that failed is told of as %q", detail)
+	}
+	tried := &gatewayv1.App{Title: "Drum", State: gatewayv1.State_STATE_FAILED, Problem: "The token was refused",
+		Next: timestamppb.New(time.Now().Add(-time.Minute))}
+	if detail := p.detail(tried); len(detail) != 1 || !strings.Contains(detail[0], "The token was refused.") {
+		t.Errorf("an app that failed with no try ahead is told of as %q", detail)
 	}
 	// What a connection waits on the person for stands first, and is all the row says
 	if cells := p.read(row("lantern")); cells[1] != "Waits for you" || cells[2] != "Enter the code 1234 on your phone." {
@@ -97,7 +101,7 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	if cells := p.read(row("flag")); cells[1] != "Off" || cells[2] != "Messages by flag" {
 		t.Errorf("an app that is off shows as %q", cells)
 	}
-	if detail := strings.Join(p.detail(row("flag")), "\n"); strings.Contains(detail, "old note") || !strings.Contains(detail, "turned off") {
+	if detail := p.detail(row("flag")); detail[0] != "Messages by flag." || strings.Contains(strings.Join(detail, "\n"), "old note") {
 		t.Errorf("an app that is off is told of as %q", detail)
 	}
 	if cells := p.read(row("smoke")); cells[1] != "Not set up" {

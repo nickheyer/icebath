@@ -231,7 +231,7 @@ func (p *page) reread(r *reading, load func() tea.Cmd) tea.Cmd {
 			}
 			return ""
 		}}
-	return p.kit.Ask(p.hub, r.title, field, "Read again", func(typed string) tea.Cmd {
+	return p.kit.Ask(p.hub, r.title, field, "Refresh", func(typed string) tea.Cmd {
 		n, _ := strconv.Atoi(typed)
 		*r.value = n
 		return load()

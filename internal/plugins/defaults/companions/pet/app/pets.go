@@ -383,7 +383,7 @@ func (p *pets) rename(it *petv1.Pet) tea.Cmd {
 func (p *pets) remove(it *petv1.Pet) tea.Cmd {
 	what := "It can be installed again from where it came from."
 	if !it.GetDownloaded() {
-		what = "It is your own, so it is gone for good unless a backup holds it."
+		what = "This custom pet will be permanently deleted unless you have a backup."
 	}
 	p.list.Confirm(cards.Question{Text: "Remove " + it.GetTitle() + "? " + what, Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Removing...")

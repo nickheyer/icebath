@@ -20,10 +20,9 @@ import (
 const usage = "[pending|approve <id|all>|reject <id|all>|approval on|off]"
 
 // What /memory says when asked what it takes
-const guide = "/memory lists the changes to the agent's notes that wait for your approval: where nobody could approve a change as it was " +
-	"made, such as in a scheduled job or a review, it waits rather than being lost or made unasked.\n" +
-	"/memory approve <id> makes one, /memory reject <id> drops one, all for every one, and /memory approval on or off asks before the " +
-	"agent changes its notes, or not."
+const guide = "/memory lists pending changes to the agent's notes. Changes that need approval wait here when no one can approve them immediately, such as during scheduled jobs or reviews.\n" +
+	"Use /memory approve <id> to apply a change or /memory reject <id> to discard it. Use all instead of an ID to handle every pending change.\n" +
+	"/memory approval on or off enables or disables approval for changes to notes."
 
 type commands struct {
 	memory *memory.Memory

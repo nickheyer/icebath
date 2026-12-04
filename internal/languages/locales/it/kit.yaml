@@ -69,17 +69,11 @@
 "One row a year, from %s to %s.": "Una riga all'anno, dal %s al %s."
 "now": "ora"
 "peak": "picco"
-"No desktop clipboard is reachable from this terminal.": "Da questo terminale non si raggiunge nessun appunti del desktop."
 "The clipboard image was not attached. %s": "L'immagine degli appunti non è stata allegata. %s"
 "The pasted image was not attached. %s": "L'immagine incollata non è stata allegata. %s"
 "Attached the clipboard image, %s by %s pixels, %s.": "Immagine degli appunti allegata, %s per %s pixel, %s."
 "Attached the pasted image, %s by %s pixels, %s.": "Immagine incollata allegata, %s per %s pixel, %s."
 "%s takes it back.": "%s la annulla."
-"It is %s, more than the %s an image may be.": "Pesa %s, più dei %s consentiti per un'immagine."
-"It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.": "Non è un'immagine che il modello sa leggere, come PNG, JPEG, GIF, WebP, BMP o TIFF."
-"It is %s by %s pixels, more than an image may be.": "Misura %s per %s pixel, più di quanto possa misurare un'immagine."
-"It could not be read as an image.": "Non è stato possibile leggerlo come immagine."
-"It could not be made a PNG the model reads.": "Non è stato possibile trasformarlo in un PNG che il modello legge."
 "It could not be read.": "Non è stato possibile leggerlo."
 "%s (%s by %s pixels, %s)": "%s (%s per %s pixel, %s)"
 "%s was not attached. %s": "%s non è stato allegato. %s"
@@ -103,14 +97,7 @@
 "reading %s image... ⟨plural⟩ reading %s images...":
   one: "lettura di %s immagine..."
   other: "lettura di %s immagini..."
-"Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
-  one: "%s riga incollata è stata ripiegata in un chip. Parte intera con il messaggio."
-  other: "%s righe incollate sono state ripiegate in un chip. Partono intere con il messaggio."
 "%s unfolds it.": "%s lo apre."
-"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message. ⟨plural⟩ The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.":
-  one: "Il testo incollato ha %s riga, più di quante ne contenga la casella del messaggio, quindi resta ripiegato. Parte comunque intero con il messaggio."
-  other: "Il testo incollato ha %s righe, più di quante ne contenga la casella del messaggio, quindi resta ripiegato. Parte comunque intero con il messaggio."
-"The text holds a label, so it stays unfolded.": "Il testo contiene un'etichetta, quindi resta aperto."
 "%s paste folded ⟨plural⟩ %s pastes folded":
   one: "%s testo incollato ripiegato"
   other: "%s testi incollati ripiegati"
@@ -128,26 +115,15 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "%s giorno fa"
   other: "%s giorni fa"
-"The messages put aside in this session could not be read. %s": "Non è stato possibile leggere i messaggi messi da parte in questa sessione. %s"
-"The message was put aside. %s brings it back.": "Il messaggio è stato messo da parte. %s lo riporta."
-"There is nothing typed to put aside.": "Non c'è niente di scritto da mettere da parte."
 "Deleted the message put aside: %s": "Messaggio messo da parte eliminato: %s"
 "No message is put aside.": "Nessun messaggio è messo da parte."
 "Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
   one: "%s messaggio messo da parte eliminato."
   other: "%s messaggi messi da parte eliminati."
-"No message is put aside. %s puts the one you are typing aside.": "Nessun messaggio è messo da parte. %s mette da parte quello che stai scrivendo."
-"There is no message %[1]s put aside. Only %[2]s message is put aside. ⟨plural⟩ There is no message %[1]s put aside. Only %[2]s messages are put aside.":
-  one: "Non c'è nessun messaggio %[1]s messo da parte. Solo %[2]s messaggio è messo da parte."
-  other: "Non c'è nessun messaggio %[1]s messo da parte. Solo %[2]s messaggi sono messi da parte."
-"What you were typing was put aside in its place.": "Quello che stavi scrivendo è stato messo da parte al suo posto."
 "%s brings back: %s": "%s riporta: %s"
 "%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
   one: "%[1]s sfoglia %[2]s messaggio messo da parte"
   other: "%[1]s sfoglia %[2]s messaggi messi da parte"
-"Put aside, %[1]s message · %[2]s closes ⟨plural⟩ Put aside, %[1]s messages · %[2]s closes":
-  one: "Messi da parte, %[1]s messaggio · %[2]s chiude"
-  other: "Messi da parte, %[1]s messaggi · %[2]s chiude"
 "(images only)": "(solo immagini)"
 "%s up": "%s su"
 "%s down": "%s giù"
@@ -189,7 +165,31 @@
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath è stato sospeso. Esegui `fg` per riportare icebath in primo piano."
 "Replies under way wait until then.": "Le risposte in corso attendono fino ad allora."
 "Suspending to the shell is not supported on Windows.": "La sospensione nella shell non è supportata su Windows."
-"Suspending to the shell needs job control, and the shell that started icebath has none.": "La sospensione nella shell richiede il controllo dei job, e la shell che ha avviato icebath non lo offre."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s sessione"
   other: "%s sessioni"
+"The desktop clipboard is unavailable.": "Da questo terminale non si raggiunge nessun appunti del desktop."
+"The image is %s; the limit is %s.": "Pesa %s, più dei %s consentiti per un'immagine."
+"Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Non è un'immagine che il modello sa leggere, come PNG, JPEG, GIF, WebP, BMP o TIFF."
+"The image is %s by %s pixels and exceeds the pixel limit.": "Misura %s per %s pixel, più di quanto possa misurare un'immagine."
+"Could not read the image.": "Non è stato possibile leggerlo come immagine."
+"Could not convert the image to PNG.": "Non è stato possibile trasformarlo in un PNG che il modello legge."
+"Collapsed %s pasted line. The full text will be sent. ⟨plural⟩ Collapsed %s pasted lines. The full text will be sent.":
+  one: "%s riga incollata è stata ripiegata in un chip. Parte intera con il messaggio."
+  other: "%s righe incollate sono state ripiegate in un chip. Partono intere con il messaggio."
+"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent. ⟨plural⟩ The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.":
+  one: "Il testo incollato ha %s riga, più di quante ne contenga la casella del messaggio, quindi resta ripiegato. Parte comunque intero con il messaggio."
+  other: "Il testo incollato ha %s righe, più di quante ne contenga la casella del messaggio, quindi resta ripiegato. Parte comunque intero con il messaggio."
+"Text containing a label cannot be collapsed.": "Il testo contiene un'etichetta, quindi resta aperto."
+"Could not load this session's drafts. %s": "Non è stato possibile leggere i messaggi messi da parte in questa sessione. %s"
+"Draft saved. %s restores it.": "Il messaggio è stato messo da parte. %s lo riporta."
+"No text to save as a draft.": "Non c'è niente di scritto da mettere da parte."
+"No saved drafts. %s saves the current message.": "Nessun messaggio è messo da parte. %s mette da parte quello che stai scrivendo."
+"Draft %[1]s does not exist. There is only %[2]s saved draft. ⟨plural⟩ Draft %[1]s does not exist. There are only %[2]s saved drafts.":
+  one: "Non c'è nessun messaggio %[1]s messo da parte. Solo %[2]s messaggio è messo da parte."
+  other: "Non c'è nessun messaggio %[1]s messo da parte. Solo %[2]s messaggi sono messi da parte."
+"Your current text was saved as a draft.": "Quello che stavi scrivendo è stato messo da parte al suo posto."
+"%[1]s draft · %[2]s closes ⟨plural⟩ %[1]s drafts · %[2]s closes":
+  one: "Messi da parte, %[1]s messaggio · %[2]s chiude"
+  other: "Messi da parte, %[1]s messaggi · %[2]s chiude"
+"The shell that started icebath does not support job control.": "La sospensione nella shell richiede il controllo dei job, e la shell che ha avviato icebath non lo offre."

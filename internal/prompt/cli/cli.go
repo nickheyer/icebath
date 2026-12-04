@@ -32,7 +32,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	size := &cobra.Command{
 		Use:     "prompt-size",
 		GroupID: cli.GroupSessions,
-		Short:   "Show how big the agent's system prompt and tools are",
+		Short:   "Show system prompt and tool definition sizes",
 		Long: "Shows, part by part, how many bytes the system prompt and the tool descriptions take for a session started in this folder. " +
 			"Use prompt-size to see what fills the model's context window before you send anything.",
 		Args: cobra.NoArgs,

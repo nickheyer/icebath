@@ -32,31 +32,31 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Safety, Rows: []status.Row{mode}}}
 	}
-	rows := []status.Row{mode, {Label: "Allowed for good", Value: strs.Count(r.approvals.Count(cfg), "entry")}}
+	rows := []status.Row{mode, {Label: "Saved approvals", Value: strs.Count(r.approvals.Count(cfg), "entry")}}
 	if denied := cfg.GetStringSlice(approvalsconfig.Deny); len(denied) > 0 {
-		rows = append(rows, status.Row{Label: "Blocked always", Value: strs.Count(len(denied), "command pattern")})
+		rows = append(rows, status.Row{Label: "Blocked commands", Value: strs.Count(len(denied), "command pattern")})
 	}
-	unwatched := status.Row{Label: "Where nobody watches"}
+	unwatched := status.Row{Label: "Unattended runs"}
 	for _, place := range []struct{ label, key string }{{"Scheduled jobs", approvalsconfig.CronMode},
 		{"One-off replies", approvalsconfig.SingleQueryMode}, {"Unattended apps", approvalsconfig.UnattendedMode}} {
 		unwatched.Rows = append(unwatched.Rows, status.Row{Label: place.label, Value: status.Chosen(cfg, place.key)})
 	}
-	through := status.Row{Label: "Prompts go through", Value: status.Chosen(cfg, approvalsconfig.Transport)}
+	through := status.Row{Label: "Approval channel", Value: status.Chosen(cfg, approvalsconfig.Transport)}
 	// A channel other than the session says how it asks: beside the session or in its place, the kinds it takes and whether its answers last
 	if name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport))); name != "" && name != approvalsconfig.Builtin {
-		place := "In place of the session"
+		place := "Channel only"
 		if cfg.GetBool(approvalsconfig.TransportBeside) {
-			place = "Beside the session, the first answer taken"
+			place = "Channel and session; first response wins"
 		}
-		lasts := "Once and deny alone"
+		lasts := "Allow once or deny"
 		if cfg.GetBool(approvalsconfig.TransportLasting) {
-			lasts = "May last for the session or for good"
+			lasts = "Session and permanent approvals allowed"
 		}
-		takes := "Nothing, every approval is asked in the session"
+		takes := "None; all requests stay in the session"
 		if kinds := cfg.GetStringSlice(approvalsconfig.TransportKinds); len(kinds) > 0 {
 			takes = strs.Capital(strs.And(kinds))
 		}
-		through.Rows = []status.Row{{Label: "Asks", Value: place}, {Label: "Takes", Value: takes}, {Label: "Answers", Value: lasts}}
+		through.Rows = []status.Row{{Label: "Delivery", Value: place}, {Label: "Request types", Value: takes}, {Label: "Approval scope", Value: lasts}}
 	}
 	rows = append(rows, unwatched, through)
 	return []status.Section{{Name: status.Safety, Rows: rows}}

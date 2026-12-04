@@ -59,7 +59,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List every tool and whether it is on",
+		Short: "List tools and their enabled status",
 		Long:  "Lists every tool of the agent under its group: its name, whether it is on, and what it lacks when it is on and can't run.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -10,12 +10,12 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Perplexity",
-		About:  "Ranked web results with the parts of pages that matter",
+		About:  "Ranked search results with relevant page excerpts",
 		Order:  60,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Perplexity API key.", Help: "Get one at perplexity.ai/account/api.", Default: "",
 				Env: []string{"PERPLEXITY_API_KEY"}, Secret: true},
-			{Key: BaseURL, Title: "Address", About: "The address of the Perplexity API.", Help: "Change the address only to go through a proxy.",
+			{Key: BaseURL, Title: "Address", About: "Perplexity API base URL.", Help: "Override only when using a proxy.",
 				Default: DefaultBaseURL, Env: []string{"PERPLEXITY_BASE_URL"}, Advanced: true},
 		},
 	}})

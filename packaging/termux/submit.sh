@@ -1,8 +1,5 @@
 #!/bin/sh
-# Proposes the Termux package of a release to termux/termux-packages from the fork nickheyer/termux-packages: the rendered recipe as a new
-# package, or the recipe termux-packages keeps moved to the version when it is older (Termux's update bot usually moves it first, and then
-# there is nothing to do), in one commit on a branch of the version made from the synced master, with its pull request; open pull requests
-# of the package it replaces are closed. Each step looks first, so a run repeated after a failure finishes what the last one began
+# Proposes the Termux package of a release to termux/termux-packages
 set -eu
 [ $# -eq 1 ] || { printf 'usage: submit.sh <recipe dir>\n' >&2; exit 2; }
 dir=$1
@@ -92,6 +89,18 @@ case $code in
         title="bump(main/icebath): $version"
         ;;
     404)
+        # dont propose to termux twice for same package
+        call GET /user
+        [ "$code" = 200 ] || refuse GET /user
+        login=$(jq -r '.login' "$body")
+        query=$(printf 'repo:%s is:pr is:unmerged author:%s in:title main/icebath' "$upstream" "$login" | jq -sRr '@uri')
+        call GET "/search/issues?q=$query&sort=created&order=desc&per_page=100"
+        [ "$code" = 200 ] || refuse GET /search/issues
+        asked=$(jq -r '.items[0] | select(.) | "\(.html_url) (\(.state))"' "$body")
+        if [ -n "$asked" ]; then
+            printf 'submit: icebath is proposed to %s already in %s, nothing to submit\n' "$upstream" "$asked"
+            exit 0
+        fi
         cp "$dir/build.sh" "$work/recipe"
         title='addpkg(main/icebath): A tiling agentic harness and netrunner toolkit'
         ;;

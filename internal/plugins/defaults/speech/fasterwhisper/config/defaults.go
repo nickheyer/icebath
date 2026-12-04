@@ -6,26 +6,26 @@ import (
 )
 
 func Register(cfg *config.Config) {
-	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.STT, Title: "Local Whisper", About: "Free, private speech to text that runs on this computer",
+	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.STT, Title: "Local Whisper", About: "Local, private speech recognition",
 		Order: 10, Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "The size of the model that runs on this computer.",
-				Help: "One of base, tiny, small, medium, large-v3 or turbo. Local command uses this model too.", Default: DefaultModel},
-			{Key: Language, Title: "Language", About: "The language of what you say.", Help: "Local command uses this language too.",
+			{Key: Model, Title: "Model", About: "Local Whisper model size.",
+				Help: "Choose base, tiny, small, medium, large-v3, or turbo. Also used by Local command.", Default: DefaultModel},
+			{Key: Language, Title: "Language", About: "Spoken language for transcription.", Help: "Also used by Local command.",
 				Default: "", Empty: true, Follows: speechconfig.Language},
-			{Key: InitialPrompt, Title: "Hint", About: "Names and terms that help Local Whisper spell them right.", Default: "",
+			{Key: InitialPrompt, Title: "Hint", About: "Names and terminology to improve transcription accuracy.", Default: "",
 				Empty: true, Follows: speechconfig.Prompt},
-			{Key: VAD, Title: "Skip silence", About: "Find the speech and skip silent parts before recognition.", Default: true, Advanced: true},
-			{Key: VADMinSilence, Title: "Pause", About: "How long a pause must last to count as a break in speech.", Default: 500, Counts: "milliseconds",
+			{Key: VAD, Title: "Skip silence", About: "Detect and skip silence before transcription.", Default: true, Advanced: true},
+			{Key: VADMinSilence, Title: "Silence threshold", About: "Minimum silence duration between speech segments.", Default: 500, Counts: "milliseconds",
 				Advanced: true},
-			{Key: Device, Title: "Device", About: "The part of this computer that recognition runs on.", Help: "auto picks the graphics card when it works.",
+			{Key: Device, Title: "Device", About: "Device for speech recognition.", Help: "auto selects a supported GPU when available.",
 				Default: "auto", Advanced: true},
-			{Key: ComputeType, Title: "Precision", About: "The number format recognition computes in.", Help: "auto picks one for the device.",
+			{Key: ComputeType, Title: "Precision", About: "Numeric precision for speech recognition.", Help: "auto chooses based on the device.",
 				Default: "auto", Advanced: true},
-			{Key: NoSpeech, Title: "No-speech", About: "The chance of no speech above which a clip counts as silence.",
+			{Key: NoSpeech, Title: "Silence probability", About: "No-speech probability above which a clip is treated as silence.",
 				Default: 0.6, Counts: config.Share, Least: config.Num(0), Most: config.Num(1), Advanced: true},
-			{Key: Logprob, Title: "Confidence", About: "The average confidence below which text is tried again and a silent piece dropped.",
+			{Key: Logprob, Title: "Confidence", About: "Average confidence threshold for retrying transcription and dropping silent segments.",
 				Default: -1.0, Most: config.Num(0), Advanced: true},
-			{Key: UnloadIdle, Title: "Idle", About: "How long the model may sit unused before it is freed.", Default: 0, Empty: true,
+			{Key: UnloadIdle, Title: "Idle timeout", About: "Unload the model after this much inactivity.", Default: 0, Empty: true,
 				Counts: "seconds", Least: config.Num(1), Advanced: true},
 		}}})
 }

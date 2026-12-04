@@ -26,9 +26,9 @@ var decoding sync.Mutex
 
 // What a picture could not be decoded for
 var (
-	errFormat  = errors.New("These bytes are no image icebath draws: PNG, JPEG, GIF, WebP, BMP, TIFF or ICO.")
+	errFormat  = errors.New("Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP, TIFF or ICO.")
 	errEmpty   = errors.New("The image has no pixels.")
-	errTooBig  = errors.New("The image is larger than the 40 megapixels a picture is drawn from.")
+	errTooBig  = errors.New("The image exceeds the 40-megapixel limit.")
 	errNoIcon  = errors.New("The icon file holds no picture.")
 	errIconCut = errors.New("The icon file is cut short.")
 )

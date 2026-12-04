@@ -67,7 +67,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAbilities,
 		Order:   64,
 		Title:   "Spotify",
-		Short:   "Sign in to Spotify and control what plays",
+		Short:   "Connect Spotify and control playback",
 		Slash:   []string{"spotify"},
 		Usage:   "[@profile] [signin|play|pause|next|previous|volume|devices|search ...]",
 		Actions: spotifyKeys,
@@ -313,7 +313,7 @@ func (p *page) detail(r row, cut bool) []string {
 			lines = append(lines, render.Warm("Lacks what the tools use: "+strings.Join(missing, ", ")+". Enter signs in again to ask for it.", t))
 		}
 		if !p.status.GetRenews() {
-			lines = append(lines, render.Warm("The sign-in does not renew by itself.", t))
+			lines = append(lines, render.Warm("Sign-in cannot renew automatically.", t))
 		}
 		return append(lines, render.Dim("Enter signs in again; the remove key signs out.", t))
 	case rowPlaying:
@@ -343,7 +343,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case rowSetting:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of Spotify that few people change."}
+	return nil
 }
 
 // Buttons for the row in hand
@@ -354,7 +354,7 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	switch r := p.rows[i]; r.kind {
 	case rowAccount:
 		if p.signed() {
-			return []wm.Hint{{Action: "hub.use", Label: "sign in again"}, {Action: "hub.remove", Label: "sign out"}}
+			return []wm.Hint{{Action: "hub.use", Label: "reconnect"}, {Action: "hub.remove", Label: "sign out"}}
 		}
 		return []wm.Hint{{Action: "hub.use", Label: "sign in"}}
 	case rowPlaying:

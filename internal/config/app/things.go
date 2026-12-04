@@ -269,7 +269,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 	field := nameField(schema, what, func(typed string) string { return taken(strings.TrimSpace(typed)) })
 	field.Help = "The new name of " + said + "."
 	if schema.GetIgnoreCase() {
-		field.Help += " Names ignore case here, so the same name with other capitals spells it anew."
+		field.Help += " Names are case-insensitive; you can still change the capitalization."
 	}
 	field.Value, field.Select = name, true
 	return s.kit.Ask(s.hub, title, field, "Rename", func(typed string) tea.Cmd { return move(strings.TrimSpace(typed)) })

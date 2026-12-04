@@ -103,38 +103,37 @@ func (c commands) verb(ctx context.Context, verb string, rest []string, chat boo
 	switch verb {
 	case "list", "ls", "show", "status":
 		if len(rest) > 0 {
-			return "", slash.Wrong("services", usage, "list takes nothing after it.")
+			return "", slash.Wrong("services", usage, "list takes no arguments.")
 		}
 		return said(c.server.Health(ctx), c.runner.Services()), nil
 	case runner.VerbUp, runner.VerbDown, runner.VerbOnce, runner.VerbRestart:
 		if len(rest) == 0 || len(rest) > 2 {
-			return "", slash.Wrong("services", usage, verb+" takes the name of a service, and the process of another icebath when it is there.")
+			return "", slash.Wrong("services", usage, verb+" requires a service name and an optional process ID for another icebath instance.")
 		}
 		pid := 0
 		if len(rest) == 2 {
 			given, err := strconv.Atoi(rest[1])
 			if err != nil || given <= 0 {
-				return "", slash.Wrong("services", usage, rest[1]+" is no process. Give the number of the process of the icebath.")
+				return "", slash.Wrong("services", usage, rest[1]+" is not a valid process ID. Enter the icebath process ID.")
 			}
 			pid = given
 		}
 		name := strings.ToLower(rest[0])
 		if chat && verb != runner.VerbUp && c.runner.Carries(name, source) {
-			return "", fmt.Errorf("%s carries this chat, so taking it down or starting it again from here would cut this chat off. Do it "+
-				"in icebath on your computer, with /services.", name)
+			return "", fmt.Errorf("%s handles this chat. Stopping or restarting it would disconnect you. Use /services in the terminal app.", name)
 		}
 		return c.runner.Control(name, verb, pid)
 	case "wait":
 		return c.wait(ctx, rest)
 	}
-	return "", slash.Wrong("services", usage, "/services does not know "+verb+".")
+	return "", slash.Wrong("services", usage, "Unknown /services command: "+verb+".")
 }
 
 // Waits until the services named, or every service of this icebath, are up, ready or down, or the time given passed, and says how
 // they stand then
 func (c commands) wait(ctx context.Context, rest []string) (string, error) {
 	if len(rest) == 0 || !slices.Contains(runner.Untils, strings.ToLower(rest[0])) {
-		return "", slash.Wrong("services", usage, "wait takes what to wait for first: "+strs.Or(runner.Untils)+".")
+		return "", slash.Wrong("services", usage, "Specify the state to wait for: "+strs.Or(runner.Untils)+".")
 	}
 	until := strings.ToLower(rest[0])
 	var names []string

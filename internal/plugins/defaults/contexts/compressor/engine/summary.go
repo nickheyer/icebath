@@ -86,11 +86,11 @@ var (
 	userAsked     = regexp.MustCompile(`(?i)\bUser\s+asked\s*:`)
 	taskSection   = regexp2.MustCompile(`(?ms)^`+regexp.QuoteMeta(contexts.TaskHeading)+`\s*\n.*?(?=^## |\z)`, regexp2.None)
 	replyPointer  = regexp.MustCompile(`(?s)\A(?:\[Triggering message id: [^\n]*\]\n\n)?\[Replying to(?: your previous message)?: ".*?"\]\n\n`)
-	refusalOpener = regexp2.MustCompile(`(?i)^\s*(?:(?:sorry|i(?:['’]m| am)\s+sorry|i\s+apologi[sz]e|as\s+an\s+ai)`+
+	refusalOpener = regexp2.MustCompile(`(?i)^\s*(?:(?:sorry|i(?:['']m| am)\s+sorry|i\s+apologi[sz]e|as\s+an\s+ai)`+
 		`\s*[,;:]?\s*(?:but\s+)?)?(?:i|we)\s+`+
-		`(?:can(?:\s*not|['’]t)|could\s*not|couldn['’]t|won['’]t|will\s+not|must\s+decline|`+
+		`(?:can(?:\s*not|['']t)|could\s*not|couldn['']t|won['']t|will\s+not|must\s+decline|`+
 		`refuse\s+to|am\s+unable\s+to|am\s+not\s+able\s+to)\b`+
-		`|^\s*(?:i['’]?m|i\s+am)\s+(?:unable|not\s+able)\b`, regexp2.None)
+		`|^\s*(?:i['']?m|i\s+am)\s+(?:unable|not\s+able)\b`, regexp2.None)
 )
 
 // Patterns of the exact identifiers the anchor index lists, each with the most it keeps

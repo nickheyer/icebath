@@ -11,7 +11,7 @@ func Register(cfg *config.Config, profiles func() []config.Option) {
 		Group:  config.GroupApp,
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: Start, Title: "Opens with", About: "Which profile a new icebath terminal opens with.", Default: "default", Options: profiles,
+			{Key: Start, Title: "Default profile", About: "Default profile for new terminals.", Default: "default", Options: profiles,
 				Custom: true},
 		},
 	}})

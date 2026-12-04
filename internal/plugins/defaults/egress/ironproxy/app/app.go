@@ -174,9 +174,9 @@ func (p *page) open() tea.Cmd {
 			}
 			switch r := shown[i]; {
 			case r.hide && p.on():
-				return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+				return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 			case r.hide:
-				return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+				return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 			case r.start:
 				return []wm.Hint{{Action: "hub.use", Label: "start"}}
 			case r.stop:
@@ -190,9 +190,9 @@ func (p *page) open() tea.Cmd {
 			case r.again, r.rotate:
 				return []wm.Hint{{Action: "hub.use", Label: "set up"}}
 			case r.starts && p.stays:
-				return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+				return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 			case r.starts:
-				return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+				return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 			case r.tokens, r.advanced:
 				return []wm.Hint{{Action: "hub.use", Label: "open"}}
 			}
@@ -377,7 +377,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of the key proxy that few people change."}
+	return nil
 }
 
 // Reads how the proxy stands and the options, then draws the page again and runs said

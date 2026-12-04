@@ -9,12 +9,12 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Shell commands",
-		About:  "The icebath command and completions in your shells",
+		About:  "Shell integration and tab completion",
 		Group:  config.GroupApp,
 		Order:  63,
 		Settings: []config.Setting{
-			{Key: Completions, Title: "Completions", About: "Write the tab completions of icebath for each shell you use when it is set up.",
-				Help:    "Bash, zsh, fish and PowerShell then complete the commands, flags and arguments of icebath as you press tab.",
+			{Key: Completions, Title: "Completions", About: "Install tab completion when setting up icebath in your shells.",
+				Help:    "Supports commands, flags, and arguments in Bash, zsh, fish, and PowerShell.",
 				Default: false},
 		},
 	}})

@@ -34,8 +34,8 @@ const Screen = "pairing"
 const peopleContext = "pairing"
 
 var peopleKeys = []keys.Action{
-	{ID: "pairing.approve", Context: peopleContext, Label: "approve", Doc: "Let the stranger in hand in", Default: []string{"a"}},
-	{ID: "pairing.block", Context: peopleContext, Label: "block", Doc: "Never answer the person in hand again", Default: []string{"b"}},
+	{ID: "pairing.approve", Context: peopleContext, Label: "approve", Doc: "Approve the selected access request", Default: []string{"a"}},
+	{ID: "pairing.block", Context: peopleContext, Label: "block", Doc: "Block the selected person", Default: []string{"b"}},
 	{ID: "pairing.code", Context: peopleContext, Label: "code", Doc: "Type a pairing code someone gave you", Default: []string{"c"}},
 }
 
@@ -55,7 +55,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupSafety,
 		Order:   52,
 		Title:   "People",
-		Short:   "Who may write to your chat apps, and the strangers who wait to be let in",
+		Short:   "Manage chat access and pending requests",
 		Slash:   []string{"pairing"},
 		Aliases: []string{"people"},
 		Usage:   "[@profile] [add|<code>]",
@@ -454,8 +454,8 @@ func (p *page) use(r row) tea.Cmd {
 	case r.pairing != nil:
 		return p.kit.PickFrom(p.hub, cmp.Or(r.pairing.GetName(), r.pairing.GetUser()), p.detail(r)[:1], "Open", []tui.Choice{
 			{ID: "approve", Title: "Approve", Detail: "Let them in on " + p.title(r.pairing.GetPlatform())},
-			{ID: "deny", Title: "Deny", Detail: "Drop the request, and they may ask again later"},
-			{ID: "block", Title: "Block", Detail: "Drop the request and never answer them again", Group: "Danger"},
+			{ID: "deny", Title: "Deny", Detail: "Dismiss the request; they can ask again"},
+			{ID: "block", Title: "Block", Detail: "Reject the request and block the sender", Group: "Danger"},
 		}, "", func(choice tui.Choice) tea.Cmd {
 			switch choice.ID {
 			case "approve":
@@ -472,7 +472,7 @@ func (p *page) use(r row) tea.Cmd {
 	case r.person != nil:
 		return p.kit.PickFrom(p.hub, cmp.Or(r.person.GetName(), r.person.GetUser()), p.detail(r)[:1], "Open", []tui.Choice{
 			{ID: "revoke", Title: "Revoke", Detail: "They are a stranger to " + p.title(r.person.GetPlatform()) + " again"},
-			{ID: "block", Title: "Block", Detail: "Never answer them again, whatever lets them in", Group: "Danger"},
+			{ID: "block", Title: "Block", Detail: "Block the sender regardless of other access rules", Group: "Danger"},
 		}, "", func(choice tui.Choice) tea.Cmd {
 			if choice.ID == "revoke" {
 				return p.remove(r)

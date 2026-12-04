@@ -139,9 +139,9 @@ func (p *page) managerPage(name string) tea.Cmd {
 			case r.act == lockRow:
 				return []wm.Hint{{Action: "hub.use", Label: "lock"}}
 			case r.act == turnRow && p.source(name).GetState() == "on":
-				return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+				return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 			case r.act == turnRow:
-				return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+				return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 			case r.setting != nil:
 				return p.options.Hints(r.setting)
 			}
@@ -200,9 +200,9 @@ func (p *page) managerCells(source *vaultv1.Source, r managerRow) []string {
 	case r.act == lockRow:
 		return []string{"Lock", "", ""}
 	case r.act == turnRow && source.GetState() == "on":
-		return []string{"Turn off", "", ""}
+		return []string{"Disable", "", ""}
 	case r.act == turnRow:
-		return []string{"Turn on", "", ""}
+		return []string{"Enable", "", ""}
 	case r.setting != nil:
 		return p.options.Cells(r.setting)
 	}

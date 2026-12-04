@@ -127,7 +127,7 @@ func (s *signing) run(ctx context.Context) {
 		event, err := stream.Receive()
 		switch {
 		case errors.Is(err, io.EOF):
-			finish("", "The sign-in stopped without saying how it ended.")
+			finish("", "Sign-in ended without a result.")
 			return
 		case err != nil:
 			if ctx.Err() == nil {

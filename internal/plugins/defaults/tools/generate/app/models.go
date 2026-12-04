@@ -121,7 +121,7 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 				choices = append(choices, tui.Choice{ID: m.GetId(), Title: cmp.Or(m.GetTitle(), m.GetId()),
 					Detail: strings.Join(filled(append(facts, m.GetStrengths(), m.GetSpeed(), m.GetPrice())...), " · ")})
 			}
-			why := "One this list does not have"
+			why := "Other"
 			switch {
 			case err != nil:
 				why = "The list could not be read. " + strs.Full(tui.Reason(err))

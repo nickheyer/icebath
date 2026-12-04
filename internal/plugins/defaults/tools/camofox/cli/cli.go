@@ -102,7 +102,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	setup.Flags().StringVar(&address, "url", "", "Address of the Camofox server, instead of asking for it")
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "Show your Camofox server and whether it answers",
+		Short: "Show Camofox server status",
 		Long:  "Shows the address of your Camofox server and whether it answers.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

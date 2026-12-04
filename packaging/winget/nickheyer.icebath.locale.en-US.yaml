@@ -35,9 +35,5 @@ Documentations:
     DocumentUrl: https://icebath.app
   - DocumentLabel: Source
     DocumentUrl: https://github.com/nickheyer/icebath/tree/@TAG@
-Icons:
-  - IconUrl: https://raw.githubusercontent.com/nickheyer/icebath/@TAG@/assets/ICE_BATH_SQUARE_LOGO.png
-    IconFileType: png
-    IconSha256: "@ICON_SHA256@"
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

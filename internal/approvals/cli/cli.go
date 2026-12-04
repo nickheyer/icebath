@@ -42,7 +42,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "approvals",
 		GroupID: cli.GroupSafety,
-		Short:   "Choose the commands that run without asking",
+		Short:   "Manage commands allowed without approval",
 		Long: "The agent asks before it runs a risky command, unless the command runs without asking. list shows what runs without asking, " +
 			"allow and remove change it, and mode sets when the agent asks. suggest proposes commands from the ones you approved before. test " +
 			"shows what would happen to a command, without running it.",
@@ -260,7 +260,7 @@ func test(service approvalsv1connect.ApprovalsServiceClient) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "test [--env-type TYPE] [--json] -- <command...>",
-		Short: "Show whether a command would run, ask first or be refused",
+		Short: "Check whether a command is allowed, needs approval or is blocked",
 		Long: "Shows what the approval rules decide for a command, without running it. Put the command after --. The exit status gives the " +
 			"answer: 0 means it runs, 2 means the agent asks first and 3 means it is refused.",
 		Example: "  icebath approvals test -- rm -rf build\n  icebath approvals test --json -- git push --force",

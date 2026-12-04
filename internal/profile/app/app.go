@@ -70,7 +70,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				return p.open(strings.TrimSpace(target))
 			},
 			Pages: func(kit *tui.Kit, _ string) []tui.Page {
-				pages := []tui.Page{{Title: "Add a profile", About: "Make a profile, import one from a file, or install a ready-made one",
+				pages := []tui.Page{{Title: "Add a profile", About: "Create, import or install a profile",
 					Words: "new create import install distribution", Argument: atAdd}}
 				listed, err := service.List(kit.Env.Ctx, &profilev1.ListRequest{})
 				if err != nil {
@@ -85,7 +85,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		},
 		{
 			ID:    Screen + ".command",
-			Short: "Switch the profile this terminal uses; /profile switches the profile of one session",
+			Short: "Switch the terminal profile; use /profile for a single session",
 			Slash: []string{"profiles"},
 			Usage: "[name]",
 			// The profiles /profiles switches to, as its line is completed, each by its name with what a person calls it
@@ -153,7 +153,7 @@ func state(row *profilev1.Profile) string {
 	case row.GetWindows() > 0:
 		return strs.Count(int(row.GetWindows()), "terminal")
 	case row.GetSticky():
-		return "Opens with it"
+		return "Startup profile"
 	}
 	return ""
 }
@@ -197,9 +197,9 @@ func (p *profiles) open(target string) tea.Cmd {
 				return p.details(row)
 			}
 			if p.extra(i) == rowDescribeAll {
-				return []string{"The helper model writes what each profile is for, from its skills and model. Descriptions you wrote stay."}
+				return []string{"Generate missing profile descriptions from their skills and models. Keep descriptions you wrote."}
 			}
-			return []string{"Make a profile, import one from a file, or install a ready-made one."}
+			return []string{"Create, import or install a profile."}
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
@@ -465,7 +465,7 @@ func (p *profiles) startup(row *profilev1.Profile) tea.Cmd {
 	name := row.GetName()
 	switch {
 	case row.GetSticky() && row.GetDefault():
-		return p.hub.Say("New terminals open with the default profile while no other profile is set to.", cards.NoteInfo)
+		return p.hub.Say("New terminals use the default profile unless another startup profile is selected.", cards.NoteInfo)
 	case row.GetSticky():
 		name = profile.Default
 	}

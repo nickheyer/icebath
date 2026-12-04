@@ -317,7 +317,7 @@ func groupWords(field *configv1.Setting, value string) string {
 // Field a new entry of a table is named in, under what its table calls a name. A name that can't be one part of a key is refused first, then
 // check refuses a name the table holds already
 func nameField(schema *configv1.Entry, what string, check func(typed string) string) cards.Field {
-	return cards.Field{ID: "name", Label: cmp.Or(schema.GetName(), strs.Capital(what)+" name"), Help: "The name of the new " + what + ".", Required: true,
+	return cards.Field{ID: "name", Label: cmp.Or(schema.GetName(), strs.Capital(what)+" name"), Required: true,
 		Check: func(typed string) string {
 			if err := config.KeyName(typed); err != nil {
 				return err.Error()

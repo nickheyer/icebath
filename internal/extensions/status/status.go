@@ -71,14 +71,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			trusted = append(trusted, kind.Noun)
 		}
 		if len(trusted) > 0 {
-			item.Rows = append(item.Rows, status.Row{Label: "Trusted as", Value: strs.Capital(strs.And(trusted))})
+			item.Rows = append(item.Rows, status.Row{Label: "Trust grants", Value: strs.Capital(strs.And(trusted))})
 		}
 		var asks []string
 		for _, answer := range r.extensions.Granted(extension.Manifest) {
 			asks = append(asks, answer.Noun)
 		}
 		if len(asks) > 0 {
-			asked := status.Row{Label: "Asks icebath for", Value: strs.Capital(strs.And(asks))}
+			asked := status.Row{Label: "Required permissions", Value: strs.Capital(strs.And(asks))}
 			if extension.On {
 				for _, lack := range r.extensions.Lacking(ask.Config, extension) {
 					asked.Mark = status.Warn

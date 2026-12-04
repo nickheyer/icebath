@@ -26,24 +26,24 @@ import (
 const spawnContext = "agent.spawntree"
 
 var spawnKeys = []keys.Action{
-	{ID: "agent.spawntree.tail", Context: spawnContext, Label: "follow", Doc: "Follow what the highlighted subagent does as it happens", Default: []string{"enter", "t"}},
-	{ID: "agent.spawntree.open", Context: spawnContext, Label: "open", Doc: "Open the session of the highlighted subagent in a window", Default: []string{"o"}},
-	{ID: "agent.spawntree.detail", Context: spawnContext, Label: "details", Doc: "Show everything known about the highlighted subagent", Default: []string{"d"}},
-	{ID: "agent.spawntree.steer", Context: spawnContext, Label: "steer", Doc: "Send the highlighted subagent a note it reads at its next step", Default: []string{"e"}},
-	{ID: "agent.spawntree.kill", Context: spawnContext, Label: "stop", Doc: "Stop the highlighted subagent", Default: []string{"x"}},
-	{ID: "agent.spawntree.subtree", Context: spawnContext, Label: "stop all", Doc: "Stop the highlighted subagent and every subagent under it", Default: []string{"X"}},
-	{ID: "agent.spawntree.pause", Context: spawnContext, Label: "pause", Doc: "Hold new subagents back, or let them start again", Default: []string{"p"}},
-	{ID: "agent.spawntree.sort", Context: spawnContext, Label: "sort", Doc: "Sort the subagents by start, status, time or tool calls", Default: []string{"s"}},
-	{ID: "agent.spawntree.filter", Context: spawnContext, Label: "filter", Doc: "Show all subagents, or only the working, the failed or those with none under them", Default: []string{"f"}},
-	{ID: "agent.spawntree.older", Context: spawnContext, Label: "older reply", Doc: "Show the subagents of the reply before", Default: []string{"["}},
-	{ID: "agent.spawntree.newer", Context: spawnContext, Label: "newer reply", Doc: "Show the subagents of the next reply, then of the reply running now", Default: []string{"]"}},
-	{ID: "agent.spawntree.more", Context: spawnContext, Label: "more", Doc: "Show everything you can do with the subagents", Default: []string{"m", "ctrl+o"}},
+	{ID: "agent.spawntree.tail", Context: spawnContext, Label: "follow", Doc: "Follow the selected subagent's live activity", Default: []string{"enter", "t"}},
+	{ID: "agent.spawntree.open", Context: spawnContext, Label: "open", Doc: "Open the selected subagent's session", Default: []string{"o"}},
+	{ID: "agent.spawntree.detail", Context: spawnContext, Label: "details", Doc: "Show the selected subagent's details", Default: []string{"d"}},
+	{ID: "agent.spawntree.steer", Context: spawnContext, Label: "steer", Doc: "Send instructions to the selected subagent for its next step", Default: []string{"e"}},
+	{ID: "agent.spawntree.kill", Context: spawnContext, Label: "stop", Doc: "Stop the selected subagent", Default: []string{"x"}},
+	{ID: "agent.spawntree.subtree", Context: spawnContext, Label: "stop all", Doc: "Stop the selected subagent and its descendants", Default: []string{"X"}},
+	{ID: "agent.spawntree.pause", Context: spawnContext, Label: "pause", Doc: "Pause or resume new subagent launches", Default: []string{"p"}},
+	{ID: "agent.spawntree.sort", Context: spawnContext, Label: "sort", Doc: "Sort by start time, status, duration, or tool calls", Default: []string{"s"}},
+	{ID: "agent.spawntree.filter", Context: spawnContext, Label: "filter", Doc: "Filter by active, failed, or childless subagents", Default: []string{"f"}},
+	{ID: "agent.spawntree.older", Context: spawnContext, Label: "previous", Doc: "Show subagents from the previous reply", Default: []string{"["}},
+	{ID: "agent.spawntree.newer", Context: spawnContext, Label: "next", Doc: "Show subagents from the next or current reply", Default: []string{"]"}},
+	{ID: "agent.spawntree.more", Context: spawnContext, Label: "more", Doc: "Show all subagent actions", Default: []string{"m", "ctrl+o"}},
 }
 
 var (
 	// Ways the tree is sorted and parts of it shown, as the note and the status say them, in the order the keys step through them
 	spawnSorts   = []string{"the order they started", "status", "time, slowest first", "tool calls, most first"}
-	spawnFilters = []string{"all subagents", "only working subagents", "only failed subagents", "only subagents with none under them"}
+	spawnFilters = []string{"all subagents", "only working subagents", "only failed subagents", "subagents without children"}
 	// Order the status sort puts subagents in, those that need a look first
 	spawnRank = map[string]int{"running": 0, "queued": 1, "failed": 2, "error": 2, "timeout": 3, "interrupted": 3, "completed": 4}
 )
@@ -273,7 +273,7 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 			case i < 0:
 				return []wm.Hint{s.pauseHint(), {Action: "agent.spawntree.filter"}, {Action: "agent.spawntree.older"}, more}
 			case fixed || !inFlight(s.nodes[i].agent.GetStatus()):
-				return []wm.Hint{{Action: "agent.spawntree.tail", Label: "read transcript"}, {Action: "agent.spawntree.open"},
+				return []wm.Hint{{Action: "agent.spawntree.tail", Label: "read"}, {Action: "agent.spawntree.open"},
 					{Action: "agent.spawntree.detail"}, {Action: "agent.spawntree.filter"}, more}
 			}
 			return []wm.Hint{{Action: "agent.spawntree.tail"}, {Action: "agent.spawntree.open"}, {Action: "agent.spawntree.steer"},
@@ -362,7 +362,7 @@ func (s *spawnScreen) tick() tea.Cmd {
 // Button that holds new subagents back, or lets them start again
 func (s *spawnScreen) pauseHint() wm.Hint {
 	if s.status.GetPaused() {
-		return wm.Hint{Action: "agent.spawntree.pause", Label: "let start"}
+		return wm.Hint{Action: "agent.spawntree.pause", Label: "resume"}
 	}
 	return wm.Hint{Action: "agent.spawntree.pause"}
 }
@@ -411,7 +411,7 @@ func (s *spawnScreen) more(n *spawnNode) tea.Cmd {
 	if !fixed {
 		pause := deed{"Hold new subagents back", all, "agent.spawntree.pause", "pause", s.pause}
 		if s.status.GetPaused() {
-			pause.title, pause.verb = "Let new subagents start again", "let start"
+			pause.title, pause.verb = "Let new subagents start again", "resume"
 		}
 		deeds = append(deeds, pause)
 	}
@@ -420,7 +420,7 @@ func (s *spawnScreen) more(n *spawnNode) tea.Cmd {
 		deed{"Sort by " + next(spawnSorts, s.sort), all, "agent.spawntree.sort", "sort", s.resort},
 		deed{"Show " + next(spawnFilters, s.filter), all, "agent.spawntree.filter", "show", s.refilter})
 	if s.loaded == nil && s.index < len(s.chat.spawn.trees) {
-		deeds = append(deeds, deed{"Show the subagents of the reply before", all, "agent.spawntree.older", "show", func() tea.Cmd { return s.step(1) }})
+		deeds = append(deeds, deed{"Show subagents from the previous reply", all, "agent.spawntree.older", "show", func() tea.Cmd { return s.step(1) }})
 	}
 	if s.loaded == nil && s.index > 0 {
 		deeds = append(deeds, deed{"Show the subagents of the next reply", all, "agent.spawntree.newer", "show", func() tea.Cmd { return s.step(-1) }})
