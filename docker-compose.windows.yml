@@ -1,10 +1,3 @@
-# icebath as a server on Docker Desktop for Windows, in its image, its settings and data in a volume of Docker's own: databases are not
-# safe on the file share Docker Desktop mounts Windows folders through.
-#
-#   docker compose -f docker-compose.windows.yml up -d
-#
-# The server and the HTTP API answer on this computer alone, at http://127.0.0.1:7433 (ICEBATH_PORT names another port). Put keys the
-# server reads from its environment in a .env file beside this one; docker cp copies files into the volume and out of it.
 name: icebath
 
 services:
@@ -13,7 +6,6 @@ services:
     container_name: icebath
     restart: unless-stopped
     environment:
-      # A published port reaches only an address of the container's network, so the server answers on every address inside it
       ICEBATH_SERVER_ADDRESS: 0.0.0.0:7433
     env_file:
       - path: .env
@@ -22,10 +14,7 @@ services:
       - "127.0.0.1:${ICEBATH_PORT:-7433}:7433"
     volumes:
       - icebath:/opt/data
-      # The Docker terminal starts its sandboxes on Docker Desktop. Whoever reaches this socket controls every container here, so the
-      # server's account joins the group that owns it; take the line out to run commands without the Docker terminal
       - /var/run/docker.sock:/var/run/docker.sock
-    # A stop lets the runs going on finish and the services stop before the container is ended
     stop_grace_period: 60s
 
 volumes:

@@ -23,7 +23,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	in := install.Current()
-	row := status.Row{Label: "Installed with", Value: cmp.Or(in.Said(), string(in.Method))}
+	row := status.Row{Label: "Install method", Value: cmp.Or(in.Said(), string(in.Method))}
 	held, ok := in.Held()
 	// The folder a package manager stamped is inside its package, said once as the package's
 	if in.Tree != "" && (!ok || held.Folder == "") {
@@ -48,7 +48,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Rows = append(row.Rows, status.Row{Label: "Folder", Value: held.Folder})
 	}
 	if held.Version != "" {
-		row.Rows = append(row.Rows, status.Row{Label: "Version it records", Value: held.Version})
+		row.Rows = append(row.Rows, status.Row{Label: "Recorded version", Value: held.Version})
 	}
 	who := "This user"
 	if held.Machine {

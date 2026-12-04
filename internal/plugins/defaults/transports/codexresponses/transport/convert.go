@@ -514,8 +514,8 @@ func afterTools(messages []*sessionsv1.Message) bool {
 var (
 	toolCallLeak = regexp.MustCompile(`(?i)(?:^|[\s>|])to=functions\.[A-Za-z_][\pL\pN_.]*`)
 	shellLeak    = regexp.MustCompile(`(?:^|\n)\s*\{\s*"cmd"\s*:\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"[A-Za-z_][\w-]*"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?))*\s*\}\s*$`)
-	shellLeadIn  = regexp.MustCompile(`(?i)^(?:(?:next|first|then|okay|ok|alright)\b[\s,—–-]*)?(?:sure,\s*)?(?:now\s+)?(?:let\s+me\s+|i(?:'|’)?ll\s+|` +
-		`i\s+will\s+|i(?:'|’)?m\s+|i\s+am\s+)?(?:creat(?:e|ing)|writ(?:e|ing)|runn?(?:ing)?|execut(?:e|ing)|check(?:ing)?|verif(?:y|ying)|updat(?:e|ing)|` +
+	shellLeadIn  = regexp.MustCompile(`(?i)^(?:(?:next|first|then|okay|ok|alright)\b[\s,—–-]*)?(?:sure,\s*)?(?:now\s+)?(?:let\s+me\s+|i(?:'|')?ll\s+|` +
+		`i\s+will\s+|i(?:'|')?m\s+|i\s+am\s+)?(?:creat(?:e|ing)|writ(?:e|ing)|runn?(?:ing)?|execut(?:e|ing)|check(?:ing)?|verif(?:y|ying)|updat(?:e|ing)|` +
 		`install(?:ing)?|edit(?:ing)?|mak(?:e|ing))\b`)
 )
 

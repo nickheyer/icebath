@@ -22,28 +22,28 @@ const overview = "[list|show|log|new|send|stop|continue|retry|discard|approve|de
 	"work|help] …"
 
 // The commands of /rooms, each with what it does, and how to learn what one takes
-const guide = "**/rooms** — rooms where several profiles answer you together.\n" +
+const guide = "**/rooms** — chat with several profiles in one room.\n" +
 	"\n" +
-	"  `list [--all]`              Rooms, the one that changed last first; --all adds the disbanded ones\n" +
-	"  `show <room>`               Its members, the replies going on and what waits on you\n" +
-	"  `log <room> [count]`        Its newest events, as many as the count names\n" +
-	"  `new <name> <profile>…`     Make a room that seats the profiles; peer/profile seats a profile of a peer\n" +
-	"  `send <room> <text>`        Post a message, which the members answer in turn\n" +
-	"  `stop <room>`               Stop the reply that runs, those that wait and every discussion so far\n" +
-	"  `continue <room>`           Let the discussion that paused go on for as many replies again\n" +
-	"  `retry <room> [member]`     Have a reply that was put off tried again, or the replies of a room that stalled\n" +
-	"  `discard <room> <member>`   Let go of a reply that was put off or whose outcome is not known\n" +
-	"  `approve <room> [member]`   Let a member run what it asks to; `deny` refuses it\n" +
-	"  `rename <room> <name>`      Give the room another name\n" +
-	"  `disband <room>`            Disband the room for good\n" +
-	"  `peers [room]`              Your peers, and those the room is shared with\n" +
-	"  `share <room> <peer>`       Share the room with a peer, whose people read it and take part\n" +
-	"  `unshare <room> <peer>`     Stop sharing the room with a peer\n" +
-	"  `replica <room>`            How a room another icebath shares with you is synced, and what waits for it\n" +
-	"  `promote <room> [reason]`   Continue a room another icebath shared with you here, as its host\n" +
-	"  `work <room>`               Who hosted the room, and what each host was doing in it\n" +
+	"  `list [--all]`             List rooms by latest activity; --all includes disbanded rooms\n" +
+	"  `show <room>`              Show members, active replies and pending requests\n" +
+	"  `log <room> [count]`       Show recent events\n" +
+	"  `new <name> <profile>…`    Create a room; use peer/profile for remote members\n" +
+	"  `send <room> <text>`       Send a message for members to answer in turn\n" +
+	"  `stop <room>`              Stop active and queued replies and end current discussions\n" +
+	"  `continue <room>`          Resume a paused discussion for another round of replies\n" +
+	"  `retry <room> [member]`    Retry a deferred reply or a stalled room\n" +
+	"  `discard <room> <member>` Discard a deferred reply or one with an unknown outcome\n" +
+	"  `approve <room> [member]` Approve a member's action; use deny to reject it\n" +
+	"  `rename <room> <name>`     Rename a room\n" +
+	"  `disband <room>`           Permanently disband a room\n" +
+	"  `peers [room]`             List peers and room sharing status\n" +
+	"  `share <room> <peer>`      Let a peer's users read and participate in the room\n" +
+	"  `unshare <room> <peer>`    Stop sharing with a peer\n" +
+	"  `replica <room>`           Show a shared room's sync status and pending work\n" +
+	"  `promote <room> [reason]` Take over hosting a room shared by another icebath\n" +
+	"  `work <room>`              Show hosting history and each host's work\n" +
 	"\n" +
-	"A room is named by its id, or by its name when one room has it. `/rooms help <command>` shows what a command takes."
+	"Identify rooms by ID or a unique name. Use /rooms help <command> for syntax."
 
 // A verb of /rooms: its name and the names it also answers to, what it takes as /rooms help shows it, and what it does
 type verb struct {

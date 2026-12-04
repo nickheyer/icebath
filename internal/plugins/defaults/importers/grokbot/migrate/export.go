@@ -65,7 +65,7 @@ var (
 	tokens = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|` +
 		`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})|(?i:bearer\s+[A-Za-z0-9._~+/-]{20,})`)
 	// Turns the curly quotes a chat writes into the straight ones JSON takes
-	quotes = strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "’", "'")
+	quotes = strings.NewReplacer("“", `"`, "”", `"`, "‘", "'", "'", "'")
 	// Fields of a bot that hold lists, which a split export carries part of in each document
 	lists = []string{"routines", "skills", "apps", "memories", "user_facts"}
 	// Triggers of a routine that runs on a schedule

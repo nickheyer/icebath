@@ -19,7 +19,7 @@ func Register(host *status.Status, sh *shellpath.ShellPath) {
 // profiles and the completions under it in the full report, and what the first start after an install does while it does it
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	found := r.shells.Report(ctx)
-	row := status.Row{Label: "Command", Value: "Not looked at", Mark: status.Plain}
+	row := status.Row{Label: "Command", Value: "Not checked", Mark: status.Plain}
 	var under []status.Row
 	for _, it := range found.Items {
 		if it.Group == shellpath.GroupIcebath && (it.Key == "missing" || it.Key == "found" || it.Key == "other") {

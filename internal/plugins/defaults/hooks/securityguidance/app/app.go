@@ -31,7 +31,7 @@ const Screen = "securityguidance"
 const guidanceContext = "securityguidance"
 
 var guidanceKeys = []keys.Action{
-	{ID: "securityguidance.scan", Context: guidanceContext, Label: "scan a file", Doc: "Look for patterns of dangerous code in a file",
+	{ID: "securityguidance.scan", Context: guidanceContext, Label: "scan", Doc: "Look for patterns of dangerous code in a file",
 		Default: []string{"s"}},
 }
 
@@ -49,7 +49,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupSafety,
 		Order:   40,
 		Title:   "Security guidance",
-		Short:   "Warn the agent of dangerous code it writes",
+		Short:   "Flag dangerous code in agent edits",
 		Slash:   []string{"security-guidance"},
 		Usage:   "[@profile] [status|on|off|mode|rules|rule|scan ...]",
 		Actions: guidanceKeys,
@@ -244,7 +244,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of security guidance that few people change."}
+	return nil
 }
 
 func (p *page) hints(_ *cards.List, i int) []wm.Hint {
@@ -254,9 +254,9 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	}
 	switch r := p.rows[i]; {
 	case r.rule != nil && r.rule.GetOn():
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}, scan}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}, scan}
 	case r.rule != nil:
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}, scan}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}, scan}
 	case r.setting != nil:
 		return append(p.options.Hints(r.setting), scan)
 	}

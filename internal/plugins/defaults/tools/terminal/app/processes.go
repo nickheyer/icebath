@@ -30,7 +30,7 @@ const processesContext = "tui.processes"
 var processKeys = []keys.Action{
 	{ID: "tui.processes.read", Context: processesContext, Label: "read", Doc: "Read the output of the background process", Default: []string{"enter"}},
 	{ID: "tui.processes.kill", Context: processesContext, Label: "kill", Doc: "Kill the background process", Default: []string{"x"}},
-	{ID: "tui.processes.kill.all", Context: processesContext, Label: "kill all", Doc: "Kill the running background processes of the session in hand",
+	{ID: "tui.processes.kill.all", Context: processesContext, Label: "kill all", Doc: "Kill the running background processes of the selected session",
 		Default: []string{"X"}},
 }
 

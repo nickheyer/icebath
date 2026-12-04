@@ -54,7 +54,7 @@ func (o Offer) Said() string {
 	case o.Version == "" && o.Updating != "":
 		return o.Updating
 	case o.Version == "":
-		return "icebath has not looked for a newer version yet."
+		return "Updates have not been checked yet."
 	case o.Updating != "" && o.Moves:
 		return "icebath " + o.Version + " is out. " + o.Updating
 	case o.Moves && o.Back:

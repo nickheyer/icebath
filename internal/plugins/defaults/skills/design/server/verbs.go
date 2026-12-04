@@ -41,16 +41,16 @@ type From struct {
 	Cwd     string
 }
 
-const guide = "/design — the design skill packs: the Elephant-Goldfish Model, Hallmark and Impeccable\n" +
+const guide = "/design — manage Elephant-Goldfish Model, Hallmark and Impeccable skill packs\n" +
 	"\n" +
-	"  status                 Each pack, Impeccable's engine and Hallmark's lint\n" +
-	"  on <pack>, off <pack>  Switch egm, hallmark or impeccable on or off for this profile\n" +
-	"  engine                 Where Impeccable's engine is, or why none can run\n" +
-	"  engine install         Download the engine the skill pins and check it\n" +
+	"  status                 Show pack status, Impeccable's engine and Hallmark lint status\n" +
+	"  on <pack>, off <pack>  Enable or disable egm, hallmark or impeccable for this profile\n" +
+	"  engine                 Show the Impeccable engine location or startup issue\n" +
+	"  engine install         Download and verify the engine version required by the skill\n" +
 	"\n" +
-	"/hallmark-install [--dry-run] [--force] [--remove]  Check Hallmark's themes and references, then switch it on\n" +
-	"/hallmark-install-hook [--global] [--print] [--remove]  Lint what the agent writes against Hallmark\n" +
-	"/impeccable <command> [target]  Run one of Impeccable's commands, such as polish or audit"
+	"/hallmark-install [--dry-run] [--force] [--remove]  Check Hallmark themes and references, then enable it\n" +
+	"/hallmark-install-hook [--global] [--print] [--remove]  Lint agent edits with Hallmark\n" +
+	"/impeccable <command> [target]  Run an Impeccable command, such as polish or audit"
 
 const installUsage = "/hallmark-install [--dry-run] [--force] [--remove]\n" +
 	"  Switches Hallmark on for this profile, after checking every theme and reference.\n" +

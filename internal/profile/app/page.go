@@ -20,7 +20,7 @@ import (
 )
 
 // What the description of a profile is for, under its field
-const describeHelp = "What the profile is for. icebath reads it to pick a profile for a task."
+const describeHelp = "Describe when to use this profile. icebath uses this to match profiles to tasks."
 
 // Rows of a profile's page
 const (
@@ -156,24 +156,24 @@ func (p *profiles) pageCells(row *profilev1.Profile, kind string, t theme.Theme)
 	opens := render.Dim(t.Glyphs.Forward, t)
 	switch kind {
 	case rowSwitch:
-		return []string{"Switch to it", "", ""}
+		return []string{"Switch", "", ""}
 	case rowStartup:
-		return []string{"Opens with it", "", strs.OnOff(row.GetSticky())}
+		return []string{"Startup profile", "", strs.OnOff(row.GetSticky())}
 	case rowDescribe:
 		description := strings.ReplaceAll(strings.TrimSpace(row.GetDescription()), "\n", " ")
 		return []string{"Description", "", description}
 	case rowWrite:
-		return []string{"Write one for me", "", ""}
+		return []string{"Generate", "", ""}
 	case rowRename:
 		return []string{"Rename", "", ""}
 	case rowExport:
-		return []string{"Export to a file", opens, ""}
+		return []string{"Export", opens, ""}
 	case rowShell:
 		return []string{"Shell command", "", strs.OnOff(p.aliases[row.GetName()] != "")}
 	case rowBundled:
 		return []string{"Bundled skills", "", strs.OnOff(row.GetBundled())}
 	case rowSync:
-		return []string{"Keep syncing imports", "", strs.OnOff(row.GetSyncImports())}
+		return []string{"Sync imports", "", strs.OnOff(row.GetSyncImports())}
 	case rowDetails:
 		return []string{"Details", "", render.Dim(fsx.Tilde(row.GetPath()), t)}
 	case rowDist:
@@ -194,7 +194,7 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 	case rowStartup:
 		return []string{"New terminals open with " + name + " when nothing picks another. Open terminals keep their profile."}
 	case rowDescribe:
-		lines := []string{"What the profile is for, which icebath reads to pick a profile for a task."}
+		lines := []string{"Describe when to use this profile. icebath uses this to match profiles to tasks."}
 		if row.GetDescription() != "" && row.GetDescriptionAuto() {
 			lines = append(lines, render.Dim("The helper model wrote it.", t))
 		}
@@ -203,22 +203,22 @@ func (p *profiles) pageDetail(row *profilev1.Profile, kind string) []string {
 		return []string{"The helper model reads the skills and settings of " + name + " and writes what it is for."}
 	case rowRename:
 		if row.GetDefault() {
-			return []string{"Give the default profile a name to show, or take it away. Its folder keeps the name default."}
+			return []string{"Set or clear the default profile's display name. Its folder remains default."}
 		}
-		return []string{"Its sessions and shell command follow the new name. Sessions running on it in any terminal stop while it is renamed."}
+		return []string{"Renames its sessions and shell command too. Active sessions stop during the rename."}
 	case rowExport:
-		return []string{"Save its settings, skills and look to a file you can share. Keys and sessions stay out.", render.Dim("Also /export "+name, t)}
+		return []string{"Export settings, skills and appearance. Keys and sessions are excluded.", render.Dim("Also /export "+name, t)}
 	case rowShell:
 		return []string{"A command named " + name + " that opens icebath on this profile."}
 	case rowBundled:
-		return []string{"Give it every skill that comes with icebath, kept up to date, rather than only the essential ones.",
+		return []string{"Install and update all bundled skills, including optional ones.",
 			render.Dim("Takes effect after icebath restarts", t)}
 	case rowSync:
-		return []string{"Keep pulling what the profile in use imports from other agents."}
+		return []string{"Keep imported settings synced with other agents."}
 	case rowDetails:
 		return p.facts(row)
 	case rowDist:
-		return []string{"Its version, what it needs and where it came from."}
+		return []string{"Version, requirements and source."}
 	case rowUpdate:
 		return []string{"Get " + row.GetDistribution() + " again from where it came from. Your sessions, memories and keys stay, and your settings " +
 			"too unless you take its own."}
@@ -295,9 +295,9 @@ func (p *profiles) pageHints(row *profilev1.Profile, kind string) []wm.Hint {
 // What enter does on a switch that is on or off
 func turn(on bool) string {
 	if on {
-		return "turn off"
+		return "disable"
 	}
-	return "turn on"
+	return "enable"
 }
 
 // What enter does on a row of a profile's page
@@ -378,7 +378,7 @@ func (p *profiles) describeAuto(l *cards.List, row *profilev1.Profile) tea.Cmd {
 // Renames a profile, the one this terminal uses included, or sets the name the default profile shows; its shell command follows. What
 // failed is said
 func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
-	field := cards.Field{Label: "Profile name", Value: row.GetName(), Select: true, Help: "Lower case letters, digits and dashes.",
+	field := cards.Field{Label: "Profile name", Value: row.GetName(), Select: true, Help: "Lowercase letters, digits and dashes.",
 		Check: func(value string) string {
 			if _, err := profile.Canon(strings.TrimSpace(value)); err != nil {
 				return tui.Reason(err)
@@ -388,7 +388,7 @@ func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 	ask := p.kit.Ask
 	if row.GetDefault() {
 		// The default profile only takes a name to show, and gives it up for an empty one
-		field = cards.Field{Label: "Name shown", Value: row.GetDisplayName(), Select: true, Help: "Its folder keeps its name."}
+		field = cards.Field{Label: "Display name", Value: row.GetDisplayName(), Select: true, Help: "Its folder keeps its name."}
 		ask = p.kit.AskAny
 	}
 	return ask(p.hub, "Rename "+label(row), field, "Rename", func(name string) tea.Cmd {
@@ -459,9 +459,9 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 		return p.hub.Say("This terminal uses "+row.GetName()+", so it can't be deleted. Switch to another profile first.", cards.NoteInfo)
 	}
 	name := row.GetName()
-	what := "Its settings, keys, sessions, skills and files go with it"
+	what := "This deletes its settings, keys, sessions, skills and files"
 	if alias := p.aliases[name]; alias != "" {
-		what += ", and so does the shell command " + alias
+		what += ", plus the shell command " + alias
 	}
 	// Terminals on it the person was told of move to the default profile; more that came meanwhile have the person asked again
 	moving := func(windows int32) string {
@@ -586,7 +586,7 @@ func (p *profiles) askUpdate(row *profilev1.Profile) tea.Cmd {
 	const keep, replace = "keep", "replace"
 	choices := []tui.Choice{
 		{ID: keep, Title: "Keep my settings", Detail: "config.yaml stays as it is"},
-		{ID: replace, Title: "Take its settings", Detail: "The distribution's config.yaml replaces yours"},
+		{ID: replace, Title: "Replace settings", Detail: "The distribution's config.yaml replaces yours"},
 	}
 	intro := []string{"Get " + row.GetDistribution() + " again from where it came from. Its own files are replaced, and your sessions, memories and keys stay."}
 	return p.kit.PickFrom(p.hub, "Update "+row.GetName(), intro, "update", choices, keep, func(choice tui.Choice) tea.Cmd {

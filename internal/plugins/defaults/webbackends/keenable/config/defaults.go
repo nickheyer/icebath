@@ -10,11 +10,11 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Keenable",
-		About:  "Fast search and page reading from Keenable's own index",
+		About:  "Search and page retrieval from the Keenable index",
 		Order:  90,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Keenable API key.",
-				Help: "The free plan works without a key, and a key raises the limits. Get one at keenable.ai.", Default: "",
+				Help: "Free without a key. Get a key at keenable.ai for higher limits.", Default: "",
 				Env: []string{APIKeyEnv}, Secret: true},
 		},
 	}})

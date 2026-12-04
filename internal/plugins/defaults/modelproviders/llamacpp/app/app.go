@@ -143,7 +143,7 @@ func (p *page) open() tea.Cmd {
 			case r.setting != nil:
 				return p.options.Detail(r.setting, p.list.Cut(i, 2))
 			case r.advanced:
-				return []string{"Settings of Local models that few people change."}
+				return nil
 			}
 			return p.rows[i].detail
 		},

@@ -37,11 +37,11 @@ func generalPage(settings configv1connect.ConfigServiceClient) tui.Screen {
 		Group: tui.GroupApp,
 		Order: 15,
 		Title: "General",
-		Short: "Change the keys and time zone of this app",
+		Short: "Change keyboard shortcuts and time zone",
 		Usage: "[@profile] [keys [words to search]]",
 		Area:  config.GeneralKey,
 		Pages: func(kit *tui.Kit, name string) []tui.Page {
-			pages := []tui.Page{{Title: "Shortcuts", About: "The keys that run each action of this app", Words: "keys keybindings record",
+			pages := []tui.Page{{Title: "Shortcuts", About: "Keyboard shortcuts", Words: "keys keybindings record",
 				Argument: atKeys, Keys: []string{appconfig.Keys}}}
 			// Each section folded into General is a part of its page, such as Terminal windows, found by its title
 			listed, err := settings.List(kit.Env.Ctx, &configv1.ListRequest{Profile: name})
@@ -102,7 +102,7 @@ func (g *general) open(target string) tea.Cmd {
 		Key:     generalScreen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"The keys and time zone of this app."} },
+		Intro:   func() []string { return []string{"Keyboard shortcuts and time zone."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			shown = g.rows()
@@ -271,10 +271,10 @@ func (g *general) detail(r generalRow, cut bool) []string {
 	case r.setting != nil:
 		return g.options.Detail(r.setting, cut)
 	case r.keys:
-		return []string{"Every shortcut of this app, under where it works. Enter records a new key for one.",
+		return []string{"Shortcuts grouped by context. Press Enter to change a shortcut.",
 			render.Dim("Also /keys", g.kit.Env.Theme)}
 	}
-	return []string{"Settings of General that few people change."}
+	return nil
 }
 
 // Opens the keyboard shortcuts over the page, searched for the words or on the action they name

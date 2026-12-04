@@ -191,8 +191,8 @@ func (o *onepassword) run(p *secretsapp.Page, f *tui.Flow, request *onepasswordv
 // Asks for a new service account token, kept once 1Password takes it
 func (o *onepassword) token(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	field := cards.Field{Label: "Token", Kind: cards.FieldSecret,
-		Help: tokenHelp + " It takes the place of the one in " + source.GetTokenEnv() + " once 1Password takes it."}
-	return p.Kit.Ask(p.Hub, "Replace the token", field, "Replace", func(token string) tea.Cmd {
+		Help: tokenHelp + " Replaces the token in " + source.GetTokenEnv() + " after 1Password verifies it."}
+	return p.Kit.Ask(p.Hub, "Replace token", field, "Replace", func(token string) tea.Cmd {
 		p.Hub.Busy("Checking the token with 1Password...")
 		return tui.Call(p.Hub, func() (*onepasswordv1.TokenResponse, error) {
 			return o.service.Token(p.Kit.Env.Ctx, &onepasswordv1.TokenRequest{Profile: p.Profile, Token: token, Verify: true})

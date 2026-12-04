@@ -29,12 +29,12 @@ const ServicesScreen = "services"
 const servicesContext = "services"
 
 var serviceKeys = []keys.Action{
-	{ID: "services.up", Context: servicesContext, Label: "up", Doc: "Bring the service in hand up and keep it up", Default: []string{"u"}},
-	{ID: "services.down", Context: servicesContext, Label: "down", Doc: "Take the service in hand down in every icebath of this computer",
+	{ID: "services.up", Context: servicesContext, Label: "up", Doc: "Start the selected service and keep it running", Default: []string{"u"}},
+	{ID: "services.down", Context: servicesContext, Label: "down", Doc: "Stop the selected service across this computer",
 		Default: []string{"d"}},
-	{ID: "services.once", Context: servicesContext, Label: "once", Doc: "Run the service in hand and do not start it again once it ends",
+	{ID: "services.once", Context: servicesContext, Label: "once", Doc: "Run the selected service once",
 		Default: []string{"o"}},
-	{ID: "services.restart", Context: servicesContext, Label: "restart", Doc: "Stop the service in hand and start it again",
+	{ID: "services.restart", Context: servicesContext, Label: "restart", Doc: "Restart the selected service",
 		Default: []string{"r"}},
 }
 
@@ -45,7 +45,7 @@ func servicesScreen(service runnerv1connect.RunnerServiceClient, health serverv1
 		Group:   tui.GroupApp,
 		Order:   66,
 		Title:   "Services",
-		Short:   "See whether icebath is well, and bring what it keeps going up, down or back",
+		Short:   "Check health and manage background services",
 		Slash:   []string{"services"},
 		Actions: serviceKeys,
 		Where:   map[string]string{servicesContext: "the services"},
@@ -157,7 +157,7 @@ func (s *services) open() tea.Cmd {
 			},
 			"services.down": func(l *cards.List, i int) tea.Cmd {
 				row := s.rows[i]
-				l.Confirm(cards.Question{Text: "Take " + row.GetTitle() + " down in every icebath of this computer?", Verb: "Take down"},
+				l.Confirm(cards.Question{Text: "Take " + row.GetTitle() + " down in every icebath of this computer?", Verb: "Stop"},
 					func() tea.Cmd { return s.control(row, runner.VerbDown) })
 				return nil
 			},
@@ -180,7 +180,7 @@ func (s *services) open() tea.Cmd {
 func where(row *runnerv1.Service) string {
 	switch {
 	case !row.GetElsewhere():
-		return "This icebath"
+		return "Installed version"
 	case row.GetServer():
 		return "icebath server, process " + strconv.Itoa(int(row.GetPid()))
 	}

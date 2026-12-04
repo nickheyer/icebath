@@ -27,11 +27,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	cfg := ask.Config
-	row := status.Row{Label: "Long sessions", Value: "No engine keeps them within the limit", Mark: status.Bad}
+	row := status.Row{Label: "Context management", Value: "No context engine available", Mark: status.Bad}
 	if kind, named := r.contexts.Selected(cfg); kind.Name != "" {
-		row = status.Row{Label: "Long sessions", Value: "Kept within the limit by " + kind.Title, Mark: status.Good}
+		row = status.Row{Label: "Context management", Value: "Managed by " + kind.Title, Mark: status.Good}
 		if !named {
-			row.Notes = []string{"The settings name an engine this icebath does not have, so " + kind.Title + " does it."}
+			row.Notes = []string{"The configured context engine is unavailable; using " + kind.Title + "."}
 			row.Mark = status.Warn
 		}
 	}
@@ -51,13 +51,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 // How the memory this process no longer uses goes back to the system: whether it does, how often it went and how much, and when last
 func (r report) trims(cfg *config.Config) status.Row {
 	if !cfg.GetBool(contextsconfig.TrimEnabled) {
-		return status.Row{Label: "Memory given back", Value: "Off", Mark: status.Off,
-			Notes: []string{"The memory sessions let go of goes back to the system only as Go gives it back on its own."}}
+		return status.Row{Label: "Memory release", Value: "Off", Mark: status.Off,
+			Notes: []string{"Go controls when unused session memory returns to the operating system."}}
 	}
 	done := r.contexts.Trims()
-	row := status.Row{Label: "Memory given back", Value: "Not yet in this process", Mark: status.Good}
+	row := status.Row{Label: "Memory release", Value: "None since startup", Mark: status.Good}
 	if done.Count > 0 {
-		row.Value = strs.Count(done.Count, "time") + ", " + strs.Size(float64(done.Released)) + " in all, last " +
+		row.Value = strs.Count(done.Count, "time") + ", " + strs.Size(float64(done.Released)) + " total; last " +
 			strs.Rounded(time.Since(done.Last)) + " ago as " + done.Reason
 	}
 	return row

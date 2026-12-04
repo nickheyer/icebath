@@ -177,7 +177,7 @@ func (s *screen) repairOfficial(l *cards.List) tea.Cmd {
 	choices := []tui.Choice{
 		{ID: "record", Title: "Record them", Detail: "The official skills in this profile count as installed from the skill hub, so its updates reach them",
 			Verb: "Record"},
-		{ID: "restore", Title: "Restore official copies", Detail: "Installs every official skill as it ships, after a question", Verb: "Put in place"},
+		{ID: "restore", Title: "Restore official copies", Detail: "Installs every official skill as it ships, after a question", Verb: "Restore"},
 	}
 	intro := []string{"What to do with the official skills of this profile."}
 	return s.kit.PickFrom(s.hub, "Repair official skills", intro, "repair", choices, "", func(choice tui.Choice) tea.Cmd {
@@ -185,7 +185,7 @@ func (s *screen) repairOfficial(l *cards.List) tea.Cmd {
 			return s.repair("all", false)
 		}
 		l.Confirm(cards.Question{Text: "Put the official copy of every official skill in place? Those you lack are installed, and copies of them " +
-			"you have move to a backup folder first.", Verb: "Put in place"}, func() tea.Cmd { return s.repair("all", true) })
+			"you have move to a backup folder first.", Verb: "Restore"}, func() tea.Cmd { return s.repair("all", true) })
 		return nil
 	})
 }

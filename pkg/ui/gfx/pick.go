@@ -89,9 +89,9 @@ func (t *Terminal) pickLocked(mode string) Pick {
 	asked := func(p Protocol) string { return "Images are set to " + p.Words() }
 	switch Mode(mode) {
 	case ModeOff:
-		return Pick{Off: true, Why: "Images are set off, so none is drawn."}
+		return Pick{Off: true, Why: "Image display is disabled."}
 	case ModeBlocks:
-		return Pick{Why: "Images are set to text blocks, which every terminal draws."}
+		return Pick{Why: "Images use text blocks, supported by all terminals."}
 	case ModeKitty:
 		for _, p := range []Protocol{KittyCells, KittyPlaced} {
 			if t.drawsLocked(p) {
@@ -120,15 +120,15 @@ func (t *Terminal) pickLocked(mode string) Pick {
 func (t *Terminal) lacksLocked(p Protocol) string {
 	switch {
 	case t.screen:
-		return "runs behind GNU screen, which passes no image on"
+		return "runs in GNU screen, which does not support images"
 	case t.tmux && p != KittyCells && p != KittyPlaced:
-		return "runs behind tmux, which passes on only kitty images drawn in cells"
+		return "runs in tmux, which supports only cell-based kitty images"
 	case t.tmux && !t.traits.placeholders:
-		return "runs behind tmux, which passes on only kitty images drawn in cells, and is not kitty or Ghostty"
+		return "runs in tmux outside kitty or Ghostty, so cell-based kitty images are unavailable"
 	case p != None && t.broken[p]:
-		return "refused three of its images in a row"
+		return "rejected three consecutive images"
 	case !t.probed:
-		return "was not asked what it draws yet"
+		return "has not been checked for image support"
 	case !t.answered:
 		return "has not answered what it draws"
 	}
@@ -138,11 +138,11 @@ func (t *Terminal) lacksLocked(p Protocol) string {
 		return "did not answer the kitty graphics query"
 	case Sixel:
 		if t.sixel && !measured {
-			return "did not say how large its cells are"
+			return "did not report its cell size"
 		}
-		return "did not list sixel among what it draws"
+		return "did not report sixel support"
 	case ITerm:
-		return "is not iTerm2 nor a terminal that takes its images"
+		return "does not support iTerm2 images"
 	}
 	return "answered no way of drawing images"
 }

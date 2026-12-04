@@ -6,16 +6,16 @@ import (
 )
 
 func Register(cfg *config.Config) {
-	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "NeuTTS", About: "Copies a voice from a sample, on this computer",
+	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.TTS, Title: "NeuTTS", About: "Local voice cloning from an audio sample",
 		Order: 110, Settings: []config.Setting{
-			{Key: RefAudio, Title: "Sample", About: "The recording of the voice to copy.", Default: SampleAudio,
+			{Key: RefAudio, Title: "Sample", About: "Reference recording for voice cloning.", Default: SampleAudio,
 				Path: &config.Path{Kind: config.PathFile, Exists: true, InProfile: true}},
-			{Key: RefText, Title: "Transcript", About: "The file that holds the words of the sample recording.", Default: SampleText,
+			{Key: RefText, Title: "Transcript", About: "Transcript file for the reference recording.", Default: SampleText,
 				Path: &config.Path{Kind: config.PathFile, Exists: true, InProfile: true}},
-			{Key: Model, Title: "Model", About: "The NeuTTS model that speaks.", Default: DefaultModel},
-			{Key: Device, Title: "Device", About: "The part of this computer that NeuTTS runs on.", Help: "cpu, cuda or mps.", Default: DefaultDevice,
+			{Key: Model, Title: "Model", About: "NeuTTS speech model.", Default: DefaultModel},
+			{Key: Device, Title: "Device", About: "Device for speech generation.", Help: "Use cpu, cuda, or mps.", Default: DefaultDevice,
 				Advanced: true},
-			{Key: MaxTextLength, Title: "Limit", About: "The most characters one request to NeuTTS takes.", Help: "Longer text is split into several requests.",
+			{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per NeuTTS request.", Help: "Longer text is split into several requests.",
 				Default: DefaultLimit, Counts: "characters", Least: config.Num(1), Advanced: true},
 		}}})
 }

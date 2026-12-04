@@ -57,7 +57,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupApp,
 		Order: 64,
 		Title: "Logs",
-		Short: "Read the logs of icebath: pick one, follow it as it grows, filter it",
+		Short: "Browse, follow and filter logs",
 		Slash: []string{"logs"},
 		Usage: "[list | <log>] [<lines>] [--level <level>] [--component <part>] [--session <id>] [--since <time>] [--search <words>] " +
 			"[--older] [@profile]",

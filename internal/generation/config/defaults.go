@@ -9,28 +9,28 @@ func Register(cfg *config.Config, images, videos func(values *config.Config) []c
 	cfg.Register(config.Sections{{
 		Key:   ImageKey,
 		Title: "Images",
-		About: "Which service makes images for the agent",
+		About: "Image generation services",
 		Group: config.GroupMedia,
 		Order: 10,
 		Settings: []config.Setting{
-			{Key: ImageProvider, Title: "Service", About: "Which service makes images when the agent asks for one.", Default: Auto, OptionsOf: images,
+			{Key: ImageProvider, Title: "Service", About: "Service for generating images.", Default: Auto, OptionsOf: images,
 				Custom: true},
-			{Key: ImageParallel, Title: "Parallel", About: "How many images are made at the same time when the agent asks for several.", Default: 4,
+			{Key: ImageParallel, Title: "Concurrency", About: "Maximum images to generate simultaneously.", Default: 4,
 				Counts: "images", Least: config.Num(MinParallel), Most: config.Num(MaxParallel)},
-			{Key: ImageDebug, Title: "Debug", About: "Record each image request in a JSON file in the logs folder of the profile.", Default: false,
+			{Key: ImageDebug, Title: "Debug", About: "Save image requests as JSON in the profile's logs folder.", Default: false,
 				Env: []string{"IMAGE_TOOLS_DEBUG"}, Advanced: true},
 		},
 	}})
 	cfg.Register(config.Sections{{
 		Key:   VideoKey,
 		Title: "Videos",
-		About: "Which service makes videos for the agent",
+		About: "Video generation services",
 		Group: config.GroupMedia,
 		Order: 20,
 		Settings: []config.Setting{
-			{Key: VideoEnabled, Title: "Videos", About: "Let the agent make videos from text, a still image or reference images.", Default: false,
+			{Key: VideoEnabled, Title: "Videos", About: "Allow video generation from text or images.", Default: false,
 				Custom: true},
-			{Key: VideoProvider, Title: "Service", About: "Which service makes videos when the agent asks for one.", Default: Auto, OptionsOf: videos,
+			{Key: VideoProvider, Title: "Service", About: "Service for generating videos.", Default: Auto, OptionsOf: videos,
 				Custom: true},
 		},
 	}})

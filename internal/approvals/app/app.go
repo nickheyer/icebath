@@ -63,7 +63,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupSafety,
 			Order: 10,
 			Title: "Approvals",
-			Short: "Choose when the agent asks before it runs a command",
+			Short: "Configure command approvals",
 			Usage: "[@profile] [command|kind|suggest|check]",
 			Area:  approvalsconfig.Key,
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -87,7 +87,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		},
 		{
 			ID:    Screen + ".command",
-			Short: "Choose when the agent asks before risky commands",
+			Short: "Configure approval for risky commands",
 			Slash: []string{"approvals"},
 			Usage: "[manual|smart|off] [--session]",
 			Open:  func(kit *tui.Kit, argument string) tea.Cmd { return command(kit, service, argument) },
@@ -354,7 +354,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.act == actCheck:
 		return []string{"See what the rules do with a command, without running it."}
 	}
-	return []string{"Settings of Approvals that few people change."}
+	return nil
 }
 
 // What an entry lets through and what asks about it. An entry that refers to a variable is said as it is written, never as the variable
@@ -396,9 +396,9 @@ func (p *page) hints(r row) []wm.Hint {
 	case r.skip && p.listed.GetLaunched():
 		return []wm.Hint{{Label: "locked"}}
 	case r.skip && p.listed.GetSkipped():
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 	case r.skip:
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case r.entry != nil && r.entry.GetKind() == "kind":
 		return []wm.Hint{{Action: "hub.use", Label: "remove"}, {Action: "hub.add", Label: "allow"}}
 	case r.entry != nil:

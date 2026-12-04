@@ -383,7 +383,7 @@ func (l *lobby) detail(found *roomsv1.Room) []string {
 	status := found.GetStatus()
 	switch {
 	case found.GetDisbanded() != nil:
-		lines = append(lines, render.Dim("Disbanded for good. Its log stays readable for a while.", t))
+		lines = append(lines, render.Dim("Permanently closed. The log remains available temporarily.", t))
 	case status.GetStalled():
 		text := "The members could not be given their replies"
 		if why := strs.Line(status.GetError()); why != "" {

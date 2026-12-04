@@ -30,7 +30,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "browser",
 		GroupID: cli.GroupAbilities,
-		Short:   "Connect the agent to your own browser, or close it",
+		Short:   "Manage access to your browser",
 		Long: "connect lets the agent browse in a browser of yours with remote debugging on, kept for every session until you disconnect. When " +
 			"the agent browses with your own browser profile, icebath copies your sign-ins from that profile. Your browser locks the profile " +
 			"while it runs, so it must be closed first, which close-profile does.",
@@ -41,7 +41,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	var browser string
 	closeProfile := &cobra.Command{
 		Use:   "close-profile",
-		Short: "Close the browser that holds your own profile",
+		Short: "Close the browser using your personal profile",
 		Long: "Closes your browser and every window it has open, so icebath can copy your browser profile. Tabs you have not saved are lost, " +
 			"and close-profile does not ask first. The agent runs it only after you agree. --browser takes one of these names: " +
 			strings.Join(c.browsers, ", ") + ".",

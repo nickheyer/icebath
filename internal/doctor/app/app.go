@@ -31,10 +31,10 @@ const Screen = "doctor"
 const doctorContext = "doctor"
 
 var doctorKeys = []keys.Action{
-	{ID: "doctor.repair", Context: doctorContext, Label: "repair", Doc: "Repair the finding in hand, then check it again", Default: []string{"f"}},
+	{ID: "doctor.repair", Context: doctorContext, Label: "repair", Doc: "Repair the selected issue and recheck", Default: []string{"f"}},
 	{ID: "doctor.repairall", Context: doctorContext, Label: "repair all", Doc: "Repair every finding that can be repaired, then check again",
 		Default: []string{"F"}},
-	{ID: "doctor.dismiss", Context: doctorContext, Label: "dismiss", Doc: "Accept the finding in hand as it is, or count it again",
+	{ID: "doctor.dismiss", Context: doctorContext, Label: "dismiss", Doc: "Dismiss or restore the selected finding",
 		Default: []string{"d"}},
 	{ID: "doctor.live", Context: doctorContext, Label: "live", Doc: "Run the live checks too, which make real calls, or leave them out",
 		Default: []string{"l"}},
@@ -55,7 +55,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   70,
 		Title:   "Doctor",
-		Short:   "Check this install of icebath and repair what is wrong",
+		Short:   "Check this installation and fix problems",
 		Slash:   []string{"doctor"},
 		Usage:   "[fix] [live] [offline] [area or check...] [@profile]",
 		Actions: doctorKeys,
@@ -162,7 +162,7 @@ func (p *page) open(words string) tea.Cmd {
 			case len(p.plan) == 0:
 				return "No check of the doctor matches."
 			}
-			return "Everything checked is fine. " + p.kit.Env.Keys.Display("doctor.fine") + " shows each check."
+			return "All checks passed. " + p.kit.Env.Keys.Display("doctor.fine") + " shows each check."
 		},
 		Free: map[string]bool{"hub.refresh": true, "doctor.repairall": true, "doctor.live": true, "doctor.fine": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -175,7 +175,7 @@ func (p *page) open(words string) tea.Cmd {
 					if wrong(f) {
 						label := "dismiss"
 						if f.GetDismissed() {
-							label = "count again"
+							label = "restore"
 						}
 						hints = append(hints, wm.Hint{Action: "doctor.dismiss", Label: label})
 					}
@@ -200,7 +200,7 @@ func (p *page) open(words string) tea.Cmd {
 			"doctor.repairall": func(*cards.List, int) tea.Cmd {
 				request := p.again()
 				request.Repair = true
-				return p.start(request, "Repairing what can be repaired...")
+				return p.start(request, "Repairing supported issues...")
 			},
 			"doctor.dismiss": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(p.rows) || !wrong(p.rows[i].finding) {
@@ -440,7 +440,7 @@ func (p *page) detail(r row) []string {
 	case r.repair != nil:
 		return append(lines, r.repair.GetSaid())
 	case r.quiet:
-		return append(lines, "The check found nothing to say.")
+		return append(lines, "The check returned no details.")
 	case r.finding == nil:
 		return append(lines, "The check is running.")
 	}

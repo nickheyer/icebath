@@ -38,7 +38,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "verify [path]",
 		GroupID: cli.GroupAbilities,
-		Short:   "Find out how to build and run a project, then try it",
+		Short:   "Detect and run project build and startup commands",
 		Long: "Works out how the project in the folder is set up, built, tested and started, or reads the recipe saved in " +
 			".icebath/environment.json. Then verify runs the bootstrap, build and test steps, starts the app in the background, waits " +
 			"until it answers and stops it again. Use verify to check that a project works before or after the agent changes the project.",

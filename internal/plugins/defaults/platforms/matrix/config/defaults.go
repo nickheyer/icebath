@@ -9,64 +9,61 @@ import (
 )
 
 // What of access Matrix has: rooms with threads, names people call the account by, other bots, and ids written as @name:server
-var Shape = access.Shape{Env: "MATRIX", Groups: true, Mentions: true, Bots: true, ID: "a Matrix id, written as @name:server"}
+var Shape = access.Shape{Env: "MATRIX", Groups: true, Mentions: true, Bots: true, ID: "a Matrix ID in @name:server format"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: Homeserver, Title: "Homeserver", About: "The address of your Matrix homeserver.", Default: "",
+		{Key: Homeserver, Title: "Homeserver", About: "Matrix homeserver URL.", Default: "",
 			Starts: []string{"http://", "https://"}, Env: []string{"MATRIX_HOMESERVER"}},
-		{Key: UserID, Title: "Account", About: "The Matrix id of the account that answers.",
-			Help: "Written as @name:server. An access token tells it, so only a password needs it.", Default: "",
+		{Key: UserID, Title: "Account", About: "Matrix ID for the bot account.",
+			Help: "Use @name:server format. Required for password login; access tokens identify the account automatically.", Default: "",
 			Starts: []string{"@"}, Env: []string{"MATRIX_USER_ID"}},
-		{Key: AccessToken, Title: "Access token", About: "An access token of the account, used in place of the password.",
-			Help: "Use one made for icebath alone. A token copied from another app shares that app's device, which breaks encrypted rooms " +
-				"for both.", Default: "", Secret: true, Env: []string{"MATRIX_ACCESS_TOKEN"}},
-		{Key: Password, Title: "Password", About: "The password of the account, which signs in a device that icebath keeps.",
+		{Key: AccessToken, Title: "Access token", About: "Access token to use instead of a password.",
+			Help: "Use a token created for icebath. Sharing a token with another app also shares its device, breaking encrypted rooms in both apps.", Default: "", Secret: true, Env: []string{"MATRIX_ACCESS_TOKEN"}},
+		{Key: Password, Title: "Password", About: "Account password for signing in to a persistent icebath device.",
 			Default: "", Secret: true, Env: []string{"MATRIX_PASSWORD"}},
-		{Key: DeviceID, Title: "Device", About: "The device the account signs in as, which keeps the keys of encrypted rooms.",
-			Help: "Needed only when the homeserver does not tell it for an access token. With a password, the account signs in on this " +
-				"device.", Default: "", Empty: true, Env: []string{"MATRIX_DEVICE_ID"}, Advanced: true},
+		{Key: DeviceID, Title: "Device", About: "Device ID used to sign in and store room encryption keys.",
+			Help: "For access tokens, required only if the homeserver omits the device ID. Password login uses this device.", Default: "", Empty: true, Env: []string{"MATRIX_DEVICE_ID"}, Advanced: true},
 	}
 	has := gatewayconfig.Has{Reactions: true, ReactionsOn: true, Silent: true, Threads: true, Quotes: true, Tier: gatewayconfig.TierMedium}
 	settings = append(settings, gatewayconfig.Common(Name, "Matrix", has)...)
 	settings = append(settings,
-		config.Setting{Key: DirectThreads, Title: "Threads in direct chats",
-			About:   "Move a talk that begins in a direct chat into a thread made for it.",
-			Help:    "Each such talk keeps to a thread and a session. When named, a message that names the account starts one.",
+		config.Setting{Key: DirectThreads, Title: "Direct message threads",
+			About:   "When to start threads for new direct messages.",
+			Help:    "Each thread gets its own session. Choose When mentioned to start threads only when the account is mentioned.",
 			Default: ThreadsNever, Env: []string{"MATRIX_DM_THREADS"}, Advanced: true, Options: config.Options(
-				config.Option{Value: ThreadsNever, Title: "Never", About: "Direct chats are answered in place"},
-				config.Option{Value: ThreadsNamed, Title: "When named", About: "A message that names the account starts a thread"},
-				config.Option{Value: ThreadsAlways, Title: "Always", About: "Every talk that begins there starts a thread"},
+				config.Option{Value: ThreadsNever, Title: "Never", About: "Reply directly without starting threads"},
+				config.Option{Value: ThreadsNamed, Title: "When mentioned", About: "Start a thread when the account is mentioned"},
+				config.Option{Value: ThreadsAlways, Title: "Always", About: "Start a thread for every new conversation"},
 			)},
-		config.Setting{Key: RecoveryKey, Title: "Recovery key", About: "The recovery key of the account, which verifies this device.",
-			Help: "With it your other devices trust this one and share the keys of encrypted rooms with it. When the account has none, " +
-				"icebath makes one and keeps it here.", Default: "", Secret: true, Env: []string{"MATRIX_RECOVERY_KEY"}},
-		config.Setting{Key: AutoJoin, Title: "Join rooms", About: "Join the rooms that the account is invited to.",
-			Help: "Only invitations of people who may write to the agent are taken up.", Default: false, Env: []string{"MATRIX_AUTO_JOIN"}},
-		config.Setting{Key: RoomMentions, Title: "Room mentions", About: "Let a reply that writes @room call on everyone in the room.",
-			Help: "Turned off, @room in a reply is plain text and calls on nobody.", Default: false,
+		config.Setting{Key: RecoveryKey, Title: "Recovery key", About: "Account recovery key for verifying this device.",
+			Help: "Lets other devices trust this device and share room encryption keys. If the account has no recovery key, icebath creates and saves one here.", Default: "", Secret: true, Env: []string{"MATRIX_RECOVERY_KEY"}},
+		config.Setting{Key: AutoJoin, Title: "Join rooms", About: "Automatically accept room invitations.",
+			Help: "Only accepts invitations from allowed users.", Default: false, Env: []string{"MATRIX_AUTO_JOIN"}},
+		config.Setting{Key: RoomMentions, Title: "Room mentions", About: "Allow @room mentions to notify everyone in the room.",
+			Help: "Disable to display @room as plain text without notifications.", Default: false,
 			Env: []string{"MATRIX_ALLOW_ROOM_MENTIONS"}, Advanced: true},
-		config.Setting{Key: Longest, Title: "Longest message", About: "The most of a reply that one message holds.",
-			Help:    "A longer reply goes in parts. A message of Matrix holds its text twice, plain and formatted, in 64 KB at most.",
+		config.Setting{Key: Longest, Title: "Message size", About: "Maximum size of a single message.",
+			Help:    "Longer replies are split. Matrix limits each message to 64 KB, including both plain and formatted text.",
 			Default: MessageLimit, Counts: config.Bytes, Least: config.Num(500), Most: config.Num(MessageLimit),
 			Env: []string{"MATRIX_MAX_MESSAGE_LENGTH"}, Advanced: true},
-		config.Setting{Key: SkipMissed, Title: "Skip missed messages",
-			About:   "Leave unanswered what was written while icebath was not running.",
-			Help:    "The homeserver keeps what was written while nobody synced. Turned on, none of it is read as the account connects.",
+		config.Setting{Key: SkipMissed, Title: "Discard backlog",
+			About:   "Skip messages received while icebath was offline.",
+			Help:    "The homeserver keeps messages between syncs. Enable to skip them on connection.",
 			Default: false, Env: []string{"MATRIX_SKIP_MISSED"}, Advanced: true},
-		config.Setting{Key: IgnorePatterns, Title: "Ignored senders", About: "Patterns of Matrix ids whose messages are never read.",
-			Help:    "Each is a regular expression matched against a person's whole id.",
+		config.Setting{Key: IgnorePatterns, Title: "Ignored senders", About: "Ignore messages from Matrix IDs matching these patterns.",
+			Help:    "Enter regular expressions that match the full Matrix ID.",
 			Default: []string{}, Empty: true, Entry: &config.Entry{Noun: "pattern"}, Env: []string{"MATRIX_IGNORE_USER_PATTERNS"},
 			Split: config.SplitLines, Advanced: true},
-		config.Setting{Key: ProcessNotices, Title: "Read notices", About: "Read the notices that bots send, as messages of a bot.",
-			Help: "Whether messages of bots are answered is still decided by the settings below.", Default: false,
+		config.Setting{Key: ProcessNotices, Title: "Read notices", About: "Process notices as bot messages.",
+			Help: "Bot message access rules still apply.", Default: false,
 			Env: []string{"MATRIX_PROCESS_NOTICES"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "Matrix",
-		About:    "An account on a Matrix homeserver",
+		About:    "Your Matrix account",
 		Order:    80,
 		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
 	}})

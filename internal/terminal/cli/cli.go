@@ -28,7 +28,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "sandbox",
 		GroupID: cli.GroupAbilities,
-		Short:   "Show where the agent's commands run and how each place stands",
+		Short:   "Show command environments and their status",
 		Long: "Lists the places the agent's commands can run, such as this computer, Docker or SSH, with the one in use marked and, for one " +
 			"that can't run, what was checked and what to do. use chooses a place, and setup gets one ready, as /sandbox does.",
 		Example: "  icebath sandbox\n  icebath sandbox use docker\n  icebath sandbox setup docker",
@@ -38,7 +38,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to act for, instead of the one in use")
 	root.AddCommand(&cobra.Command{
 		Use:     "use <place>",
-		Short:   "Run the agent's commands in a place from the next one on",
+		Short:   "Select the environment for subsequent commands",
 		Example: "  icebath sandbox use local\n  icebath sandbox use ssh",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -60,7 +60,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 	}, &cobra.Command{
 		Use:     "setup <place>",
-		Short:   "Get a place ready before its first command, such as by building its image",
+		Short:   "Prepare a command environment, including its image if needed",
 		Example: "  icebath sandbox setup docker",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

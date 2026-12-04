@@ -206,7 +206,7 @@ func (r *run) stopHere() {
 	}
 	r.doing("Stopping what icebath runs here for " + strs.Count(len(names), "profile"))
 	for _, name := range names {
-		it := Item{Leftover: Leftover{Title: "What icebath runs for the profile " + name, Where: "This icebath", Profile: name}}
+		it := Item{Leftover: Leftover{Title: "What icebath runs for the profile " + name, Where: "Installed version", Profile: name}}
 		if err := r.u.profiles.Registry.Stop(name); err != nil {
 			r.settle(it, Failed, sentence(err))
 			continue

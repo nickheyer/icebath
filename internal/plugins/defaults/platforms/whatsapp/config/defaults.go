@@ -14,44 +14,42 @@ var Shape = access.Shape{Env: "WHATSAPP", Groups: true, Mentions: true, ID: "a p
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: PhoneNumber, Title: "Number", About: "The phone number of the WhatsApp account that is linked.",
-			Help: "With a plus sign and the country code. Once it is set, icebath shows a code to type under Linked devices in " +
-				"WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},
-		{Key: Mode, Title: "Account", About: "Whose account is linked, which decides whose messages are answered.", Default: ModeBot,
+		{Key: PhoneNumber, Title: "Number", About: "Phone number of the WhatsApp account to link.",
+			Help: "Include + and the country code. Enter the code shown by icebath under Linked devices in WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},
+		{Key: Mode, Title: "Account", About: "How to use the linked account.", Default: ModeBot,
 			Env: []string{"WHATSAPP_MODE"}, Options: config.Options(
-				config.Option{Value: ModeBot, Title: "The agent's own", About: "Whoever writes to the number is answered"},
-				config.Option{Value: ModeSelf, Title: "Yours", About: "Only what you write in the chat with yourself"},
+				config.Option{Value: ModeBot, Title: "Bot", About: "Respond to incoming messages"},
+				config.Option{Value: ModeSelf, Title: "Personal", About: "Only respond to your self-chat"},
 			)},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "WhatsApp", gatewayconfig.Has{Reactions: true, Quotes: true,
 		Tier: gatewayconfig.TierMedium})...)
 	settings = append(settings,
-		config.Setting{Key: ReplyPrefix, Title: "Answer heading", About: "A line put before each answer in the chat with yourself.",
-			Help:    "It tells the agent's words from your own, as both come from your account. Write \\n in it to start a new line.",
+		config.Setting{Key: ReplyPrefix, Title: "Reply prefix", About: "Text to prepend to replies in your self-chat.",
+			Help:    "Distinguishes agent replies from your messages. Use \\n for a line break.",
 			Default: DefaultHeading, Empty: true, Env: []string{"WHATSAPP_REPLY_PREFIX"}},
-		config.Setting{Key: Owner, Title: "Your own messages", About: "Hand what you type on the phone of the account to the agent too.",
-			Help: "Only on an account of the agent's own, in direct chats with people who may write to it. The agent reads it marked as " +
-				"yours.", Default: false, Env: []string{"WHATSAPP_FORWARD_OWNER_MESSAGES"}},
-		config.Setting{Key: ReadReceipts, Title: "Read receipts", About: "Mark the messages that the agent takes up as read.",
-			Help: "People then see blue ticks, and a voice message shows as played once the agent heard it.", Default: false,
+		config.Setting{Key: Owner, Title: "Forward own messages", About: "Forward messages you send from the linked phone to the agent.",
+			Help: "Applies in Bot mode to direct chats with allowed users. Messages are marked as yours.", Default: false, Env: []string{"WHATSAPP_FORWARD_OWNER_MESSAGES"}},
+		config.Setting{Key: ReadReceipts, Title: "Read receipts", About: "Mark messages as read when the agent processes them.",
+			Help: "Shows blue ticks for read messages and marks processed voice messages as played.", Default: false,
 			Env: []string{"WHATSAPP_SEND_READ_RECEIPTS"}},
-		config.Setting{Key: Longest, Title: "Longest message", About: "The most characters that one message holds.",
-			Help: "A longer reply goes in parts. WhatsApp takes far longer messages, though they read badly on a phone.", Default: 4096,
+		config.Setting{Key: Longest, Title: "Message length", About: "Maximum characters per message.",
+			Help: "Longer replies are split for easier reading on a phone.", Default: 4096,
 			Counts: "characters", Least: config.Num(256), Most: config.Num(65536), Env: []string{"WHATSAPP_MAX_MESSAGE_LENGTH"},
 			Advanced: true},
-		config.Setting{Key: SendGap, Title: "Send gap", About: "The least time between two messages that the account sends.",
-			Help:    "WhatsApp may shut out an account that sends fast, so the parts of a long reply keep this far apart.",
+		config.Setting{Key: SendGap, Title: "Send delay", About: "Minimum delay between outgoing messages.",
+			Help:    "Spaces out long replies to avoid sending too quickly and triggering account restrictions.",
 			Default: 300 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0),
 			Env: []string{"WHATSAPP_CHUNK_DELAY_MS"}, Advanced: true},
-		config.Setting{Key: SendTimeout, Title: "Send timeout", About: "How long sending one message may take before it counts as failed.",
-			Help: "A message that failed is sent again later. Sending a large file takes longer.", Default: 2 * time.Minute,
+		config.Setting{Key: SendTimeout, Title: "Send timeout", About: "Maximum time to send a message.",
+			Help: "Failed messages are retried later. Large files may need a longer timeout.", Default: 2 * time.Minute,
 			Min: config.Bound(5 * time.Second), Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "WhatsApp",
-		About:    "An account linked as a device",
+		About:    "Your linked WhatsApp account",
 		Order:    40,
 		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
 	}})

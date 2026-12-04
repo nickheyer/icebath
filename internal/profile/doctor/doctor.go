@@ -102,20 +102,15 @@ func worded(key string) (string, string) {
 		return "The ids asked for were not given, as the container started as the account itself", "Start the container as root, the " +
 			"default, so the image gives its account the ids ICEBATH_UID and ICEBATH_GID ask for."
 	case "volume":
-		return "The data volume was not handed to the account of the image", "Mount the volume at a path whose folders belong to root, with " +
-			"no link among them, and start the container as root."
+		return "The container user could not take ownership of the data volume", "Mount the volume under root-owned folders without symlinks, then start the container as root."
 	case "files":
-		return "Some entries of the data volume were left with another owner", "Give them to the account of the image yourself, or take out " +
-			"the files with more than one name that belong to others, then start the container again."
+		return "Some data volume entries still belong to another user", "Change their ownership to the container user, or remove hard-linked files owned by other users. Then restart the container."
 	case "group":
-		return "The account of the image did not join the group of a socket it uses", "Start the container as root, the default, and " +
-			"without --read-only, so /etc/group can change."
+		return "The container user could not join a required socket group", "Start the container as root without --read-only so it can update /etc/group."
 	case "runtime":
-		return "A runtime folder of the account was not used", "Point XDG_RUNTIME_DIR at a folder that is no link and belongs to the " +
-			"account, or that is not there yet, and start the container as root."
+		return "The user runtime folder could not be used", "Set XDG_RUNTIME_DIR to a folder owned by the container user, or a path that does not exist yet. Avoid symlinks and start the container as root."
 	case "prepare":
-		return "Something a feature does as the container starts was not done", "Start the container as root, the default, and without " +
-			"--read-only; the detail says what was not done and why."
+		return "Container startup preparation failed", "Start the container as root without --read-only. See the error details for the failed step."
 	}
 	return "The start in the image went wrong", ""
 }

@@ -59,7 +59,7 @@ type adding struct {
 // written when the last step succeeds
 func (p *providers) add() tea.Cmd {
 	j := newJob(p.kit, p.hub, "Add a provider")
-	p.hub.Busy("Reading the kinds of provider you can add...")
+	p.hub.Busy("Loading provider types...")
 	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
 		return p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
 	}, func(response *providerv1.SpecsResponse) tea.Cmd {
@@ -80,7 +80,7 @@ func (p *providers) add() tea.Cmd {
 // Adds a provider of the kind as a job that starts after its kind, as a list that names one kind asks; every kind is listed when the kind is
 // none icebath knows
 func (p *providers) addOf(kind string) tea.Cmd {
-	p.hub.Busy("Reading the kinds of provider...")
+	p.hub.Busy("Loading provider types...")
 	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
 		return p.service.Specs(p.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: p.profile})
 	}, func(response *providerv1.SpecsResponse) tea.Cmd {
@@ -108,7 +108,7 @@ func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.S
 		Primary: "hub.use",
 		Pick:    true,
 		Bar:     len(specs) > 8,
-		Intro:   func() []string { return []string{"Pick the company or server whose models you want the agent to use."} },
+		Intro:   func() []string { return []string{"Choose a model provider."} },
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		// The kinds never change, so the rows are made once for each look and handed back as the very rows while it stays on, which the list
 		// takes as rows that did not change
@@ -142,7 +142,7 @@ func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.S
 			}
 			return append(lines, p.kindFacts(specs[i])...)
 		},
-		Empty: func() string { return "There is no kind of provider to add." },
+		Empty: func() string { return "No provider types are available." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil
@@ -403,7 +403,7 @@ func (p *providers) key(target Target) tea.Cmd {
 		help = "Get one at " + url + "."
 	}
 	if target.Account != nil && target.Account.GetCredentialOrigin() != providerv1.Origin_ORIGIN_UNSPECIFIED {
-		help += " The key kept now is replaced."
+		help += " Replaces the current key."
 	}
 	field := cards.Field{ID: "key", Label: "API key", Kind: cards.FieldSecret, Help: help, Check: func(value string) string {
 		if strings.TrimSpace(value) == "" {

@@ -66,7 +66,7 @@ func (specs) Specs() []provider.Spec {
 		},
 		Account: []config.Setting{
 			{Key: azurefoundryconfig.AuthMode, Title: "Sign-in method", About: "How this account signs in to Azure Foundry.",
-				Help: "Empty takes the provider's.", Default: "", Empty: true,
+				Help: "Leave empty to use the provider's value.", Default: "", Empty: true,
 				Options: config.Options(modes...)},
 			{Key: azurefoundryconfig.TenantID, Title: "Tenant ID", About: "The ID of the Microsoft Entra tenant that the service principal is in.",
 				Help: "Empty reads AZURE_TENANT_ID.", Default: "", Empty: true},

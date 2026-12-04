@@ -36,7 +36,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "checkpoints",
 		GroupID: cli.GroupSafety,
-		Short:   "See and free the space that checkpoints take",
+		Short:   "View and clean up checkpoint storage",
 		Long: "Before the agent changes files, icebath saves a checkpoint of the folder, which /rollback restores. The checkpoints of every " +
 			"project are kept in one store. Use these commands to see how much space they take and to delete old ones. With no subcommand, " +
 			"checkpoints shows the status.",
@@ -51,7 +51,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		if name == "list" {
 			long = "Another name for status. " + long
 		}
-		command := &cobra.Command{Use: name, Short: "Show how much space checkpoints take, by project", Long: long, Args: cobra.NoArgs,
+		command := &cobra.Command{Use: name, Short: "Show checkpoint storage by project", Long: long, Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error { return status(cmd, service, limit) }}
 		command.Flags().IntVar(&limit, "limit", 20, "Largest number of projects to list")
 		root.AddCommand(command)
@@ -271,7 +271,7 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 	var force bool
 	command := &cobra.Command{
 		Use:   "clear-legacy",
-		Short: "Delete the archives left from the old checkpoint folder",
+		Short: "Delete legacy checkpoint archives",
 		Long: "Deletes only the legacy archives. They hold what the checkpoint folder held before icebath kept all checkpoints in one store. " +
 			"clear-legacy asks first unless you pass --force.",
 		Args: cobra.NoArgs,

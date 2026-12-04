@@ -24,7 +24,7 @@ const nameHelp = "A name for the command: lower case letters, digits, - and _."
 // What is wrong with a name typed for a program before it is sent, empty when it may be one
 func nameCheck(name string) string {
 	if !config.Named(strings.ToLower(strings.TrimSpace(name))) {
-		return "Use only lower case letters, digits, - and _."
+		return "Use only lowercase letters, digits, - and _."
 	}
 	return ""
 }
@@ -197,7 +197,7 @@ func (p *page) programPage(k kind, name string) tea.Cmd {
 			case row.use:
 				return []wm.Hint{{Action: "hub.use", Label: "use"}}
 			case row.field != nil && row.field.GetKind() == configv1.Kind_KIND_TOGGLE:
-				return []wm.Hint{{Action: "hub.use", Label: map[bool]string{true: "turn off", false: "turn on"}[row.field.GetValue() == "true"]}}
+				return []wm.Hint{{Action: "hub.use", Label: map[bool]string{true: "disable", false: "enable"}[row.field.GetValue() == "true"]}}
 			case row.setting != nil:
 				return p.options.Hints(row.setting)
 			case row.rename:

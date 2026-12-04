@@ -37,8 +37,8 @@ func registerJobKeys(km *keys.Map) error {
 			return err
 		}
 	}
-	km.Register(keys.Action{ID: "job.copy", Context: JobContext, Label: "copy", Doc: "Copy what the job made, such as a path", Default: []string{"c"}})
-	km.Register(keys.Action{ID: "job.next", Context: JobContext, Label: "continue", Doc: "Go on with what the job offers once it ended, such as installing what it read",
+	km.Register(keys.Action{ID: "job.copy", Context: JobContext, Label: "copy", Doc: "Copy the result, such as a file path", Default: []string{"c"}})
+	km.Register(keys.Action{ID: "job.next", Context: JobContext, Label: "continue", Doc: "Run the next available action",
 		Default: []string{"enter"}})
 	return nil
 }

@@ -52,7 +52,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				export.Rows = append(export.Rows, status.Row{Label: strs.Capital(signal), Value: target.Shown + " over " + target.Protocol})
 			}
 			queued, dropped := mo.Queued()
-			row := status.Row{Label: "Events waiting", Value: strs.Number(float64(queued)) + ", " + strs.Number(float64(dropped)) + " dropped"}
+			row := status.Row{Label: "Queued events", Value: strs.Number(float64(queued)) + ", " + strs.Number(float64(dropped)) + " dropped"}
 			if dropped > 0 {
 				row.Mark = status.Warn
 			}
@@ -62,9 +62,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	rows := []status.Row{export}
 	if ask.Depth != status.Brief {
 		cfg := mo.Config()
-		scrape := status.Row{Label: "Measures for Prometheus", Value: "Not served", Mark: status.Off}
+		scrape := status.Row{Label: "Prometheus metrics", Value: "Disabled", Mark: status.Off}
 		if cfg.GetBool(monitoringconfig.Scrape) {
-			scrape = status.Row{Label: "Measures for Prometheus", Value: "Served at " + monitoring.ScrapePath + ", " +
+			scrape = status.Row{Label: "Prometheus metrics", Value: "Served at " + monitoring.ScrapePath + ", " +
 				status.Chosen(cfg, monitoringconfig.Access), Mark: status.Good}
 		}
 		rows = append(rows, scrape)

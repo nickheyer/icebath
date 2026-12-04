@@ -54,7 +54,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var asJSON, installedOnly bool
 	statusCmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show how the language servers stand",
+		Short: "Show language server status",
 		Long:  "Shows whether code is checked, how each language server stands, and the folders servers were kept out of.",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return status(cmd, service, asJSON) },
@@ -62,7 +62,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	statusCmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List the language servers icebath knows",
+		Short: "List supported language servers",
 		Long:  "Lists every language server icebath knows and those you added, how each stands and the files it checks.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -98,7 +98,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	all := &cobra.Command{
 		Use:   "install-all",
-		Short: "Install all servers, saying what the others need",
+		Short: "Install available language servers and report missing dependencies",
 		Long: "Installs each language server that is not installed and that icebath can install, then says for every one it could not install " +
 			"what that server needs.",
 		Args: cobra.NoArgs,
@@ -157,7 +157,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var command, fileTypes string
 	add := &cobra.Command{
 		Use:     "add <name> --command <command> --types <file types>",
-		Short:   "Add a language server of your own",
+		Short:   "Add a custom language server",
 		Long:    "Adds a language server that icebath does not know: a name for it, the command that starts it and the file endings it checks.",
 		Example: `  icebath lsp add my-go --command "gopls serve" --types .go,.mod`,
 		Args:    cobra.ExactArgs(1),
@@ -200,7 +200,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	trust := &cobra.Command{
 		Use:   "trust",
-		Short: "Trust the folders servers were kept out of",
+		Short: "Trust folders blocked from language server access",
 		Long: "Trusts the folders language servers were kept out of because they are not trusted. Servers may then run the project's own programs " +
 			"there.",
 		Args: cobra.NoArgs,

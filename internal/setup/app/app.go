@@ -32,12 +32,12 @@ const Screen = "setup"
 const stepsContext = "setup"
 
 var stepKeys = []keys.Action{
-	{ID: "setup.open", Context: stepsContext, Label: "open", Doc: "Open the page of the step in hand", Default: []string{"enter"}},
-	{ID: "setup.skip", Context: stepsContext, Label: "skip", Doc: "Skip the step in hand, or take its skip back", Default: []string{"s"}},
+	{ID: "setup.open", Context: stepsContext, Label: "open", Doc: "Open the selected setup step", Default: []string{"enter"}},
+	{ID: "setup.skip", Context: stepsContext, Label: "skip", Doc: "Skip or restore the selected step", Default: []string{"s"}},
 	{ID: "setup.try", Context: stepsContext, Label: "try", Doc: "Try the selected step",
 		Default: []string{"t"}},
-	{ID: "setup.next", Context: stepsContext, Label: "next", Doc: "Go to the next step that waits", Default: []string{"n"}},
-	{ID: "setup.finish", Context: stepsContext, Label: "finish", Doc: "End the first run, which then opens only when you type /setup",
+	{ID: "setup.next", Context: stepsContext, Label: "next", Doc: "Go to the next unfinished step", Default: []string{"n"}},
+	{ID: "setup.finish", Context: stepsContext, Label: "finish", Doc: "Finish setup; reopen it with /setup",
 		Default: []string{"f"}},
 }
 
@@ -49,10 +49,10 @@ const (
 
 // What each way through the first run is called and what it shows
 var wayWords = map[string][2]string{
-	firstrun.Quick:  {"Quick", "The language, the model and what is on but lacks something"},
-	firstrun.Full:   {"Every step", "Each step in turn, those set up already listed as such"},
-	firstrun.Blank:  {"Blank slate", "What icebath needs, then all but the basics turned off"},
-	firstrun.Import: {"Bring another agent's setup", "What icebath needs, and the setup of another agent program found here"},
+	firstrun.Quick:  {"Quick", "Set your language and model, then finish configuring enabled features"},
+	firstrun.Full:   {"Every step", "Review every setup step, including completed ones"},
+	firstrun.Blank:  {"Blank slate", "Set up the essentials and disable optional features"},
+	firstrun.Import: {"Import", "Set up the essentials and import settings from another agent"},
 }
 
 type screens struct {
@@ -72,11 +72,11 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   5,
 		Title:   "Set up icebath",
-		Short:   "Go through the steps of setting icebath up",
+		Short:   "Set up icebath",
 		Slash:   []string{"setup"},
 		Usage:   "[step|" + strings.Join(firstrun.Ways, "|") + "|" + again + "|" + finish + "]",
 		Actions: stepKeys,
-		Where:   map[string]string{stepsContext: "steps of setting icebath up"},
+		Where:   map[string]string{stepsContext: "setup steps"},
 		Open:    f.show,
 		Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 			setupconfig.Open: func(_ *tui.Kit, value string) tea.Cmd {
@@ -181,7 +181,7 @@ func (f *firstRun) show(kit *tui.Kit, argument string) tea.Cmd {
 				if err != nil {
 					return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
 				}
-				return kit.WM.Toast("The first run is finished. /setup opens it again whenever you like.", wm.Success, wm.DefaultToastTTL)
+				return kit.WM.Toast("Setup complete. Reopen it with /setup.", wm.Success, wm.DefaultToastTTL)
 			}
 		})
 	}
@@ -238,7 +238,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 		Intro:   f.intro,
 		Rows:    f.rows,
 		Detail:  f.detail,
-		Empty:   func() string { return tui.Waiting(f.loaded, f.err, "No feature of this icebath has a step to set up.") },
+		Empty:   func() string { return tui.Waiting(f.loaded, f.err, "No setup steps are available.") },
 		Hints:   f.hints,
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"setup.open":   f.use,
@@ -267,7 +267,7 @@ func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 		if f.plan.Finished || len(f.plan.Left()) == 0 {
 			return nil
 		}
-		return kit.WM.Toast("The first run waits where you left it. /setup goes on.", wm.Info, wm.DefaultToastTTL)
+		return kit.WM.Toast("Progress saved. Continue with /setup.", wm.Info, wm.DefaultToastTTL)
 	})
 	return cmd
 }
@@ -331,7 +331,7 @@ func (f *firstRun) mark(mark, about string, then func() tea.Cmd) tea.Cmd {
 // Ends a first run nothing of which waits any more, saying so
 func (f *firstRun) ended() tea.Cmd {
 	return tea.Batch(f.mark(setup.MarkFinish, "", nil),
-		f.hub.Done("Everything of this way is set up, so the first run is finished. /setup opens it again whenever you like."))
+		f.hub.Done("Setup complete. Reopen it with /setup."))
 }
 
 // Puts the cursor on the step in view
@@ -364,11 +364,11 @@ func (f *firstRun) wayChosen(way string) tea.Cmd {
 
 // Lines above the steps: what the screen is, and how the first run stands
 func (f *firstRun) intro() []string {
-	lines := []string{"Set icebath up one step at a time. Each step opens its own page and comes back here, and nothing is sent anywhere " +
-		"until you choose something there."}
+	lines := []string{"Each step opens a settings page. Nothing is sent " +
+		"until you make a choice there."}
 	switch needs := f.plan.Needs; {
 	case f.plan.Finished:
-		lines = append(lines, "The first run is finished. Change anything here whenever you like.")
+		lines = append(lines, "Setup complete. You can still change these settings.")
 	case len(needs) > 0:
 		var titles []string
 		for _, step := range needs {
@@ -415,13 +415,13 @@ func (f *firstRun) markOf(r firstrun.Row) string {
 
 // How a step stands, in words
 func standing(r firstrun.Row) string {
-	said := map[firstrun.State]string{firstrun.Done: "Set up", firstrun.Gone: "Gone through", firstrun.Skipped: "Skipped",
+	said := map[firstrun.State]string{firstrun.Done: "Set up", firstrun.Gone: "Reviewed", firstrun.Skipped: "Skipped",
 		firstrun.Due: "To do"}[r.State]
 	switch {
 	case r.State == firstrun.Due && r.Step.Needed:
 		said = "Needed"
 	case r.State == firstrun.Due && r.Step.Found.Lacks:
-		said = "Lacks something"
+		said = "Incomplete"
 	}
 	switch {
 	case r.Proved:
@@ -438,7 +438,7 @@ func (f *firstRun) detail(i int) []string {
 		return nil
 	}
 	if f.shown[i].way {
-		return []string{wayWords[f.plan.Way][1] + ". Enter picks another way."}
+		return []string{wayWords[f.plan.Way][1] + ". Press Enter to change the setup mode."}
 	}
 	step := f.shown[i].step.Step
 	lines := []string{step.About}
@@ -465,7 +465,7 @@ func (f *firstRun) hints(_ *cards.List, i int) []wm.Hint {
 	r := f.shown[i].step
 	hints := []wm.Hint{{Action: "setup.open", Label: "open"}}
 	if r.State == firstrun.Skipped {
-		hints = append(hints, wm.Hint{Action: "setup.skip", Label: "take back the skip"})
+		hints = append(hints, wm.Hint{Action: "setup.skip", Label: "restore"})
 	} else {
 		hints = append(hints, wm.Hint{Action: "setup.skip", Label: "skip"})
 	}
@@ -492,7 +492,7 @@ func (f *firstRun) pickWay() tea.Cmd {
 	for _, way := range firstrun.Ways {
 		choices = append(choices, tui.Choice{ID: way, Title: wayWords[way][0], Detail: wayWords[way][1]})
 	}
-	return f.kit.PickFrom(f.hub, "Way", []string{"Which steps the first run goes through. Every step stays a row away in any way."}, "choose",
+	return f.kit.PickFrom(f.hub, "Way", []string{"Choose a setup mode. All steps remain available."}, "choose",
 		choices, f.plan.Way, func(choice tui.Choice) tea.Cmd {
 			return f.mark(setup.MarkWay, choice.ID, func() tea.Cmd { return f.wayChosen(choice.ID) })
 		})
@@ -583,7 +583,7 @@ func (f *firstRun) next() tea.Cmd {
 	}
 	id := f.plan.Next(from)
 	if id == "" {
-		return f.hub.Done("Nothing else waits. Finish ends the first run.")
+		return f.hub.Done("All steps are complete. Select Finish to close setup.")
 	}
 	if at := slices.IndexFunc(f.shown, func(r row) bool { return !r.way && r.step.Step.ID == id }); at >= 0 {
 		f.list.Select(at)
@@ -595,7 +595,7 @@ func (f *firstRun) next() tea.Cmd {
 func (f *firstRun) end() tea.Cmd {
 	return f.mark(setup.MarkFinish, "", func() tea.Cmd {
 		return tea.Batch(f.kit.WM.DismissCard(f.hub),
-			f.kit.WM.Toast("The first run is finished. /setup opens it again whenever you like.", wm.Success, wm.DefaultToastTTL))
+			f.kit.WM.Toast("Setup complete. Reopen it with /setup.", wm.Success, wm.DefaultToastTTL))
 	})
 }
 
@@ -614,10 +614,10 @@ func (f *firstRun) blank() tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Intro: func() []string {
-			return []string{"The blank slate turns off all but the basics, so you turn on what you want. Each comes back on in its own page."}
+			return []string{"Disable optional features. You can enable them later in their settings."}
 		},
 		Rows: func() [][]string {
-			rows := [][]string{{"", "Turn them off", ""}}
+			rows := [][]string{{"", "Disable", ""}}
 			for _, blank := range blanks {
 				mark := t.Glyphs.Todo
 				if blank.GetAlready() {
@@ -630,7 +630,7 @@ func (f *firstRun) blank() tea.Cmd {
 		Empty: func() string { return tui.Waiting(loaded, failed, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i == 0 {
-				return []wm.Hint{{Action: "hub.use", Label: "turn them off"}}
+				return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 			}
 			return []wm.Hint{}
 		},
@@ -639,7 +639,7 @@ func (f *firstRun) blank() tea.Cmd {
 				if i != 0 {
 					return nil
 				}
-				f.hub.Busy("Turning them off...")
+				f.hub.Busy("Disabling...")
 				ctx := context.WithoutCancel(f.kit.Env.Ctx)
 				return tui.Call(f.hub, func() (*setupv1.BlankResponse, error) {
 					return f.service.Blank(ctx, &setupv1.BlankRequest{Apply: true})

@@ -121,7 +121,7 @@ func (p *page) asks(move *kanbanv1.Move) []cards.Field {
 	case schedule:
 		return []cards.Field{why, {ID: "until", Label: "Until", Check: wake}}
 	case complete:
-		return []cards.Field{{ID: "reason", Label: "What was done"}}
+		return []cards.Field{{ID: "reason", Label: "Resolution"}}
 	case requestReview:
 		return []cards.Field{{ID: "reason", Label: "Summary"}}
 	case reopenReview:
@@ -228,7 +228,7 @@ func (p *page) bound() string {
 // Picks the profile the task goes to, nobody taking it off every profile; the worker of a running task is stopped first, after the
 // question, and the profile it has already is left as it is
 func (p *page) assign(task *kanbanv1.Row, on *cards.List) tea.Cmd {
-	choices := []tui.Choice{{ID: "", Title: "nobody", Detail: "No profile takes it until it is given to one"}}
+	choices := []tui.Choice{{ID: "", Title: "nobody", Detail: "Wait for a profile assignment"}}
 	for _, name := range p.assignees(task.GetAssignee()) {
 		choices = append(choices, tui.Choice{ID: name, Title: name})
 	}
@@ -762,7 +762,7 @@ func (s *shelf) hints(i int) []wm.Hint {
 	case board == nil:
 		return []wm.Hint{{Action: "hub.add", Label: "new board"}, archived}
 	case board.GetArchived():
-		return []wm.Hint{{Action: "hub.use", Label: "bring back"}, {Action: "hub.remove", Label: "delete"}, archived}
+		return []wm.Hint{{Action: "hub.use", Label: "restore"}, {Action: "hub.remove", Label: "delete"}, archived}
 	}
 	hints := []wm.Hint{{Action: "hub.use", Label: "show"}, {Action: "hub.edit", Label: "edit"}}
 	if board.GetSlug() != defaultBoard {
@@ -788,7 +788,7 @@ func (s *shelf) use(board *kanbanv1.Board) tea.Cmd {
 func (s *shelf) restore(board *kanbanv1.Board) tea.Cmd {
 	p := s.p
 	name := cmp.Or(board.GetName(), board.GetSlug())
-	s.list.Confirm(cards.Question{Text: "Bring the board " + name + " back with its tasks?", Verb: "Bring back"}, func() tea.Cmd {
+	s.list.Confirm(cards.Question{Text: "Bring the board " + name + " back with its tasks?", Verb: "Restore"}, func() tea.Cmd {
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*kanbanv1.BoardsResponse, error) {
 			return p.service.SaveBoard(p.kit.Env.Ctx, &kanbanv1.SaveBoardRequest{Profile: p.profile, Slug: board.GetSlug(), Create: true})

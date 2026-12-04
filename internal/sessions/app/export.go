@@ -20,9 +20,9 @@ import (
 var formats = []cards.Choice{
 	{Value: export.FormatMD, Label: "Markdown", Meaning: "One readable file per session, with a manifest"},
 	{Value: export.FormatJSONL, Label: "JSONL", Meaning: "Every session whole in one file, a backup icebath can bring back"},
-	{Value: export.FormatHTML, Label: "HTML", Meaning: "One page to open in a browser"},
+	{Value: export.FormatHTML, Label: "HTML", Meaning: "Web page"},
 	{Value: export.FormatQMD, Label: "Quarto", Meaning: "Markdown for Quarto, one file per session"},
-	{Value: export.FormatTrace, Label: "Trace", Meaning: "The Claude Code format of the Hugging Face trace viewer"},
+	{Value: export.FormatTrace, Label: "Trace", Meaning: "Claude Code format for the Hugging Face trace viewer"},
 	{Value: export.FormatTrajectory, Label: "Trajectory", Meaning: "The ShareGPT turns training tools read, a line per session"},
 }
 

@@ -10,12 +10,12 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Firecrawl",
-		About:  "Search and page reading, in Firecrawl's cloud or your own",
+		About:  "Search and page retrieval through cloud or self-hosted Firecrawl",
 		Order:  10,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Firecrawl API key.",
 				Help: "Get one at firecrawl.dev. With a key, Firecrawl also reads scanned PDFs.", Default: "", Env: []string{APIKeyEnv}, Secret: true},
-			{Key: APIURL, Title: "Address", About: "The Firecrawl server's address, yours or the cloud.", Default: Cloud, Env: []string{APIURLEnv},
+			{Key: APIURL, Title: "Address", About: "Cloud or self-hosted Firecrawl API URL.", Default: Cloud, Env: []string{APIURLEnv},
 				Advanced: true},
 		},
 	}})

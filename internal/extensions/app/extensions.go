@@ -289,7 +289,7 @@ func (s *extensions) explain(r row, cut bool) []string {
 	case r.setting != nil:
 		return s.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings that few people change."}
+	return nil
 }
 
 // Lines of an extension's detail: what went wrong, what it is, what it still needs, its update, what it adds and where it came from
@@ -395,9 +395,9 @@ func (s *extensions) hints(i int) []wm.Hint {
 	}
 	switch r := s.shown[i]; {
 	case r.extension != nil:
-		toggle := "turn on"
+		toggle := "enable"
 		if r.extension.GetOn() {
-			toggle = "turn off"
+			toggle = "disable"
 		}
 		hints := []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "extensions.toggle", Label: toggle}}
 		if r.extension.GetUpdate() != nil {
@@ -699,8 +699,8 @@ func (s *extensions) remove(e *extensionsv1.Extension) tea.Cmd {
 	name, title := e.GetName(), e.GetTitle()
 	f := s.kit.Flow(s.hub, "Remove "+title)
 	choices := []tui.Choice{
-		{ID: "keep", Title: "Keep its data", Detail: "Installing it again finds its settings and files as they were", Verb: "Remove"},
-		{ID: "purge", Title: "Delete its data", Detail: "Its settings and the files it kept go too", Verb: "Remove"},
+		{ID: "keep", Title: "Keep data", Detail: "Keep settings and files for reinstalling later", Verb: "Remove"},
+		{ID: "purge", Title: "Delete its data", Detail: "Delete its settings and stored files too", Verb: "Remove"},
 	}
 	return f.PickVerb("Remove "+title+"? What it adds goes with it.", choices, "keep", "Remove", func(choice tui.Choice) tea.Cmd {
 		s.hub.Busy("Removing " + title + "...")

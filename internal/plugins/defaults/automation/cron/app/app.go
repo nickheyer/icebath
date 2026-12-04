@@ -43,8 +43,8 @@ const jobsContext = "cron"
 
 var jobKeys = []keys.Action{
 	{ID: "cron.blueprints", Context: jobsContext, Label: "blueprints", Doc: "Schedule a job from a blueprint", Default: []string{"b"}},
-	{ID: "cron.run", Context: jobsContext, Label: "run", Doc: "Run the job in hand now", Default: []string{"r"}},
-	{ID: "cron.pause", Context: jobsContext, Label: "pause", Doc: "Pause or resume the job in hand", Default: []string{"p"}},
+	{ID: "cron.run", Context: jobsContext, Label: "run", Doc: "Run the selected job now", Default: []string{"r"}},
+	{ID: "cron.pause", Context: jobsContext, Label: "pause", Doc: "Pause or resume the selected job", Default: []string{"p"}},
 }
 
 // What the argument of the screen opens over the list
@@ -68,7 +68,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   55,
 		Title:   "Jobs",
-		Short:   "Prompts the agent runs on a schedule, blueprints and suggestions",
+		Short:   "Manage scheduled prompts and templates",
 		Slash:   []string{"cron"},
 		Aliases: []string{"jobs"},
 		Usage:   "[@profile] [new|blueprints]",
@@ -440,42 +440,42 @@ func (j *jobs) load(then func() tea.Cmd) tea.Cmd {
 // What can be done with a job, picked from a list
 func (j *jobs) menu(job *cronv1.Job) tea.Cmd {
 	choices := []tui.Choice{
-		{ID: "edit", Title: "Edit", Detail: "Its prompt, schedule, delivery and the rest"},
-		{ID: "run", Title: "Run", Detail: "One run now in the background, the schedule kept"},
-		{ID: "context", Title: "Run with context", Detail: "One run now, told something for that run alone"},
+		{ID: "edit", Title: "Edit", Detail: "Change the prompt, schedule and delivery settings"},
+		{ID: "run", Title: "Run", Detail: "Run once now without changing the schedule"},
+		{ID: "context", Title: "Run with context", Detail: "Run once with extra context"},
 	}
 	// A job that made all its runs is scheduled again by a change of its schedule, not resumed
 	switch job.GetState() {
 	case "scheduled":
-		choices = append(choices, tui.Choice{ID: "pause", Title: "Pause", Detail: "Stop it running on its schedule until resumed"},
-			tui.Choice{ID: "pause_until", Title: "Pause until", Detail: "Stop it until a time, when it resumes by itself"})
+		choices = append(choices, tui.Choice{ID: "pause", Title: "Pause", Detail: "Pause scheduled runs"},
+			tui.Choice{ID: "pause_until", Title: "Pause until", Detail: "Pause until a chosen time"})
 	case "paused":
 		choices = append(choices,
-			tui.Choice{ID: "resume", Title: "Resume", Detail: "Run it on its schedule again, a run missed meanwhile by its catch-up"},
-			tui.Choice{ID: "pause_until", Title: "Resume at", Detail: "Have it resume by itself at a time"})
+			tui.Choice{ID: "resume", Title: "Resume", Detail: "Resume the schedule and apply the missed-run policy"},
+			tui.Choice{ID: "pause_until", Title: "Resume at", Detail: "Resume automatically at a chosen time"})
 	case "completed":
 		if strings.HasPrefix(job.GetSchedule(), "once") {
-			choices = append(choices, tui.Choice{ID: "pause_until", Title: "Run again at", Detail: "Have this one-time job run once more at a time"})
+			choices = append(choices, tui.Choice{ID: "pause_until", Title: "Run again at", Detail: "Schedule another run of this one-time job"})
 		}
 	}
 	if job.GetAttach() && job.GetSession() != "" {
-		choices = append(choices, tui.Choice{ID: "session", Title: "Session", Detail: "Open the session its runs go on in"})
+		choices = append(choices, tui.Choice{ID: "session", Title: "Session", Detail: "Open the job's session"})
 	}
 	if job.GetIncident() != nil {
-		choices = append(choices, tui.Choice{ID: "ack", Title: "Acknowledge", Detail: "Stop telling the failures of its open incident"})
+		choices = append(choices, tui.Choice{ID: "ack", Title: "Acknowledge", Detail: "Silence notifications for the current incident"})
 	}
 	if job.GetHeldBy() != "" {
 		choices = append(choices, tui.Choice{ID: "lift", Title: "Lift hold",
 			Detail: "Run the jobs of " + job.GetHeldBy() + " again before its limit lifts"})
 	}
 	choices = append(choices,
-		tui.Choice{ID: "incidents", Title: "Incidents", Detail: "Each kind of failure it had, when, and whether it is told"},
-		tui.Choice{ID: "runs", Title: "Runs", Detail: "What each kept run was given and answered"},
-		tui.Choice{ID: "attempts", Title: "Attempts", Detail: "Each attempt of its runs and its results, as the ledger keeps them"},
-		tui.Choice{ID: "notes", Title: "Notepad", Detail: "Notes the job keeps across its runs"},
-		tui.Choice{ID: "remove", Title: "Remove", Detail: "The job, its runs and its notepad", Group: "Danger"})
+		tui.Choice{ID: "incidents", Title: "Incidents", Detail: "View failures, times and notification status"},
+		tui.Choice{ID: "runs", Title: "Runs", Detail: "View saved inputs and outputs"},
+		tui.Choice{ID: "attempts", Title: "Attempts", Detail: "View recorded attempts and results"},
+		tui.Choice{ID: "notes", Title: "Notepad", Detail: "Notes shared across runs"},
+		tui.Choice{ID: "remove", Title: "Remove", Detail: "Delete the job, run history and notes", Group: "Danger"})
 	if job.GetRunning() {
-		choices = slices.Insert(choices, 1, tui.Choice{ID: "cancel", Title: "Stop", Detail: "Stop the run going on now"})
+		choices = slices.Insert(choices, 1, tui.Choice{ID: "cancel", Title: "Stop", Detail: "Stop the current run"})
 	}
 	return j.kit.PickFrom(j.hub, job.GetTitle(), []string{job.GetSchedule() + " · " + j.places.Said(job.GetDeliver())}, "Open", choices, "",
 		func(choice tui.Choice) tea.Cmd {
@@ -1055,7 +1055,7 @@ func (j *jobs) fill(b *cronv1.Blueprint) tea.Cmd {
 func (j *jobs) suggestion(g *cronv1.Suggestion) tea.Cmd {
 	intro := []string{g.GetDescription(), "Runs " + g.GetSchedule() + ".", strs.Clip(g.GetPrompt(), 300)}
 	return j.kit.PickFrom(j.hub, g.GetTitle(), intro, "Choose", []tui.Choice{
-		{ID: "accept", Title: "Schedule", Detail: "Make the job, and edit it after as you like"},
+		{ID: "accept", Title: "Schedule", Detail: "Create the job; settings can be changed later"},
 		{ID: "dismiss", Title: "Dismiss", Detail: "Not offered again"},
 	}, "", func(choice tui.Choice) tea.Cmd {
 		request := &cronv1.SuggestionRequest{Profile: j.profile, Id: g.GetId()}

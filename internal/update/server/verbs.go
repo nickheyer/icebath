@@ -38,20 +38,19 @@ const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|id
 	"[--backup|--no-backup] [--no-restart] [--switch-branch] [--keep-stash]"
 
 // The words of /update a person uses, each with what it does
-const guide = "**/update** — update icebath to the newest build of its channel.\n" +
+const guide = "**/update** — install the latest build from your update channel.\n" +
 	"\n" +
-	"  `/update`                 Update now; asks first when it would move back or close windows (`--yes` goes ahead)\n" +
-	"  `check`                   Look for a newer version now\n" +
-	"  `plan`                    What an update would do, changing nothing\n" +
-	"  `channel [<name>]`        The channel this install follows, or follow another: stable, main or a named one\n" +
-	"  `channels`                The channels to pick from\n" +
-	"  `history`                 The updates of this install\n" +
-	"  `show <id>`               One update whole: its steps and what it owes\n" +
-	"  `settle`                  Finish what an update left part way or still owes\n" +
-	"  `id`                      The id of this install\n" +
+	"  `/update`                 Update now; asks before downgrading or closing windows (--yes confirms)\n" +
+	"  `check`                   Check for updates\n" +
+	"  `plan`                    Preview the update\n" +
+	"  `channel [<name>]`        Show or change the channel: stable, main or a custom name\n" +
+	"  `channels`                List available channels\n" +
+	"  `history`                 Show update history\n" +
+	"  `show <id>`               Show update steps and unfinished work\n" +
+	"  `settle`                  Complete unfinished update steps\n" +
+	"  `id`                      Show this installation's ID\n" +
 	"\n" +
-	"Options of an update: `--channel <name>` or `--branch <name>` for this update alone, `--backup` (a full backup first) or " +
-	"`--no-backup`, `--no-restart` (leave servers a service manager runs), and for a source checkout `--switch-branch` and `--keep-stash`."
+	"Options: --channel <name> or --branch <name> applies to this update only. Use --backup for a full backup first or --no-backup to skip it. --no-restart leaves service-managed servers running. Source checkouts also support --switch-branch and --keep-stash."
 
 // Longest answer one message of a chat app takes
 const chatLimit = 3500

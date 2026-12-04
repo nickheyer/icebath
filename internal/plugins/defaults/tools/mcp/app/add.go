@@ -47,7 +47,7 @@ func (s *servers) add() tea.Cmd {
 			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetName(), Detail: strs.Line(entry.GetDescription())})
 		}
 		f := s.kit.Flow(s.hub, "Add")
-		return f.Pick("Which server to add.", choices, "", func(choice tui.Choice) tea.Cmd {
+		return f.Pick("Choose a server.", choices, "", func(choice tui.Choice) tea.Cmd {
 			if choice.ID == "" {
 				return s.own(f)
 			}
@@ -58,14 +58,14 @@ func (s *servers) add() tea.Cmd {
 
 // Steps of a server of your own: its name, how it connects, then what that way needs
 func (s *servers) own(f *tui.Flow) tea.Cmd {
-	name := cards.Field{ID: "name", Label: "Name", Help: "Lower case letters, digits, - and _.",
+	name := cards.Field{ID: "name", Label: "Name", Help: "Lowercase letters, digits, - and _.",
 		Check: s.free}
 	return f.Ask("", []cards.Field{name}, "", func(named map[string]string) tea.Cmd {
 		server := strings.TrimSpace(named["name"])
-		return f.Pick("How it connects.", ways, "", func(choice tui.Choice) tea.Cmd {
+		return f.Pick("Choose a connection method.", ways, "", func(choice tui.Choice) tea.Cmd {
 			switch choice.ID {
 			case byCommand:
-				return f.Ask("What runs the server on this computer.", commandFields(), "Add", func(values map[string]string) tea.Cmd {
+				return f.Ask("Enter the command that starts the server.", commandFields(), "Add", func(values map[string]string) tea.Cmd {
 					settings := map[string]any{"enabled": true, "command": strings.TrimSpace(values["command"])}
 					if args := strings.TrimSpace(values["args"]); args != "" {
 						settings["args"] = args
@@ -92,7 +92,7 @@ func (s *servers) free(typed string) string {
 	case typed == "":
 		return "Give the server a name."
 	case !config.Named(typed):
-		return "Use only lower case letters, digits, - and _."
+		return "Use only lowercase letters, digits, - and _."
 	case s.find(typed) != nil:
 		return "There is a server called " + typed + " already. Give this one another name."
 	}
@@ -114,8 +114,8 @@ func (s *servers) reach(f *tui.Flow, name, url string) tea.Cmd {
 			return s.added(f, name, settings, "", "", made{})
 		case r.GetClass() == "auth_required":
 			token := cards.Field{ID: "token", Label: "Token", Kind: cards.FieldSecret,
-				Help: "The API key or token that the server asks for. It is kept with your MCP values."}
-			return f.Ask("The server turned icebath down without a token.", []cards.Field{token}, "Add", func(values map[string]string) tea.Cmd {
+				Help: "Server API key or token. Saved with your MCP values."}
+			return f.Ask("This server requires a token.", []cards.Field{token}, "Add", func(values map[string]string) tea.Cmd {
 				return s.bearer(f, name, settings, strings.TrimSpace(values["token"]))
 			})
 		}
@@ -154,7 +154,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 		case event.GetError() != "":
 			return forget("Couldn't sign in to " + name + ", so it was not added. " + strs.Full(event.GetError()))
 		case event.GetNoToken():
-			return forget("The sign-in to " + name + " ended without letting icebath in, so it was not added. Try again.")
+			return forget("The sign-in to " + name + " did not complete. The server was not added. Try again.")
 		}
 		return s.keepValues(f, name, settings, values, "", made{signed: true})
 	}, func() tea.Cmd {
@@ -183,7 +183,7 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 		fields = append(fields, cards.Field{ID: spec.GetName(), Label: spec.GetName(), Kind: kind, Value: spec.GetDefault(), Help: help,
 			Check: func(typed string) string {
 				if strings.TrimSpace(typed) == "" {
-					return "It can't run without this value."
+					return "This value is required."
 				}
 				return ""
 			}})

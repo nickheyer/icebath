@@ -9,48 +9,47 @@ import (
 )
 
 // What of access Feishu has: group chats, names people call the bot by, other bots, and the ids Feishu gives people per app
-var Shape = access.Shape{Env: "FEISHU", Groups: true, Mentions: true, Bots: true, ID: "an open id, which starts with ou_"}
+var Shape = access.Shape{Env: "FEISHU", Groups: true, Mentions: true, Bots: true, ID: "an open ID starting with ou_"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: AppID, Title: "App id", About: "The id of the app that the bot belongs to.",
-			Help: "It is under Credentials of your app in the Feishu or Lark developer console, and starts with cli_.", Default: "",
+		{Key: AppID, Title: "App ID", About: "Bot application ID.",
+			Help: "Find it under Credentials in the Feishu or Lark developer console. It starts with cli_.", Default: "",
 			Env: []string{"FEISHU_APP_ID"}},
-		{Key: AppSecret, Title: "App secret", About: "The secret of the app.", Default: "", Secret: true, Env: []string{"FEISHU_APP_SECRET"}},
-		{Key: Domain, Title: "Address", About: "The address of the open platform that the app is on.",
+		{Key: AppSecret, Title: "App secret", About: "App secret.", Default: "", Secret: true, Env: []string{"FEISHU_APP_SECRET"}},
+		{Key: Domain, Title: "Address", About: "Feishu or Lark API base URL.",
 			Help: "Feishu is at " + FeishuDomain + " and Lark at " + LarkDomain + ".", Default: FeishuDomain,
 			Starts: []string{"http://", "https://"}, Env: []string{"FEISHU_DOMAIN"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "Feishu", gatewayconfig.Has{Reactions: true, ReactionsOn: true,
 		Tier: gatewayconfig.TierMedium})...)
 	settings = append(settings,
-		config.Setting{Key: Comments, Title: "Document comments", About: "Answer comments on documents that name the bot.",
-			Help:    "The answer is posted into the thread of the comment. The app needs leave to read and write the comments of documents.",
+		config.Setting{Key: Comments, Title: "Document comments", About: "Reply to document comments that mention the bot.",
+			Help:    "Replies appear in the comment thread. Requires permission to read and write document comments.",
 			Default: true, Env: []string{"FEISHU_COMMENTS"}},
 		config.Setting{Key: Meetings, Title: "Meeting invitations", About: "Tell the agent when the bot is invited to a meeting.",
 			Default: true, Env: []string{"FEISHU_MEETINGS"}},
-		config.Setting{Key: Connection, Title: "Connection", About: "How the bot hears what people write.", Default: Socket,
+		config.Setting{Key: Connection, Title: "Connection", About: "How to receive incoming messages.", Default: Socket,
 			Env: []string{"FEISHU_CONNECTION_MODE"}, Advanced: true, Options: config.Options(
-				config.Option{Value: Socket, Title: "Socket", About: "A connection the bot keeps open, which needs no public address"},
-				config.Option{Value: Webhook, Title: "Webhook", About: "Posts that Feishu sends to a public address"},
+				config.Option{Value: Socket, Title: "Socket", About: "Persistent connection; no public URL needed"},
+				config.Option{Value: Webhook, Title: "Webhook", About: "Receive events at a public URL"},
 			)},
-		config.Setting{Key: EncryptKey, Title: "Encrypt key", About: "The key that Feishu encrypts and signs its posts with.",
-			Help: "It is under Events and callbacks of your app. Posts are taken unencrypted when it is left out.", Default: "", Secret: true,
+		config.Setting{Key: EncryptKey, Title: "Encryption key", About: "Key for decrypting and verifying Feishu events.",
+			Help: "Find it under Events and callbacks. Leave empty to accept unencrypted events.", Default: "", Secret: true,
 			Env: []string{"FEISHU_ENCRYPT_KEY"}, Advanced: true},
-		config.Setting{Key: VerificationToken, Title: "Verification token", About: "The word that Feishu's posts carry to prove whose they are.",
+		config.Setting{Key: VerificationToken, Title: "Verification token", About: "Token required to verify incoming events.",
 			Default: "", Secret: true, Env: []string{"FEISHU_VERIFICATION_TOKEN"}, Advanced: true},
-		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes Feishu's posts.",
-			Help: "Feishu reaches only public addresses, so a tunnel or a proxy forwards to this one. With none, the API takes the posts " +
-				"at /api/platforms/feishu/events.",
+		config.Setting{Key: WebhookListen, Title: "Webhook listener", About: "Local address and port for Feishu webhook requests.",
+			Help:    "Forward requests from a public URL through a tunnel or proxy. Leave empty to use /api/platforms/feishu/events on the built-in API.",
 			Default: "127.0.0.1:8650", Empty: true, Env: []string{"FEISHU_WEBHOOK_LISTEN"}, Advanced: true},
-		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that Feishu posts to.",
+		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "Path for incoming Feishu webhook requests.",
 			Default: "/feishu/webhook", Starts: []string{"/"}, Env: []string{"FEISHU_WEBHOOK_PATH"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "Feishu",
-		About:    "A bot of yours in Feishu or Lark",
+		About:    "Your Feishu or Lark bot",
 		Order:    130,
 		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
 	}})

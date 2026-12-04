@@ -39,17 +39,17 @@ var migrateKeys = []keys.Action{
 		Default: []string{"c"}},
 	{ID: "migrate.prompt", Context: migrateContext, Label: "copy prompt", Doc: "Copy the message that asks the program for its export",
 		Default: []string{"y"}},
-	{ID: "migrate.take", Context: migrateContext, Label: "take", Doc: "Take or leave the thing in hand", Default: []string{"space"}},
-	{ID: "migrate.settle", Context: migrateContext, Label: "settle", Doc: "Change how the conflict in hand is settled", Default: []string{"s"}},
-	{ID: "migrate.part", Context: migrateContext, Label: "part", Doc: "Take or leave the whole part the thing in hand belongs to",
+	{ID: "migrate.take", Context: migrateContext, Label: "take", Doc: "Include or exclude the selected item", Default: []string{"space"}},
+	{ID: "migrate.settle", Context: migrateContext, Label: "settle", Doc: "Choose how to resolve this conflict", Default: []string{"s"}},
+	{ID: "migrate.part", Context: migrateContext, Label: "part", Doc: "Include or exclude this section",
 		Default: []string{"o"}},
 	{ID: "migrate.keys", Context: migrateContext, Label: "keys", Doc: "Bring the keys, tokens and passwords too, or leave them",
 		Default: []string{"k"}},
 	{ID: "migrate.into", Context: migrateContext, Label: "into", Doc: "Bring it into a profile made for it, or into this one",
 		Default: []string{"n"}},
-	{ID: "migrate.value", Context: migrateContext, Label: "value", Doc: "Give a value the program takes",
+	{ID: "migrate.value", Context: migrateContext, Label: "value", Doc: "Enter a configuration value",
 		Default: []string{"v"}},
-	{ID: "migrate.run", Context: migrateContext, Label: "bring in", Doc: "Bring in what the plan takes", Default: []string{"i"}},
+	{ID: "migrate.run", Context: migrateContext, Label: "import", Doc: "Import the selected items", Default: []string{"i"}},
 }
 
 type screens struct{}
@@ -65,7 +65,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   47,
 		Title:   "Migrate",
-		Short:   "Bring in another agent program's setup",
+		Short:   "Import settings from another agent",
 		Slash:   []string{"migrate"},
 		Usage:   "[program] [@profile]",
 		Area:    migrateconfig.Key,
@@ -270,7 +270,7 @@ func (p *programs) state(r place) string {
 	last := r.place.GetLast()
 	switch {
 	case last == nil:
-		return render.Cool("Not brought in", t)
+		return render.Cool("Not imported", t)
 	case last.GetState() == "running":
 		return render.Bad("Cut short", t)
 	}
@@ -333,7 +333,7 @@ func (p *programs) hints(r place) []wm.Hint {
 	if r.source.GetPrompt() != "" {
 		hints = append(hints, wm.Hint{Action: "migrate.prompt", Label: "copy prompt"})
 	}
-	return append(hints, wm.Hint{Action: "hub.refresh", Label: "look again"})
+	return append(hints, wm.Hint{Action: "hub.refresh", Label: "refresh"})
 }
 
 // Opens the plan of a place, or of a reply pasted
@@ -382,7 +382,7 @@ func (p *programs) undo(r place) tea.Cmd {
 		return p.hub.Say("This profile brought nothing in from it to take back.", cards.NoteInfo)
 	}
 	request := &migratev1.UndoRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath()}
-	p.list.Confirm(cards.Question{Text: "Take back what " + r.source.GetTitle() + " brought in?", Verb: "Take back", Deletes: true},
+	p.list.Confirm(cards.Question{Text: "Take back what " + r.source.GetTitle() + " brought in?", Verb: "Undo", Deletes: true},
 		func() tea.Cmd {
 			return run(p.kit, p.hub, "Take back "+r.source.GetTitle(), func() (receiver, error) {
 				return p.service.Undo(p.kit.Env.Ctx, request)

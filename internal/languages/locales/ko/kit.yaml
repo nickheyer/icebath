@@ -65,17 +65,11 @@
 "One row a year, from %s to %s.": "한 해에 한 줄, %s부터 %s까지."
 "now": "지금"
 "peak": "최고"
-"No desktop clipboard is reachable from this terminal.": "이 터미널에서는 데스크톱 클립보드에 접근할 수 없습니다."
 "The clipboard image was not attached. %s": "클립보드의 이미지를 첨부하지 못했습니다. %s"
 "The pasted image was not attached. %s": "붙여 넣은 이미지를 첨부하지 못했습니다. %s"
 "Attached the clipboard image, %s by %s pixels, %s.": "클립보드의 이미지를 첨부했습니다. %s × %s 픽셀, %s."
 "Attached the pasted image, %s by %s pixels, %s.": "붙여 넣은 이미지를 첨부했습니다. %s × %s 픽셀, %s."
 "%s takes it back.": "%s 키로 되돌립니다."
-"It is %s, more than the %s an image may be.": "크기가 %s로, 이미지에 허용되는 %s보다 큽니다."
-"It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.": "모델이 읽을 수 있는 이미지(PNG, JPEG, GIF, WebP, BMP, TIFF 등)가 아닙니다."
-"It is %s by %s pixels, more than an image may be.": "%s × %s 픽셀로, 이미지에 허용되는 크기보다 큽니다."
-"It could not be read as an image.": "이미지로 읽을 수 없었습니다."
-"It could not be made a PNG the model reads.": "모델이 읽는 PNG로 바꿀 수 없었습니다."
 "It could not be read.": "읽을 수 없었습니다."
 "%s (%s by %s pixels, %s)": "%s (%s × %s 픽셀, %s)"
 "%s was not attached. %s": "%s 파일을 첨부하지 못했습니다. %s"
@@ -96,12 +90,7 @@
   other: "첨부됨: %s"
 "reading %s image... ⟨plural⟩ reading %s images...":
   other: "이미지 %s개를 읽는 중..."
-"Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
-  other: "붙여 넣은 %s줄을 칩으로 접었습니다. 메시지와 함께 전부 보내집니다."
 "%s unfolds it.": "%s 키로 펼칩니다."
-"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message. ⟨plural⟩ The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.":
-  other: "붙여 넣은 내용이 %s줄로 메시지 상자에 다 들어가지 않아 접힌 채로 둡니다. 그래도 메시지와 함께 전부 보내집니다."
-"The text holds a label, so it stays unfolded.": "텍스트에 레이블이 들어 있어 펼친 채로 둡니다."
 "%s paste folded ⟨plural⟩ %s pastes folded":
   other: "붙여 넣기 %s개 접힘"
 "%[1]s, %[2]s": "%[1]s, %[2]s"
@@ -115,22 +104,13 @@
 "%sh ago": "%s시간 전"
 "%s day ago ⟨plural⟩ %s days ago":
   other: "%s일 전"
-"The messages put aside in this session could not be read. %s": "이 세션에서 보관한 메시지를 읽을 수 없었습니다. %s"
-"The message was put aside. %s brings it back.": "메시지를 보관했습니다. %s 키로 되살립니다."
-"There is nothing typed to put aside.": "보관할 입력이 없습니다."
 "Deleted the message put aside: %s": "보관한 메시지를 삭제했습니다: %s"
 "No message is put aside.": "보관한 메시지가 없습니다."
 "Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
   other: "보관한 메시지 %s개를 삭제했습니다."
-"No message is put aside. %s puts the one you are typing aside.": "보관한 메시지가 없습니다. %s 키로 입력 중인 메시지를 보관합니다."
-"There is no message %[1]s put aside. Only %[2]s message is put aside. ⟨plural⟩ There is no message %[1]s put aside. Only %[2]s messages are put aside.":
-  other: "%[1]s번 보관 메시지는 없습니다. 보관한 메시지는 %[2]s개뿐입니다."
-"What you were typing was put aside in its place.": "입력하던 내용을 대신 보관했습니다."
 "%s brings back: %s": "%s로 되살리기: %s"
 "%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
   other: "%[1]s 키로 보관한 메시지 %[2]s개 둘러보기"
-"Put aside, %[1]s message · %[2]s closes ⟨plural⟩ Put aside, %[1]s messages · %[2]s closes":
-  other: "보관함, 메시지 %[1]s개 · %[2]s 키로 닫기"
 "(images only)": "(이미지만)"
 "%s up": "%s 위로"
 "%s down": "%s 아래로"
@@ -171,6 +151,26 @@
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath이(가) 일시 중단되었습니다. `fg`를 실행하면 icebath이(가) 돌아옵니다."
 "Replies under way wait until then.": "진행 중인 답변은 그때까지 기다립니다."
 "Suspending to the shell is not supported on Windows.": "Windows에서는 셸로 일시 중단할 수 없습니다."
-"Suspending to the shell needs job control, and the shell that started icebath has none.": "셸로 일시 중단하려면 작업 제어가 필요한데, icebath을(를) 시작한 셸에는 작업 제어가 없습니다."
 "%s session ⟨plural⟩ %s sessions":
   other: "세션 %s개"
+"The desktop clipboard is unavailable.": "이 터미널에서는 데스크톱 클립보드에 접근할 수 없습니다."
+"The image is %s; the limit is %s.": "크기가 %s로, 이미지에 허용되는 %s보다 큽니다."
+"Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "모델이 읽을 수 있는 이미지(PNG, JPEG, GIF, WebP, BMP, TIFF 등)가 아닙니다."
+"The image is %s by %s pixels and exceeds the pixel limit.": "%s × %s 픽셀로, 이미지에 허용되는 크기보다 큽니다."
+"Could not read the image.": "이미지로 읽을 수 없었습니다."
+"Could not convert the image to PNG.": "모델이 읽는 PNG로 바꿀 수 없었습니다."
+"Collapsed %s pasted line. The full text will be sent. ⟨plural⟩ Collapsed %s pasted lines. The full text will be sent.":
+  other: "붙여 넣은 %s줄을 칩으로 접었습니다. 메시지와 함께 전부 보내집니다."
+"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent. ⟨plural⟩ The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.":
+  other: "붙여 넣은 내용이 %s줄로 메시지 상자에 다 들어가지 않아 접힌 채로 둡니다. 그래도 메시지와 함께 전부 보내집니다."
+"Text containing a label cannot be collapsed.": "텍스트에 레이블이 들어 있어 펼친 채로 둡니다."
+"Could not load this session's drafts. %s": "이 세션에서 보관한 메시지를 읽을 수 없었습니다. %s"
+"Draft saved. %s restores it.": "메시지를 보관했습니다. %s 키로 되살립니다."
+"No text to save as a draft.": "보관할 입력이 없습니다."
+"No saved drafts. %s saves the current message.": "보관한 메시지가 없습니다. %s 키로 입력 중인 메시지를 보관합니다."
+"Draft %[1]s does not exist. There is only %[2]s saved draft. ⟨plural⟩ Draft %[1]s does not exist. There are only %[2]s saved drafts.":
+  other: "%[1]s번 보관 메시지는 없습니다. 보관한 메시지는 %[2]s개뿐입니다."
+"Your current text was saved as a draft.": "입력하던 내용을 대신 보관했습니다."
+"%[1]s draft · %[2]s closes ⟨plural⟩ %[1]s drafts · %[2]s closes":
+  other: "보관함, 메시지 %[1]s개 · %[2]s 키로 닫기"
+"The shell that started icebath does not support job control.": "셸로 일시 중단하려면 작업 제어가 필요한데, icebath을(를) 시작한 셸에는 작업 제어가 없습니다."

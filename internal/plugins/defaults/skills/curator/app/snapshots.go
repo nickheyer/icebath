@@ -59,7 +59,7 @@ func (p *page) snapshots() tea.Cmd {
 		})
 	}
 	take := func() tea.Cmd {
-		f := p.kit.Flow(p.hub, "Take a snapshot")
+		f := p.kit.Flow(p.hub, "Create snapshot")
 		return f.Ask("", []cards.Field{{ID: "reason", Label: "Reason", Kind: cards.FieldText,
 			Help: "Kept with the snapshot."}}, "Take",
 			func(values map[string]string) tea.Cmd {
@@ -116,9 +116,9 @@ func (p *page) snapshots() tea.Cmd {
 		Free: map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown()) {
-				return []wm.Hint{{Action: "hub.add", Label: "take one"}}
+				return []wm.Hint{{Action: "hub.add", Label: "create"}}
 			}
-			return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "take one"}, {Action: "hub.remove", Label: "remove"}}
+			return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "create"}, {Action: "hub.remove", Label: "remove"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
@@ -209,7 +209,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			text = "Put " + folder + " back as it was on " + render.When(snap.GetCreated().AsTime()) + "? A skill made there since goes."
 		}
 		l.Confirm(cards.Question{Text: text + " A snapshot of your skills as they are now is taken first, which takes this back.",
-			Verb: "Put back"}, func() tea.Cmd {
+			Verb: "Restore"}, func() tea.Cmd {
 			p.hub.Busy("Putting back...")
 			request := &curatorv1.RestoreSnapshotRequest{Profile: p.profile, Id: id, Folder: folder}
 			return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
@@ -224,7 +224,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			return nil
 		}
 		out := []snapRow{
-			{job: &job{title: "Put back", about: "Put every skill back as this snapshot holds it", verb: "put back",
+			{job: &job{title: "Restore", about: "Put every skill back as this snapshot holds it", verb: "restore",
 				run: func(l *cards.List) tea.Cmd { restore(l, ""); return nil }}},
 			{job: &job{title: "Remove", about: "Remove this snapshot", verb: "remove", run: func(l *cards.List) tea.Cmd {
 				l.Confirm(cards.Question{Text: "Remove this snapshot? It can't put your skills back then.", Verb: "Remove", Deletes: true},

@@ -50,10 +50,10 @@ const refresh = 3 * time.Second
 const startWait = 3 * time.Second
 
 var projectKeys = []keys.Action{
-	{ID: "projects.use", Context: projectsContext, Label: "work in it",
-		Doc: "Start new sessions in the project in hand, and move this session and this terminal into it", Default: []string{"u"}},
+	{ID: "projects.use", Context: projectsContext, Label: "use",
+		Doc: "Start new sessions in the selected project, and move this session and this terminal into it", Default: []string{"u"}},
 	{ID: "projects.enter", Context: projectsContext, Label: "move here",
-		Doc: "Move this session into the project in hand, new sessions starting where they did", Default: []string{"m"}},
+		Doc: "Move this session into the selected project, new sessions starting where they did", Default: []string{"m"}},
 	{ID: "projects.archived", Context: projectsContext, Label: "archived", Doc: "Show or hide the archived projects",
 		Default: []string{"tab"}},
 }
@@ -77,7 +77,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAbilities,
 		Order:   56,
 		Title:   "Projects",
-		Short:   "Named groups of folders sessions work in",
+		Short:   "Organize session folders into projects",
 		Slash:   []string{"projects"},
 		Usage:   "[@profile] [new|<command> ...]",
 		Actions: projectKeys,
@@ -633,9 +633,9 @@ func (p *page) hints(i int) []wm.Hint {
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 	switch {
 	case p.active(project):
-		hints = append(hints, wm.Hint{Action: "projects.use", Label: "stop working in it"})
+		hints = append(hints, wm.Hint{Action: "projects.use", Label: "leave"})
 	case !project.GetArchived():
-		hints = append(hints, wm.Hint{Action: "projects.use", Label: "work in it"})
+		hints = append(hints, wm.Hint{Action: "projects.use", Label: "use"})
 	}
 	if p.enters(project) {
 		hints = append(hints, wm.Hint{Action: "projects.enter", Label: "move here"})
@@ -657,7 +657,7 @@ func (p *page) actions(project *projectsv1.Project) tea.Cmd {
 			choices = append(choices, tui.Choice{ID: id, Title: title, Detail: detail})
 		}
 	}
-	offer(live && !p.active(project), "use", "Work in it", p.moves(project))
+	offer(live && !p.active(project), "use", "Use project", p.moves(project))
 	offer(p.active(project), "clear", "Stop working in it", "New sessions start in your home folder again")
 	offer(p.enters(project), "enter", "Move this session here", p.entering())
 	offer(true, "edit", "Edit", "Its name, what it is for and its mark")

@@ -233,9 +233,9 @@ func (p *page) lineHints(event, command string, l line) []wm.Hint {
 	hook := p.hook(event, command)
 	verb := "change"
 	if l.field == shellconfig.Block {
-		verb = "turn on"
+		verb = "enable"
 		if hook.GetFailClosed() {
-			verb = "turn off"
+			verb = "disable"
 		}
 	}
 	hints := []wm.Hint{{Action: "hub.use", Label: verb}}

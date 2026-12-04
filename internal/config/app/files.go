@@ -58,9 +58,9 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 		case files.GetManagedSystem() != "":
 			lines = append(lines, render.Dim(files.GetManagedSystem()+" manages this install, so its files are not edited here.", t))
 		case files.GetOwn() == "":
-			lines = append(lines, render.Dim("This profile keeps its settings in a store that has no file, so there is nothing to edit by hand.", t))
+			lines = append(lines, render.Dim("This profile's settings are stored without a file. Use /settings to edit them.", t))
 		default:
-			lines = append(lines, render.Dim("icebath reads a change you make by hand the next time it needs the setting.", t))
+			lines = append(lines, render.Dim("Changes apply the next time icebath reads the setting.", t))
 		}
 		return lines
 	}
@@ -91,7 +91,7 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 		Key:     "settings:files",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Open the settings files and your keys file in an editor"} },
+		Intro:   func() []string { return []string{"Edit settings and API keys"} },
 		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {
 			rows := make([][]string, len(acts))
@@ -106,7 +106,7 @@ func (s *settings) files() (*cards.List, tea.Cmd) {
 			}
 			return append([]string{acts[i].about, ""}, detail()...)
 		},
-		Empty: func() string { return tui.Waiting(loaded, failed, "Nothing to do with the files of this profile.") },
+		Empty: func() string { return tui.Waiting(loaded, failed, "No editable settings files.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 {
 				return nil
@@ -131,7 +131,7 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 	own, shared := files.GetOwn(), files.GetShared()
 	managed := files.GetManagedSystem() != ""
 	if !managed && own != "" {
-		out = append(out, action{title: "Settings", about: "config.yaml of this profile, checked once you close your editor", verb: "edit",
+		out = append(out, action{title: "Settings", about: "Edit this profile's config.yaml; checked when you close the editor", verb: "edit",
 			run: func() tea.Cmd { return s.editSettings(files, own, files.GetOwnExists()) }})
 		// Offered before the file is there too: the first key a person keeps by hand makes it
 		if keysHere {
@@ -140,20 +140,20 @@ func (s *settings) fileActions(files *configv1.FilesResponse, keysHere bool) []a
 		}
 	}
 	if !managed && shared != "" {
-		out = append(out, action{title: "Shared settings", about: "The config.yaml every profile shares, checked once you close your editor",
+		out = append(out, action{title: "Shared settings", about: "Edit shared config.yaml; checked when you close the editor",
 			verb: "edit", run: func() tea.Cmd { return s.editSettings(files, shared, files.GetSharedExists()) }})
 	}
 	// Offered whatever files are there: it says which keys are missing too, and takes away the keys of no setting Remote Config holds
 	out = append(out, action{title: "Check", about: "Mistakes in the settings files, and keys that are missing", verb: "check", run: s.check})
 	if own != "" {
-		out = append(out, action{title: "Settings path", about: "Where config.yaml of this profile is", verb: "copy",
+		out = append(out, action{title: "Settings path", about: "Path to this profile's config.yaml", verb: "copy",
 			run: func() tea.Cmd { return s.copy(own, "settings file") }})
 	}
 	if shared != "" {
-		out = append(out, action{title: "Shared settings path", about: "Where the config.yaml every profile shares is", verb: "copy",
+		out = append(out, action{title: "Shared settings path", about: "Path to shared config.yaml", verb: "copy",
 			run: func() tea.Cmd { return s.copy(shared, "shared settings file") }})
 	}
-	return append(out, action{title: "Keys path", about: "Where .env is", verb: "copy", run: func() tea.Cmd { return s.copy(files.GetEnv(), "keys file") }})
+	return append(out, action{title: "Keys path", about: "Path to .env", verb: "copy", run: func() tea.Cmd { return s.copy(files.GetEnv(), "keys file") }})
 }
 
 // Whether the file is on this machine, where the editor runs, rather than on the machine of a server the app reaches. It looks at the disk,
@@ -264,7 +264,7 @@ func (s *settings) editKeys(path string) tea.Cmd {
 					}
 				}
 				if updated == 0 {
-					return s.hub.Done("Read the keys file again. Nothing in it changed.")
+					return s.hub.Done("Keys reloaded. No changes.")
 				}
 				return s.hub.Done("Read the keys file again. " + strs.Count(updated, "key") + " changed.")
 			})

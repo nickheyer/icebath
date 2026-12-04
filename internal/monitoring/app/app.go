@@ -55,7 +55,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   67,
 		Title:   "Monitoring",
-		Short:   "What icebath sends to a collector, the measures as they stand and the last events",
+		Short:   "View telemetry, current metrics and recent events",
 		Slash:   []string{"monitoring"},
 		Usage:   "[measures | events]",
 		Actions: monitoringKeys,
@@ -457,9 +457,9 @@ func access(given string) string {
 	case monitoringconfig.Open:
 		return "open to anyone who reaches the server"
 	case monitoringconfig.Local:
-		return "open to this computer, the token from any other"
+		return "local access without a token; remote access requires one"
 	}
-	return "with the token"
+	return "token required"
 }
 
 // What a scrape job carries, in words
@@ -468,7 +468,7 @@ func tokenWords(given string, set bool) string {
 	case given == monitoringconfig.Open:
 		return ""
 	case !set:
-		return " and the token, made the first time it is asked for: copy it here"
+		return " and an access token, generated on first use; copy it here"
 	}
-	return " and the token as a bearer token: copy it here"
+	return " and a Bearer token; copy it here"
 }

@@ -110,12 +110,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	var asJSON, raw, shared bool
 	get := &cobra.Command{
-		Use:   "get [key]",
-		Short: "Print the value a setting has now",
-		Long: "Prints the value in effect for a setting: what an environment variable gives it, else what the settings file holds, else " +
-			"the default, as it is written, a ${NAME} it names kept as it is and said when it is not set. A key in capitals prints an API " +
-			"key of the keys file, hidden unless you pass --raw, which prints the value as it is read, credentials and the variables it " +
-			"names written out.",
+		Use:     "get [key]",
+		Short:   "Print a setting's effective value",
+		Long:    "Prints the effective value, using environment variables first, then saved settings, then defaults. Preserves ${NAME} references and reports missing variables. Uppercase keys refer to credentials in the keys file, hidden by default. Use --raw to reveal credentials and expand variable references.",
 		Example: "  icebath config get agent.model\n  icebath config get skills.config --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -143,11 +140,11 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 	}
 	get.Flags().BoolVar(&asJSON, "json", false, "Print the value as JSON")
-	get.Flags().BoolVar(&raw, "raw", false, "Print the value as it is read, API keys, passwords and the variables it names written out")
+	get.Flags().BoolVar(&raw, "raw", false, "Reveal credentials and expand variable references")
 	path := &cobra.Command{
 		Use:   "path",
-		Short: "Print where the settings file is",
-		Long:  "Prints the path of the config.yaml of this profile, or with --shared the one every profile shares.",
+		Short: "Print the settings file path",
+		Long:  "Prints this profile's config.yaml path. Use --shared for the shared settings file.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			files, err := service.Files(cmd.Context(), &configv1.FilesRequest{Profile: profile})
@@ -174,7 +171,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	edit.Flags().BoolVar(&editShared, "shared", false, "Edit the settings file every profile shares, not the profile's own")
 	root.AddCommand(
-		&cobra.Command{Use: "show", Short: "Show every setting and where the files are", Args: cobra.NoArgs, RunE: show,
+		&cobra.Command{Use: "show", Short: "List settings and configuration file locations", Args: cobra.NoArgs, RunE: show,
 			Long: "Prints where the settings file and the keys file are, which API keys are set, and every setting with its value."},
 		edit,
 		get,
@@ -234,8 +231,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		path,
 		&cobra.Command{
 			Use:   "env-path",
-			Short: "Print where the keys file is",
-			Long:  "Prints the path of the .env of this profile, where API keys are kept.",
+			Short: "Print the keys file path",
+			Long:  "Prints the path to this profile's .env file containing API keys.",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				files, err := service.Files(cmd.Context(), &configv1.FilesRequest{Profile: profile})
@@ -248,7 +245,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "check",
-			Short: "Check the settings file and which API keys are set",
+			Short: "Check settings and configured API keys",
 			Long:  "Reports mistakes in the settings file, settings that have no effect as saved, and which API keys are set and which are not.",
 			Args:  cobra.NoArgs,
 			RunE:  func(cmd *cobra.Command, _ []string) error { return checkConfig(cmd, service, profile) },

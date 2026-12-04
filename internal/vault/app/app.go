@@ -61,7 +61,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupSecrets,
 		Order: 20,
 		Title: "Autofill vault",
-		Short: "Keep the accounts and cards the agent may fill in",
+		Short: "Manage accounts and cards for agent autofill",
 		Slash: []string{"vault"},
 		Usage: "[@profile] [password manager, key or words to search]",
 		Area:  vaultconfig.Key,
@@ -161,7 +161,7 @@ func (p *page) open(target string) tea.Cmd {
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
-				return []wm.Hint{{Action: "hub.add", Label: "add item"}}
+				return []wm.Hint{{Action: "hub.add", Label: "add"}}
 			}
 			return p.hints(shown[i])
 		},
@@ -320,15 +320,15 @@ func (p *page) detail(r row) []string {
 func (p *page) hints(r row) []wm.Hint {
 	switch {
 	case r.item != nil && r.item.GetLocal():
-		return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "add item"}, {Action: "hub.remove"}}
+		return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "add"}, {Action: "hub.remove"}}
 	case r.item != nil:
-		return []wm.Hint{{Action: "hub.add", Label: "add item"}}
+		return []wm.Hint{{Action: "hub.add", Label: "add"}}
 	case r.add:
 		return []wm.Hint{{Action: "hub.use", Label: "add"}}
 	case r.lock:
-		return []wm.Hint{{Action: "hub.use", Label: "lock all"}, {Action: "hub.add", Label: "add item"}}
+		return []wm.Hint{{Action: "hub.use", Label: "lock all"}, {Action: "hub.add", Label: "add"}}
 	}
-	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "add item"}}
+	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "add"}}
 }
 
 // Goes where the page was opened at: the vault key, a password manager, else the vault searched for the words

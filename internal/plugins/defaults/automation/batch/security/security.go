@@ -18,7 +18,7 @@ func Register(registry *security.Registry) {
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "batch.readable", Title: "Who can read the batches", Run: readable}}
+	return []security.Check{{Name: "batch.readable", Title: "Batch file permissions", Run: readable}}
 }
 
 // Whether people other than its owner may read or change the folder of the batches or anything in it: the trajectories hold everything the
@@ -43,17 +43,16 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	if err != nil || len(open) == 0 {
 		return nil, err
 	}
-	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the batches of the profile",
-		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", where the batches keep every prompt they ran, every reply of " +
-			"the agent and every result of its tools.",
-		Fix:     "Make the folder of the batches yours alone, or choose a Folder of your own in the settings of Batches.",
-		Repairs: "Makes the folder of the batches and everything in it yours alone.",
+	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " this profile's batch files",
+		About:   reach.Subject() + " can " + reach.Said() + " " + open[0] + ", which contains batch prompts, agent replies and tool results.",
+		Fix:     "Restrict batch folder permissions to your user, or choose a private folder in Batches settings.",
+		Repairs: "Restricts access to the batch folder and its contents to your user.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
 			}
-			return "The batches are yours alone now.", nil
+			return "Batch files are now accessible only to your user.", nil
 		}}}, nil
 }

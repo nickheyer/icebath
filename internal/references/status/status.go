@@ -25,7 +25,7 @@ func Register(host *status.Status, rf *references.References) {
 // outside the folder needs, whether chat apps attach, and what came of the references since icebath started
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
-	row := status.Row{Label: "References", Value: "Off, so an @ in a message attaches nothing", Mark: status.Off}
+	row := status.Row{Label: "References", Value: "Disabled; @references do not attach content", Mark: status.Off}
 	known := r.references.Known(cfg)
 	if cfg.GetBool(referencesconfig.Enabled) {
 		var names []string
@@ -62,11 +62,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	tally := r.references.Tally()
 	row.Rows = append(row.Rows,
 		status.Row{Label: "Per message", Value: "At most " + strs.Count(max(cfg.GetInt(referencesconfig.Max), 1), "reference")},
-		status.Row{Label: "Share of the window", Value: fmt.Sprintf("Warned past %s, not sent past %s", percent(cfg.Get(referencesconfig.WarnShare)),
+		status.Row{Label: "Context usage", Value: fmt.Sprintf("Warn above %s; reject above %s", percent(cfg.Get(referencesconfig.WarnShare)),
 			percent(cfg.Get(referencesconfig.RefuseShare)))},
-		status.Row{Label: "Files outside the folder", Value: outside[cfg.GetString(referencesconfig.Outside)]},
-		status.Row{Label: "People in chat apps", Value: chats},
-		status.Row{Label: "Since icebath started", Value: fmt.Sprintf("%s with references, %s attached, %s failed, %s not sent",
+		status.Row{Label: "External files", Value: outside[cfg.GetString(referencesconfig.Outside)]},
+		status.Row{Label: "Chat app users", Value: chats},
+		status.Row{Label: "Since startup", Value: fmt.Sprintf("%s with references, %s attached, %s failed, %s not sent",
 			strs.Count(tally.Messages, "message"), strs.Count(tally.Attached, "reference"), strs.Number(float64(tally.Failed)),
 			strs.Number(float64(tally.Refused)))},
 	)

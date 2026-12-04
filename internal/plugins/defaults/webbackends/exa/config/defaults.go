@@ -10,10 +10,10 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Exa",
-		About:  "Search by meaning and page reading, free with limits",
+		About:  "Semantic search and page retrieval with free access limits",
 		Order:  20,
 		Settings: []config.Setting{
-			{Key: APIKey, Title: "API key", About: "Your Exa API key.", Help: "Get one at exa.ai. Without a key, searches are free but slow down under heavy use.",
+			{Key: APIKey, Title: "API key", About: "Your Exa API key.", Help: "Get a key at exa.ai. Keyless searches are free with rate limits.",
 				Default: "", Env: []string{"EXA_API_KEY"}, Secret: true},
 		},
 	}})

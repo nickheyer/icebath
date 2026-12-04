@@ -547,7 +547,7 @@ func keepBytes(content, view string, holes []int, s span, text string) string {
 	}
 	regionAt, textAt := offsets(region), offsets(text)
 	var b strings.Builder
-	for _, op := range diff.New[rune](nil, []rune(region), []rune(text), false).Opcodes() {
+	for _, op := range diff.New(nil, []rune(region), []rune(text), false).Opcodes() {
 		if op.Tag == "equal" {
 			b.WriteString(content[original(holes, s.start+regionAt[op.I1]):original(holes, s.start+regionAt[op.I2])])
 			continue

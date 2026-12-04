@@ -62,7 +62,7 @@ func paste(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, 
 		return nil
 	}
 	field := cards.Field{Label: "Address",
-		Help: "The address your browser showed after you approved. It counts even if the page there failed to load."}
+		Help: "Paste the browser's final URL after approval, even if that page failed to load."}
 	return kit.Ask(hub, "Paste the address", field, "Send", func(text string) tea.Cmd {
 		hub.Busy("Sending the address...")
 		return tui.Call(hub, func() (*mcpv1.CallbackResponse, error) {
@@ -208,7 +208,7 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 		switch {
 		// The server ends a sign-in with how it ended; a stream that just stops left that out
 		case errors.Is(err, io.EOF):
-			finish(&mcpv1.LoginEvent{Done: true, Error: "The sign-in stopped without saying how it ended."})
+			finish(&mcpv1.LoginEvent{Done: true, Error: "Sign-in ended without a result."})
 			return
 		case err != nil:
 			if ctx.Err() == nil {

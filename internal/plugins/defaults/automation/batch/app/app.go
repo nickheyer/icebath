@@ -49,9 +49,9 @@ var speeds = []cards.Choice{{Value: "normal", Label: "Normal"}, {Value: "slow", 
 	{Value: "ultrafast", Label: "Ultrafast"}}
 
 var batchKeys = []keys.Action{
-	{ID: "batches.stop", Context: batchContext, Label: "stop", Doc: "Stop the batch in hand, or go on with it", Default: []string{"s"}},
-	{ID: "batches.stats", Context: batchContext, Label: "statistics", Doc: "Show the statistics of the batch in hand", Default: []string{"i"}},
-	{ID: "batches.log", Context: batchContext, Label: "log", Doc: "Show the log of the batch in hand", Default: []string{"l"}},
+	{ID: "batches.stop", Context: batchContext, Label: "stop", Doc: "Pause or resume the selected batch", Default: []string{"s"}},
+	{ID: "batches.stats", Context: batchContext, Label: "statistics", Doc: "Show the statistics of the selected batch", Default: []string{"i"}},
+	{ID: "batches.log", Context: batchContext, Label: "log", Doc: "Show the log of the selected batch", Default: []string{"l"}},
 	{ID: "batches.distributions", Context: batchContext, Label: "distributions", Doc: "Show the toolset distributions a batch samples from",
 		Default: []string{"d"}},
 }
@@ -69,7 +69,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   60,
 		Title:   "Batches",
-		Short:   "The agent run over a dataset of prompts, each row a run of its own",
+		Short:   "Run the agent once per prompt in a dataset",
 		Slash:   []string{"batches"},
 		Usage:   "[@profile] [start|<name>]",
 		Actions: batchKeys,
@@ -486,7 +486,7 @@ func (p *page) startForm(toolsets []cards.Choice) tea.Cmd {
 		{ID: "samples", Label: "Rows", Kind: cards.FieldNumber, More: true, Help: "Run the first rows alone."},
 		{ID: "limit", Label: "Time limit", Value: limit, More: true, Help: "The longest a row may take."},
 		{ID: "retries", Label: "Retries", Kind: cards.FieldNumber, Value: number(defaults.GetRetries()), More: true,
-			Help: "How often a row that failed is tried again before the batch goes on."},
+			Help: "Retry limit per failed row."},
 		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Path: cards.PathFolder, More: true, Adding: "Add a folder",
 			Help: "Folders the rows may write to."},
 	}
@@ -714,7 +714,7 @@ func (p *page) stats(name string) tea.Cmd {
 		stats := got.GetStatistics()
 		var lines []string
 		if stats == nil {
-			lines = []string{"The batch has no statistics yet. They are written once a run of it ends."}
+			lines = []string{"Statistics are available after a run finishes."}
 		} else {
 			lines = append(lines, render.Group("Rows", t), fmt.Sprintf("Done %d, discarded %d, failed %d, of %d.", got.GetBatch().GetDone(),
 				got.GetBatch().GetDiscarded(), got.GetBatch().GetFailed(), got.GetBatch().GetTotal()),

@@ -44,11 +44,11 @@ func (p *profiles) add() tea.Cmd {
 	flow := p.kit.Flow(p.hub, "Add a profile")
 	a := &adding{}
 	ways := []tui.Choice{
-		{ID: wayMake, Title: "Make one", Detail: "A new set of settings and sessions of its own"},
-		{ID: wayImport, Title: "Import a file", Detail: "A profile someone exported to a file"},
-		{ID: wayInstall, Title: "Install a distribution", Detail: "A ready-made profile from a git address or a folder"},
+		{ID: wayMake, Title: "Create", Detail: "Separate settings and sessions"},
+		{ID: wayImport, Title: "Import a file", Detail: "Import an exported profile"},
+		{ID: wayInstall, Title: "Install a distribution", Detail: "Install a profile from a Git URL or local folder"},
 	}
-	return flow.Pick("How to add it.", ways, "", func(choice tui.Choice) tea.Cmd {
+	return flow.Pick("Choose how to add a profile.", ways, "", func(choice tui.Choice) tea.Cmd {
 		a.way = choice.ID
 		return p.askName(flow, a)
 	})
@@ -56,7 +56,7 @@ func (p *profiles) add() tea.Cmd {
 
 // Asks the name of the new profile: needed for a new one, else the name the file or the distribution gives when left empty
 func (p *profiles) askName(flow *tui.Flow, a *adding) tea.Cmd {
-	field := cards.Field{ID: "name", Label: "Profile name", Required: a.way == wayMake, Help: "Lower case letters, digits and dashes.",
+	field := cards.Field{ID: "name", Label: "Profile name", Required: a.way == wayMake, Help: "Lowercase letters, digits and dashes.",
 		Check: p.checkName(a.way != wayMake)}
 	return flow.Ask("", []cards.Field{field}, "Next", func(values map[string]string) tea.Cmd {
 		a.name = strings.TrimSpace(values["name"])
@@ -93,7 +93,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 	starts := []tui.Choice{
 		{ID: startNothing, Title: "Nothing", Detail: "Default settings and no keys"},
 		{ID: startSettings, Title: "Settings copy", Detail: "A profile's settings, skills and extensions"},
-		{ID: startAll, Title: "A full copy", Detail: "Everything of a profile you have except its history"},
+		{ID: startAll, Title: "Full copy", Detail: "Copy a profile without its history"},
 	}
 	return flow.Pick("What "+a.name+" starts from.", starts, startNothing, func(choice tui.Choice) tea.Cmd {
 		a.start = choice.ID
@@ -124,7 +124,7 @@ func (p *profiles) askStart(flow *tui.Flow, a *adding) tea.Cmd {
 // Asks whether a copy takes the keys and sign-ins of the profile it copies, then whether it takes its chat apps
 func (p *profiles) askKeys(flow *tui.Flow, a *adding) tea.Cmd {
 	keys := []tui.Choice{
-		{ID: "copy", Title: "Copy them", Detail: "The API keys and sign-ins of " + a.from + ", copied once"},
+		{ID: "copy", Title: "Copy", Detail: "The API keys and sign-ins of " + a.from + ", copied once"},
 		{ID: "none", Title: "None", Detail: "No keys or sign-ins. Add them in the new profile"},
 	}
 	return flow.Pick("Keys and sign-ins of "+a.name+".", keys, "copy", func(choice tui.Choice) tea.Cmd {
@@ -136,8 +136,8 @@ func (p *profiles) askKeys(flow *tui.Flow, a *adding) tea.Cmd {
 // copy leaves them unless asked, and one that takes them is refused while they are connected
 func (p *profiles) askChannels(flow *tui.Flow, a *adding, bare bool) tea.Cmd {
 	choices := []tui.Choice{
-		{ID: "leave", Title: "Leave them", Detail: "The bots of " + a.from + " keep answering " + a.from + " alone"},
-		{ID: "take", Title: "Take them", Detail: "The bots, their settings and who may write to them. Turn them off in " + a.from + " first"},
+		{ID: "leave", Title: "Leave", Detail: "The bots of " + a.from + " keep answering " + a.from + " alone"},
+		{ID: "take", Title: "Transfer", Detail: "Transfer bots, settings and access rules. Disable them in " + a.from + " first"},
 	}
 	return flow.PickVerb("Chat apps of "+a.name+".", choices, "leave", "Add", func(choice tui.Choice) tea.Cmd {
 		a.channels = choice.ID == "take"

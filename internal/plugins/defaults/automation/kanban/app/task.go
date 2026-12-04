@@ -252,12 +252,12 @@ func (s *sheet) made() []entry {
 	}
 	var entries []entry
 	if len(s.read.GetMoves()) > 0 {
-		entries = append(entries, does("move", "Move", "Put the task in another column", "move", func() tea.Cmd { return p.move(s.id, s.list) }))
+		entries = append(entries, does("move", "Move", "Move to another column", "move", func() tea.Cmd { return p.move(s.id, s.list) }))
 	}
 	entries = append(entries,
 		does("edit", "Edit", "Change the title, the details or the priority", "edit", func() tea.Cmd { return p.form(s.task(), s.list, nil) }),
 		does("comment", "Comment", "Add a note to the task", "comment", func() tea.Cmd { return p.comment(s.task(), s.list) }),
-		does("assign", "Assign", "Give the task to a profile", "assign", func() tea.Cmd { return p.assign(s.task(), s.list) }),
+		does("assign", "Assign", "Assign to a profile", "assign", func() tea.Cmd { return p.assign(s.task(), s.list) }),
 		does("events", "Events", "Follow what happens to the task as it happens", "follow", func() tea.Cmd { return p.events(s.task()) }),
 		does("context", "Context", "Read what a worker of the task reads first", "read",
 			func() tea.Cmd { return p.command("context "+s.id, s.board) }))
@@ -269,7 +269,7 @@ func (s *sheet) made() []entry {
 	case complete:
 		entries = append(entries, does("done", "Done", "Mark the task done", "done", func() tea.Cmd { return p.toggle(s.id, s.list) }))
 	case reopen:
-		entries = append(entries, does("done", "Reopen", "Take the task back to ready", "reopen",
+		entries = append(entries, does("done", "Reopen", "Move the task back to Ready", "reopen",
 			func() tea.Cmd { return p.toggle(s.id, s.list) }))
 	}
 	if worked(s.read) != nil {
@@ -279,7 +279,7 @@ func (s *sheet) made() []entry {
 	entries = append(entries, does("after", "Add after", "Add a task that starts once this one is done", "add",
 		func() tea.Cmd { return p.form(nil, s.list, []string{s.id}) }))
 	if s.task().GetStatus() == archived {
-		entries = append(entries, does("remove", "Delete", "Remove the archived task for good", "delete",
+		entries = append(entries, does("remove", "Delete", "Permanently delete the archived task", "delete",
 			func() tea.Cmd { return p.remove(s.task(), s.list) }))
 	} else {
 		entries = append(entries, does("remove", "Archive", "Take the task off the board; it can be reopened", "archive",

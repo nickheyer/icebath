@@ -26,7 +26,7 @@ func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name 
 		{Title: "Trusted projects", About: "Project folders whose own skills load", Words: "trust project folder", Argument: "trusted"},
 		{Title: "Skills you changed", About: "Built-in skills you edited, and skills you made yourself", Words: "edited publish export import list repair official",
 			Argument: changedArg},
-		{Title: "Waiting for approval", About: "Changes to skills that wait for your yes", Words: "pending approve refuse held", Argument: heldArg},
+		{Title: "Waiting for approval", About: "Skill changes awaiting approval", Words: "pending approve refuse held", Argument: heldArg},
 		{Title: sectionTitles[sections[2]], About: sectionAbouts[sections[2]], Argument: sectionOf + sections[2], Keys: []string{sections[2] + "."}},
 	}
 	return append(pages, tui.Remembered("skills:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
@@ -118,7 +118,7 @@ func (s *screen) sectionPage(key string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if i >= len(shown) {
-				return []string{"Settings that few people change."}
+				return nil
 			}
 			return s.options.Detail(shown[i], view.Cut(i, 2))
 		},

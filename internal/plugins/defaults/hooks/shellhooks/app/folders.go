@@ -268,10 +268,10 @@ func (p *page) folderLines(name string) []fact {
 			allow = &act{title: "Revoke", about: "It stays where it is and no longer runs.", verb: "revoke",
 				run: func(l *cards.List) tea.Cmd { return p.toggleFolder(l, p.folder(name)) }}
 		}
-		turn := &act{title: "Turn off", about: "Keeps it where it is, allowed or not, and keeps it from running.", verb: "turn off",
+		turn := &act{title: "Disable", about: "Keeps it where it is, allowed or not, and keeps it from running.", verb: "disable",
 			run: func(*cards.List) tea.Cmd { return p.switchFolder(p.folder(name)) }}
 		if f.GetOff() {
-			turn = &act{title: "Turn on", about: "Lets it run again once it is allowed.", verb: "turn on",
+			turn = &act{title: "Enable", about: "Lets it run again once it is allowed.", verb: "enable",
 				run: func(*cards.List) tea.Cmd { return p.switchFolder(p.folder(name)) }}
 		}
 		out = append(out, fact{act: allow}, fact{act: turn}, fact{act: &act{title: "Test", verb: "test", opens: true,

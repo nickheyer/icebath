@@ -8,23 +8,23 @@ import (
 
 func identities() []config.Option {
 	return []config.Option{
-		{Value: Guest, Title: "A guest", About: "Asks to be let in under the name above"},
-		{Value: SignedIn, Title: "Signed in", About: "Joins as the Google account signed in with /meet signin"},
+		{Value: Guest, Title: "Guest", About: "Request admission using the configured bot name"},
+		{Value: SignedIn, Title: "Signed in", About: "Use the Google account connected through /meet signin"},
 	}
 }
 
 func modes() []config.Option {
 	return []config.Option{
-		{Value: Transcribe, Title: "Listen", About: "Writes down what is said, microphone off"},
-		{Value: Speak, Title: "Listen and speak", About: "Also says what the agent asks, in the voice of the profile"},
+		{Value: Transcribe, Title: "Listen", About: "Transcribe the call with the microphone off"},
+		{Value: Speak, Title: "Listen and speak", About: "Also speak using the profile's voice"},
 	}
 }
 
 func routes() []config.Option {
 	return []config.Option{
-		{Value: Auto, Title: "Best ready", About: "The audio device where one is ready, else the page"},
-		{Value: Page, Title: "The page", About: "Fed to the microphone inside the page of the call, nothing to install"},
-		{Value: Device, Title: "Audio device", About: "A virtual microphone: PulseAudio on Linux, BlackHole on macOS"},
+		{Value: Auto, Title: "Automatic", About: "Use an available audio device, otherwise browser audio"},
+		{Value: Page, Title: "Browser", About: "Send audio through the browser; no extra installation"},
+		{Value: Device, Title: "Audio device", About: "Virtual microphone using PulseAudio on Linux or BlackHole on macOS"},
 	}
 }
 
@@ -32,37 +32,36 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Google Meet",
-		About: "A bot that sits in Google Meet calls for you",
+		About: "Join, transcribe, and summarize Google Meet calls",
 		Group: config.GroupAbilities,
 		Order: 85,
 		Settings: []config.Setting{
-			{Key: Name, Title: "Call name", About: "The name the bot joins calls under, which everyone in the call sees.",
-				Help: "Make it clear that it is a bot.", Default: DefaultName},
-			{Key: Announce, Title: "Announce", About: "Write in the chat of each call who the bot is and that it takes notes.",
+			{Key: Name, Title: "Display name", About: "Bot name shown to meeting participants.",
+				Help: "Choose a name that identifies it as a bot.", Default: DefaultName},
+			{Key: Announce, Title: "Announce", About: "Introduce the bot and announce note-taking in meeting chat.",
 				Default: true},
-			{Key: Announcement, Title: "Introduction", About: "What the bot writes in the chat of a call once it is let in.",
-				Help: "{name} stands for the name it joined under.", Default: DefaultAnnouncement},
-			{Key: Identity, Title: "Join as", About: "Whether the bot joins as a guest or signed in to Google.",
-				Help: "Sign in with /meet signin, which opens a browser for you to sign in to Google once. A signed in bot skips the lobby of " +
-					"calls its account is invited to.", Default: Guest, Options: identities},
-			{Key: Mode, Title: "Mode", About: "Whether the bot only listens or may also speak in a call.", Default: Transcribe,
+			{Key: Announcement, Title: "Introduction", About: "Message to post when the bot joins a call.",
+				Help: "Use {name} for the bot's display name.", Default: DefaultAnnouncement},
+			{Key: Identity, Title: "Join as", About: "Join as a guest or a signed-in Google account.",
+				Help: "Use /meet signin to connect a Google account in your browser. Signed-in bots skip the lobby when their account is invited.", Default: Guest, Options: identities},
+			{Key: Mode, Title: "Mode", About: "Allow transcription only or transcription and speech.", Default: Transcribe,
 				Options: modes},
-			{Key: VoiceRoute, Title: "Speaking through", About: "How the voice of the bot reaches the call when it speaks.",
-				Help: "On macOS the audio device needs BlackHole 2ch chosen as the input in System Settings, Sound.", Default: Auto,
+			{Key: VoiceRoute, Title: "Audio route", About: "How to send the bot's speech into the call.",
+				Help: "On macOS, select BlackHole 2ch as the input in System Settings, Sound to use the audio device route.", Default: Auto,
 				Options: routes, Advanced: true},
-			{Key: LobbyTimeout, Title: "Lobby wait", About: "How long the bot waits in the lobby before it gives up.",
+			{Key: LobbyTimeout, Title: "Lobby timeout", About: "Maximum time to wait for admission.",
 				Default: 5 * time.Minute, Min: config.Bound(10 * time.Second), Env: []string{"ICEBATH_MEET_LOBBY_TIMEOUT"}},
-			{Key: Duration, Title: "Longest call", About: "How long the bot stays in a call at most, unless the call says otherwise.",
+			{Key: Duration, Title: "Call duration", About: "Default maximum time to stay in a call.",
 				Default: time.Duration(0), Empty: true, Min: config.Bound(0)},
-			{Key: Headed, Title: "Show the browser", About: "Show the window of the browser of the bot where the computer has a display.",
+			{Key: Headed, Title: "Show browser", About: "Show the bot's browser window when a display is available.",
 				Default: false, Advanced: true},
-			{Key: Summary, Title: "Summary", About: "Write a summary of each call once it ends and deliver it.", Default: true},
-			{Key: Deliver, Title: "Summary goes to", About: "Where the summary goes when the call names no place.",
-				Help: "Write places the way a scheduled job writes them. Empty sends it to the session that asked for the call.", Default: "",
+			{Key: Summary, Title: "Summary", About: "Summarize and deliver each call after it ends.", Default: true},
+			{Key: Deliver, Title: "Summary destination", About: "Default delivery destination for meeting summaries.",
+				Help: "Use scheduled-job destination syntax. Leave empty to send the summary to the session that started the call.", Default: "",
 				Empty: true},
-			{Key: FromChats, Title: "From chat apps", About: "Let people in a chat app have the bot join, speak in, leave or read a call.",
-				Help: "The commands a chat app lets each person run decide who may. Every chat may see how a call stands.", Default: true},
-			{Key: Keep, Title: "Transcripts kept", About: "How many transcripts of past calls stay in the profile.", Default: 50,
+			{Key: FromChats, Title: "Chat control", About: "Allow chat commands to join, speak in, leave, or read calls.",
+				Help: "Chat command permissions control access. Call status is visible in all chats.", Default: true},
+			{Key: Keep, Title: "Transcript limit", About: "Maximum meeting transcripts to keep.", Default: 50,
 				Counts: "transcripts", Least: config.Num(1), Advanced: true},
 		},
 	}})

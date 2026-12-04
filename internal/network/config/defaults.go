@@ -7,13 +7,13 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Network",
-		About:  "How icebath reaches other computers",
+		About:  "Network connections",
 		Group:  config.GroupApp,
 		Order:  64,
 		Settings: []config.Setting{
-			{Key: ForceIPv4, Title: "Prefer IPv4", About: "Reach other computers over IPv4 first, for networks whose IPv6 only times out.",
+			{Key: ForceIPv4, Title: "Prefer IPv4", About: "Try IPv4 first on networks with unreliable IPv6.",
 				Default: false, Env: []string{ForceIPv4Variable},
-				Help: "Programs that icebath starts follow it where they can. It takes hold at once, with no restart."},
+				Help: "Applies immediately. Programs launched by icebath follow this setting where supported."},
 		},
 	}})
 }

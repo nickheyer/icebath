@@ -41,7 +41,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	var use, plan string
 	choose := &cobra.Command{
 		Use:   "use <service>",
-		Short: "Choose a service for searches and pages, or for one of them",
+		Short: "Choose web search and page retrieval services",
 		Long: "Chooses the service for searches and pages, or with --for searches or --for pages for one of them, clearing what the choice " +
 			"replaces. --plan sets its plan: free, paid, or auto for the plan its key decides.",
 		Args: cobra.ExactArgs(1),
@@ -66,7 +66,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	choose.Flags().StringVar(&plan, "plan", "", "Plan of the service: free, paid or auto")
 	root.AddCommand(choose, &cobra.Command{
 		Use:   "automatic",
-		Short: "Leave web search to the services your keys allow",
+		Short: "Select web services automatically from available credentials",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return say(cmd, service, &webv1.ChooseRequest{Profile: named(cmd, profile), Backend: webconfig.Auto})

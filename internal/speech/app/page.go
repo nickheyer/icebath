@@ -26,7 +26,7 @@ type voiceRow struct {
 
 // What each part of Voice is, as the row that opens its page explains it
 var partAbout = map[string]string{
-	speechconfig.STT:  "Which service turns what you say into text.",
+	speechconfig.STT:  "Service used for speech recognition.",
 	speechconfig.TTS:  "The voice that reads replies aloud.",
 	speechconfig.Wake: "Say a phrase to start talking, hands-free.",
 }
@@ -84,7 +84,7 @@ func (p *page) open(target string) tea.Cmd {
 			case row.record:
 				return []string{"The key that starts and stops a recording in a session."}
 			}
-			return []string{"Settings of voice input that few people change."}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {

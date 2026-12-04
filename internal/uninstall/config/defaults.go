@@ -11,12 +11,11 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Uninstall",
-		About:  "Removing icebath from this computer",
+		About:  "Remove icebath from this computer",
 		Order:  90,
 		Settings: []config.Setting{
-			{Key: StopWait, Title: "Closing wait", About: "How long other icebath terminals and servers get to close before they are ended.",
-				Help: "An uninstall tells every other icebath of this computer it touches to close first. One still running after this long is " +
-					"ended, with what it started.", Default: 30 * time.Second, Min: config.Bound(time.Second),
+			{Key: StopWait, Title: "Shutdown timeout", About: "Time for other icebath processes to exit before forcing shutdown.",
+				Help: "Uninstall first asks affected icebath processes to close. After this timeout, remaining processes and their children are terminated.", Default: 30 * time.Second, Min: config.Bound(time.Second),
 				Max: config.Bound(10 * time.Minute), Advanced: true},
 		},
 	}})

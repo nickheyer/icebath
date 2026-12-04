@@ -14,11 +14,10 @@ func Register(cfg *config.Config) {
 		Group: config.GroupSafety,
 		Order: 20,
 		Settings: []config.Setting{
-			{Key: Endpoint, Title: "Service address", About: "The address of the OSV service that says whether a package is known malware.",
-				Default: "https://api.osv.dev/v1/query", Help: "Packages that MCP servers start with npx, uvx or pipx, and those that skills install, " +
-					"are checked. The security audit asks it about known flaws of what icebath runs.",
+			{Key: Endpoint, Title: "Service address", About: "OSV API URL for checking packages.",
+				Default: "https://api.osv.dev/v1/query", Help: "Checks packages used by MCP servers through npx, uvx, or pipx, and packages installed by skills. Security audits also check for known vulnerabilities.",
 				Env: []string{"OSV_ENDPOINT"}, Starts: []string{"https://", "http://"}, Advanced: true},
-			{Key: CacheTTL, Title: "Keep answers for", About: "How long icebath keeps an answer of the malware check before it asks again.",
+			{Key: CacheTTL, Title: "Cache duration", About: "How long to cache malware check results.",
 				Default: time.Hour, Min: config.Bound(0), Env: []string{"OSV_CHECK_CACHE_TTL"}, Advanced: true},
 		},
 	}})

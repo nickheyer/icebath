@@ -80,7 +80,7 @@ func (m *modelList) open() tea.Cmd {
 		Key:     "models",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Where the list of models and their limits comes from."} },
+		Intro:   func() []string { return []string{"Sources for model listings and limits."} },
 		Columns: pageColumns,
 		// None while the limits are read the first time or could not be, so the page says so in their place
 		Rows: func() [][]string {
@@ -115,11 +115,11 @@ func (m *modelList) open() tea.Cmd {
 			case row.limit != nil:
 				return []string{"What icebath takes " + limitName(row.limit) + " to be, over what it finds."}
 			case row.adds:
-				return []string{"Pick a provider, then one of its models or every model of it, and set what it can do."}
+				return []string{"Choose a provider and model, then override its capabilities."}
 			case row.setting != nil:
 				return m.options.Detail(row.setting, false)
 			}
-			return []string{"Settings of the model list that few people change."}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(m.loaded, m.err, "") },
 		Free:  map[string]bool{"hub.add": true},
@@ -376,7 +376,7 @@ func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
 		response, err := m.service.Models(m.kit.Env.Ctx, &providerv1.ModelsRequest{Profile: m.profile, Provider: entry.ID})
 		return func() tea.Cmd {
 			m.hub.Quiet()
-			choices := []tui.Choice{{ID: "", Title: "Every model", Detail: "Those nothing else sets a limit for"}}
+			choices := []tui.Choice{{ID: "", Title: "Every model", Detail: "Models without their own limits"}}
 			for _, detail := range response.GetDetails() {
 				said := ""
 				if n := detail.GetContext(); n > 0 {
@@ -415,7 +415,7 @@ const (
 var fieldAbout = map[string][]string{fieldContext: {"How much text the model can read at once."}, fieldTools: {"Whether the model can call tools."},
 	fieldVision: {"Whether the model can look at images."}, fieldReasoning: {"Whether the model thinks before it answers."},
 	fieldFamily: {"Which family of models it belongs to, which shapes some requests."},
-	fieldRemove: {"icebath goes by what it finds of the model again."}}
+	fieldRemove: {"Use the model's detected capabilities again."}}
 
 // Opens the page of a limit: its context window, whether the model uses tools, sees images and reasons, its family, and removing it
 func (m *modelList) limitPage(provider, model string) tea.Cmd {
@@ -558,7 +558,7 @@ func (m *modelList) advanced() tea.Cmd {
 		Key:     "models:advanced",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Settings of the model list that few people change."} },
+
 		Columns: pageColumns,
 		Rows: func() [][]string {
 			_, own := m.options.Section(modelsconfig.Key)
@@ -583,7 +583,7 @@ func (m *modelList) advanced() tea.Cmd {
 			if i < len(rows) {
 				return m.options.Detail(rows[i], false)
 			}
-			return []string{"Lists of models for single kinds of provider, used over the main list."}
+			return []string{"Provider-specific catalogs that override the main catalog."}
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i >= 0 && i < len(rows) {
@@ -623,7 +623,7 @@ func (m *modelList) catalogList() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"Lists of models for single kinds of provider, used over the main list."}
+			return []string{"Provider-specific catalogs that override the main catalog."}
 		},
 		Columns: pageColumns,
 		Rows: func() [][]string {
@@ -637,7 +637,7 @@ func (m *modelList) catalogList() tea.Cmd {
 			if i < len(m.catalogs) {
 				return []string{"Where the list of models of " + m.catalogs[i].GetTitle() + " is read."}
 			}
-			return []string{"Pick a kind of provider and give the address of its list of models."}
+			return []string{"Choose a provider type and enter its catalog URL."}
 		},
 		Free: map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -681,7 +681,7 @@ func (m *modelList) catalogList() tea.Cmd {
 // Adds a catalog as a job: the kind of provider, picked from the kinds, then the address of its list
 func (m *modelList) addCatalog() tea.Cmd {
 	j := newJob(m.kit, m.hub, "Add a provider catalog")
-	m.hub.Busy("Reading the kinds of provider...")
+	m.hub.Busy("Loading provider types...")
 	return tui.Call(m.hub, func() (*providerv1.SpecsResponse, error) {
 		return m.service.Specs(m.kit.Env.Ctx, &providerv1.SpecsRequest{Profile: m.profile})
 	}, func(response *providerv1.SpecsResponse) tea.Cmd {
@@ -715,9 +715,9 @@ func (m *modelList) catalogAddress(j *job, kind, title, address string) tea.Cmd 
 		})
 	}
 	if j == nil {
-		return m.kit.Ask(m.hub, "List address", field, "Save", keep)
+		return m.kit.Ask(m.hub, "Catalog URL", field, "Save", keep)
 	}
-	return j.Ask("The address of the list of models of "+title+".", []cards.Field{field}, "Add", func(values map[string]string) tea.Cmd {
+	return j.Ask("Model catalog URL for "+title+".", []cards.Field{field}, "Add", func(values map[string]string) tea.Cmd {
 		return keep(values["address"])
 	})
 }

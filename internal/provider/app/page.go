@@ -420,7 +420,7 @@ const loginsContext = "providers.logins"
 
 // Keys of an account on a provider's page, beside opening its page
 var loginKeys = []keys.Action{
-	{ID: "providers.logins.rotate", Context: loginsContext, Label: "take turns", Doc: "Make the highlighted account take turns, or stop", Default: []string{"t"}},
+	{ID: "providers.logins.rotate", Context: loginsContext, Label: "rotate", Doc: "Make the highlighted account take turns, or stop", Default: []string{"t"}},
 	{ID: "providers.logins.reset", Context: loginsContext, Label: "forget", Doc: "Forget the limit that the highlighted account ran into",
 		Default: []string{"R"}},
 	{ID: "providers.check", Context: loginsContext, Label: "check", Doc: "Ask the provider who the sign-in is and whether it gives a token now",
@@ -553,16 +553,16 @@ func (p *providers) entryHints(entry *providerv1.Provider, row pageRow) []wm.Hin
 	case row.account != nil:
 		hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 		if len(entry.GetAccounts()) > 1 {
-			hints = append(hints, wm.Hint{Action: "providers.logins.rotate", Label: map[bool]string{true: "stop taking turns", false: "take turns"}[row.account.GetRotate()]})
+			hints = append(hints, wm.Hint{Action: "providers.logins.rotate", Label: map[bool]string{true: "exclude", false: "rotate"}[row.account.GetRotate()]})
 		}
 		if limited(row.account) {
 			hints = append(hints, wm.Hint{Action: "providers.logins.reset"})
 		}
 		return append(hints, wm.Hint{Action: "hub.remove", Label: "remove"}, wm.Hint{Action: "hub.add", Label: "add"})
 	case row.outside != "" && row.off:
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case row.outside != "":
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 	case row.adds:
 		return []wm.Hint{{Action: "hub.use", Label: "add"}}
 	case row.setting != nil:
@@ -572,9 +572,9 @@ func (p *providers) entryHints(entry *providerv1.Provider, row pageRow) []wm.Hin
 	case row.option == optionRemove:
 		return []wm.Hint{{Action: "hub.use", Label: "remove"}}
 	case row.option == optionOffered && entry.GetHidden():
-		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case row.option == optionOffered:
-		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 	}
 	hints := []wm.Hint{{Action: "hub.use", Label: "change"}}
 	if setting := p.settingOf(entry, row.option); setting != nil && setting.GetSource() == configv1.Source_SOURCE_FILE {
@@ -718,8 +718,8 @@ func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 	case entry.GetPinned():
 		current = entry.GetAccount()
 	}
-	choices := []tui.Choice{{ID: "", Title: "In order", Detail: "The first that works, then the next when one runs out"},
-		{ID: providerconfig.Rotation, Title: "Take turns", Detail: "The accounts that take turns, in the rotation order"}}
+	choices := []tui.Choice{{ID: "", Title: "In order", Detail: "Try accounts in order; switch when one reaches its limit"},
+		{ID: providerconfig.Rotation, Title: "Rotation", Detail: "Rotate requests across participating accounts"}}
 	for _, account := range entry.GetAccounts() {
 		choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: "Every request goes to this account"})
 	}

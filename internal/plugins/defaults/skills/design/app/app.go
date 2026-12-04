@@ -31,7 +31,7 @@ const Screen = "design"
 const designContext = "design"
 
 var designKeys = []keys.Action{
-	{ID: "design.engine", Context: designContext, Label: "get the engine", Doc: "Find Impeccable's engine, or download it and check it",
+	{ID: "design.engine", Context: designContext, Label: "install", Doc: "Find Impeccable's engine, or download it and check it",
 		Default: []string{"e"}},
 	{ID: "design.hallmark", Context: designContext, Label: "check Hallmark", Doc: "Check Hallmark's themes and references, then switch it on",
 		Default: []string{"h"}},
@@ -281,7 +281,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of the design skills that few people change."}
+	return nil
 }
 
 // The line that says what the key of the action does, as the person bound it; none while no key is
@@ -300,17 +300,17 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	}
 	switch r := p.rows[i]; {
 	case r.pack != nil && r.pack.GetName() == "hallmark":
-		label := "switch on"
+		label := "enable"
 		if r.pack.GetOn() {
-			label = "switch off"
+			label = "disable"
 		}
 		return []wm.Hint{{Action: "hub.use", Label: label}, {Action: "design.hallmark"}}
 	case r.pack != nil && r.pack.GetOn():
-		return []wm.Hint{{Action: "hub.use", Label: "switch off"}, engine}
+		return []wm.Hint{{Action: "hub.use", Label: "disable"}, engine}
 	case r.pack != nil:
-		return []wm.Hint{{Action: "hub.use", Label: "switch on"}, engine}
+		return []wm.Hint{{Action: "hub.use", Label: "enable"}, engine}
 	case r.engine:
-		return []wm.Hint{{Action: "hub.use", Label: "get the engine"}}
+		return []wm.Hint{{Action: "hub.use", Label: "install"}}
 	case r.setting != nil:
 		return append(p.options.Hints(r.setting), engine)
 	}

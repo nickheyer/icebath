@@ -10,45 +10,45 @@ import (
 )
 
 // What of access Weixin has: group chats, and people known by the ids the iLink service gives them
-var Shape = access.Shape{Env: "WEIXIN", Groups: true, ID: "the id the iLink service gives a person"}
+var Shape = access.Shape{Env: "WEIXIN", Groups: true, ID: "an iLink user ID"}
 
 func Register(cfg *config.Config) {
 	settings := gatewayconfig.Common(Name, "Weixin", gatewayconfig.Has{Off: true, Tier: gatewayconfig.TierLow})
 	settings = append(settings,
-		config.Setting{Key: AccountID, Title: "Account id", About: "The id of an account that was linked elsewhere.",
-			Help:    "Leave it and the token out to link an account here: icebath then shows an address whose code you scan with WeChat.",
+		config.Setting{Key: AccountID, Title: "Account ID", About: "ID of an account linked outside icebath.",
+			Help:    "Leave the ID and token empty to link an account. icebath provides a page with a code to scan in WeChat.",
 			Default: "", Empty: true, Env: []string{"WEIXIN_ACCOUNT_ID"}, Advanced: true},
-		config.Setting{Key: Token, Title: "Token", About: "The token of an account that was linked elsewhere.", Default: "", Secret: true,
+		config.Setting{Key: Token, Title: "Token", About: "Token for an account linked outside icebath.", Default: "", Secret: true,
 			Empty: true, Env: []string{"WEIXIN_TOKEN"}, Advanced: true},
-		config.Setting{Key: SplitLines, Title: "Line by line", About: "Send each line of a reply as a separate message.",
-			Help: "A short reply of a few chatty lines goes line by line either way.", Default: false, Advanced: true},
-		config.Setting{Key: PartGap, Title: "Message gap", About: "How long to wait between the messages that a long reply is sent in.",
+		config.Setting{Key: SplitLines, Title: "Split lines", About: "Send each line of a reply as a separate message.",
+			Help: "Short conversational replies are split into lines regardless of this setting.", Default: false, Advanced: true},
+		config.Setting{Key: PartGap, Title: "Send delay", About: "Delay between parts of a long reply.",
 			Default: 1500 * time.Millisecond, Min: config.Bound(0), Advanced: true,
 			Env: []string{"WEIXIN_SEND_CHUNK_DELAY_SECONDS"}},
-		config.Setting{Key: Retries, Title: "Retries", About: "How many more times a message that failed to go out is tried.", Default: 4,
+		config.Setting{Key: Retries, Title: "Retries", About: "Maximum retries for a failed message.", Default: 4,
 			Counts: "tries", Least: config.Num(0), Env: []string{"WEIXIN_SEND_CHUNK_RETRIES"}, Advanced: true},
-		config.Setting{Key: RetryGap, Title: "Retry wait", About: "How long to wait before a message that failed is tried again.",
-			Help: "Each try after the first waits longer.", Default: time.Second, Min: config.Bound(0),
+		config.Setting{Key: RetryGap, Title: "Retry delay", About: "Initial delay before retrying a failed message.",
+			Help: "The delay increases after each retry.", Default: time.Second, Min: config.Bound(0),
 			Env: []string{"WEIXIN_SEND_CHUNK_RETRY_DELAY_SECONDS"}, Advanced: true},
-		config.Setting{Key: LimitCount, Title: "Refusals to pause",
-			About:   "How many times WeChat may say too much is sent before sending pauses.",
+		config.Setting{Key: LimitCount, Title: "Rate-limit threshold",
+			About:   "Rate-limit errors before pausing outgoing messages.",
 			Default: 1, Counts: "refusals", Least: config.Num(1), Env: []string{"WEIXIN_RATE_LIMIT_CIRCUIT_THRESHOLD"}, Advanced: true},
-		config.Setting{Key: LimitWindow, Title: "Refusal window", About: "How far back the refusals for sending too much are counted.",
+		config.Setting{Key: LimitWindow, Title: "Rate-limit window", About: "Time window for counting rate-limit errors.",
 			Default: 30 * time.Second, Min: config.Bound(time.Second), Advanced: true,
 			Env: []string{"WEIXIN_RATE_LIMIT_CIRCUIT_WINDOW_SECONDS"}},
-		config.Setting{Key: LimitPause, Title: "Sending pause", About: "How long all sending pauses once WeChat refused too much of it.",
+		config.Setting{Key: LimitPause, Title: "Rate-limit cooldown", About: "Pause outgoing messages for this long after reaching the threshold.",
 			Default: 30 * time.Second, Empty: true, Min: config.Bound(time.Second), Advanced: true,
 			Env: []string{"WEIXIN_RATE_LIMIT_CIRCUIT_OPEN_SECONDS"}},
-		config.Setting{Key: BaseURL, Title: "Address", About: "The address of the iLink service that the account talks to.",
+		config.Setting{Key: BaseURL, Title: "Address", About: "iLink service URL.",
 			Default: DefaultBaseURL, Starts: []string{"http://", "https://"}, Env: []string{"WEIXIN_BASE_URL"}, Advanced: true},
-		config.Setting{Key: CDNURL, Title: "File address", About: "The address that files are kept at.", Default: DefaultCDNURL,
+		config.Setting{Key: CDNURL, Title: "File address", About: "File storage base URL.", Default: DefaultCDNURL,
 			Starts: []string{"http://", "https://"}, Env: []string{"WEIXIN_CDN_BASE_URL"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "Weixin",
-		About:    "A WeChat account linked by a scanned code",
+		About:    "Your linked WeChat account",
 		Order:    160,
 		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
 	}})

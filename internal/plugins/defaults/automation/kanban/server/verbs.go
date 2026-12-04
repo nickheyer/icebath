@@ -43,25 +43,24 @@ type From struct {
 // The commands of /kanban a person uses most, each with what it does, and how to learn what one takes
 const guide = "**/kanban** — manage the shared task board.\n" +
 	"\n" +
-	"Common commands:\n" +
-	"  `list` (alias `ls`)   List tasks on the current board\n" +
-	"  `show <id>`           Task details, comments and events\n" +
-	"  `stats`               Per-status and per-assignee counts\n" +
-	"  `create <title>…`     Add a task (this session follows it)\n" +
-	"  `comment <id> <msg>`  Add a comment\n" +
-	"  `attach <id> <path>`  Attach a file of this computer; `attachments <id>` lists them\n" +
-	"  `complete <id>…`      Mark tasks done\n" +
-	"  `request-review <id>` Hand a task to review; `request-changes <id> <reason>` sends a review back to its implementer\n" +
-	"  `block <id> [reason]` Mark blocked; `schedule <id> [--until T] [reason]` parks it; `unblock <id>` sends it back to work\n" +
-	"  `assign <id> <profile>`  Give a task to a profile\n" +
-	"  `boards`              Show all boards\n" +
-	"  `assignees`           Profiles and their tasks\n" +
-	"  `context <id>`        What a worker of the task reads first\n" +
-	"  `runs <id>`           Attempts of a task\n" +
-	"  `log <id>`            Log of a task's worker\n" +
-	"  `dispatch`            Look for tasks to start now\n" +
+	"  `list` (alias ls)       List tasks on the current board\n" +
+	"  `show <id>`             Show task details, comments and events\n" +
+	"  `stats`                 Show counts by status and assignee\n" +
+	"  `create <title>…`       Add a task and follow it in this session\n" +
+	"  `comment <id> <msg>`    Add a comment\n" +
+	"  `attach <id> <path>`    Attach a local file; attachments <id> lists files\n" +
+	"  `complete <id>…`        Mark tasks complete\n" +
+	"  `request-review <id>`  Submit for review; request-changes <id> <reason> returns it for changes\n" +
+	"  `block <id> [reason]`   Block a task; schedule <id> [--until T] [reason] defers it; unblock <id> resumes it\n" +
+	"  `assign <id> <profile>` Assign a task to a profile\n" +
+	"  `boards`                List boards\n" +
+	"  `assignees`             List profiles and their tasks\n" +
+	"  `context <id>`          Show the context given to a task's worker\n" +
+	"  `runs <id>`             List task attempts\n" +
+	"  `log <id>`              Show the worker log\n" +
+	"  `dispatch`              Start eligible tasks\n" +
 	"\n" +
-	"`/kanban help <command>` shows what a command takes. Reading commands are safe while a worker runs."
+	"Use /kanban help <command> for syntax. Read-only commands are safe while workers run."
 
 // What /kanban help answers
 func (v *Verbs) Help() string {

@@ -307,7 +307,7 @@ func (s *sheet) made() []entry {
 		entries = append(entries,
 			does("rename", "Rename", "Give the room another name", "rename", s.rename),
 			does("stop", "Stop the work", "Stop the reply under way, those waiting, and every discussion started so far", "stop", s.stop),
-			does("disband", "Disband for good", "Its work stops, its log stays readable for a while, and it takes no more messages",
+			does("disband", "Disband", "Its work stops, its log stays readable for a while, and it takes no more messages",
 				"disband", s.disband))
 	}
 	for _, task := range status.GetTasks() {
@@ -566,7 +566,7 @@ func (d *desk) disband(hub *cards.Hub, on *cards.List, id, name string, then fun
 func (d *desk) rename(hub *cards.Hub, id, name string, then func() tea.Cmd) tea.Cmd {
 	// One id for this renaming, so one asked again after its answer was lost changes nothing more
 	event := "rename:" + strs.Random(16)
-	field := cards.Field{Label: "Name", Value: name, Select: true, Help: "What the room is called", Check: d.named}
+	field := cards.Field{Label: "Name", Value: name, Select: true, Help: "Room name", Check: d.named}
 	return d.kit.Ask(hub, "Rename "+name, field, "Rename", func(text string) tea.Cmd {
 		if text == name {
 			return nil
@@ -583,7 +583,7 @@ func (d *desk) rename(hub *cards.Hub, id, name string, then func() tea.Cmd) tea.
 func (d *desk) resume(hub *cards.Hub, id, discussion string, then func() tea.Cmd) tea.Cmd {
 	return act(d, hub, "Letting the discussion go on...", func(ctx context.Context) (*roomsv1.ContinueResponse, error) {
 		return d.service.Continue(ctx, &roomsv1.ContinueRequest{Room: id, Discussion: discussion})
-	}, func(*roomsv1.ContinueResponse) string { return "The discussion goes on." }, then)
+	}, func(*roomsv1.ContinueResponse) string { return "Discussion resumed." }, then)
 }
 
 // Answers the approval the reply of a member waits on

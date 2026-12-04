@@ -89,10 +89,10 @@ const (
 // provider's page
 func Rotations() []config.Setting {
 	return []config.Setting{
-		{Key: OnExhausted, Title: "When an account runs out", About: "What happens when the account in use reaches its limit.", Default: Fail,
+		{Key: OnExhausted, Title: "At account limit", About: "What to do when the active account reaches its limit.", Default: Fail,
 			Custom: true, Options: config.Options(config.Option{Value: Fail, Title: "Stop"},
-				config.Option{Value: Rotate, Title: "Move on", About: "Go on with the other accounts"})},
-		{Key: Ignored, Title: "Left out", About: "Variables and programs the provider takes no key or sign-in from.", Default: []string{},
+				config.Option{Value: Rotate, Title: "Switch", About: "Switch accounts"})},
+		{Key: Ignored, Title: "Excluded sources", About: "Exclude these environment variables and programs from credential detection.", Default: []string{},
 			Split: config.SplitLines, Internal: true, Custom: true},
 	}
 }
@@ -101,21 +101,21 @@ func Rotations() []config.Setting {
 // one, each changed on the account's page
 func Kept(keyed bool) []config.Setting {
 	settings := []config.Setting{
-		{Key: InRotation, Title: "Takes turns", About: "Take turns with the other accounts of this provider that take turns.", Default: false, Custom: true},
-		{Key: Program, Title: "Program", About: "The program on this computer whose sign-in this account uses.", Default: "", Empty: true,
+		{Key: InRotation, Title: "Rotation", About: "Include this account in automatic account selection.", Default: false, Custom: true},
+		{Key: Program, Title: "Program", About: "Local program that supplies this account's sign-in.", Default: "", Empty: true,
 			Internal: true, Custom: true},
-		{Key: Priority, Title: "Order", About: "The place among the accounts of this provider, lowest tried first.", Default: 0, Internal: true,
+		{Key: Priority, Title: "Order", About: "Account priority; lower values are tried first.", Default: 0, Internal: true,
 			Custom: true},
-		{Key: SignIn, Title: "Signed in with", About: "The extension this account was signed in with.", Default: "", Empty: true,
+		{Key: SignIn, Title: "Signed in with", About: "Extension used to sign in.", Default: "", Empty: true,
 			Internal: true, Custom: true},
-		{Key: SignInKept, Title: "Sign-in state", About: "What the extension keeps to renew this account.", Default: "",
+		{Key: SignInKept, Title: "Sign-in state", About: "Data the extension uses to renew this account.", Default: "",
 			Secret: true, Internal: true, Custom: true},
-		{Key: SignInExpires, Title: "Key expires", About: "When the key from the extension stops working.",
-			Help: "A time in Unix milliseconds.", Default: 0, Empty: true, Least: config.Num(1), Counts: config.Plain, Internal: true, Custom: true},
+		{Key: SignInExpires, Title: "Key expiry", About: "When the extension's key expires.",
+			Help: "Unix timestamp in milliseconds.", Default: 0, Empty: true, Least: config.Num(1), Counts: config.Plain, Internal: true, Custom: true},
 	}
 	if keyed {
-		settings = append(settings, config.Setting{Key: KeyEnv, Title: "Variable", About: "The environment variable that holds the API key.",
-			Help: "Read in place of an API key kept here.", Default: "", Custom: true})
+		settings = append(settings, config.Setting{Key: KeyEnv, Title: "Variable", About: "Environment variable containing the API key.",
+			Help: "Overrides a key saved here.", Default: "", Custom: true})
 	}
 	return settings
 }
@@ -153,49 +153,47 @@ func Instance(kind, title, base, baseEnv, model string, own bool, accounts func(
 		env = []string{baseEnv}
 	}
 	return []config.Setting{
-		{Key: Type, Title: "Kind", About: "The kind of provider this is.", Default: kind, Internal: true, Custom: true},
-		{Key: Title, Title: "Name", About: "The name this provider is shown by.", Default: title, Custom: true},
-		{Key: DefaultModel, Title: "Default model", About: "The model used when no other is picked.", Default: model, Picks: PickModel, Custom: true},
-		{Key: Models, Title: "Models", About: "The models of this provider that the model list offers.",
-			Help: "Empty offers every model the provider lists.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true},
-		{Key: Account, Title: "Account used", About: "Which account requests are made with.", Default: "", Names: accounts, Picks: PickAccount,
+		{Key: Type, Title: "Kind", About: "Provider type.", Default: kind, Internal: true, Custom: true},
+		{Key: Title, Title: "Name", About: "Provider display name.", Default: title, Custom: true},
+		{Key: DefaultModel, Title: "Default model", Default: model, Picks: PickModel, Custom: true},
+		{Key: Models, Title: "Models", About: "Models available in the picker.",
+			Help: "Leave empty to include all listed models.", Default: []string{}, Empty: true, Picks: PickModel, Custom: true},
+		{Key: Account, Title: "Account", About: "Account used for requests.", Default: "", Names: accounts, Picks: PickAccount,
 			Custom: true, Options: func() []config.Option {
-				return append([]config.Option{{Title: "In order", About: "The first that works, then the next when one runs out"},
-					{Value: Rotation, Title: "Take turns", About: "The accounts that take turns, in the rotation order"}}, accounts()...)
+				return append([]config.Option{{Title: "Sequential", About: "Try accounts in order; switch when one reaches its limit"},
+					{Value: Rotation, Title: "Rotation", About: "Distribute sessions across participating accounts"}}, accounts()...)
 			}},
-		{Key: BaseURL, Title: "Address", About: "The address that requests to this provider are sent to.",
-			Help: "The server's own documentation may call it the Base URL.", Default: base, Env: env, Custom: own, Advanced: !own},
-		{Key: APIMode, Title: "Request format", About: "Which API the requests to this provider use.",
-			Help: "Empty picks one by the provider and the model.", Default: "", Empty: true, Options: Modes, Advanced: true},
-		{Key: RequestTimeout, Title: "Timeout", About: "How long one request may take before it is given up.", Default: time.Duration(0),
+		{Key: BaseURL, Title: "Address", About: "Provider API endpoint.",
+			Help: "Also called the Base URL in provider documentation.", Default: base, Env: env, Custom: own, Advanced: !own},
+		{Key: APIMode, Title: "Request format", About: "API format for this provider.",
+			Help: "Leave empty to choose based on the provider and model.", Default: "", Empty: true, Options: Modes, Advanced: true},
+		{Key: RequestTimeout, Title: "Timeout", About: "Maximum request duration.", Default: time.Duration(0),
 			Empty: true, Follows: transportconfig.APITimeout, Min: config.Bound(time.Second), Advanced: true},
-		{Key: StaleTimeout, Title: "Silence", About: "How long a reply may stay silent before the request is sent again.",
-			Help: "Empty works one out from the request, as Connections says.", Default: time.Duration(0), Empty: true,
+		{Key: StaleTimeout, Title: "Idle timeout", About: "Maximum pause in a reply before retrying.",
+			Help: "Leave empty to use the request-based timeout in Connections.", Default: time.Duration(0), Empty: true,
 			Min: config.Bound(time.Second), Advanced: true},
-		{Key: ModelTimeouts, Title: "Limits by model", About: "Time limits for single models of this provider.", Default: map[string]any{}, Advanced: true,
+		{Key: ModelTimeouts, Title: "Model timeouts", About: "Timeout overrides for individual models.", Default: map[string]any{}, Advanced: true,
 			Custom: true, Entry: &config.Entry{Noun: "model", Name: "Model", Fields: []config.Setting{
-				{Key: ModelRequestTimeout, Title: "Timeout", About: "How long one request to this model may take.", Help: "Empty takes the provider's.",
+				{Key: ModelRequestTimeout, Title: "Timeout", About: "Maximum request duration for this model.", Help: "Leave empty to use the provider's value.",
 					Default: 0, Empty: true,
 					Least: config.Num(1), Counts: "seconds"},
-				{Key: ModelStaleTimeout, Title: "Silence", About: "How long a reply of this model may stay silent.", Help: "Empty takes the provider's.",
+				{Key: ModelStaleTimeout, Title: "Idle timeout", About: "Maximum pause in this model's reply.", Help: "Leave empty to use the provider's value.",
 					Default: 0, Empty: true,
 					Least: config.Num(1), Counts: "seconds"},
 			}}},
-		{Key: CACert, Title: "CA certificate", About: "A PEM file of authorities that the server's certificate is checked against.",
-			Help: "Used besides the authorities this computer trusts.", Default: "", Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
-		{Key: VerifyTLS, Title: "Check certificate", About: "Check the TLS certificate of the server.",
-			Help: "Turn this off only for a server of your own whose certificate nothing vouches for.", Default: true, Advanced: true},
+		{Key: CACert, Title: "CA certificate", About: "PEM file of trusted certificate authorities.",
+			Help: "Used alongside this computer's trusted authorities.", Default: "", Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
+		{Key: VerifyTLS, Title: "Verify certificate", About: "Verify the server's TLS certificate.",
+			Help: "Disable only for your own server with an untrusted certificate.", Default: true, Advanced: true},
 		{Key: ExtraHeaders, Title: "Headers", About: "Headers sent with every request to this provider.",
-			Help: "A header set here goes over the built-in one of the same name, except those icebath sets itself. Write ${NAME} for a " +
-				"secret kept in the vault.", Default: map[string]any{}, Advanced: true,
+			Help: "Overrides default headers except those managed by icebath. Use ${NAME} to reference a vault secret.", Default: map[string]any{}, Advanced: true,
 			Entry: &config.Entry{Noun: "header", Name: "Header name", IgnoreCase: true, Fields: []config.Setting{
-				{Title: "Value", About: "The text the header carries.", Default: ""}}}},
-		{Key: ExtraQuery, Title: "Query", About: "Query parameters added to the address of every request to this provider.",
-			Help: "A gateway in front of the model may ask for them. Write ${NAME} for a secret kept in " +
-				"the vault.", Default: map[string]any{}, Advanced: true,
+				{Title: "Value", About: "Header value.", Default: ""}}}},
+		{Key: ExtraQuery, Title: "Query parameters", About: "Query parameters to add to every provider request.",
+			Help: "Use for parameters required by a gateway. Use ${NAME} to reference a vault secret.", Default: map[string]any{}, Advanced: true,
 			Entry: &config.Entry{Noun: "parameter", Name: "Parameter name", Fields: []config.Setting{
-				{Title: "Value", About: "The text the parameter carries.", Default: ""}}}},
-		{Key: AffinityHeader, Title: "Affinity", About: "The header that tells the session ID to a server that keeps each session in one place.",
+				{Title: "Value", About: "Parameter value.", Default: ""}}}},
+		{Key: AffinityHeader, Title: "Session affinity", About: "Header carrying the session ID for routing requests to the same backend.",
 			Default: "", Empty: true, Advanced: true},
 	}
 }
@@ -208,13 +206,13 @@ func Modes() []config.Option {
 		{Value: "anthropic_messages", Title: "Anthropic messages"},
 		{Value: "gemini_native", Title: "Gemini generateContent"},
 		{Value: "bedrock_converse", Title: "Bedrock Converse"},
-		{Value: "codex_app_server", Title: "Codex app", About: "The Codex program does the work, over OpenAI responses"},
+		{Value: "codex_app_server", Title: "Codex app", About: "Run the agent through Codex using the OpenAI Responses API"},
 	}
 }
 
 // Title every account keeps, changed by renaming the account on its page
 func AccountTitle(name string) config.Setting {
-	return config.Setting{Key: Title, Title: "Name", About: "The name this account is shown by.", Default: name, Custom: true}
+	return config.Setting{Key: Title, Title: "Name", About: "Account display name.", Default: name, Custom: true}
 }
 
 // API key of an account, the field an account keeps when its kind names none, changed on the account's page

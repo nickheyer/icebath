@@ -24,7 +24,7 @@ const (
 
 // Every kind, in the order they are listed, each with what a person calls it
 var Kinds = []config.Option{
-	{Value: Downloads, Title: "Downloads", About: "Programs, model files and new versions fetched on their own"},
-	{Value: Indexing, Title: "Indexing", About: "Search indexes built and databases tidied"},
-	{Value: Upkeep, Title: "Upkeep", About: "What agents do on their own"},
+	{Value: Downloads, Title: "Downloads", About: "Automatic program, model and update downloads"},
+	{Value: Indexing, Title: "Indexing", About: "Search indexing and database cleanup"},
+	{Value: Upkeep, Title: "Upkeep", About: "Automatic agent activity"},
 }

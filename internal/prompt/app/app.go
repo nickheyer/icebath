@@ -35,7 +35,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupModels,
 		Order: 60,
 		Title: "Prompt size",
-		Short: "See what fills the context before you type",
+		Short: "View the session's initial context",
 		Slash: []string{"size"},
 		Open: func(kit *tui.Kit, _ string) tea.Cmd {
 			return (&page{kit: kit, service: service, folder: kit.Env.WorkDir(), surface: prompt.Surfaces[0].Name}).open()

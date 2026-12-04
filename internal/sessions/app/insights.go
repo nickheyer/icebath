@@ -57,7 +57,7 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 		Group: tui.GroupSessions,
 		Order: 45,
 		Title: "Insights",
-		Short: "See how you used the agent lately",
+		Short: "View recent agent usage",
 		Slash: []string{"insights"},
 		Usage: "[@profile] [days] [place]",
 		Where: map[string]string{insightsContext: "insights page"},
@@ -67,7 +67,7 @@ func insightsScreen(service sessionsv1connect.SessionServiceClient) tui.Screen {
 				Default: []string{"s"}},
 			{ID: "insights.open", Context: insightsContext, Label: "longest", Doc: "Open the longest session of the stretch",
 				Default: []string{"o"}},
-			{ID: "insights.export", Context: insightsContext, Label: "save to file", Doc: "Save the insights to a file, as the page reads or as JSON",
+			{ID: "insights.export", Context: insightsContext, Label: "export", Doc: "Save the insights to a file, as the page reads or as JSON",
 				Default: []string{"e"}},
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -137,7 +137,7 @@ func (p *insightsPage) open() tea.Cmd {
 				hints = append(hints, wm.Hint{Action: "insights.open", Label: "longest"})
 			}
 			if p.found != nil {
-				hints = append(hints, wm.Hint{Action: "insights.export", Label: "save to file"})
+				hints = append(hints, wm.Hint{Action: "insights.export", Label: "export"})
 			}
 			return hints
 		},

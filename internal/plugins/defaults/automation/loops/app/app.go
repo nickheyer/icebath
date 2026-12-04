@@ -45,7 +45,7 @@ const (
 )
 
 var loopKeys = []keys.Action{
-	{ID: "loops.pause", Context: loopsContext, Label: "pause", Doc: "Pause or resume the loop in hand", Default: []string{"p"}},
+	{ID: "loops.pause", Context: loopsContext, Label: "pause", Doc: "Pause or resume the selected loop", Default: []string{"p"}},
 }
 
 type screens struct{}
@@ -61,7 +61,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   58,
 		Title:   "Loops",
-		Short:   "Prompts that come back to a session on their own",
+		Short:   "Repeat prompts in a session",
 		Slash:   []string{"loops"},
 		Usage:   "[@profile] [add]",
 		Actions: loopKeys,

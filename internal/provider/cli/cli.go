@@ -123,7 +123,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "rename <name> <title>",
-			Short: "Give a provider another name",
+			Short: "Rename a provider",
 			Long: "Gives the provider the name it is shown by, which the name the commands know it by follows, as every setting and session " +
 				"that named it does. An empty title gives it the name of its kind again.",
 			Example: "  icebath providers rename custom \"My server\"",

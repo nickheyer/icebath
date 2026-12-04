@@ -322,7 +322,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.place != nil:
 		return []string{r.place.GetAbout() + "."}
 	}
-	return []string{"Settings of the browser that few people change."}
+	return nil
 }
 
 // Reads the browser and where pages open, then the option rows when settings says something other than the options themselves may have

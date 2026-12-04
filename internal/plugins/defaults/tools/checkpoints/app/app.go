@@ -87,7 +87,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupAbilities,
 			Order:   120,
 			Title:   "Checkpoints",
-			Short:   "Free the disk space that checkpoints take",
+			Short:   "Free checkpoint storage",
 			Slash:   []string{"checkpoints"},
 			Usage:   "[@profile]",
 			Actions: storageKeys,
@@ -760,7 +760,7 @@ func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
 		lines = append(lines, render.Dim("The checkpoint was saved "+strs.Lower(r.reason(reason))+".", t))
 	}
 	lines = append(lines, "A checkpoint of how your files were just before was saved, so you can undo this rollback.")
-	lines = append(lines, files("Put back", restored.GetRestored())...)
+	lines = append(lines, files("Restore", restored.GetRestored())...)
 	if edits := restored.GetKeptEdits(); len(edits) > 0 {
 		lines = append(lines, files("Your edits, kept", edits)...)
 		lines = append(lines, render.Dim("Restore all puts these back too.", t))

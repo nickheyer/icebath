@@ -31,32 +31,32 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	cfg := ask.Config
-	row := status.Row{Label: "Model guards"}
-	expensive := status.Row{Label: "Expensive models", Value: "Not asked about", Mark: status.Off}
+	row := status.Row{Label: "Model warnings"}
+	expensive := status.Row{Label: "Expensive models", Value: "No warning", Mark: status.Off}
 	if cfg.GetBool(modelsconfig.GuardExpensive) {
-		expensive.Value = fmt.Sprintf("Asked about past $%s a million tokens read or $%s written",
+		expensive.Value = fmt.Sprintf("Warn above $%s per million input tokens or $%s per million output tokens",
 			strs.Number(cast.ToFloat64(cfg.Get(modelsconfig.GuardInput))), strs.Number(cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput))))
 		expensive.Mark = status.Good
 	}
-	training := status.Row{Label: "Data-training tiers", Value: status.Chosen(cfg, modelsconfig.GuardTraining), Mark: status.Good}
+	training := status.Row{Label: "Provider training", Value: status.Chosen(cfg, modelsconfig.GuardTraining), Mark: status.Good}
 	switch cfg.GetString(modelsconfig.GuardTraining) {
 	case modelsconfig.TrainingAllow:
 		training.Mark = status.Warn
-		training.Notes = []string{"A model whose provider may train on what you send is used without a question, in every run."}
+		training.Notes = []string{"Models whose providers may train on your data can run without approval."}
 	case modelsconfig.TrainingAsk:
 		if cfg.GetBool(modelsconfig.GuardTrainingUnattended) {
-			training.Value += ", runs nobody watches use them unasked"
+			training.Value += "; unattended runs allow these models without approval"
 			training.Mark = status.Warn
 		} else {
-			training.Value += ", runs nobody watches stop on them"
+			training.Value += "; unattended runs stop before using these models"
 		}
 	}
-	switched := status.Row{Label: "Large switch", Value: "Never asked", Mark: status.Off}
+	switched := status.Row{Label: "Model switch warnings", Value: "Disabled", Mark: status.Off}
 	if threshold := cfg.GetInt(modelsconfig.GuardSwitch); threshold > 0 {
-		switched.Value, switched.Mark = "Asked from "+strs.Thousands(threshold)+" tokens a session holds", status.Good
+		switched.Value, switched.Mark = "Warn at "+strs.Thousands(threshold)+" context tokens", status.Good
 	}
 	accepted := cfg.GetStringSlice(modelsconfig.GuardAccepted)
-	notAsked := status.Row{Label: "Models not asked about", Value: strs.Count(len(accepted), "model")}
+	notAsked := status.Row{Label: "Accepted models", Value: strs.Count(len(accepted), "model")}
 	if len(accepted) > 0 {
 		for _, model := range accepted {
 			notAsked.Rows = append(notAsked.Rows, status.Row{Label: model})
@@ -71,7 +71,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row.Value = "Nothing warned of since icebath started"
 	if total > 0 {
 		row.Value = strs.Count(total, "warning") + " since icebath started"
-		said := status.Row{Label: "Answers"}
+		said := status.Row{Label: "Responses"}
 		var keys [][2]string
 		for key := range answered {
 			keys = append(keys, key)

@@ -62,9 +62,9 @@ func (a *archives) open() tea.Cmd {
 				out = append(out, a.cells(one))
 			}
 			if a.loaded && a.err == nil {
-				out = append(out, []string{"Take a backup", "", "", render.Dim(t.Glyphs.Forward, t)},
-					[]string{"Restore from a file", "", "", render.Dim(t.Glyphs.Forward, t)},
-					[]string{"Check the databases", "", "", ""}, []string{"Snapshots", "", "", render.Dim(t.Glyphs.Forward, t)})
+				out = append(out, []string{"Create backup", "", "", render.Dim(t.Glyphs.Forward, t)},
+					[]string{"Restore file", "", "", render.Dim(t.Glyphs.Forward, t)},
+					[]string{"Check databases", "", "", ""}, []string{"Snapshots", "", "", render.Dim(t.Glyphs.Forward, t)})
 			}
 			return out
 		},
@@ -78,19 +78,19 @@ func (a *archives) open() tea.Cmd {
 			if one := a.at(i); one != nil {
 				return a.detail(one)
 			}
-			return []string{map[int]string{rowTake: "Back up every profile, or some, into one signed archive.",
-				rowImport:    "Write back an archive from anywhere on this computer, of this installation or another.",
-				rowCheck:     "Check every database the features keep, and restore a damaged one from a snapshot.",
+			return []string{map[int]string{rowTake: "Save selected profiles in a signed archive.",
+				rowImport:    "Restore a local archive from this or another installation.",
+				rowCheck:     "Check all databases and restore damaged ones from snapshots.",
 				rowSnapshots: "Quick snapshots of settings, sessions and keys, taken on a schedule and before updates and restores."}[a.extra(i)]}
 		},
 		Empty: func() string { return tui.Waiting(a.loaded, a.err, "") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if a.at(i) == nil {
-				return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "take one"}}
+				return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add", Label: "create"}}
 			}
-			return []wm.Hint{{Action: "hub.use", Label: "restore or verify"}, {Action: "hub.remove", Label: "remove"},
-				{Action: "hub.add", Label: "take one"}}
+			return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.remove", Label: "remove"},
+				{Action: "hub.add", Label: "create"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
@@ -152,11 +152,11 @@ func (a *archives) extra(i int) int {
 func (a *archives) schedule() string {
 	switch a.listed.GetSchedule() {
 	case "off":
-		return "Nothing is taken on a schedule."
+		return "No scheduled backups."
 	case "full":
-		return "A full backup is taken on a schedule" + a.next()
+		return "Full backups are scheduled" + a.next()
 	}
-	return "A snapshot is taken on a schedule" + a.next()
+	return "Snapshots are scheduled" + a.next()
 }
 
 // When the schedule takes its next one, as the end of a sentence
@@ -175,13 +175,13 @@ func (a *archives) next() string {
 func reason(why string) string {
 	switch why {
 	case "schedule":
-		return "On the schedule"
+		return "Scheduled"
 	case "update":
 		return "Before an update"
 	case "restore":
 		return "Before a restore"
 	}
-	return "By hand"
+	return "Manual"
 }
 
 // Words of who signed a backup, and how they look
@@ -195,7 +195,7 @@ func (a *archives) signer(signer string) string {
 	case "other":
 		return render.Warm("Signed elsewhere", t)
 	case "forged":
-		return render.Warm("Signature broken", t)
+		return render.Warm("Invalid signature", t)
 	}
 	return render.Warm("Not signed", t)
 }
@@ -204,7 +204,7 @@ func (a *archives) signer(signer string) string {
 func (a *archives) cells(one *backupv1.Archive) []string {
 	t := a.kit.Env.Theme
 	if one.GetProblem() != "" {
-		return []string{one.GetName(), "", "", render.Warm("Does not read", t)}
+		return []string{one.GetName(), "", "", render.Warm("Unreadable", t)}
 	}
 	return []string{render.Relative(one.GetMade().AsTime()), render.Dim(reason(one.GetReason()), t), strs.Size(float64(one.GetSize())),
 		a.signer(one.GetSigner())}
@@ -260,8 +260,8 @@ func (a *archives) load() tea.Cmd {
 
 // What can be done with an archive: restore it, verify it or remove it
 func (a *archives) menu(one *backupv1.Archive) tea.Cmd {
-	choices := []tui.Choice{{ID: "restore", Title: "Restore", Detail: "Write it back, all of it or the profiles you pick"},
-		{ID: "verify", Title: "Verify", Detail: "Check who signed it and every file it holds"},
+	choices := []tui.Choice{{ID: "restore", Title: "Restore", Detail: "Restore all or selected profiles"},
+		{ID: "verify", Title: "Verify", Detail: "Verify the signature and all files"},
 		{ID: "remove", Title: "Remove", Detail: "Delete the archive"}}
 	return a.kit.Pick(a.hub, one.GetName(), "Choose", choices, "", func(choice tui.Choice) tea.Cmd {
 		switch choice.ID {
@@ -286,20 +286,20 @@ func (a *archives) restore(path, title string, profiles []string, shared bool) t
 
 // Asks the parts of a backup a restore writes back, the name of one profile written back under another, and the person's word
 func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
-	choices := []tui.Choice{{ID: "", Title: "Everything", Detail: "Every profile it holds and what they share"}}
+	choices := []tui.Choice{{ID: "", Title: "Everything", Detail: "All profiles and shared data"}}
 	for _, name := range profiles {
 		choices = append(choices, tui.Choice{ID: "profile:" + name, Title: name, Detail: "This profile alone", Group: "One profile"})
 	}
 	if shared {
-		choices = append(choices, tui.Choice{ID: "shared", Title: "What they share", Detail: "Settings and stores every profile shares",
+		choices = append(choices, tui.Choice{ID: "shared", Title: "Shared data", Detail: "Settings and data shared by all profiles",
 			Group: "One part"})
 	}
 	return r.kit.Pick(r.hub, "Restore "+r.title, "Next", choices, "", func(choice tui.Choice) tea.Cmd {
 		switch name, one := strings.CutPrefix(choice.ID, "profile:"); {
 		case one:
 			r.request.Profiles, r.request.Alone = []string{name}, true
-			field := cards.Field{ID: "as", Label: "Name", Value: name, Help: "The profile is written back under this name, a new one or " +
-				"the one of that name.", Required: true}
+			field := cards.Field{ID: "as", Label: "Name", Value: name, Help: "Restore under this name. An existing profile with " +
+				"this name will be overwritten.", Required: true}
 			return r.kit.Ask(r.hub, "Restore "+name+" as", field, "Next", func(text string) tea.Cmd {
 				if text != name {
 					r.request.As = text
@@ -308,7 +308,7 @@ func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 			})
 		case choice.ID == "shared":
 			r.request.Common = true
-			return confirm(r, "Write back what every profile shares?")
+			return confirm(r, "Restore shared data?")
 		}
 		return confirm(r, "Write back everything "+r.title+" holds?")
 	})
@@ -317,7 +317,7 @@ func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 // Asks the person's word before the restore writes over what icebath keeps
 func confirm(r *restoring, question string) tea.Cmd {
 	return r.kit.Pick(r.hub, question, "Restore", []tui.Choice{
-		{ID: "yes", Title: "Restore", Detail: "A snapshot of what it writes over is taken first, which undoes it"},
+		{ID: "yes", Title: "Restore", Detail: "Creates a snapshot first so you can undo the restore"},
 		{ID: "no", Title: "Not now", Detail: "Nothing changes"}}, "", func(choice tui.Choice) tea.Cmd {
 		if choice.ID != "yes" {
 			return nil
@@ -329,7 +329,7 @@ func confirm(r *restoring, question string) tea.Cmd {
 // Asks the file of an archive from anywhere on this computer, then what of it to write back
 func (a *archives) bring() tea.Cmd {
 	field := cards.Field{ID: "file", Label: "Archive", Path: cards.PathFile, Required: true}
-	return a.kit.Ask(a.hub, "Restore from a file", field, "Next", func(text string) tea.Cmd {
+	return a.kit.Ask(a.hub, "Restore file", field, "Next", func(text string) tea.Cmd {
 		a.hub.Busy("Reading the archive...")
 		return tui.Call(a.hub, func() (*backupv1.Done, error) {
 			return verified(a.kit, a.service, &backupv1.VerifyRequest{Path: text})
@@ -361,7 +361,7 @@ func verified(kit *tui.Kit, service backupv1connect.BackupServiceClient, request
 		return nil, outcome.Err
 	}
 	if done == nil {
-		return nil, errors.New("The check stopped without saying how it went.")
+		return nil, errors.New("The check ended without a result.")
 	}
 	return done, nil
 }
@@ -376,17 +376,17 @@ func (a *archives) take() tea.Cmd {
 			a.hub.Quiet()
 			var form *cards.Form
 			form = cards.NewForm(a.kit.Env, cards.FormSpec{
-				Title: "Take a backup",
+				Title: "Create backup",
 				Fields: []cards.Field{
 					{ID: "profiles", Label: "Profiles", Kind: cards.FieldList, Choices: choices, Adding: "Add a profile",
-						Help: "Every profile when none is picked."},
+						Help: "Leave empty to include all profiles."},
 					{ID: "alone", Label: "Skip shared parts", Kind: cards.FieldBool, Value: "false",
-						Help: "For a profile to bring into another installation."},
+						Help: "Exclude shared data when moving a profile to another installation."},
 					{ID: "bare", Label: "Skip secrets", Kind: cards.FieldBool, Value: "false",
-						Help: "So the archive can be handed on safely."},
+						Help: "Exclude keys and passwords before sharing the archive."},
 					{ID: "file", Label: "File", Path: cards.PathFile, More: true},
 				},
-				Submit: "Take it",
+				Submit: "Create",
 				Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 					request := &backupv1.CreateRequest{Profiles: cards.ItemsOf(values["profiles"]), Alone: values["alone"] == "true",
 						Bare: values["bare"] == "true", Output: strings.TrimSpace(values["file"])}
@@ -400,7 +400,7 @@ func (a *archives) take() tea.Cmd {
 
 // Takes the backup on a job page, the archive's path the last line
 func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
-	return a.kit.Job(a.hub, "Take a backup", func(out tui.Output) tui.Outcome {
+	return a.kit.Job(a.hub, "Create backup", func(out tui.Output) tui.Outcome {
 		out.Status("Starting the backup")
 		stream, err := a.service.Create(a.kit.Env.Ctx, request)
 		if err != nil {
@@ -426,7 +426,7 @@ func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
 			outcome.Made, outcome.MadeWhat = fsx.Tilde(one.GetPath()), "Archive"
 		})
 		if outcome.Err == nil && done == nil {
-			outcome.Err = errors.New("The backup stopped without saying how it went.")
+			outcome.Err = errors.New("The backup ended without a result.")
 		}
 		return outcome
 	}, a.load)
@@ -449,7 +449,7 @@ func (a *archives) verify(one *backupv1.Archive) tea.Cmd {
 			}
 			out.Line(strs.Capital(signerWords(done.GetSigner()))+".", tone(done.GetSigner()))
 			if len(done.GetProblems()) == 0 {
-				out.Line(fmt.Sprintf("Each of its %s is as it was taken.", strs.Count(int(one.GetFiles()), "file")), tui.ToneGood)
+				out.Line(fmt.Sprintf("All %s match the backup.", strs.Count(int(one.GetFiles()), "file")), tui.ToneGood)
 				return
 			}
 			for _, problem := range done.GetProblems() {
@@ -470,7 +470,7 @@ func signerWords(signer string) string {
 	case "other":
 		return "signed by another installation"
 	case "forged":
-		return "its signature does not hold"
+		return "invalid signature"
 	}
 	return "not signed"
 }
@@ -494,9 +494,9 @@ func (a *archives) remove(one *backupv1.Archive) tea.Cmd {
 
 // Checks every database on a job page; damaged ones are offered a repair from the snapshots
 func (a *archives) check(mend bool) tea.Cmd {
-	title := "Check the databases"
+	title := "Check databases"
 	if mend {
-		title = "Repair the databases"
+		title = "Repair databases"
 	}
 	return a.kit.Job(a.hub, title, func(out tui.Output) tui.Outcome {
 		out.Status("Checking every database")
@@ -512,7 +512,7 @@ func (a *archives) check(mend bool) tea.Cmd {
 				return
 			}
 			if len(done.GetDamage()) == 0 {
-				out.Line("Every database the features keep is whole.", tui.ToneGood)
+				out.Line("All databases passed the checks.", tui.ToneGood)
 				return
 			}
 			outcome.Problems = true

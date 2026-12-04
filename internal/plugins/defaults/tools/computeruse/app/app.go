@@ -132,7 +132,7 @@ func (p *page) open() tea.Cmd {
 			case r.setting != nil:
 				return p.options.Detail(r.setting, p.list.Cut(i, 2))
 			}
-			return []string{"Settings of Computer use that few people change."}
+			return nil
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {

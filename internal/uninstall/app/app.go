@@ -41,7 +41,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupMore,
 		Order: 90,
 		Title: "Uninstall",
-		Short: "Remove icebath from this computer, or only its data",
+		Short: "Uninstall icebath or remove its data",
 		Slash: []string{"uninstall"},
 		Usage: "[program|everything|data]",
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -124,7 +124,7 @@ func (p *page) open() tea.Cmd {
 			if !p.loaded {
 				return ""
 			}
-			return tui.Waiting(p.loaded, p.err, "Nothing of icebath is on this computer.")
+			return tui.Waiting(p.loaded, p.err, "No icebath installation or data found.")
 		},
 		Free: map[string]bool{"hub.remove": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -162,7 +162,7 @@ func (p *page) open() tea.Cmd {
 				if p.ran {
 					return nil
 				}
-				p.hub.Busy("Looking at what icebath left on this computer...")
+				p.hub.Busy("Finding installed files and data...")
 				return p.load()
 			},
 		},
@@ -170,7 +170,7 @@ func (p *page) open() tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Looking at what icebath left on this computer...")
+	p.hub.Busy("Finding installed files and data...")
 	return tea.Batch(cmd, p.load())
 }
 
@@ -223,10 +223,10 @@ func (p *page) build() {
 	rows := []row{{kind: way, group: "Way"}}
 	cells := [][]string{{mode.Title(), "", render.Dim(mode.About(), t)}}
 	if mode != uninstall.Keep {
-		group := "Profiles whose data goes"
+		group := "Profiles to delete"
 		rows = append(rows, row{kind: every, group: group})
 		cells = append(cells, []string{p.kit.Mark(true, p.scope.GetEveryProfile()) + " Every profile", "",
-			render.Dim("The settings they share go too", t)})
+			render.Dim("Shared settings will also be deleted", t)})
 		for _, name := range p.plan.GetProfiles() {
 			on := p.scope.GetEveryProfile() || slices.Contains(p.scope.GetProfiles(), name)
 			rows = append(rows, row{kind: named, group: group, name: name})
@@ -268,9 +268,9 @@ func (p *page) detail(i int) []string {
 	switch r := p.rows[i]; r.kind {
 	case way:
 		mode, _ := uninstall.ModeOf(p.scope.GetMode())
-		return []string{mode.About() + ".", render.Dim("Choose another way here. Uninstall asks you to type the computer's name first.", t)}
+		return []string{mode.About() + ".", render.Dim("Choose what to remove. Confirm by typing the computer's name.", t)}
 	case every:
-		return []string{"The data of every profile and what they share, the settings folder with it, goes."}
+		return []string{"Deletes all profile data, shared data and the settings folder."}
 	case named:
 		return []string{"The folder of " + r.name + " and what icebath keeps of it elsewhere go; the other profiles stay."}
 	}
@@ -300,10 +300,10 @@ func (p *page) choose() tea.Cmd {
 	for _, mode := range uninstall.Modes {
 		choices = append(choices, tui.Choice{ID: string(mode), Title: mode.Title(), Detail: mode.About()})
 	}
-	return p.kit.Pick(p.hub, "Way to uninstall", "Choose", choices, p.scope.GetMode(), func(choice tui.Choice) tea.Cmd {
+	return p.kit.Pick(p.hub, "Uninstall options", "Choose", choices, p.scope.GetMode(), func(choice tui.Choice) tea.Cmd {
 		mode, _ := uninstall.ModeOf(choice.ID)
 		p.scope = &uninstallv1.Scope{Mode: string(mode), EveryProfile: mode != uninstall.Keep}
-		p.hub.Busy("Looking at what this uninstall would remove...")
+		p.hub.Busy("Preparing the uninstall plan...")
 		return p.load()
 	})
 }
@@ -323,10 +323,10 @@ func (p *page) mark(name string) tea.Cmd {
 		scope.Profiles = append(slices.Clone(scope.Profiles), name)
 	}
 	if !scope.EveryProfile && len(scope.Profiles) == 0 {
-		return p.hub.Fail("Mark at least one profile whose data goes, or choose Keep my data.")
+		return p.hub.Fail("Select at least one profile to delete, or choose Keep my data.")
 	}
 	p.scope = scope
-	p.hub.Busy("Looking at what this uninstall would remove...")
+	p.hub.Busy("Preparing the uninstall plan...")
 	return p.load()
 }
 
@@ -348,10 +348,10 @@ func (p *page) confirm() tea.Cmd {
 		return nil
 	}
 	if !slices.ContainsFunc(p.plan.GetItems(), func(it *uninstallv1.Item) bool { return it.GetGoes() }) {
-		return p.hub.Fail("Nothing of icebath is on this computer for this uninstall to remove.")
+		return p.hub.Fail("Nothing to uninstall on this computer.")
 	}
 	word := p.plan.GetConfirm()
-	field := cards.Field{Label: "Computer", Help: "Type " + word + " to " + p.what() + ". Nothing can bring back what goes."}
+	field := cards.Field{Label: "Computer", Help: "Type " + word + " to " + p.what() + ". Deleted data cannot be recovered."}
 	return p.kit.Ask(p.hub, "Uninstall", field, "Uninstall", func(typed string) tea.Cmd {
 		if !strings.EqualFold(strings.TrimSpace(typed), word) {
 			return p.hub.Fail("That is not " + word + ", so nothing changed.")
@@ -387,7 +387,7 @@ func (p *page) run(typed string) tea.Cmd {
 			}
 		})
 		if outcome.Err == nil && account == nil {
-			outcome.Err = errors.New("The uninstall stopped without saying what it did.")
+			outcome.Err = errors.New("The uninstall ended without a result.")
 		}
 		if outcome.Err != nil && account == nil {
 			// An uninstall refused before it began leaves everything as it was, so the page can be used again
@@ -433,12 +433,12 @@ func ended(out tui.Output, account *uninstallv1.Account, outcome *tui.Outcome, q
 		outcome uninstall.Outcome
 		words   string
 	}{{uninstall.Stopped, "stopped"}, {uninstall.Removed, "removed"}, {uninstall.Later, "removed once icebath closes"},
-		{uninstall.Failed, "could not be removed"}, {uninstall.Kept, "left as asked"}} {
+		{uninstall.Failed, "could not be removed"}, {uninstall.Kept, "kept"}} {
 		if n := counts[part.outcome]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%s %s", strs.Count(n, "thing"), part.words))
 		}
 	}
-	outcome.Note = strs.Full("The uninstall ended: " + strings.Join(parts, ", "))
+	outcome.Note = strs.Full("Uninstall complete: " + strings.Join(parts, ", "))
 	outcome.Problems = counts[uninstall.Failed] > 0
 	if later := account.GetLater(); later != "" {
 		outcome.Note += " What waits for icebath to close is written to " + later + " once it is done."
@@ -452,8 +452,8 @@ func ended(out tui.Output, account *uninstallv1.Account, outcome *tui.Outcome, q
 		return
 	}
 	if account.GetEnds() {
-		outcome.Note += " The server this window reached has ended."
+		outcome.Note += " The connected server has stopped."
 	}
 	outcome.Info = !outcome.Problems
-	outcome.Next = &tui.Next{Label: "close icebath", Run: quit}
+	outcome.Next = &tui.Next{Label: "close", Run: quit}
 }

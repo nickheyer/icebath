@@ -118,7 +118,7 @@ var registry = func() []Action {
 		quiet(act("composer.history.prev", Session, "previous message", "Show the previous sent message", "ctrl+p")),
 		quiet(act("composer.history.next", Session, "next message", "Show the next sent message", "ctrl+n")),
 		act("composer.history.search", Session, "search history", "Search sent messages", "ctrl+r"),
-		act("composer.stash", Session, "put aside", "Put the message aside, or bring the one put aside back", "ctrl+s"),
+		act("composer.stash", Session, "put aside", "Save or restore a draft", "ctrl+s"),
 		act("composer.fold", Session, "pasted text", "Unfold the pasted text at the cursor, or fold it back into its chip"),
 		quiet(act("complete.start", Session, "complete", "Complete the path at the cursor", "tab")),
 		quiet(act("session.scroll.up", Session, "page up", "Scroll up a page", "pgup")),
@@ -164,7 +164,7 @@ var registry = func() []Action {
 
 		quiet(act("stash.up", Stash, "up", "Highlight the newer message put aside", "up")),
 		quiet(act("stash.down", Stash, "down", "Highlight the older message put aside", "down")),
-		act("stash.restore", Stash, "bring back", "Put the highlighted message back in the prompt", "enter"),
+		act("stash.restore", Stash, "restore", "Put the highlighted message back in the prompt", "enter"),
 		act("stash.delete", Stash, "delete", "Delete the highlighted message put aside", "ctrl+d", "delete"),
 		act("stash.close", Stash, "close", "Close the messages put aside", "esc"),
 

@@ -43,7 +43,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupApp,
 		Order: 45,
 		Title: "Backups",
-		Short: "Back up every profile, and restore a backup",
+		Short: "Create and restore backups",
 		Slash: []string{"backups"},
 		Area:  backupconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -101,18 +101,18 @@ func (r *restoring) run() tea.Cmd {
 			}
 		})
 		if outcome.Err == nil && done == nil {
-			outcome.Err = errors.New("The restore stopped without saying how it went.")
+			outcome.Err = errors.New("The restore ended without a result.")
 		}
 		switch {
 		case done == nil:
 		case done.GetUntrusted():
-			outcome.Next = &tui.Next{Label: "restore", Question: &cards.Question{Text: "Restore it all the same?", Verb: "Restore"},
+			outcome.Next = &tui.Next{Label: "restore", Question: &cards.Question{Text: "Restore this untrusted backup?", Verb: "Restore"},
 				Run: func() tea.Cmd {
 					r.request.Trust = true
 					return r.run()
 				}}
 		case done.GetWindows() > 0:
-			outcome.Next = &tui.Next{Label: "restore", Question: &cards.Question{Text: "Restore while they work on it?", Verb: "Restore"},
+			outcome.Next = &tui.Next{Label: "restore", Question: &cards.Question{Text: "Restore while other terminals are active?", Verb: "Restore"},
 				Run: func() tea.Cmd {
 					r.request.Others = true
 					return r.run()
@@ -146,12 +146,12 @@ func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 		for _, problem := range done.GetProblems() {
 			out.Line(problem, tui.ToneWarn)
 		}
-		outcome.Note, outcome.Info = "Nothing was restored yet.", true
+		outcome.Note, outcome.Info = "Nothing restored.", true
 		return
 	case done.GetWindows() > 0:
-		out.Line(fmt.Sprintf("%s work on what the restore writes over. They read the restored files as they go on, and what they hold "+
-			"unsaved may be lost.", strs.Count(int(done.GetWindows()), "other terminal")), tui.ToneWarn)
-		outcome.Note, outcome.Info = "Nothing was restored yet.", true
+		out.Line(fmt.Sprintf("This restore overwrites files used by %s. "+
+			"Unsaved changes may be lost.", strs.Count(int(done.GetWindows()), "other terminal")), tui.ToneWarn)
+		outcome.Note, outcome.Info = "Nothing restored.", true
 		return
 	}
 	out.Line(fmt.Sprintf("Restored %s.", strs.Count(int(done.GetWritten()), "file")), tui.ToneGood)
@@ -166,7 +166,7 @@ func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 		out.Line("Kept "+strs.Count(kept, "local file")+".", tui.ToneDim)
 	}
 	if undo := done.GetUndo(); undo != "" {
-		out.Line("What it wrote over is in the snapshot "+undo+", which Snapshots restores.", tui.ToneDim)
+		out.Line("The overwritten files are saved in snapshot "+undo+". Restore it from Snapshots to undo this change.", tui.ToneDim)
 		outcome.Made, outcome.MadeWhat = undo, "Snapshot"
 	}
 }

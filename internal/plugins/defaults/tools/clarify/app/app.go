@@ -58,9 +58,9 @@ func answers(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case tools.Cancelled:
 		shown.Head = "You dismissed the questions"
 	case tools.TimedOut:
-		shown.Head = "No answer came in time"
+		shown.Head = "Response timed out"
 	case tools.Undelivered:
-		shown.Head = "No one could be asked"
+		shown.Head = "User input unavailable"
 		if notice := strings.TrimSpace(settled.Notice); notice != "" {
 			shown.Head = strs.Full(notice)
 		}

@@ -293,14 +293,14 @@ func jobLine(j engine.Job) string {
 	return line
 }
 
-const guide = `/local runs the models of this computer with llama.cpp.
-/local status: the engine, the server, the models it holds and the jobs under way.
-/local models: the models on this computer and the window each gets here.
-/local catalog: the models icebath offers, with how each fits this computer.
-/local servers: other servers of models on this computer, such as LM Studio or Ollama.
-/local jobs: downloads and installs, and how far each is.
-/local use <id>: downloads a model where it is missing and makes it the model of new sessions.
-/local download <id>, load <model>, unload <model>, delete <model>, check <model>: one model.
-/local install, start, stop: the engine and the server.
-/local pause <job>: pauses a download, which goes on from where it stopped.
-/local add <port>: makes another server of models a provider of the profile.`
+const guide = `/local runs models on this computer with llama.cpp.
+/local status: show the engine, server, loaded models and active jobs.
+/local models: list downloaded models and their context windows.
+/local catalog: browse models and see how well they fit this computer.
+/local servers: find other local model servers, such as LM Studio or Ollama.
+/local jobs: show download and installation progress.
+/local use <id>: download a model if needed and make it the default for new sessions.
+/local download <id>, load <model>, unload <model>, delete <model>, check <model>: manage a model.
+/local install, start, stop: manage the engine and server.
+/local pause <job>: pause a download without losing progress.
+/local add <port>: add a local model server as a provider for this profile.`

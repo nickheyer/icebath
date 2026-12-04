@@ -43,9 +43,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	var rows []status.Row
 	for at, failure := range r.logs.Failing() {
-		rows = append(rows, status.Row{Label: filepath.Base(at), Value: "Can't be written since " + failure.Since.Local().Format(time.DateTime),
-			Mark: status.Bad, Notes: []string{strs.Sentence(failure.Err.Error()), "Its records are lost until it can be written again. " +
-				"/doctor logs says why and what to do."}})
+		rows = append(rows, status.Row{Label: filepath.Base(at), Value: "Writes failing since " + failure.Since.Local().Format(time.DateTime),
+			Mark: status.Bad, Notes: []string{strs.Sentence(failure.Err.Error()), "Log entries are lost while writes fail. Use /doctor logs to diagnose the problem."}})
 	}
 	var ended []logs.Exit
 	for _, exit := range r.logs.Exits() {
@@ -54,12 +53,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	if len(ended) > 0 {
-		row := status.Row{Label: "Ended without stopping", Value: strs.Count(len(ended), "process") + " in the last week", Mark: status.Warn,
-			Notes: []string{"Each was killed, crashed or lost its computer. The log of icebath says what it did last."}}
+		row := status.Row{Label: "Unexpected exits", Value: strs.Count(len(ended), "process") + " in the last week", Mark: status.Warn,
+			Notes: []string{"Processes were killed, crashed or interrupted by host shutdown. Check the icebath log for their last activity."}}
 		for _, exit := range ended {
 			said := "started " + exit.Started.Local().Format(time.DateTime) + ", found gone " + exit.Found.Local().Format(time.DateTime)
 			if exit.Crashed {
-				said += ", crashed: crash.log holds what it said"
+				said += "; crash details in crash.log"
 			}
 			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said})
 		}
@@ -72,19 +71,19 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Logs, Rows: rows}}
 	}
 	files := status.Row{Label: "Log files", Value: r.logs.FolderOf(cfg.Profile()), Rows: []status.Row{
-		{Label: "Of no profile", Value: r.logs.Folder()},
-		{Label: "Detail", Value: status.Chosen(cfg, logsconfig.Level)},
-		{Label: "On the terminal", Value: r.terminal(cfg)},
-		{Label: "Turned over at", Value: strs.Size(float64(cfg.GetInt(logsconfig.MaxSize))) + ", " +
+		{Label: "Shared logs", Value: r.logs.Folder()},
+		{Label: "Log level", Value: status.Chosen(cfg, logsconfig.Level)},
+		{Label: "Terminal output", Value: r.terminal(cfg)},
+		{Label: "Rotation", Value: strs.Size(float64(cfg.GetInt(logsconfig.MaxSize))) + ", " +
 			strs.Count(cfg.GetInt(logsconfig.Backups), "older file") + " kept"},
-		{Label: "Kept apart", Value: apart(cfg)},
-		{Label: "Read from other places", Value: status.Chosen(cfg, logsconfig.Chats)},
+		{Label: "Component logs", Value: apart(cfg)},
+		{Label: "Remote access", Value: status.Chosen(cfg, logsconfig.Chats)},
 	}}
 	for _, file := range r.logs.Catalog(cfg) {
 		if !file.Own && file.Name != "crash" {
 			continue
 		}
-		row := status.Row{Label: file.Title, Value: "Not written yet", Mark: status.Off}
+		row := status.Row{Label: file.Title, Value: "No log yet", Mark: status.Off}
 		if !file.Written.IsZero() {
 			row = status.Row{Label: file.Title, Value: strs.Size(float64(file.Size)) + ", written " + file.Written.Local().Format(time.DateTime)}
 			if file.Older > 0 {

@@ -47,31 +47,28 @@ const Usage = "[list] | show <extension> | catalog | install <source> [yes] | up
 	"doctor [fix] [live] | project [show|allow|on|off|forget <name> | set <name> <setting> [value]] | help"
 
 // What /extensions help answers
-const guide = "**/extensions** — find, install and manage the extensions of the profile.\n" +
+const guide = "**/extensions** — find, install and manage this profile's extensions.\n" +
 	"\n" +
-	"  `/extensions`                     List the extensions and how each stands\n" +
-	"  `/extensions show <extension>`    What one is, adds and may do\n" +
-	"  `/extensions catalog`             What the catalog offers\n" +
-	"  `/extensions install <source>`    Fetch one and show what it may do; `yes` after it installs it, `--anyway` despite the scan\n" +
-	"  `/extensions updates`             Look for newer files of every extension\n" +
-	"  `/extensions update <extension>`  Fetch it again and show what changed; `yes` after it puts the files in\n" +
-	"  `/extensions on|off <extension>`  Turn one on or off\n" +
-	"  `/extensions remove <extension>`  Remove one; `--purge` takes its data and settings too\n" +
-	"  `/extensions verify <extension>`  Check its files against those it was installed with\n" +
-	"  `/extensions restart <extension>` Start its code again\n" +
-	"  `/extensions pack show <file or https address>`     What a pack would install, change and bring\n" +
-	"  `/extensions pack install <file or https address>`  The same, then `yes` installs it; `--with <name>` for each extension that " +
-	"needs your own word, `--anyway <name>` for one the scan found dangerous\n" +
-	"  `/extensions pack export [name] [--on] [--to <file>]`  A pack of these extensions, their settings and skills\n" +
-	"  `/extensions pack list`           The packs installed and what each lacks\n" +
-	"  `/extensions pack remove <name>`  Forget a pack; `yes` does it, `--take` removes what only it brought too\n" +
-	"  `/extensions validate <folder or pack>`  Check an extension or a pack you write against what an install refuses or warns of\n" +
-	"  `/extensions doctor [fix] [live]` Check the extensions installed and repair what can be repaired\n" +
-	"  `/extensions project`             The extensions the project of this session keeps, and how each stands\n" +
-	"  `/extensions project show|allow|on|off|forget <name>`  What one may do; allow it for its files as they are, turn it on or " +
-	"off, or forget what you said\n" +
-	"  `/extensions project set <name> <setting> [value]`     Set one of its settings, kept with what you said of it; no value " +
-	"puts back the default"
+	"  `/extensions`                     List extensions and their status\n" +
+	"  `/extensions show <extension>`    Show features and permissions\n" +
+	"  `/extensions catalog`             Browse available extensions\n" +
+	"  `/extensions install <source>`    Preview an install; append yes to install or --anyway to override scan findings\n" +
+	"  `/extensions updates`             Check for updates\n" +
+	"  `/extensions update <extension>`  Preview an update; append yes to apply it\n" +
+	"  `/extensions on|off <extension>`  Enable or disable an extension\n" +
+	"  `/extensions remove <extension>`  Remove an extension; --purge also deletes its data and settings\n" +
+	"  `/extensions verify <extension>`  Compare files with the installed version\n" +
+	"  `/extensions restart <extension>` Restart extension code\n" +
+	"  `/extensions pack show <file or HTTPS URL>`     Preview a pack's extensions and changes\n" +
+	"  `/extensions pack install <file or HTTPS URL>`  Preview, then append yes to install; --with <name> confirms an extension, --anyway <name> overrides its scan findings\n" +
+	"  `/extensions pack export [name] [--on] [--to <file>]`  Export extensions, settings and skills as a pack\n" +
+	"  `/extensions pack list`           List installed packs and missing components\n" +
+	"  `/extensions pack remove <name>`  Preview removal; append yes to confirm, --take to also remove components used only by this pack\n" +
+	"  `/extensions validate <folder or pack>`  Check for installation errors and warnings\n" +
+	"  `/extensions doctor [fix] [live]`  Diagnose installed extensions and apply available repairs\n" +
+	"  `/extensions project`             List this project's extensions and their status\n" +
+	"  `/extensions project show|allow|on|off|forget <name>`  View permissions, approve the current files, enable, disable or revoke approval\n" +
+	"  `/extensions project set <name> <setting> [value]`     Set a project extension setting; omit the value to restore its default"
 
 // Runs the words after /extensions on the profile of the settings, those about projects on the folder a session works in, empty where none
 // does; what they answered, or an error the person reads

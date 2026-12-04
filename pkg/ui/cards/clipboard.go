@@ -74,7 +74,7 @@ func (c *Composer) unpasted(err error, quiet bool) tea.Cmd {
 	case lacks && c.warned:
 		return wm.Notify(lang.Error(missing), wm.Info)
 	case unreachable && c.warned:
-		return wm.Notify(lang.T("No desktop clipboard is reachable from this terminal."), wm.Info)
+		return wm.Notify(lang.T("The desktop clipboard is unavailable."), wm.Info)
 	case lacks:
 		c.warned = true
 		return wm.Notify(lang.Error(missing)+" "+missing.Remedy(), wm.Warn)

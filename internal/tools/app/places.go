@@ -201,7 +201,7 @@ func (c *catalog) placePage(name string) tea.Cmd {
 			}
 			hints := []wm.Hint{{Action: "hub.use", Label: label}}
 			if lines[i].set != nil {
-				hints = append(hints, wm.Hint{Action: "hub.edit", Label: "start from it"})
+				hints = append(hints, wm.Hint{Action: "hub.edit", Label: "duplicate"})
 			}
 			if place := c.spot(name); place != nil && changed(place) {
 				hints = append(hints, wm.Hint{Action: "hub.remove", Label: "as shipped"})

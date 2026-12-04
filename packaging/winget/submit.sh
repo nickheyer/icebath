@@ -1,7 +1,5 @@
 #!/bin/sh
-# Submits a folder of WinGet manifests to microsoft/winget-pkgs from the fork nickheyer/winget-pkgs: a branch of the version made from the
-# fork's master, the manifests put there in one commit, and a pull request opened on microsoft/winget-pkgs that closes the open ones of
-# this package it replaces. Each step looks first, so a run repeated after a failure finishes what the last one began
+# Submits a folder of WinGet manifests to microsoft/winget-pkgs
 set -eu
 [ $# -eq 1 ] || { printf 'usage: submit.sh <manifest dir>\n' >&2; exit 2; }
 dir=$1
@@ -42,14 +40,16 @@ refuse() {
     exit 1
 }
 
+# The open pull requests of this package the token's account opened, the newest first, left in $body
+mine() {
+    query=$(printf 'repo:%s is:pr is:open author:%s in:title %s' "$upstream" "$login" "$id" | jq -sRr '@uri')
+    call GET "/search/issues?q=$query&sort=created&order=desc&per_page=100"
+    [ "$code" = 200 ] || refuse GET /search/issues
+}
+
 # Closes every other open pull request of this package the token's account opened, naming the one that replaces it
 supersede() {
-    call GET /user
-    [ "$code" = 200 ] || refuse GET /user
-    login=$(jq -r '.login' "$body")
-    query=$(printf 'repo:%s is:pr is:open author:%s in:title %s' "$upstream" "$login" "$id" | jq -sRr '@uri')
-    call GET "/search/issues?q=$query&per_page=100"
-    [ "$code" = 200 ] || refuse GET /search/issues
+    mine
     jq -r --argjson n "$1" '.items[].number | select(. != $n)' "$body" > "$work/older"
     while read -r other; do
         call POST "/repos/$upstream/issues/$other/comments" "$(jq -n --arg b "Superseded by #$1." '{body: $b}')"
@@ -82,6 +82,21 @@ call GET "/repos/$fork"
 [ "$(jq -r '.permissions.push' "$body")" = true ] ||
     { printf 'submit: WINGET_TOKEN can not push to %s; give it the public_repo scope of that account\n' "$fork" >&2; exit 1; }
 
+# The newest pull request of this package still open, when it comes from the fork: its branch takes this version
+call GET /user
+[ "$code" = 200 ] || refuse GET /user
+login=$(jq -r '.login' "$body")
+mine
+kept=$(jq -r '.items[0].number // empty' "$body")
+if [ -n "$kept" ]; then
+    call GET "/repos/$upstream/pulls/$kept"
+    [ "$code" = 200 ] || refuse GET "/repos/$upstream/pulls/$kept"
+    if [ "$(jq -r '.head.repo.full_name' "$body")" = "$fork" ] && [ "$(jq -r '.base.ref' "$body")" = "$base" ]; then
+        branch=$(jq -r '.head.ref' "$body")
+        printf 'submit: pull request #%s is open on branch %s, and is moved to %s\n' "$kept" "$branch" "$version"
+    fi
+fi
+
 # The fork is not synced with microsoft/winget-pkgs first. GitHub refuses that to a token without the workflow scope once
 # microsoft/winget-pkgs has changed a workflow, and the pull request needs no sync: the manifests are new files in a folder of their own
 call GET "/repos/$fork/git/ref/heads/$branch"
@@ -108,6 +123,27 @@ for name in "$id.yaml" "$id.installer.yaml" $(cd "$dir" && ls "$id".locale.*.yam
     [ "$code" = 201 ] || refuse POST "/repos/$fork/git/blobs"
     jq -c --arg p "$path/$name" '{path: $p, mode: "100644", type: "blob", sha: .sha}' "$body" >> "$work/entries"
 done
+
+# A version the branch holds that microsoft/winget-pkgs does not leaves in the same commit, so the pull request stays one version
+call GET "/repos/$fork/contents/$package?ref=$branch"
+case $code in
+    200) jq -r --arg v "$version" '.[] | select(.type == "dir" and .name != $v) | .name' "$body" > "$work/held" ;;
+    404) : > "$work/held" ;;
+    *) refuse GET "/repos/$fork/contents/$package" ;;
+esac
+while read -r old; do
+    call GET "/repos/$upstream/contents/$package/$old?ref=$base"
+    case $code in
+        200) continue ;;
+        404) ;;
+        *) refuse GET "/repos/$upstream/contents/$package/$old" ;;
+    esac
+    call GET "/repos/$fork/contents/$package/$old?ref=$branch"
+    [ "$code" = 200 ] || refuse GET "/repos/$fork/contents/$package/$old"
+    jq -c '.[] | select(.type == "file") | {path: .path, mode: "100644", type: "blob", sha: null}' "$body" >> "$work/entries"
+    printf 'submit: %s leaves branch %s\n' "$package/$old" "$branch"
+done < "$work/held"
+
 call GET "/repos/$fork/git/commits/$head"
 [ "$code" = 200 ] || refuse GET "/repos/$fork/git/commits/$head"
 tree=$(jq -r '.tree.sha' "$body")
@@ -130,6 +166,11 @@ call GET "/repos/$upstream/pulls?state=open&head=$owner:$branch&base=$base"
 number=$(jq -r '.[0].number // empty' "$body")
 if [ -n "$number" ]; then
     printf 'submit: pull request already open: %s\n' "$(jq -r '.[0].html_url' "$body")"
+    if [ "$(jq -r '.[0].title' "$body")" != "$title" ]; then
+        call PATCH "/repos/$upstream/pulls/$number" "$(jq -n --arg t "$title" '{title: $t}')"
+        [ "$code" = 200 ] || refuse PATCH "/repos/$upstream/pulls/$number"
+        printf 'submit: pull request #%s is now titled %s\n' "$number" "$title"
+    fi
     supersede "$number"
     exit 0
 fi

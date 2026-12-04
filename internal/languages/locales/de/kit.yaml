@@ -69,17 +69,11 @@
 "One row a year, from %s to %s.": "Eine Zeile pro Jahr, vom %s bis zum %s."
 "now": "jetzt"
 "peak": "Spitze"
-"No desktop clipboard is reachable from this terminal.": "Von diesem Terminal aus ist keine Zwischenablage des Desktops erreichbar."
 "The clipboard image was not attached. %s": "Das Bild aus der Zwischenablage wurde nicht angehängt. %s"
 "The pasted image was not attached. %s": "Das eingefügte Bild wurde nicht angehängt. %s"
 "Attached the clipboard image, %s by %s pixels, %s.": "Das Bild aus der Zwischenablage wurde angehängt, %s × %s Pixel, %s."
 "Attached the pasted image, %s by %s pixels, %s.": "Das eingefügte Bild wurde angehängt, %s × %s Pixel, %s."
 "%s takes it back.": "%s nimmt es zurück."
-"It is %s, more than the %s an image may be.": "Es ist %s groß, mehr als die %s, die ein Bild haben darf."
-"It is no image the model can read, such as PNG, JPEG, GIF, WebP, BMP or TIFF.": "Es ist kein Bild, das das Modell lesen kann, etwa PNG, JPEG, GIF, WebP, BMP oder TIFF."
-"It is %s by %s pixels, more than an image may be.": "Es hat %s × %s Pixel, mehr als ein Bild haben darf."
-"It could not be read as an image.": "Es konnte nicht als Bild gelesen werden."
-"It could not be made a PNG the model reads.": "Es konnte nicht in ein PNG umgewandelt werden, das das Modell liest."
 "It could not be read.": "Es konnte nicht gelesen werden."
 "%s (%s by %s pixels, %s)": "%s (%s × %s Pixel, %s)"
 "%s was not attached. %s": "%s wurde nicht angehängt. %s"
@@ -103,14 +97,7 @@
 "reading %s image... ⟨plural⟩ reading %s images...":
   one: "lese %s Bild..."
   other: "lese %s Bilder..."
-"Folded %s pasted line into a chip. It goes whole with the message. ⟨plural⟩ Folded %s pasted lines into a chip. It goes whole with the message.":
-  one: "%s eingefügte Zeile zu einem Chip gefaltet. Sie wird vollständig mit der Nachricht gesendet."
-  other: "%s eingefügte Zeilen zu einem Chip gefaltet. Sie werden vollständig mit der Nachricht gesendet."
 "%s unfolds it.": "%s faltet ihn wieder auf."
-"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message. ⟨plural⟩ The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.":
-  one: "Der eingefügte Text hat %s Zeile, mehr als das Eingabefeld fasst, und bleibt daher gefaltet. Er wird trotzdem vollständig mit der Nachricht gesendet."
-  other: "Der eingefügte Text hat %s Zeilen, mehr als das Eingabefeld fasst, und bleibt daher gefaltet. Er wird trotzdem vollständig mit der Nachricht gesendet."
-"The text holds a label, so it stays unfolded.": "Der Text enthält ein Label und bleibt daher aufgefaltet."
 "%s paste folded ⟨plural⟩ %s pastes folded":
   one: "%s Einfügung gefaltet"
   other: "%s Einfügungen gefaltet"
@@ -128,26 +115,15 @@
 "%s day ago ⟨plural⟩ %s days ago":
   one: "vor %s Tag"
   other: "vor %s Tagen"
-"The messages put aside in this session could not be read. %s": "Die in dieser Sitzung zurückgelegten Nachrichten konnten nicht gelesen werden. %s"
-"The message was put aside. %s brings it back.": "Die Nachricht wurde zurückgelegt. %s holt sie zurück."
-"There is nothing typed to put aside.": "Es ist nichts getippt, das zurückgelegt werden könnte."
 "Deleted the message put aside: %s": "Zurückgelegte Nachricht gelöscht: %s"
 "No message is put aside.": "Keine Nachricht ist zurückgelegt."
 "Deleted %s message put aside. ⟨plural⟩ Deleted %s messages put aside.":
   one: "%s zurückgelegte Nachricht gelöscht."
   other: "%s zurückgelegte Nachrichten gelöscht."
-"No message is put aside. %s puts the one you are typing aside.": "Keine Nachricht ist zurückgelegt. %s legt die zurück, die du gerade tippst."
-"There is no message %[1]s put aside. Only %[2]s message is put aside. ⟨plural⟩ There is no message %[1]s put aside. Only %[2]s messages are put aside.":
-  one: "Es gibt keine zurückgelegte Nachricht %[1]s. Nur %[2]s Nachricht ist zurückgelegt."
-  other: "Es gibt keine zurückgelegte Nachricht %[1]s. Nur %[2]s Nachrichten sind zurückgelegt."
-"What you were typing was put aside in its place.": "Was du gerade getippt hast, wurde an ihrer Stelle zurückgelegt."
 "%s brings back: %s": "%s holt zurück: %s"
 "%[1]s browses %[2]s message put aside ⟨plural⟩ %[1]s browses %[2]s messages put aside":
   one: "%[1]s blättert durch %[2]s zurückgelegte Nachricht"
   other: "%[1]s blättert durch %[2]s zurückgelegte Nachrichten"
-"Put aside, %[1]s message · %[2]s closes ⟨plural⟩ Put aside, %[1]s messages · %[2]s closes":
-  one: "Zurückgelegt, %[1]s Nachricht · %[2]s schließt"
-  other: "Zurückgelegt, %[1]s Nachrichten · %[2]s schließt"
 "(images only)": "(nur Bilder)"
 "%s up": "%s nach oben"
 "%s down": "%s nach unten"
@@ -189,7 +165,31 @@
 "icebath has been suspended. Run `fg` to bring icebath back.": "icebath wurde angehalten. Führe `fg` aus, um icebath zurückzuholen."
 "Replies under way wait until then.": "Laufende Antworten warten bis dahin."
 "Suspending to the shell is not supported on Windows.": "Anhalten in die Shell wird unter Windows nicht unterstützt."
-"Suspending to the shell needs job control, and the shell that started icebath has none.": "Anhalten in die Shell braucht Job-Control, und die Shell, die icebath gestartet hat, bietet keine."
 "%s session ⟨plural⟩ %s sessions":
   one: "%s Sitzung"
   other: "%s Sitzungen"
+"The desktop clipboard is unavailable.": "Von diesem Terminal aus ist keine Zwischenablage des Desktops erreichbar."
+"The image is %s; the limit is %s.": "Es ist %s groß, mehr als die %s, die ein Bild haben darf."
+"Unsupported image format. Use PNG, JPEG, GIF, WebP, BMP or TIFF.": "Es ist kein Bild, das das Modell lesen kann, etwa PNG, JPEG, GIF, WebP, BMP oder TIFF."
+"The image is %s by %s pixels and exceeds the pixel limit.": "Es hat %s × %s Pixel, mehr als ein Bild haben darf."
+"Could not read the image.": "Es konnte nicht als Bild gelesen werden."
+"Could not convert the image to PNG.": "Es konnte nicht in ein PNG umgewandelt werden, das das Modell liest."
+"Collapsed %s pasted line. The full text will be sent. ⟨plural⟩ Collapsed %s pasted lines. The full text will be sent.":
+  one: "%s eingefügte Zeile zu einem Chip gefaltet. Sie wird vollständig mit der Nachricht gesendet."
+  other: "%s eingefügte Zeilen zu einem Chip gefaltet. Sie werden vollständig mit der Nachricht gesendet."
+"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent. ⟨plural⟩ The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.":
+  one: "Der eingefügte Text hat %s Zeile, mehr als das Eingabefeld fasst, und bleibt daher gefaltet. Er wird trotzdem vollständig mit der Nachricht gesendet."
+  other: "Der eingefügte Text hat %s Zeilen, mehr als das Eingabefeld fasst, und bleibt daher gefaltet. Er wird trotzdem vollständig mit der Nachricht gesendet."
+"Text containing a label cannot be collapsed.": "Der Text enthält ein Label und bleibt daher aufgefaltet."
+"Could not load this session's drafts. %s": "Die in dieser Sitzung zurückgelegten Nachrichten konnten nicht gelesen werden. %s"
+"Draft saved. %s restores it.": "Die Nachricht wurde zurückgelegt. %s holt sie zurück."
+"No text to save as a draft.": "Es ist nichts getippt, das zurückgelegt werden könnte."
+"No saved drafts. %s saves the current message.": "Keine Nachricht ist zurückgelegt. %s legt die zurück, die du gerade tippst."
+"Draft %[1]s does not exist. There is only %[2]s saved draft. ⟨plural⟩ Draft %[1]s does not exist. There are only %[2]s saved drafts.":
+  one: "Es gibt keine zurückgelegte Nachricht %[1]s. Nur %[2]s Nachricht ist zurückgelegt."
+  other: "Es gibt keine zurückgelegte Nachricht %[1]s. Nur %[2]s Nachrichten sind zurückgelegt."
+"Your current text was saved as a draft.": "Was du gerade getippt hast, wurde an ihrer Stelle zurückgelegt."
+"%[1]s draft · %[2]s closes ⟨plural⟩ %[1]s drafts · %[2]s closes":
+  one: "Zurückgelegt, %[1]s Nachricht · %[2]s schließt"
+  other: "Zurückgelegt, %[1]s Nachrichten · %[2]s schließt"
+"The shell that started icebath does not support job control.": "Anhalten in die Shell braucht Job-Control, und die Shell, die icebath gestartet hat, bietet keine."

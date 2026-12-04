@@ -402,7 +402,7 @@ func restore(service worktreesv1connect.WorktreeServiceClient) *cobra.Command {
 	var repo, path string
 	command := &cobra.Command{
 		Use:     "restore <name>",
-		Short:   "Bring back an archived worktree",
+		Short:   "Restore an archived worktree",
 		Long:    "Recreates an archived worktree with its tracked, staged and untracked files, at its old path or at --path.",
 		Example: "  icebath worktree restore fix-login --path ../fix-login",
 		Args:    cobra.MaximumNArgs(1),

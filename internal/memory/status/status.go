@@ -18,9 +18,9 @@ type report struct {
 // How memory is searched for each message: with a question the helper model makes of it, or with the message itself
 func search(ask status.Ask) status.Row {
 	key := auxiliaryconfig.Key + "." + memoryconfig.RewriteTask + "."
-	row := status.Row{Label: "Memory search", Value: "With the message itself", Mark: status.Off}
+	row := status.Row{Label: "Memory search", Value: "Uses the original message", Mark: status.Off}
 	if ask.Config.GetBool(key + memoryconfig.RewriteEnabled) {
-		row.Value, row.Mark = "With a question a helper model makes of the message", status.Good
+		row.Value, row.Mark = "Uses a query rewritten by a helper model", status.Good
 		if model := ask.Config.GetString(key + auxiliaryconfig.Model); model != "" {
 			row.Rows = append(row.Rows, status.Row{Label: "Model", Value: model})
 		}
@@ -36,7 +36,7 @@ func Register(host *status.Status, mh *memory.Memory) {
 // the person, and the service with what it lacks in the full one
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	own := r.memory.Own(ask.Config)
-	service := status.Row{Label: "Memory service", Value: "None, the notes alone", Mark: status.Off}
+	service := status.Row{Label: "Memory service", Value: "Notes only", Mark: status.Off}
 	if name := own.GetString(memoryconfig.Service); name != "" {
 		kind, known := r.memory.KindOf(own, name)
 		switch {
@@ -87,7 +87,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	// Writes wait while Approval is on, and with it off those of a review nobody asked for that change or remove an entry, so the row is
 	// there whenever one waits
-	pending := status.Row{Label: "Waiting for you", Value: "No writes"}
+	pending := status.Row{Label: "Pending approvals", Value: "No pending changes"}
 	staged, err := store.Pending().List()
 	switch {
 	case err != nil:

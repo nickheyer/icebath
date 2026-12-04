@@ -11,42 +11,42 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Title:  Title,
-		About:  "Models icebath runs on this computer with llama.cpp",
+		About:  "Local models through llama.cpp",
 		Group:  config.GroupModels,
 		Order:  60,
 		Global: true,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Start by itself", About: "Start the local model server whenever a session uses a local model.",
-				Help:    "Off, local models answer only while the server runs, started in /local. Picking a model in /local turns this on.",
+			{Key: Enabled, Title: "Autostart", About: "Start the local model server whenever a session uses a local model.",
+				Help:    "Disable to start the server manually from /local. Selecting a model in /local enables autostart.",
 				Default: false},
-			{Key: Backend, Title: "Engine", About: "Which build of llama.cpp runs the models.",
-				Help: "Automatic takes the best one this computer runs, and the next when one does not start.", Default: llamacpppackages.Auto,
+			{Key: Backend, Title: "Engine", About: "llama.cpp backend for local models.",
+				Help: "Automatic selects the best supported backend and falls back if it fails to start.", Default: llamacpppackages.Auto,
 				Options: engines},
-			{Key: ModelsDir, Title: "Models folder", About: "Where downloaded models are kept, for every profile.", Default: ModelsFolder,
+			{Key: ModelsDir, Title: "Models folder", About: "Shared download folder for all profiles' models.", Default: ModelsFolder,
 				Path: &config.Path{Kind: config.PathFolder, InSettings: true}},
-			{Key: ModelsMax, Title: "Models kept loaded", About: "Most models held in memory at once.",
-				Help: "Fewer are held when the memory of this computer fits fewer.", Default: 4, Counts: "models", Least: config.Num(1),
+			{Key: ModelsMax, Title: "Loaded model limit", About: "Maximum models loaded simultaneously.",
+				Help: "Loads fewer models when memory is limited.", Default: 4, Counts: "models", Least: config.Num(1),
 				Most: config.Num(16)},
-			{Key: IdleUnload, Title: "Unload after", About: "How long a model stays loaded with nothing asking it.", Default: 15 * time.Minute,
+			{Key: IdleUnload, Title: "Model idle timeout", About: "Unload models after this much inactivity.", Default: 15 * time.Minute,
 				Empty: true, Min: config.Bound(time.Second), Max: config.Bound(24 * time.Hour)},
-			{Key: IdleStop, Title: "Stop the server after", About: "How long the server runs with no model loaded before it stops.",
+			{Key: IdleStop, Title: "Server idle timeout", About: "Stop the server after this long without a loaded model.",
 				Default: 30 * time.Minute, Empty: true, Min: config.Bound(time.Second), Max: config.Bound(24 * time.Hour), Advanced: true},
-			{Key: Port, Title: "Server port", About: "The port the server starts at, which answers this computer alone.",
-				Help: "A port in use takes a free one instead, which /status shows. A change takes effect when the server starts again.", Default: DefaultPort,
+			{Key: Port, Title: "Server port", About: "Preferred port for the local-only model server.",
+				Help: "If busy, uses a free port shown in /status. Changes apply when the server restarts.", Default: DefaultPort,
 				Counts: config.Plain, Least: config.Num(1), Most: config.Num(65535), Advanced: true},
-			{Key: Context, Title: "Context size", About: "Tokens every model takes in at once, in place of what fits this computer.",
-				Help: "Larger than fits, the model spills into the computer's memory and runs slower.", Default: 0, Empty: true,
+			{Key: Context, Title: "Context size", About: "Override the automatically chosen context size for all models.",
+				Help: "Contexts that exceed GPU memory spill into system memory and run slower.", Default: 0, Empty: true,
 				Counts: "tokens", Least: config.Num(1), Advanced: true},
-			{Key: Reserve, Title: "Memory left free", About: "Memory of the graphics and of the computer the models leave to other programs.",
-				Help: "Empty leaves a tenth of each, at least 2 GB.", Default: 0, Empty: true, Counts: config.Bytes, Least: config.Num(1),
+			{Key: Reserve, Title: "Reserved memory", About: "GPU and system memory to reserve for other applications.",
+				Help: "Leave empty to reserve 10% of each, with a minimum of 2 GB.", Default: 0, Empty: true, Counts: config.Bytes, Least: config.Num(1),
 				Advanced: true},
-			{Key: OnBattery, Title: "On battery", About: "What the models do while the computer runs on battery.", Default: BatteryFull,
+			{Key: OnBattery, Title: "On battery", About: "Local model behavior on battery power.", Default: BatteryFull,
 				Options: config.Options(
-					config.Option{Value: BatteryFull, Title: "As on power", About: "Run as they do plugged in"},
-					config.Option{Value: BatterySaving, Title: "Save power", About: "Unload idle models after a minute and hold small contexts"},
-					config.Option{Value: BatteryPause, Title: "Pause", About: "Load no model until the computer is plugged in"})},
-			{Key: DetectPorts, Title: "Other server ports", About: "Ports of model servers you run yourself, which /local looks for.",
-				Help: "Beside 8080 of llama.cpp, 1234 of LM Studio, 11434 of Ollama and 8000 of vLLM.", Default: []string{},
+					config.Option{Value: BatteryFull, Title: "Full performance", About: "Run normally"},
+					config.Option{Value: BatterySaving, Title: "Save power", About: "Unload after one idle minute and use smaller contexts"},
+					config.Option{Value: BatteryPause, Title: "Pause", About: "Do not load models while on battery"})},
+			{Key: DetectPorts, Title: "Other server ports", About: "Additional model server ports to discover in /local.",
+				Help: "Also checks llama.cpp on 8080, LM Studio on 1234, Ollama on 11434, and vLLM on 8000.", Default: []string{},
 				Empty: true, Entry: &config.Entry{Noun: "port"}, Advanced: true},
 		},
 	}})
@@ -54,7 +54,7 @@ func Register(cfg *config.Config) {
 
 // Choices of the engine: automatic, then every backend by what it runs on
 func engines() []config.Option {
-	options := []config.Option{{Value: llamacpppackages.Auto, Title: "Automatic", About: "The best this computer runs, the next when one fails"}}
+	options := []config.Option{{Value: llamacpppackages.Auto, Title: "Automatic", About: "Best supported backend with automatic fallback"}}
 	for _, backend := range llamacpppackages.Backends {
 		options = append(options, config.Option{Value: backend.Name, Title: backend.Title, About: backend.About})
 	}

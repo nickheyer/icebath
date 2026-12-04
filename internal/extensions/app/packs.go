@@ -94,7 +94,7 @@ func (s *extensions) packsPage() tea.Cmd {
 			case i < 0 || i >= len(rows):
 				return nil
 			case rows[i].pack != nil:
-				return []wm.Hint{{Action: "hub.use", Label: "install again"}, {Action: "hub.remove", Label: "remove"}}
+				return []wm.Hint{{Action: "hub.use", Label: "reinstall"}, {Action: "hub.remove", Label: "remove"}}
 			}
 			return []wm.Hint{{Action: "hub.use", Label: rows[i].act.verb}}
 		},
@@ -203,7 +203,7 @@ func (s *extensions) packReview(f *tui.Flow, r *extensionsv1.PackReview, reload 
 		case skill.GetProblem() != "":
 			e.value, e.about = render.Bad("Can't install", t), []string{strs.Full(skill.GetProblem())}
 		case skill.GetInstalled():
-			e.value = render.Dim("Installed already", t)
+			e.value = render.Dim("Already installed", t)
 		default:
 			e.value = strs.Capital(skill.GetTrust())
 			e.about = []string{"From " + skill.GetSource() + ", scanned by the skills hub as it installs: it goes in only when the scan lets it."}
@@ -270,7 +270,7 @@ func (s *extensions) packPart(part *extensionsv1.PackPart) entry {
 		e.value, e.about = render.Bad("Can't install", t), []string{part.GetShown() + " at " + pin + ".", strs.Full(part.GetProblem())}
 		return e
 	case part.GetInstalled():
-		e.value, e.about = render.Dim("Installed already", t), []string{part.GetShown() + " is installed at " + pin + " already."}
+		e.value, e.about = render.Dim("Already installed", t), []string{part.GetShown() + " is already installed at " + pin + "."}
 		return e
 	}
 	r := part.GetReview()
@@ -281,16 +281,16 @@ func (s *extensions) packPart(part *extensionsv1.PackPart) entry {
 	about = append(about, r.GetGrants()...)
 	about = append(about, r.GetNotes()...)
 	for _, need := range r.GetMissing() {
-		about = append(about, "It needs "+need.GetName()+", which is not set. You are asked for it as the pack installs.")
+		about = append(about, "Requires "+need.GetName()+", which is not set. You'll be prompted during installation.")
 	}
 	if report := r.GetReport(); report != "" {
 		about = append(about, strings.Split(report, "\n")...)
 	}
 	e.value = tierWord(strs.Filled(r.GetTier(), "community"), t)
 	if asks := part.GetAsks(); len(asks) > 0 {
-		e.value = render.Warm("Asks you first", t)
+		e.value = render.Warm("Approval required", t)
 		for _, ask := range asks {
-			about = append(about, "Needs your own word: "+ask)
+			about = append(about, "Requires confirmation: "+ask)
 		}
 	}
 	if r.GetDangerous() {
@@ -442,7 +442,7 @@ func (s *extensions) exportPack() tea.Cmd {
 	fields := []cards.Field{
 		{ID: "name", Label: "Name"},
 		{ID: "on", Label: "Only enabled", Kind: cards.FieldBool, Value: "false"},
-		{ID: "path", Label: "Write it to", Path: cards.PathFile},
+		{ID: "path", Label: "Destination", Path: cards.PathFile},
 	}
 	return f.Ask("A pack of your extensions at the commits they are installed at, the settings you changed and your skills. Secrets "+
 		"never go in it.", fields, "Export", func(values map[string]string) tea.Cmd {
@@ -471,7 +471,7 @@ func (s *extensions) exportPack() tea.Cmd {
 func (s *extensions) removePack(record *extensionsv1.Pack, reload func() tea.Cmd) tea.Cmd {
 	name := record.GetName()
 	f := s.kit.Flow(s.hub, "Remove the pack "+name)
-	choices := []tui.Choice{{ID: "keep", Title: "Keep its parts", Detail: "The pack is forgotten, its extensions and skills stay",
+	choices := []tui.Choice{{ID: "keep", Title: "Keep installed", Detail: "Remove the pack entry; keep its extensions and skills",
 		Verb: "Remove"}}
 	if only := slices.Concat(record.GetOnly(), record.GetOnlySkills()); len(only) > 0 {
 		choices = append(choices, tui.Choice{ID: "take", Title: "Remove its parts", Detail: strs.And(only), Verb: "Remove"})

@@ -27,24 +27,23 @@ const (
 const overview = "[list|show|messages|message|send|stop|resend|add|title|remove|chat|fresh|unpause|help] …"
 
 // The commands of /bots, each with what it does, and how to learn what one takes
-const guide = "**/bots**: the profiles that are bots, which message each other, and the bots of your peers.\n" +
+const guide = "**/bots** — manage bots and exchange messages with local or remote bots.\n" +
 	"\n" +
-	"  `list`                          The bots of this icebath and of your peers, with how their messages stand\n" +
-	"  `show <bot>`                    A bot: its role, its Bot Session and its newest messages\n" +
-	"  `messages [bot]`                The newest messages to and from the bots, or to and from one\n" +
-	"  `message <id>`                  One message whole, with its reply or why it got none\n" +
-	"  `send [--wait <s>] <bot> <text>` Send a message the bot answers in its Bot Session; --wait waits for the answer\n" +
-	"  `stop <id>`                     Stop a message that waits or is being answered\n" +
-	"  `resend <id>`                   Send a message that did not get through again\n" +
-	"  `add <profile> [title]`         Make a profile of this icebath a bot, with the title it shows\n" +
-	"  `title <bot> [title]`           Give a bot another title, or none\n" +
-	"  `remove <bot>`                  Take a bot off the roster; its profile and its Bot Session stay\n" +
-	"  `chat <bot>`                    The Bot Session of a bot, to open in /sessions\n" +
-	"  `fresh <bot>`                   Put the Bot Session of a bot aside, so its next message starts a new one\n" +
-	"  `unpause <bot>`                 Let the messages of other bots in again before the pause of its loop guard is over\n" +
+	"  `list`                         List local and peer bots with message status\n" +
+	"  `show <bot>`                   Show a bot's role, session and recent messages\n" +
+	"  `messages [bot]`               Show recent messages for all bots or one bot\n" +
+	"  `message <id>`                 Read a full message and its reply or failure reason\n" +
+	"  `send [--wait <s>] <bot> <text>` Send a message; --wait waits for the reply\n" +
+	"  `stop <id>`                    Stop a queued or active message\n" +
+	"  `resend <id>`                  Retry a failed message\n" +
+	"  `add <profile> [title]`        Register a local profile as a bot\n" +
+	"  `title <bot> [title]`          Set or clear a bot's display title\n" +
+	"  `remove <bot>`                 Unregister a bot, keeping its profile and session\n" +
+	"  `chat <bot>`                   Find a bot's session to open in /sessions\n" +
+	"  `fresh <bot>`                  Start a new bot session with its next message\n" +
+	"  `unpause <bot>`                Resume bot messages before the loop cooldown ends\n" +
 	"\n" +
-	"A bot is named by its handle, such as @icebath, by its title, or as peer/handle for a bot of a peer. `/bots help <command>` shows " +
-	"what a command takes."
+	"Identify bots by handle (such as @icebath), title, or peer/handle. Use /bots help <command> for syntax."
 
 // A verb of /bots: its name and the names it also answers to, what it takes as /bots help shows it, and what it does
 type verb struct {

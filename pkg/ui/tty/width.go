@@ -217,7 +217,7 @@ var lookalikes = func() map[rune]byte {
 	put('x', "×✕✖✗✘")
 	put('/', "÷⁄∕")
 	put('"', "“”„‟″")
-	put('\'', "‘’‚‛′")
+	put('\'', "‘'‚‛′")
 	put('?', "�")
 	return m
 }()

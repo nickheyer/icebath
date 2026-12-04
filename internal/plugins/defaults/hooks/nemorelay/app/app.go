@@ -35,16 +35,16 @@ const (
 )
 
 // What a person reads before turning NeMo Relay on
-const warning = "NeMo Relay plugins are code you choose. They see every prompt, reply and tool call of this profile, and can change them."
+const warning = "NeMo Relay plugins can read and modify this profile's prompts, replies, and tool calls."
 
 var pageKeys = []keys.Action{
-	{ID: "nemorelay.switch", Context: pageContext, Label: "on or off", Doc: "Turn NeMo Relay on or off", Default: []string{"o"}},
-	{ID: "nemorelay.edit", Context: pageContext, Label: "edit plugins", Doc: "Edit the plugins file of the profile", Default: []string{"e"}},
-	{ID: "nemorelay.keep", Context: pageContext, Label: "keep off", Doc: "Keep a plugin of the file off, or let it run again", Default: []string{"k"}},
-	{ID: "nemorelay.restart", Context: pageContext, Label: "restart", Doc: "Start the runtime of NeMo Relay again", Default: []string{"r"}},
-	{ID: "nemorelay.reinstall", Context: pageContext, Label: "reinstall", Doc: "Install the runtime of NeMo Relay again", Default: []string{"i"}},
-	{ID: "nemorelay.log", Context: pageContext, Label: "log", Doc: "Show the end of the log of the runtime", Default: []string{"l"}},
-	{ID: "nemorelay.settings", Context: pageContext, Label: "settings", Doc: "Open the settings of NeMo Relay", Default: []string{"s"}},
+	{ID: "nemorelay.switch", Context: pageContext, Label: "toggle", Doc: "Turn NeMo Relay on or off", Default: []string{"o"}},
+	{ID: "nemorelay.edit", Context: pageContext, Label: "edit", Doc: "Edit this profile's plugin configuration", Default: []string{"e"}},
+	{ID: "nemorelay.keep", Context: pageContext, Label: "disable", Doc: "Disable or enable a configured plugin", Default: []string{"k"}},
+	{ID: "nemorelay.restart", Context: pageContext, Label: "restart", Doc: "Restart NeMo Relay", Default: []string{"r"}},
+	{ID: "nemorelay.reinstall", Context: pageContext, Label: "reinstall", Doc: "Reinstall NeMo Relay", Default: []string{"i"}},
+	{ID: "nemorelay.log", Context: pageContext, Label: "log", Doc: "Show recent runtime logs", Default: []string{"l"}},
+	{ID: "nemorelay.settings", Context: pageContext, Label: "settings", Doc: "Open NeMo Relay settings", Default: []string{"s"}},
 }
 
 type screens struct{}
@@ -60,7 +60,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupMore,
 		Order:   75,
 		Title:   "NeMo Relay",
-		Short:   "Your NeMo Relay plugins on what the agent does",
+		Short:   "Manage NeMo Relay hooks",
 		Slash:   []string{nemorelayconfig.Name},
 		Usage:   "[@profile]",
 		Actions: pageKeys,
@@ -108,12 +108,12 @@ func (p *page) open() tea.Cmd {
 			"nemorelay.settings":  func(*cards.Page) tea.Cmd { return p.settings() },
 		},
 		Hints: func(*cards.Page) []wm.Hint {
-			turn := "turn on"
+			turn := "enable"
 			if p.standing.GetOn() {
-				turn = "turn off"
+				turn = "disable"
 			}
-			return []wm.Hint{{Action: "nemorelay.switch", Label: turn}, {Action: "nemorelay.edit", Label: "edit plugins"},
-				{Action: "nemorelay.keep", Label: "keep off"}, {Action: "nemorelay.restart", Label: "restart"}, {Action: "nemorelay.log", Label: "log"},
+			return []wm.Hint{{Action: "nemorelay.switch", Label: turn}, {Action: "nemorelay.edit", Label: "edit"},
+				{Action: "nemorelay.keep", Label: "disable"}, {Action: "nemorelay.restart", Label: "restart"}, {Action: "nemorelay.log", Label: "log"},
 				{Action: "nemorelay.settings", Label: "settings"}}
 		},
 		Frame: func() (int, bool) {
@@ -326,9 +326,9 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 		return nil
 	}
 	on := !p.standing.GetOn()
-	question := cards.Question{Text: "Stop running your NeMo Relay plugins on this profile's sessions?", Verb: "Turn off"}
+	question := cards.Question{Text: "Stop running your NeMo Relay plugins on this profile's sessions?", Verb: "Disable"}
 	if on {
-		question = cards.Question{Text: warning + " Turning it on installs its runtime first. Turn it on?", Verb: "Turn on"}
+		question = cards.Question{Text: warning + " Turning it on installs its runtime first. Turn it on?", Verb: "Enable"}
 	}
 	card.Confirm(question, func() tea.Cmd {
 		title := "Turning NeMo Relay off"
@@ -396,7 +396,7 @@ func (p *page) save(text string) tea.Cmd {
 func (p *page) keep() tea.Cmd {
 	var choices []tui.Choice
 	for _, plugin := range p.standing.GetPlugins() {
-		detail, verb := "Runs for this profile", "Keep off"
+		detail, verb := "Runs for this profile", "Disable"
 		if plugin.GetKeptOff() {
 			detail, verb = "Kept off for this profile", "Run again"
 		}
@@ -405,8 +405,8 @@ func (p *page) keep() tea.Cmd {
 	if len(choices) == 0 {
 		return p.hub.Fail("The plugins file sets up no plugin to keep off.")
 	}
-	return p.kit.Pick(p.hub, "Keep a plugin off", "Keep off", choices, "", func(choice tui.Choice) tea.Cmd {
-		off := choice.Verb == "Keep off"
+	return p.kit.Pick(p.hub, "Disable plugin", "Disable", choices, "", func(choice tui.Choice) tea.Cmd {
+		off := choice.Verb == "Disable"
 		return tui.Call(p.hub, func() (*nemorelayv1.StatusResponse, error) {
 			return p.service.Keep(p.kit.Env.Ctx, &nemorelayv1.KeepRequest{Profile: p.profile, Kind: choice.ID, Off: off})
 		}, func(kept *nemorelayv1.StatusResponse) tea.Cmd {
@@ -446,14 +446,14 @@ func (p *page) log() tea.Cmd {
 		}
 		out.Line(got.GetPath(), tui.ToneDim)
 		if got.GetText() == "" {
-			out.Line("The runtime wrote nothing to its log yet.", tui.ToneDim)
+			out.Line("No runtime logs yet.", tui.ToneDim)
 		}
 		for _, line := range strings.Split(got.GetText(), "\n") {
 			if line != "" {
 				out.Line(line, tui.TonePlain)
 			}
 		}
-		return tui.Outcome{Note: "The end of the log of NeMo Relay."}
+		return tui.Outcome{Note: "Recent NeMo Relay logs."}
 	}, nil)
 }
 

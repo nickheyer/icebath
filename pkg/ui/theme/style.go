@@ -53,15 +53,15 @@ type styleFile struct {
 func Parse(fallback string, data []byte) (Theme, error) {
 	var file styleFile
 	if err := yaml.Unmarshal(data, &file); err != nil {
-		return Theme{}, fmt.Errorf("the style %s is not YAML icebath can read: %w", fallback, err)
+		return Theme{}, fmt.Errorf("style %s contains invalid YAML: %w", fallback, err)
 	}
 	look, ok := Named(cmp.Or(file.Base, DefaultName))
 	if !ok {
-		return Theme{}, fmt.Errorf("the style %s starts from %s, which is no style of icebath", fallback, file.Base)
+		return Theme{}, fmt.Errorf("style %s uses unknown base style %s", fallback, file.Base)
 	}
 	look.Name = strings.ToLower(cmp.Or(strings.TrimSpace(file.Name), fallback))
 	if _, kit := Named(look.Name); kit {
-		return Theme{}, fmt.Errorf("the style %s has the name of a style of icebath", look.Name)
+		return Theme{}, fmt.Errorf("style %s uses a built-in style name", look.Name)
 	}
 	look.About = cmp.Or(strings.TrimSpace(file.About), "A style of your own")
 	c := file.Colors
@@ -80,7 +80,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 		}
 		value, err := rgb(part.value)
 		if err != nil {
-			return Theme{}, fmt.Errorf("the style %s sets %s to %q, which is no #rrggbb color", look.Name, part.key, part.value)
+			return Theme{}, fmt.Errorf("style %s sets %s to %q; use a #rrggbb color", look.Name, part.key, part.value)
 		}
 		*part.into = value
 	}
@@ -89,7 +89,7 @@ func Parse(fallback string, data []byte) (Theme, error) {
 		for _, value := range c.Ring {
 			ring, err := rgb(value)
 			if err != nil {
-				return Theme{}, fmt.Errorf("the style %s has %q in its ring, which is no #rrggbb color", look.Name, value)
+				return Theme{}, fmt.Errorf("style %s has invalid ring color %q; use #rrggbb", look.Name, value)
 			}
 			look.Ring = append(look.Ring, ring)
 		}
@@ -112,17 +112,17 @@ func marked(into *Glyphs, named map[string]any) error {
 		field := marks.FieldByNameFunc(func(field string) bool { return strings.ToLower(field) == key })
 		switch {
 		case !field.IsValid():
-			return fmt.Errorf("names the mark %s, which no style has", name)
+			return fmt.Errorf("unknown glyph %s", name)
 		case field.Kind() == reflect.String:
 			text, ok := value.(string)
 			if !ok || strings.TrimSpace(text) == "" {
-				return fmt.Errorf("sets the mark %s to %v, which is no text", name, value)
+				return fmt.Errorf("glyph %s must be text, got %v", name, value)
 			}
 			field.SetString(text)
 		case field.Type() == reflect.TypeFor[[]rune]():
 			text, ok := value.(string)
 			if !ok || utf8.RuneCountInString(text) != len(into.Ramp) {
-				return fmt.Errorf("sets the ramp to %v, which is not %d symbols", value, len(into.Ramp))
+				return fmt.Errorf("ramp %v must contain %d symbols", value, len(into.Ramp))
 			}
 			field.Set(reflect.ValueOf([]rune(text)))
 		case field.Type() == reflect.TypeFor[[]string]():
@@ -134,11 +134,11 @@ func marked(into *Glyphs, named map[string]any) error {
 				}
 			}
 			if !ok || len(frames) == 0 || len(frames) != len(list) {
-				return fmt.Errorf("sets the mark %s to %v, which is no list of texts", name, value)
+				return fmt.Errorf("glyph %s must be a list of strings, got %v", name, value)
 			}
 			field.Set(reflect.ValueOf(frames))
 		default:
-			return fmt.Errorf("sets the mark %s, which a style file does not set", name)
+			return fmt.Errorf("glyph %s cannot be set in a style file", name)
 		}
 	}
 	return nil

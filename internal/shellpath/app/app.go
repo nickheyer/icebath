@@ -35,7 +35,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupApp,
 		Order: 63,
 		Title: "Shell commands",
-		Short: "Type icebath and the commands of your profiles in every shell",
+		Short: "Add icebath and profile commands to your shell path",
 		Slash: []string{"path"},
 		Usage: "[setup]",
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -120,7 +120,7 @@ func (p *page) intro() []string {
 	t := p.kit.Env.Theme
 	var out []string
 	if !p.report.GetHere() {
-		out = append(out, "The shells of the computer of the server this window reaches, not of the computer this window runs on.")
+		out = append(out, "Showing shells on the connected server.")
 	}
 	if settling := p.report.GetSettling(); settling != "" {
 		out = append(out, render.Warm(settling+"...", t))
@@ -217,7 +217,7 @@ func (p *page) confirm() tea.Cmd {
 	for _, file := range files {
 		intro = append(intro, "  "+fsx.Tilde(file))
 	}
-	choices := []tui.Choice{{ID: "write", Title: "Write them"}}
+	choices := []tui.Choice{{ID: "write", Title: "Apply"}}
 	return p.kit.PickFrom(p.hub, "Set up the shells", intro, "choose", choices, "", func(tui.Choice) tea.Cmd {
 		return p.setup(files)
 	})

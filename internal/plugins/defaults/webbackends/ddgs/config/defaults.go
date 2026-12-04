@@ -10,16 +10,16 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "DuckDuckGo",
-		About:  "Free search across several search engines, with no key",
+		About:  "Free multi-engine search without an API key",
 		Order:  80,
 		Settings: []config.Setting{
-			{Key: Region, Title: "Region", About: "Which country and language the results are for.", Default: "us-en", Options: config.Options(regions...)},
-			{Key: SafeSearch, Title: "SafeSearch", About: "How strictly adult results are filtered out.", Default: "moderate", Options: config.Options(
-				config.Option{Value: "on", Title: "Strict", About: "Leave out all adult results"},
-				config.Option{Value: "moderate", Title: "Moderate", About: "Leave out the most explicit results"},
-				config.Option{Value: "off", Title: "Off", About: "Leave nothing out"},
+			{Key: Region, Title: "Region", About: "Country and language for search results.", Default: "us-en", Options: config.Options(regions...)},
+			{Key: SafeSearch, Title: "SafeSearch", About: "Adult-content filter level.", Default: "moderate", Options: config.Options(
+				config.Option{Value: "on", Title: "Strict", About: "Filter all adult results"},
+				config.Option{Value: "moderate", Title: "Moderate", About: "Filter explicit results"},
+				config.Option{Value: "off", Title: "Off", About: "Disable filtering"},
 			)},
-			{Key: TimeLimit, Title: "Recency", About: "How recent the results must be.", Help: "Only engines that can filter by date apply this.",
+			{Key: TimeLimit, Title: "Recency", About: "Date range for results.", Help: "Applies where the search engine supports date filters.",
 				Default: "", Options: config.Options(
 					config.Option{Value: "", Title: "Any time"},
 					config.Option{Value: "d", Title: "Past day"},
@@ -27,8 +27,8 @@ func Register(cfg *config.Config) {
 					config.Option{Value: "m", Title: "Past month"},
 					config.Option{Value: "y", Title: "Past year"},
 				)},
-			{Key: Proxy, Title: "Proxy", About: "The proxy that every search goes through.",
-				Help: "Write tb for the Tor Browser's proxy.", Default: "", Empty: true, Env: []string{"DDGS_PROXY"}, Advanced: true},
+			{Key: Proxy, Title: "Proxy", About: "Proxy for search requests.",
+				Help: "Use tb for the Tor Browser proxy.", Default: "", Empty: true, Env: []string{"DDGS_PROXY"}, Advanced: true},
 		},
 	}})
 }

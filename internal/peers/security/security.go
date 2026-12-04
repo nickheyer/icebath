@@ -20,8 +20,8 @@ func Register(host *security.Security, pe *peers.Peers) {
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "peers.urls", Title: "How the peers are reached", Run: c.urls},
-		{Name: "peers.public", Title: "How other icebaths reach this one", Run: public},
+		{Name: "peers.urls", Title: "Peer connections", Run: c.urls},
+		{Name: "peers.public", Title: "Public peer URL", Run: public},
 	}
 }
 
@@ -37,10 +37,9 @@ func (c checks) urls(_ context.Context, cfg *config.Config) ([]security.Finding,
 			continue
 		}
 		out = append(out, security.Finding{Key: peer.Name, Severity: security.High,
-			Title: "The peer " + peer.Name + " is reached over plain HTTP on another computer",
-			About: "Every request to it carries its key in clear, so anyone on the network between the two computers can read the key and " +
-				"have the agent of that profile there run as you.",
-			Fix: "Serve that icebath over https, then give its https address in /peers set " + peer.Name + " --address."})
+			Title: "Peer " + peer.Name + " uses an unencrypted HTTP connection",
+			About: "Requests expose the peer's key to anyone who can intercept network traffic. They could use it to run the remote agent as you.",
+			Fix:   "Enable HTTPS on the peer, then update it with /peers set " + peer.Name + " --address."})
 	}
 	return out, nil
 }
@@ -52,8 +51,7 @@ func public(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if address == "" || !security.Cleartext(address) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Other icebaths are told to reach this one over plain HTTP",
-		About: "The grants that let another icebath have your profiles answer in its rooms would travel in clear, so anyone on the " +
-			"network between them could take one. Icebaths refuse such an address for rooms.",
-		Fix: "Serve this icebath over https, then set that address as Public address in /settings server."}}, nil
+	return []security.Finding{{Severity: security.Medium, Title: "The public peer URL uses unencrypted HTTP",
+		About: "Room access grants would travel unencrypted and could be intercepted. Room sharing requires a secure URL.",
+		Fix:   "Enable HTTPS, then set the public URL in /settings server."}}, nil
 }

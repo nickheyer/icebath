@@ -86,7 +86,7 @@ func (p *page) sectionPage(key string) tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if i >= len(shown) {
-				return []string{"Settings that few people change."}
+				return nil
 			}
 			return p.options.Detail(shown[i], view.Cut(i, 2))
 		},

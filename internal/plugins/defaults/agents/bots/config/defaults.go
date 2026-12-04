@@ -10,27 +10,25 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Bots",
-		About: "How the profiles that are bots message each other",
+		About: "Messaging between bot profiles",
 		Group: config.GroupSessions,
 		Order: 56,
 		Settings: []config.Setting{
 			{Key: Teammates, Title: "Teammate rules",
-				About: "Gives the bot of this profile the roster of the other bots and a way to message them.",
-				Help: "The roster and the way to message go into the Bot Session of this profile alone, from the next message on once this " +
-					"changes.", Default: true, Apply: config.NextMessage},
-			{Key: QueueWait, Title: "Queue wait", About: "Longest a message from another bot waits behind what goes on in this Bot Session.",
-				Help: "Past it the message is not delivered, and the bot that sent it is told it may send it again. Messages from people " +
-					"and jobs wait as long as it takes.", Default: 2 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
-			{Key: LoopGuard, Title: "Loop guard", About: "Stops bots that keep messaging this one back and forth.",
-				Help:    "Once other bots send more messages than the window allows, the messages of bots are refused for the pause.",
+				About: "Give this bot a teammate roster and messaging instructions.",
+				Help:  "Applies only to this profile's Bot Session, starting with the next message.", Default: true, Apply: config.NextMessage},
+			{Key: QueueWait, Title: "Queue timeout", About: "Maximum time bot messages can wait in the session queue.",
+				Help: "Expired messages are rejected and the sender can retry. Messages from people and jobs have no queue timeout.", Default: 2 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
+			{Key: LoopGuard, Title: "Loop protection", About: "Stop repeated exchanges between bots.",
+				Help:    "Reject bot messages for the cooldown period when the message limit is exceeded.",
 				Default: true, Advanced: true},
-			{Key: LoopMessages, Title: "Loop messages", About: "Most messages other bots may send this Bot Session within the window.",
+			{Key: LoopMessages, Title: "Message limit", About: "Maximum bot messages in the counting window.",
 				Default: 20, Counts: "messages", Least: config.Num(1), Advanced: true},
-			{Key: LoopWindow, Title: "Loop window", About: "Time over which the messages of other bots are counted.",
+			{Key: LoopWindow, Title: "Counting window", About: "Time window for counting incoming bot messages.",
 				Default: 5 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
-			{Key: LoopPause, Title: "Loop pause", About: "How long the messages of other bots are refused once the guard stopped a loop.",
+			{Key: LoopPause, Title: "Loop cooldown", About: "How long to reject bot messages after detecting a loop.",
 				Default: 10 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
-			{Key: Chat, Title: "Bot Session", About: "Marks a session as the Bot Session of a profile.", Default: false, Internal: true},
+			{Key: Chat, Title: "Bot Session", About: "Use this session as the profile's Bot Session.", Default: false, Internal: true},
 		},
 	}})
 }

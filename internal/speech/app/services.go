@@ -41,7 +41,7 @@ type kind struct {
 }
 
 var (
-	recognizers = kind{part: speechconfig.STT, title: "Speech to text", about: "Which service turns what you say into text.",
+	recognizers = kind{part: speechconfig.STT, title: "Speech to text", about: "Service used for speech recognition.",
 		choice: speechconfig.STTProvider, enabled: speechconfig.STTEnabled, does: "turns what you say into text", table: speechconfig.STTCommands,
 		program: "turns a recording into text", kind: speechv1.Kind_KIND_RECOGNIZER, auto: true,
 		leave: []string{speechconfig.STTEnabled, speechconfig.LocalCommand}}
@@ -590,7 +590,7 @@ func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cm
 			case reply.GetError() != "":
 				why = "The list could not be read. " + strs.Full(reply.GetError())
 			}
-			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a name", Detail: cmp.Or(why, "One this list does not have")})
+			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Type a name", Detail: cmp.Or(why, "Other")})
 			intro := []string{c.GetAbout()}
 			return p.kit.PickFrom(p.hub, title, intro, "choose", choices, c.GetValue(), func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {

@@ -75,10 +75,10 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 	case len(words) > 0 && words[0] == "import" && named != "":
 		return importKeys(kit, settings, named)
 	case len(words) > 0 && words[0] == "import":
-		return kit.WM.Toast("/keys import needs the keymap file to read. Name the file after it.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Usage: /keys import <file>", wm.Warn, wm.DefaultToastTTL)
 	case len(words) == 1 && words[0] == "reset":
 		bound.ResetAll()
-		return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("Every key is back to its default.", wm.Success, wm.DefaultToastTTL))
+		return tea.Batch((&bindings{kit: kit, settings: settings}).save(), kit.WM.Toast("All shortcuts reset to defaults.", wm.Success, wm.DefaultToastTTL))
 	case len(words) == 1 && words[0] == "reload":
 		return tui.Async(func() func() tea.Cmd {
 			// The keys are read as they are used, every ${NAME} among them the keys its variable names
@@ -89,7 +89,7 @@ func keysCommand(kit *tui.Kit, settings configv1connect.ConfigServiceClient, arg
 			}
 			return func() tea.Cmd {
 				if err != nil {
-					return kit.WM.Toast("Your keys could not be read. The error was: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+					return kit.WM.Toast("Could not read your shortcuts: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 				}
 				// As the app starts: every saved action lets go of its default keys first, so two that trade keys both take them; a saved key of
 				// an action no screen has now waits for the screen that brings it; one the keys refuse leaves its action on its default keys,
@@ -145,7 +145,7 @@ func (b *bindings) push(target string) tea.Cmd {
 		Pick:    true,
 		Bar:     true,
 		Intro: func() []string {
-			return []string{"Every shortcut, under where it works. Enter records a new key for the one in hand."}
+			return []string{"Shortcuts grouped by context. Press Enter to change a shortcut."}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		Rows:    b.table,
@@ -157,7 +157,7 @@ func (b *bindings) push(target string) tea.Cmd {
 			if i < 0 || i >= len(b.rows) {
 				return nil
 			}
-			hints := []wm.Hint{{Action: "hub.use", Label: "change"}, {Action: "hub.add", Label: "add a key"}}
+			hints := []wm.Hint{{Action: "hub.use", Label: "change"}, {Action: "hub.add", Label: "add"}}
 			switch id := b.rows[i].ID; {
 			case !bound.AtDefault(id):
 				hints = append(hints, wm.Hint{Action: "hub.remove", Label: "reset"})
@@ -172,7 +172,7 @@ func (b *bindings) push(target string) tea.Cmd {
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				action := b.rows[i]
 				if !bound.AtDefault(action.ID) {
-					l.Confirm(cards.Question{Text: "Put back the default key of " + b.title(action) + "? " + b.defaults(action), Verb: "Reset"}, func() tea.Cmd {
+					l.Confirm(cards.Question{Text: "Reset the shortcut for " + b.title(action) + "? " + b.defaults(action), Verb: "Reset"}, func() tea.Cmd {
 						return b.set(action, action.Default, b.title(action)+" is back to its default key.")
 					})
 					return nil
@@ -180,7 +180,7 @@ func (b *bindings) push(target string) tea.Cmd {
 				if len(bound.Keys(action.ID)) == 0 {
 					return nil
 				}
-				l.Confirm(cards.Question{Text: "Clear the keys of " + b.title(action) + "? It then has no key until you give it one.", Verb: "Clear"}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Clear the keys of " + b.title(action) + "? This action will have no shortcut.", Verb: "Clear"}, func() tea.Cmd {
 					return b.set(action, nil, b.title(action)+" has no key now.")
 				})
 				return nil
@@ -275,7 +275,7 @@ func (b *bindings) lines(action keys.Action, doc, searching bool) []string {
 // What the action runs on again once its default is back, as the second sentence of the question
 func (b *bindings) defaults(action keys.Action) string {
 	if len(action.Default) == 0 {
-		return "It then has no key."
+		return "This action will have no shortcut."
 	}
 	shown := make([]string, len(action.Default))
 	for i, chord := range action.Default {
@@ -411,7 +411,7 @@ func (b *bindings) save() tea.Cmd {
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return b.kit.WM.Toast("Your keys could not be saved. The error was: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+				return b.kit.WM.Toast("Could not save your shortcuts: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 			}
 			return nil
 		}

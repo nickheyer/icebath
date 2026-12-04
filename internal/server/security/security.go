@@ -27,9 +27,9 @@ func Register(host *security.Security) {
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "server.address", Title: "Who can reach the server", Global: true, Run: address},
-		{Name: "server.password", Title: "The server password", Global: true, Run: password},
-		{Name: "server.root", Title: "Root in the container image", Global: true, Run: root},
+		{Name: "server.address", Title: "Server access", Global: true, Run: address},
+		{Name: "server.password", Title: "Server password", Global: true, Run: password},
+		{Name: "server.root", Title: "Container user", Global: true, Run: root},
 	}
 }
 
@@ -39,15 +39,11 @@ func root(context.Context, *config.Config) ([]security.Finding, error) {
 	if _, marked, _ := install.Marker(); !marked || os.Geteuid() != 0 {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.High, Title: "icebath runs as root in its container image",
-		About: "The agent's commands and the tools that write files run with every right in the container and on what the container was " +
-			"given, so a prompt that tricks the agent changes all of it, and what icebath writes in the data volume is root's, which the " +
-			"account of the image can't change later.",
-		Fix: "Unset " + server.StayRoot + " in the container's environment, and start the container as root, the default, so icebath " +
-			"becomes the account of the image as it starts."}
+	finding := security.Finding{Severity: security.High, Title: "icebath is running as root in the container",
+		About: "Agent commands and file tools have root access to the container and its mounts. A malicious prompt could change any of them. Files created in the data volume will also belong to root, preventing the regular container user from editing them.",
+		Fix:   "Unset " + server.StayRoot + " in the container environment. Start the container as root (the default) so icebath can switch to its regular container user during startup."}
 	if !config.Yes(os.Getenv(server.StayRoot)) {
-		finding.Fix = "Start the container as root, the default, with its rights to change ids, so icebath becomes the account of the image " +
-			"as it starts."
+		finding.Fix = "Start the container as root (the default) with permission to change user IDs. icebath will switch to its regular container user during startup."
 	}
 	return []security.Finding{finding}, nil
 }
@@ -65,17 +61,15 @@ func address(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		port = serverconfig.Port
 	}
 	local := "127.0.0.1:" + port
-	return []security.Finding{{Severity: security.High, Title: "The server answers other computers over plain HTTP",
-		About: fmt.Sprintf("icebath server listens at %s, so every computer that reaches it can try passwords, and the password of the "+
-			"server and the keys of the HTTP API cross the network unencrypted, where others on it can read them.", written),
-		Fix: "Set Address to " + local + " in /server, and reach the server from other computers through an SSH tunnel, or a proxy " +
-			"that adds HTTPS.",
-		Repairs: "Sets Address to " + local + ", so only this computer reaches the server once it starts again.",
+	return []security.Finding{{Severity: security.High, Title: "The server accepts remote connections over unencrypted HTTP",
+		About:   fmt.Sprintf("The server listens at %s. Anyone who can reach it can attempt to sign in, and intercepted traffic exposes the server password and API keys.", written),
+		Fix:     "Set Address to " + local + " in /server. Use an SSH tunnel or HTTPS proxy for remote access.",
+		Repairs: "Sets Address to " + local + ", allowing only local connections after a restart.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(serverconfig.Address, local); err != nil {
 				return "", err
 			}
-			return "Address is " + local + " now. Start the server again for it to take hold.", nil
+			return "Address is " + local + ". Restart the server to apply the change.", nil
 		}}}, nil
 }
 
@@ -89,15 +83,14 @@ func password(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 		return nil, nil
 	}
 	finding := security.Finding{Severity: security.Medium, Title: "The server password is easy to guess",
-		About: fmt.Sprintf("The password apps connect with is shorter than %d characters or made of few of them, so it is guessed "+
-			"in little time by whoever reaches the server.", serverconfig.APIKeyLength),
-		Fix:     "Clear Password in /server, and icebath makes a long one the next time the server starts.",
-		Repairs: "Sets a new password of 64 random characters. Apps that connect take it from the Server page of this computer.",
+		About:   fmt.Sprintf("The server password has fewer than %d characters or too little variation, making it easier to guess.", serverconfig.APIKeyLength),
+		Fix:     "Clear Password in /server to generate a strong password at the next start.",
+		Repairs: "Generates a random 64-character password. Copy it from this computer's Server page to connect clients.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(serverconfig.Token, strs.Random(32)); err != nil {
 				return "", err
 			}
-			return "The server has a new password, which takes hold as it starts again. Apps connect with it from /server.", nil
+			return "A new password is ready in /server. Restart the server to use it.", nil
 		}}
 	if security.Listening(cfg.GetString(serverconfig.Address)) {
 		finding.Severity = security.High

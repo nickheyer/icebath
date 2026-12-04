@@ -35,14 +35,14 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "curator",
 		GroupID: cli.GroupAbilities,
-		Short:   "Tidy up the skills the agent wrote",
+		Short:   "Maintain agent-written skills",
 		Long: "The curator tends the skills the agent wrote: it marks idle ones stale, archives those nobody used and, when you let it, " +
 			"merges skills that overlap. It runs on its own while you are away, and keeps each run with what it did, so a run can be put " +
 			"back. With no subcommand, curator shows how it stands.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return status(cmd, service) },
 	}
-	root.AddCommand(&cobra.Command{Use: "status", Short: "Show how the curator stands and what its last runs did", Args: cobra.NoArgs,
+	root.AddCommand(&cobra.Command{Use: "status", Short: "Show curator status and recent runs", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return status(cmd, service) }},
 		run(service), stop(service), pause(service, true), pause(service, false), list(service),
 		hold(service, "pin", "Keep the curator from archiving or merging a skill"),
@@ -71,7 +71,7 @@ func kind(run *curatorv1.Run) string {
 	case run.GetPreview():
 		return "Preview"
 	case run.GetUndone():
-		return "Put back"
+		return "Restore"
 	}
 	return "Run"
 }
@@ -164,7 +164,7 @@ func run(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 	var preview bool
 	command := &cobra.Command{
 		Use:   "run",
-		Short: "Tidy the skills now, whether or not a run is due",
+		Short: "Run skill cleanup now",
 		Long: "Runs the curator now and says each step as it happens. When merging is on, a model then merges skills that overlap, which " +
 			"takes a while and costs tokens. With --preview, the run only says what it would do and changes nothing. Leaving the command " +
 			"leaves the run going on to its end, and icebath curator stop stops it.",
@@ -230,7 +230,7 @@ func run(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 func stop(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the run going on now",
+		Short: "Stop the active run",
 		Long:  "Stops the run of the curator going on now, in this icebath or another, keeping what it did so far in its runs.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -275,7 +275,7 @@ func origin(s *curatorv1.Skill) string {
 func list(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "skills",
-		Short: "List the skills of the profile as the curator sees them",
+		Short: "List this profile's skills and curator status",
 		Long: "Lists every skill of the profile with its state, how often it was used and when last, where it comes from and whether the " +
 			"curator tends it. The curator tends the agent's own skills and those you adopt, never one you pin, nor one a scheduled job, " +
 			"a bundle or every session loads.",
@@ -352,7 +352,7 @@ func undo(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 	var force bool
 	command := &cobra.Command{
 		Use:   "undo <run>",
-		Short: "Put back every change a run made",
+		Short: "Undo all changes from a run",
 		Long: "Puts back every change of the run the id names, as icebath curator lists them: skills it archived come back and merges " +
 			"are undone. Each is put back through the change log, so History in the options of Skills must be on.",
 		Args: cobra.ExactArgs(1),
@@ -482,7 +482,7 @@ func revert(service curatorv1connect.CuratorServiceClient) *cobra.Command {
 	var force bool
 	command := &cobra.Command{
 		Use:   "revert <change>",
-		Short: "Take one change to the skills back",
+		Short: "Revert a skill change",
 		Long: "Takes back the change the id names, as icebath curator changes lists them. What was there is kept as a change of its own, " +
 			"so this can be taken back too.",
 		Args: cobra.ExactArgs(1),

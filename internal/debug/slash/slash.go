@@ -33,7 +33,7 @@ func Register(registry *slash.Slash, dg *debug.Debug) {
 
 func (c *commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "debug", Usage: usage, Help: "Share a report of this install to ask for help, its secrets masked", Run: c.run},
+		{Name: "debug", Usage: usage, Help: "Share a diagnostic report with secrets masked", Run: c.run},
 	}
 }
 
@@ -54,7 +54,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	}
 	verb := strings.ToLower(strs.First(given.Words))
 	if verb != "delete" && len(given.Words) > 1 {
-		return slash.Answered("", given.Wrong("/debug "+verb+" takes no more words."))
+		return slash.Answered("", given.Wrong("/debug "+verb+" takes no additional arguments."))
 	}
 	switch verb {
 	case "":
@@ -63,8 +63,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.share(ctx, call)
 	case "local":
 		if call.Platform != app {
-			return "/debug local shows the report on the computer icebath runs on, so it isn't shown outside the terminal app. Send /debug to see what " +
-				"would be shared from here.", nil
+			return "/debug local is only available in the terminal app. Use /debug to see what would be shared.", nil
 		}
 		bundle := c.debug.Collect(ctx, call.Config, 0, true)
 		return "```\n" + bundle.Parts[0].Text + "```", nil
@@ -72,7 +71,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.pending(), nil
 	case "delete":
 		if len(given.Words) < 2 {
-			return slash.Answered("", given.Wrong("Name the address of each paste to delete."))
+			return slash.Answered("", given.Wrong("Provide the URL of each paste to delete."))
 		}
 		var lines []string
 		for _, deleted := range c.debug.Delete(ctx, call.Config, given.Words[1:]) {
@@ -84,7 +83,7 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	}
-	return slash.Answered("", given.Wrong("/debug takes share, local, pending or delete."))
+	return slash.Answered("", given.Wrong("Use /debug share, local, pending or delete."))
 }
 
 // Makes the report the session would share and says what it holds and where it would go, kept for /debug share
@@ -94,11 +93,14 @@ func (c *commands) collect(ctx context.Context, call *slash.Call) string {
 	c.made[call.SessionID] = bundle.Token
 	c.mu.Unlock()
 	report := bundle.Parts[0].Text
-	said := fmt.Sprintf("**Debug report**\n\n%s\n\nThe report holds the setup summary of this install and the end of its logs, %s in %s. "+
-		"Send /debug share within 15 minutes to upload exactly this.", c.debug.Notice(), strs.Size(float64(len(report))),
+	said := fmt.Sprintf("**Debug report**\n"+
+		"\n"+
+		"%s\n"+
+		"\n"+
+		"Includes setup details and recent logs: %s in %s. Use /debug share within 15 minutes to upload this report.", c.debug.Notice(), strs.Size(float64(len(report))),
 		strs.Count(strings.Count(report, "\n"), "line"))
 	if call.Platform == app {
-		said += " /debug local shows it here first."
+		said += " Preview it with /debug local."
 	}
 	return said
 }
@@ -110,7 +112,7 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 	delete(c.made, call.SessionID)
 	c.mu.Unlock()
 	if !ok {
-		return "Send /debug first: it says what the report holds and where it goes, and /debug share then uploads exactly that.", nil
+		return "Run /debug to prepare a report and see its contents and destination. Then use /debug share to upload it.", nil
 	}
 	shared, err := c.debug.Share(ctx, call.Config, token)
 	if err != nil {
@@ -124,7 +126,8 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 	for _, failure := range shared.Failures {
 		fmt.Fprintf(&out, "- Not shared: %s\n", failure)
 	}
-	out.WriteString("\nShare these links with whoever helps you. /debug delete and the address deletes a paste sooner.")
+	out.WriteString("\n" +
+		"Share these links with support. To delete a paste early, use /debug delete <URL>.")
 	return out.String(), nil
 }
 
@@ -132,7 +135,7 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 func (c *commands) pending() string {
 	links := c.debug.Pending()
 	if len(links) == 0 {
-		return "No shared report is kept online to be deleted."
+		return "No shared reports are pending deletion."
 	}
 	var out strings.Builder
 	fmt.Fprintf(&out, "**%s kept online**\n\n", strs.Count(len(links), "paste"))

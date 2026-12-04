@@ -42,15 +42,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupSafety,
 		Order: 25,
 		Title: "Security",
-		Short: "See what makes icebath unsafe here, and put it right",
+		Short: "Find and fix security issues",
 		Slash: []string{"security"},
 		Usage: "[@profile] [run]",
 		Where: map[string]string{context: "security page"},
 		Actions: []keys.Action{
-			{ID: "security.fix", Context: context, Label: "put right", Doc: "Have icebath put the finding in hand right", Default: []string{"f"}},
-			{ID: "security.all", Context: context, Label: "put all right", Doc: "Have icebath put right every finding it can",
+			{ID: "security.fix", Context: context, Label: "fix", Doc: "Fix the selected issue", Default: []string{"f"}},
+			{ID: "security.all", Context: context, Label: "fix all", Doc: "Fix all supported issues",
 				Default: []string{"F"}},
-			{ID: "security.dismiss", Context: context, Label: "dismiss", Doc: "Dismiss the finding in hand, or count it again",
+			{ID: "security.dismiss", Context: context, Label: "dismiss", Doc: "Dismiss or restore the selected finding",
 				Default: []string{"x"}},
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -117,7 +117,7 @@ func (s *screen) open(audit bool) tea.Cmd {
 			return s.detail(s.rows[i])
 		},
 		Empty: func() string {
-			return tui.Waiting(s.loaded, s.err, "Nothing was audited yet. "+s.kit.Env.Keys.Display("hub.refresh")+" audits now.")
+			return tui.Waiting(s.loaded, s.err, "No audit yet. "+s.kit.Env.Keys.Display("hub.refresh")+" audits now.")
 		},
 		Free: map[string]bool{"hub.refresh": true, "security.all": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -125,18 +125,18 @@ func (s *screen) open(audit bool) tea.Cmd {
 			if i >= 0 && i < len(s.rows) && s.rows[i].finding != nil {
 				finding := s.rows[i].finding
 				if finding.GetRepairs() != "" && !finding.GetDismissed() {
-					out = append(out, wm.Hint{Action: "security.fix", Label: "put right"})
+					out = append(out, wm.Hint{Action: "security.fix", Label: "fix"})
 				}
 				label := "dismiss"
 				if finding.GetDismissed() {
-					label = "count again"
+					label = "restore"
 				}
 				out = append(out, wm.Hint{Action: "security.dismiss", Label: label})
 			}
 			if s.repairable() > 0 {
-				out = append(out, wm.Hint{Action: "security.all", Label: "put all right"})
+				out = append(out, wm.Hint{Action: "security.all", Label: "fix all"})
 			}
-			return append(out, wm.Hint{Action: "hub.refresh", Label: "audit again"})
+			return append(out, wm.Hint{Action: "hub.refresh", Label: "audit"})
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use":      func(l *cards.List, i int) tea.Cmd { return s.fix(l, i) },
@@ -144,9 +144,9 @@ func (s *screen) open(audit bool) tea.Cmd {
 			"security.all": func(l *cards.List, _ int) tea.Cmd {
 				n := s.repairable()
 				if n == 0 {
-					return s.hub.Done("Nothing that stands is something icebath can put right itself.")
+					return s.hub.Done("These issues require manual fixes.")
 				}
-				l.Confirm(cards.Question{Text: fmt.Sprintf("Have icebath put right %s?", strs.Count(n, "finding")), Verb: "Put right"},
+				l.Confirm(cards.Question{Text: fmt.Sprintf("Fix %s?", strs.Count(n, "finding")), Verb: "Fix"},
 					func() tea.Cmd { return s.repair(nil) })
 				return nil
 			},
@@ -182,7 +182,7 @@ func (s *screen) open(audit bool) tea.Cmd {
 func (s *screen) intro() []string {
 	t := s.kit.Env.Theme
 	if s.report == nil {
-		return []string{render.Dim("What makes icebath unsafe here, as each feature is set up, and the known flaws of what it runs.", t)}
+		return []string{render.Dim("Security issues in your configuration and installed packages.", t)}
 	}
 	counts := map[string]int{}
 	for _, finding := range s.report.GetFindings() {
@@ -330,7 +330,7 @@ func (s *screen) show(report *securityv1.Report) {
 
 // Audits the profile again and shows what it found
 func (s *screen) audit() tea.Cmd {
-	s.hub.Busy("Auditing... asking OSV about every package takes a moment")
+	s.hub.Busy("Checking packages for known vulnerabilities...")
 	return tui.Call(s.hub, func() (*securityv1.AuditResponse, error) {
 		return s.service.Audit(s.kit.Env.Ctx, &securityv1.AuditRequest{Profile: s.profile})
 	}, func(done *securityv1.AuditResponse) tea.Cmd {
@@ -355,16 +355,16 @@ func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 	}
 	finding := s.rows[i].finding
 	if finding.GetRepairs() == "" {
-		return s.hub.Done("Only you can put this right. " + finding.GetFix())
+		return s.hub.Done("This issue needs a manual fix. " + finding.GetFix())
 	}
-	l.Confirm(cards.Question{Text: finding.GetRepairs() + " Go ahead?", Verb: "Put right"},
+	l.Confirm(cards.Question{Text: finding.GetRepairs() + " Go ahead?", Verb: "Fix"},
 		func() tea.Cmd { return s.repair([]string{finding.GetId()}) })
 	return nil
 }
 
 // Has icebath put right the findings of the ids, every one it can for none, then shows the audit after
 func (s *screen) repair(ids []string) tea.Cmd {
-	s.hub.Busy("Putting it right...")
+	s.hub.Busy("Fixing...")
 	return tui.Call(s.hub, func() (*securityv1.RepairResponse, error) {
 		return s.service.Repair(s.kit.Env.Ctx, &securityv1.RepairRequest{Profile: s.profile, Ids: ids})
 	}, func(done *securityv1.RepairResponse) tea.Cmd {
@@ -381,7 +381,7 @@ func (s *screen) repair(ids []string) tea.Cmd {
 			return s.hub.Fail(strings.Join(append(said, failed...), " "))
 		}
 		if len(said) == 0 {
-			return s.hub.Done("Nothing needed putting right.")
+			return s.hub.Done("No fixes needed.")
 		}
 		return s.hub.Done(strings.Join(said, " "))
 	})
@@ -395,8 +395,8 @@ func (s *screen) dismiss(finding *securityv1.Finding) tea.Cmd {
 	}, func(done *securityv1.DismissResponse) tea.Cmd {
 		s.show(done.GetReport())
 		if restore {
-			return s.hub.Done("Counting it again.")
+			return s.hub.Done("Finding restored.")
 		}
-		return s.hub.Done("Dismissed. It stays listed, and counts for nothing.")
+		return s.hub.Done("Dismissed. Still listed, but excluded from the totals.")
 	})
 }

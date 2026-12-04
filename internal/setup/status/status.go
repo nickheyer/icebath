@@ -50,7 +50,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 
 // How a step stands, in words
 func standing(row firstrun.Row) string {
-	said := map[firstrun.State]string{firstrun.Done: "Set up", firstrun.Gone: "Gone through", firstrun.Skipped: "Skipped",
+	said := map[firstrun.State]string{firstrun.Done: "Set up", firstrun.Gone: "Reviewed", firstrun.Skipped: "Skipped",
 		firstrun.Due: "Waiting"}[row.State]
 	if row.Proved {
 		said += ", tried and working"

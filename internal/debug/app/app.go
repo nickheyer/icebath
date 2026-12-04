@@ -34,8 +34,8 @@ var debugKeys = []keys.Action{
 	{ID: "debug.share", Context: reportContext, Label: "share", Doc: "Upload the report as it shows, after you say yes", Default: []string{"s"}},
 	{ID: "debug.copy", Context: reportContext, Label: "copy", Doc: "Copy the report as it shows, to paste it yourself", Default: []string{"c"}},
 	{ID: "debug.pastes", Context: reportContext, Label: "pastes", Doc: "Show the reports shared and kept online", Default: []string{"p"}},
-	{ID: "debug.delete", Context: pastesContext, Label: "delete", Doc: "Delete the paste in hand now", Default: []string{"d"}},
-	{ID: "debug.address", Context: pastesContext, Label: "copy", Doc: "Copy the address of the paste in hand", Default: []string{"c"}},
+	{ID: "debug.delete", Context: pastesContext, Label: "delete", Doc: "Delete the selected paste now", Default: []string{"d"}},
+	{ID: "debug.address", Context: pastesContext, Label: "copy", Doc: "Copy the address of the selected paste", Default: []string{"c"}},
 }
 
 type screens struct{}
@@ -51,7 +51,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   66,
 		Title:   "Debug report",
-		Short:   "Share a report of this install to ask for help, its secrets masked",
+		Short:   "Share a diagnostic report with secrets redacted",
 		Slash:   []string{"debug"},
 		Usage:   "[lines] | pending | delete <address>... [@profile]",
 		Actions: debugKeys,

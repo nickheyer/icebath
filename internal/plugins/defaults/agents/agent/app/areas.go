@@ -26,7 +26,7 @@ func (d *desk) helperArea() tui.Screen {
 		Group: tui.GroupModels,
 		Order: 30,
 		Title: "Helper models",
-		Short: "Choose the models for side jobs",
+		Short: "Choose models for helper tasks",
 		Area:  auxiliaryconfig.Key,
 		Pages: d.helperPages,
 		Open:  func(kit *tui.Kit, argument string) tea.Cmd { return d.openHelpers(kit, argument) },
@@ -40,7 +40,7 @@ func (d *desk) subagentArea() tui.Screen {
 		Group:   tui.GroupAbilities,
 		Order:   70,
 		Title:   "Subagents",
-		Short:   "Choose the model and the limits of subagents",
+		Short:   "Configure subagent models and limits",
 		Area:    delegationconfig.Key,
 		Pickers: map[string]tui.Picker{delegationconfig.PickMethod: d.methodPicker()},
 		Pages:   d.subagentPages,
@@ -79,7 +79,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 			everyday, advanced := options.Own(auxiliaryconfig.Key)
 			rows = append(rows, optionRows(options, "Options", everyday...)...)
 			if cells, open, ok := options.OwnAdvanced(auxiliaryconfig.Key); ok {
-				return append(rows, advancedRow(cells, open, ok, "Settings of the helper models that few people change.")...)
+				return append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 			}
 			return append(rows, optionRows(options, "Options", advanced...)...)
 		},
@@ -201,7 +201,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 			everyday, _ := options.Own(delegationconfig.Key)
 			rows := optionRows(options, "", everyday...)
 			cells, open, ok := options.OwnAdvanced(delegationconfig.Key)
-			return append(rows, advancedRow(cells, open, ok, "Settings of subagents that few people change.")...)
+			return append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 		},
 		empty: func() string { return tui.Waiting(loaded, failed, "") },
 		refresh: func() tea.Cmd {

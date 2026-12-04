@@ -38,7 +38,7 @@ const fieldContext = "settings.field"
 
 var actions = []keys.Action{
 	// The field types text, which uses ctrl+d
-	{ID: "settings.default", Context: fieldContext, Label: "use default", Doc: "Put the setting back to its default", Default: []string{"ctrl+r"}},
+	{ID: "settings.default", Context: fieldContext, Label: "reset", Doc: "Reset the setting to its default", Default: []string{"ctrl+r"}},
 }
 
 // Group the row of the settings files is listed in among the areas
@@ -1145,7 +1145,7 @@ func (s *settings) listed() []row {
 
 // Row of the settings files, which opens their page
 func (s *settings) filesAction() *action {
-	return &action{title: "Settings files", about: "Open the settings files and your keys file in an editor", verb: "open",
+	return &action{title: "Settings files", about: "Edit settings and API keys", verb: "open",
 		run: func() tea.Cmd { return s.menu.Go(filesArea, true) }}
 }
 

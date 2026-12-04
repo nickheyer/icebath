@@ -18,7 +18,7 @@ func (p *page) add() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add")
 	name := cards.Field{ID: "name", Label: "Name", Help: "A name for this server.", Check: p.free}
 	command := cards.Field{ID: "command", Label: "Command", Help: "The command that starts it, with its arguments.", Check: commandLine}
-	types := cards.Field{ID: "types", Label: "Types", Help: "The file endings it checks, with their dots, separated by commas.", Check: endings}
+	types := cards.Field{ID: "types", Label: "Types", Help: "File extensions to check, including dots and separated by commas.", Check: endings}
 	return f.Ask("", []cards.Field{name}, "", func(named map[string]string) tea.Cmd {
 		return f.Ask("", []cards.Field{command}, "", func(run map[string]string) tea.Cmd {
 			return f.Ask("", []cards.Field{types}, "Add", func(checks map[string]string) tea.Cmd {
@@ -44,7 +44,7 @@ func (p *page) free(typed string) string {
 	case typed == "":
 		return "Give the server a name."
 	case !config.Named(typed):
-		return "Use only lower case letters, digits, - and _."
+		return "Use only lowercase letters, digits, - and _."
 	case p.server(typed) != nil:
 		return "There is a server called " + typed + " already. Give yours another name."
 	}
@@ -58,7 +58,7 @@ func commandLine(typed string) string {
 	case err != nil:
 		return err.Error()
 	case len(words) == 0:
-		return "Give the command that starts the server."
+		return "Enter the server command."
 	}
 	return ""
 }
@@ -66,7 +66,7 @@ func commandLine(typed string) string {
 // What is wrong with file types typed for a server, empty when there is at least one
 func endings(typed string) string {
 	if len(split(typed)) == 0 {
-		return "Give at least one file ending, such as .go."
+		return "Enter at least one extension, such as .go."
 	}
 	return ""
 }

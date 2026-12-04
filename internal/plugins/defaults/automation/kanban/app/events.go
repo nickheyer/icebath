@@ -190,7 +190,7 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 			Fields: []cards.Field{
 				{ID: "assignee", Label: "Assigned to", Kind: cards.FieldChoice, Value: assignee, Choices: people, Unset: true},
 				{ID: "tenant", Label: "Tenant", Value: tenant},
-				{ID: "kinds", Label: "Kinds of event", Kind: cards.FieldList, Value: cards.ItemsValue(kinds), Choices: eventKinds(),
+				{ID: "kinds", Label: "Event types", Kind: cards.FieldList, Value: cards.ItemsValue(kinds), Choices: eventKinds(),
 					Help: "Every kind when none is picked."},
 			},
 			Submit: "Show",

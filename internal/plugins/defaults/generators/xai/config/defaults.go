@@ -11,10 +11,10 @@ func Register(cfg *config.Config) {
 	// Storage settings of images or videos, the noun being the plural word for what is kept
 	storage := func(key, noun string) []config.Setting {
 		return []config.Setting{
-			{Key: key + StorageEnabled, Title: "Storage", About: "Keep the " + noun + " xAI makes in xAI storage for a link you can reuse.",
-				Help: "xAI may bill for stored files.", Default: false},
-			{Key: key + StoragePublic, Title: "Public", About: "Give the " + noun + " kept in xAI storage a public link.", Default: false},
-			{Key: key + StorageExpires, Title: "Expiry", About: "How long xAI keeps stored " + noun + ".", Default: time.Duration(0),
+			{Key: key + StorageEnabled, Title: "Storage", About: "Store generated " + noun + " in xAI storage for reusable links.",
+				Help: "Storage charges may apply.", Default: false},
+			{Key: key + StoragePublic, Title: "Public", About: "Create public links for " + noun + " in xAI storage.", Default: false},
+			{Key: key + StorageExpires, Title: "Expiry", About: "Retention period for stored " + noun + ".", Default: time.Duration(0),
 				Empty: true, Min: config.Bound(time.Second), Max: config.Bound(30 * 24 * time.Hour)},
 		}
 	}
@@ -22,12 +22,12 @@ func Register(cfg *config.Config) {
 		Key:    ImageKey,
 		Parent: generationconfig.ImageKey,
 		Title:  "xAI",
-		About:  "Grok images and edits, with an xAI account",
+		About:  "Image generation and editing through xAI",
 		Order:  50,
 		Settings: append([]config.Setting{
-			{Key: ImageModel, Title: "Model", About: "The xAI model that makes images.", Default: DefaultImageModel, Env: []string{"XAI_IMAGE_MODEL"},
+			{Key: ImageModel, Title: "Model", About: "xAI image model.", Default: DefaultImageModel, Env: []string{"XAI_IMAGE_MODEL"},
 				Picks: generationconfig.ImageModelOf(Name)},
-			{Key: Resolution, Title: "Resolution", About: "Which size xAI makes images at.", Default: "1k",
+			{Key: Resolution, Title: "Resolution", About: "Generated image resolution.", Default: "1k",
 				Options: config.Options(config.Option{Value: "1k", Title: "1K", About: "About one megapixel"}, config.Option{Value: "2k", Title: "2K",
 					About: "About four megapixels"})},
 		}, storage(ImageKey, "images")...),
@@ -36,11 +36,11 @@ func Register(cfg *config.Config) {
 		Key:    VideoKey,
 		Parent: generationconfig.VideoKey,
 		Title:  "xAI",
-		About:  "Grok videos you can edit and extend, with an xAI account",
+		About:  "Video generation, editing, and extension through xAI",
 		Order:  20,
 		Settings: append([]config.Setting{
-			{Key: VideoModel, Title: "Model", About: "The xAI model that makes videos from text.",
-				Help: "A video made from a still always uses Grok Imagine Video 1.5.", Default: DefaultVideoModel,
+			{Key: VideoModel, Title: "Model", About: "xAI text-to-video model.",
+				Help: "Image-to-video generation always uses Grok Imagine Video 1.5.", Default: DefaultVideoModel,
 				Picks: generationconfig.VideoModelOf(Name)},
 		}, storage(VideoKey, "videos")...),
 	}})

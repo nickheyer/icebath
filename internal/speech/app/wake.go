@@ -146,11 +146,11 @@ func (p *page) wakePage() tea.Cmd {
 			case row.phrase:
 				return []string{"The words you say to start a recording."}
 			case row.listener:
-				return []string{"Which listener hears the wake phrase."}
+				return []string{"Wake word detection engine."}
 			case row.recognition:
 				return []string{partAbout[speechconfig.STT]}
 			}
-			return []string{"Settings of the wake word that few people change."}
+			return nil
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -367,7 +367,7 @@ func (p *page) listenersPage(open string) tea.Cmd {
 		Key:     "voice:wake:listeners",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Which listener hears the wake phrase."} },
+		Intro:   func() []string { return []string{"Wake word detection engine."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows = []listenerRow{{auto: true}}
@@ -755,7 +755,7 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			if len(ask.Intro) > 0 {
 				return ask.Intro
 			}
-			return []string{"The microphone the listener hears you with."}
+			return []string{"Microphone used for wake word detection."}
 		},
 		Columns: []render.Column{{}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {

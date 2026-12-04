@@ -11,22 +11,22 @@ func Register(cfg *config.Config) {
 		Parent: hooksconfig.Key,
 		Into:   hooksconfig.Key,
 		Title:  "Shell hooks",
-		About:  "Your commands and web addresses that hear of agent events",
+		About:  "Shell commands and webhooks triggered by agent events",
 		Order:  10,
 		Settings: []config.Setting{
-			{Key: Events, Title: "Hooks", About: "Commands that run when the agent acts, listed by event.", Slash: "hooks", Default: map[string]any{},
+			{Key: Events, Title: "Hooks", About: "Commands to run for each agent event.", Slash: "hooks", Default: map[string]any{},
 				Custom: true, Entry: &config.Entry{Noun: "event", Name: "Event", Names: pointOptions, Fields: []config.Setting{
-					{Title: "Hooks", About: "The hooks that run on this event.", Default: []any{}, Entry: &config.Entry{Noun: "hook", Fields: hookFields()}},
+					{Title: "Hooks", About: "Hooks to run for this event.", Default: []any{}, Entry: &config.Entry{Noun: "hook", Fields: hookFields()}},
 				}}},
-			{Key: Outbound, Title: "Webhooks", About: "Web addresses that agent events are posted to.", Slash: "hooks", Default: map[string]any{},
+			{Key: Outbound, Title: "Webhooks", About: "URLs to receive agent events.", Slash: "hooks", Default: map[string]any{},
 				Custom: true, Entry: &config.Entry{Noun: "webhook", Fields: webhookFields()}},
-			{Key: AutoAccept, Title: "Run without asking", About: "Run every hook without asking you first.",
-				Help: "Hooks run commands on your computer, so turn this on only for settings you trust.", Default: false,
+			{Key: AutoAccept, Title: "Automatic approval", About: "Run hooks without approval prompts.",
+				Help: "Hooks execute local commands. Enable only for trusted hook configurations.", Default: false,
 				Env: []string{"ICEBATH_ACCEPT_HOOKS"}},
-			{Key: Folders, Title: "Hook folders", About: "Run the hooks that folders dropped in a hooks folder declare.",
-				Help:    "Each folder holds a HOOK.yaml that names its events and command. One that is new or changed runs once you allow it.",
+			{Key: Folders, Title: "Hook folders", About: "Load hooks from subfolders of the hooks directory.",
+				Help:    "Each folder contains a HOOK.yaml with events and a command. New or changed hooks require approval.",
 				Default: true},
-			{Key: FoldersOff, Title: "Folders turned off", About: "Hook folders that are kept and do not run.", Default: []string{},
+			{Key: FoldersOff, Title: "Disabled folders", About: "Hook folders to keep disabled.", Default: []string{},
 				Split: config.SplitLines, Advanced: true},
 		},
 	}})
@@ -50,31 +50,31 @@ func titleIn(fields []config.Setting, key string) string {
 // Fields of one hook, as an event's list of hooks holds them
 func hookFields() []config.Setting {
 	return []config.Setting{
-		{Key: Command, Title: "Command", About: "The command that runs.", Help: "It reads what happened as JSON on its input.", Default: "", Need: true},
-		{Key: Matcher, Title: "Tools", About: "The tools the command runs for, as a pattern of their names.",
-			Help: "Only the events before and after a tool runs use it.", Default: "", Empty: true, Picks: PickTools},
-		{Key: Timeout, Title: "Timeout", About: "How long the command may run.", Default: HookTimeout, Counts: "seconds",
+		{Key: Command, Title: "Command", About: "Shell command to run.", Help: "Receives event JSON on standard input.", Default: "", Need: true},
+		{Key: Matcher, Title: "Tools", About: "Tool-name pattern to match.",
+			Help: "Applies only to events before and after tool calls.", Default: "", Empty: true, Picks: PickTools},
+		{Key: Timeout, Title: "Timeout", About: "Maximum command runtime.", Default: HookTimeout, Counts: "seconds",
 			Least: config.Num(1), Most: config.Num(MaxHookTimeout)},
 		{Key: Block, Title: "Block", About: "Block the tool call when the command fails or runs out of time.",
-			Help: "Only the event before a tool runs can block.", Default: false},
+			Help: "Only pre-tool hooks can block a call.", Default: false},
 	}
 }
 
 // Fields of one webhook, each a row of its page
 func webhookFields() []config.Setting {
 	return []config.Setting{
-		{Key: URL, Title: "Address", About: "The web address that events are posted to.",
-			Help:    "Put a key the address holds in a variable and write ${NAME} in its place.",
+		{Key: URL, Title: "Address", About: "URL for event delivery.",
+			Help:    "Use ${NAME} to reference secrets from environment variables in the URL.",
 			Default: "", Need: true, Starts: []string{"https://", "http://"}},
-		{Key: Posted, Title: "Events", About: "The events that are posted to the address.", Default: []string{}, Options: pointOptions, Need: true},
-		{Key: Name, Title: "Name", About: "The name the webhook is listed by.", Default: "", Empty: true},
-		{Key: Matcher, Title: "Tools", About: "The tools it posts for, as a pattern of their names.",
-			Help: "Only the events before and after a tool runs use it.", Default: "", Empty: true, Picks: PickTools},
-		{Key: Timeout, Title: "Timeout", About: "How long one post may take.", Default: PostTimeout, Counts: "seconds",
+		{Key: Posted, Title: "Events", About: "Events to deliver to this URL.", Default: []string{}, Options: pointOptions, Need: true},
+		{Key: Name, Title: "Name", About: "Display name for the webhook.", Default: "", Empty: true},
+		{Key: Matcher, Title: "Tools", About: "Tool-name pattern to match.",
+			Help: "Applies only to events before and after tool calls.", Default: "", Empty: true, Picks: PickTools},
+		{Key: Timeout, Title: "Timeout", About: "Maximum time for a webhook request.", Default: PostTimeout, Counts: "seconds",
 			Least: config.Num(1), Most: config.Num(MaxPostTimeout)},
-		{Key: Secret, Title: "Secret", About: "The secret that posts are signed with.",
-			Help: "The address can check each post with it. The secret in the environment variable set under Variable wins over this one.", Default: "", Secret: true},
-		{Key: SecretEnv, Title: "Variable", About: "The environment variable that holds the secret that posts are signed with.",
+		{Key: Secret, Title: "Secret", About: "Secret for signing webhook requests.",
+			Help: "Receivers can verify request signatures with this secret. The environment variable under Variable takes precedence.", Default: "", Secret: true},
+		{Key: SecretEnv, Title: "Variable", About: "Environment variable containing the signing secret.",
 			Default: "", Empty: true},
 	}
 }

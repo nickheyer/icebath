@@ -126,12 +126,12 @@ func (p *page) lines(id string) []line {
 	}
 	var out []line
 	if srv.GetInstallable() && srv.GetState() == lspconfig.NotInstalled {
-		out = append(out, line{act: &act{"Install", "Installs it now, its output shown as it goes.", "install",
+		out = append(out, line{act: &act{"Install", "Install and show progress.", "install",
 			func(*cards.List) tea.Cmd { return p.install(id) }}})
 	}
-	toggle := &act{"Turn off", "It never starts, and the files it checks are not checked.", "turn off", func(*cards.List) tea.Cmd { return p.turn(srv, false) }}
+	toggle := &act{"Disable", "Disable the server and its file checks.", "disable", func(*cards.List) tea.Cmd { return p.turn(srv, false) }}
 	if srv.GetState() == lspconfig.Off {
-		toggle = &act{"Turn on", "It starts again the next time a file it checks is edited.", "turn on", func(*cards.List) tea.Cmd { return p.turn(srv, true) }}
+		toggle = &act{"Enable", "Start on the next edit to a supported file.", "enable", func(*cards.List) tea.Cmd { return p.turn(srv, true) }}
 	}
 	out = append(out, line{act: toggle})
 	// Its options are the fields of its entry as the one declaration of them gives them, but for whether it is off, which the row above
@@ -145,7 +145,7 @@ func (p *page) lines(id string) []line {
 		}
 	}
 	if srv.GetAdded() {
-		out = append(out, line{act: &act{"Remove", "Removes it from icebath. The program it runs stays on this computer.", "remove",
+		out = append(out, line{act: &act{"Remove", "Remove from icebath. Keep the installed program.", "remove",
 			func(l *cards.List) tea.Cmd { return p.forget(l, srv) }}})
 	}
 	return out

@@ -40,18 +40,18 @@ type From struct {
 }
 
 // What /batch help answers
-const guide = "**/batch**: run the agent over a dataset of prompts, each row a run of its own, and keep every trajectory.\n" +
+const guide = "**/batch** — run a dataset of prompts, saving a trajectory for each row.\n" +
 	"\n" +
-	"  `list`                     The batches of the profile and how each stands\n" +
-	"  `start <dataset> [name]`   Start a batch over a JSONL file whose every line has a prompt\n" +
-	"  `show <name>`              How a batch stands, its statistics and the end of its log\n" +
-	"  `rows <name> [state]`      Its rows: running, done, discarded, failed or stopped\n" +
-	"  `stop <name>`              Stop a batch, the rows it finished kept\n" +
-	"  `continue <name>`          Go on with a batch, the rows done not run again\n" +
-	"  `remove <name>`            Remove a batch, its files and the sessions of its rows\n" +
-	"  `distributions`            The toolset distributions a batch samples from\n" +
+	"  `list`                    List this profile's batches and their status\n" +
+	"  `start <dataset> [name]`  Start a batch from a JSONL file with a prompt on each line\n" +
+	"  `show <name>`             Show status, statistics and recent logs\n" +
+	"  `rows <name> [state]`     Show rows: running, done, discarded, failed or stopped\n" +
+	"  `stop <name>`             Stop a batch and keep completed rows\n" +
+	"  `continue <name>`         Resume a batch without repeating completed rows\n" +
+	"  `remove <name>`           Delete a batch, its files and row sessions\n" +
+	"  `distributions`           List toolset sampling distributions\n" +
 	"\n" +
-	"`/batch help <verb>` shows what a verb takes. The Batches screen does all of it too."
+	"Use /batch help <command> for syntax, or manage batches on the Batches screen."
 
 // A verb of /batch: its name, what it takes, what it does, the options it takes, whether it only reads, and what it runs
 type verb struct {
@@ -70,19 +70,19 @@ type call struct {
 
 func (v *Verbs) verbs() []verb {
 	return []verb{
-		{name: "list", usage: "list", help: "The batches of the profile and how each stands", reads: true, run: v.list},
+		{name: "list", usage: "list", help: "List this profile's batches and their status", reads: true, run: v.list},
 		{name: "start", usage: "start <dataset> [name] [--size N] [--workers N] [--distribution D] [--toolsets a,b] [--turns N] " +
 			"[--provider P] [--model M] [--effort E] [--speed normal|slow|fast|ultrafast] [--instructions TEXT] [--prefill FILE] " +
 			"[--samples N] [--timeout 10m] [--retries N] [--reasoning on|off] [--compress on|off]",
-			help: "Start a batch over a JSONL file whose every line is an object with a prompt",
+			help: "Start a batch from a JSONL file with a prompt object on each line",
 			values: "size workers distribution toolsets turns provider model effort speed instructions prefill samples timeout retries " +
 				"reasoning compress name", run: v.start},
-		{name: "show", usage: "show <name>", help: "How a batch stands, its statistics and the end of its log", reads: true, run: v.show},
-		{name: "rows", usage: "rows <name> [running|done|discarded|failed|stopped]", help: "The rows of a batch", reads: true, run: v.rows},
-		{name: "stop", usage: "stop <name>", help: "Stop a batch, the rows it finished kept", run: v.stop},
-		{name: "continue", usage: "continue <name>", help: "Go on with a batch, the rows done not run again", run: v.resume},
-		{name: "remove", usage: "remove <name>", help: "Remove a batch, its files and the sessions of its rows", run: v.remove},
-		{name: "distributions", usage: "distributions", help: "The toolset distributions a batch samples from", reads: true,
+		{name: "show", usage: "show <name>", help: "Show batch status, statistics and recent logs", reads: true, run: v.show},
+		{name: "rows", usage: "rows <name> [running|done|discarded|failed|stopped]", help: "Show batch rows", reads: true, run: v.rows},
+		{name: "stop", usage: "stop <name>", help: "Stop a batch and keep completed rows", run: v.stop},
+		{name: "continue", usage: "continue <name>", help: "Resume a batch without repeating completed rows", run: v.resume},
+		{name: "remove", usage: "remove <name>", help: "Delete a batch, its files and row sessions", run: v.remove},
+		{name: "distributions", usage: "distributions", help: "List toolset sampling distributions", reads: true,
 			run: v.distributions},
 	}
 }
@@ -109,11 +109,11 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	i := slices.IndexFunc(v.verbs(), func(verb verb) bool { return verb.name == name })
 	if i < 0 {
-		return "", fmt.Errorf("/batch has no verb %s. /batch help lists those it has.", strs.Typed(name))
+		return "", fmt.Errorf("Unknown command: %s. Use /batch help to list commands.", strs.Typed(name))
 	}
 	verb := v.verbs()[i]
 	if from.Limited && !verb.reads {
-		return "", errors.New("This chat may only read the batches here, not change them.")
+		return "", errors.New("You have read-only access to batches in this chat.")
 	}
 	if slash.Asked(words[1:], 0) {
 		return "/batch " + verb.usage + "\n" + verb.help + ".", nil
@@ -129,7 +129,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 func stateWords(record *Record) string {
 	switch record.State {
 	case Running:
-		return "going on"
+		return "running"
 	case Stopped:
 		return "stopped"
 	case Done:

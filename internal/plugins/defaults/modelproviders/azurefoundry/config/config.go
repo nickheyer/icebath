@@ -42,5 +42,5 @@ const (
 
 // Field of an account that names the certificate of its service principal: the file its sign-in reads, which the account keeps by its
 // whole path
-var CertificateFile = config.Setting{Key: CertificatePath, Title: "Certificate", About: "The PEM or PFX certificate file of the service principal.",
-	Help: "Empty reads AZURE_CLIENT_CERTIFICATE_PATH.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFile, Exists: true}}
+var CertificateFile = config.Setting{Key: CertificatePath, Title: "Certificate", About: "PEM or PFX certificate for the service principal.",
+	Help: "Leave empty to use AZURE_CLIENT_CERTIFICATE_PATH.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFile, Exists: true}}

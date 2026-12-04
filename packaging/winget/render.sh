@@ -1,6 +1,7 @@
 #!/bin/sh
 # Writes the WinGet manifests of a stable release into a folder: its version and date, one installer for every Windows archive its
-# checksums list, the copyright of its LICENSE and the digest of its icon, both read from the checkout of its tag
+# checksums list and the copyright of its LICENSE, read from the checkout of its tag. No icon is named: WinGet takes Icons from verified
+# publishers only and finds the icon of everyone else's package itself
 set -eu
 usage='usage: render.sh <tag> <checksums.txt> <release date YYYY-MM-DD> <out dir>'
 [ $# -eq 4 ] || { printf '%s\n' "$usage" >&2; exit 2; }
@@ -27,12 +28,9 @@ printf '%s\n' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-
 printf '%s\n' "$date" | grep -Eq '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' || fail "the release date $date is not YYYY-MM-DD"
 [ -f "$checksums" ] || fail "$checksums is not there"
 [ -f "$root/LICENSE" ] || fail "$root holds no LICENSE"
-icon=$root/assets/ICE_BATH_SQUARE_LOGO.png
-[ -f "$icon" ] || fail "$icon is not there"
 
 copyright=$(grep -m1 '^Copyright' "$root/LICENSE" || true)
 [ -n "$copyright" ] || fail "$root/LICENSE has no Copyright line"
-icon_sha=$(sha256sum "$icon" | cut -d' ' -f1 | tr 'a-f' 'A-F')
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -91,7 +89,7 @@ for template in "$here"/nickheyer.icebath*.yaml; do
         }
         { print }
     ' "$template" | sed -e "s/@VERSION@/$(escaped "$version")/g" -e "s/@TAG@/$(escaped "$tag")/g" -e "s/@DATE@/$(escaped "$date")/g" \
-        -e "s/@COPYRIGHT@/$(escaped "$copyright")/g" -e "s/@ICON_SHA256@/$icon_sha/g" > "$out/$(basename "$template")"
+        -e "s/@COPYRIGHT@/$(escaped "$copyright")/g" > "$out/$(basename "$template")"
     if grep -n '@[A-Z0-9_]*@' "$out/$(basename "$template")" >&2; then
         fail "$(basename "$template") keeps a marker nothing filled"
     fi

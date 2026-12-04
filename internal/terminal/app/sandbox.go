@@ -40,7 +40,7 @@ func sandboxScreen(service terminalv1connect.BackendServiceClient, settings conf
 		Group:   tui.GroupAbilities,
 		Order:   50,
 		Title:   "Sandbox",
-		Short:   "Choose and set up where the agent's commands run",
+		Short:   "Choose and configure the command environment",
 		Slash:   []string{"sandbox"},
 		Aliases: []string{"backends"},
 		Usage:   "[@profile] [place]",
@@ -286,7 +286,7 @@ func (p *sandbox) detail(row sandboxRow, cut bool) []string {
 	case row.setting != nil:
 		return p.options.Detail(row.setting, cut)
 	}
-	return []string{"Settings of where commands run that few people change."}
+	return nil
 }
 
 func (p *sandbox) hints(row sandboxRow) []wm.Hint {

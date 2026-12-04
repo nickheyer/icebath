@@ -80,7 +80,7 @@ func (s *extensions) page(name string) tea.Cmd {
 			case e.act != nil:
 				return []string{e.act.about}
 			case e.advanced:
-				return []string{"Settings of the extension that few people change."}
+				return nil
 			default:
 				return e.about
 			}
@@ -275,9 +275,9 @@ func (s *extensions) lines(name string) []entry {
 			out = append(out, entry{advanced: true})
 		}
 	}
-	turn := &step{"Turn off", "Sessions go without what it adds from now on.", "turn off", func(*cards.List) tea.Cmd { return s.toggle(e) }}
+	turn := &step{"Disable", "Sessions go without what it adds from now on.", "disable", func(*cards.List) tea.Cmd { return s.toggle(e) }}
 	if !e.GetOn() {
-		turn = &step{"Turn on", "Sessions get what it adds from their next reply.", "turn on", func(*cards.List) tea.Cmd { return s.toggle(e) }}
+		turn = &step{"Enable", "Sessions get what it adds from their next reply.", "enable", func(*cards.List) tea.Cmd { return s.toggle(e) }}
 	}
 	update := &step{"Update", "Fetches it again from its source and shows what changed before anything is installed.", "update",
 		func(*cards.List) tea.Cmd { return s.update(name) }}

@@ -25,7 +25,7 @@ func Register(host *status.Status, up *update.Updater) {
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	st := r.updater.Standing()
 	rows := []status.Row{{Label: "Channel", Value: st.Channel + channelSaid(st.From)}}
-	newest := status.Row{Label: "Newest", Value: "Not looked for yet", Mark: status.Off}
+	newest := status.Row{Label: "Newest", Value: "Not checked", Mark: status.Off}
 	switch o := st.Offer; {
 	case !st.Offered:
 	case o.Failure != "":
@@ -41,7 +41,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, status.Row{Label: "Updated by", Value: updatedBy(st), Notes: []string{st.Refusal}})
 	}
 	if st.Going != "" {
-		rows = append(rows, status.Row{Label: "Update", Value: "Going on", Mark: status.Warn, Notes: []string{st.Going}})
+		rows = append(rows, status.Row{Label: "Update", Value: "In progress", Mark: status.Warn, Notes: []string{st.Going}})
 	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Icebath, Rows: rows}}
@@ -65,7 +65,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			}
 		}
 		if len(restarts) > 0 {
-			rows = append(rows, status.Row{Label: "Restart owed", Value: fmt.Sprint(len(restarts)), Mark: status.Warn, Notes: restarts})
+			rows = append(rows, status.Row{Label: "Restart required", Value: fmt.Sprint(len(restarts)), Mark: status.Warn, Notes: restarts})
 		}
 		if len(others) > 0 {
 			rows = append(rows, status.Row{Label: "To do", Value: fmt.Sprint(len(others)), Mark: status.Warn, Notes: others})

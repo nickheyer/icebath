@@ -384,9 +384,9 @@ func (s *settings) hints(shown []row, i int) []wm.Hint {
 	}
 	verb := "change"
 	if _, picked := s.picker(r.setting); !picked && r.setting.GetKind() == configv1.Kind_KIND_TOGGLE {
-		verb = "turn on"
+		verb = "enable"
 		if on, _ := decode(r.setting.GetValue()).(bool); on {
-			verb = "turn off"
+			verb = "disable"
 		}
 	}
 	hints := []wm.Hint{{Action: "hub.use", Label: verb}}

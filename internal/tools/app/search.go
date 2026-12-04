@@ -44,13 +44,13 @@ func (c *catalog) searchDetail() []string {
 		// Whether the agent is told the names of what search finds, as Listing says
 		switch c.searching.GetListing() {
 		case toolsconfig.SearchOn:
-			lines = append(lines, "The agent is told the names of the tools search finds, by server alone when nothing more fits.")
+			lines = append(lines, "Lists searchable tools for the agent, using server names when space is limited.")
 		case toolsconfig.SearchOff:
-			lines = append(lines, "The agent is not told the names of the tools search finds, and finds them by searching alone.")
+			lines = append(lines, "The agent discovers tools through search without a tool list.")
 		default:
-			lines = append(lines, "The agent is told the names of the tools search finds while the list of them fits its size.")
+			lines = append(lines, "Lists searchable tools when they fit within the size limit.")
 		}
-		lines = append(lines, "/tools search and your words show what the agent would find.")
+		lines = append(lines, "Use /tools search <query> to preview results.")
 	}
 	return lines
 }

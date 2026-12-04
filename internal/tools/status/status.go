@@ -59,7 +59,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	redaction := status.Row{Label: "Secrets in tool output", Value: "Masked", Mark: status.Good}
 	if !cfg.GetBool(toolsconfig.RedactSecrets) {
-		redaction.Value, redaction.Mark = "Shown to the model as they are", status.Warn
+		redaction.Value, redaction.Mark = "Sent to the model unmasked", status.Warn
 	}
 	edits := status.Row{Label: "Edit approval", Value: cfg.GetString(toolsconfig.EditApproval)}
 	for _, option := range toolsconfig.Edits() {
@@ -72,8 +72,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, held)
 	}
 	if unfit := r.tools.Unfit(cfg); len(unfit) > 0 {
-		row := status.Row{Label: "Tool schemas", Value: strs.Count(len(unfit), "tool") + " sent without their arguments", Mark: status.Warn,
-			Notes: []string{"Their schemas can't be made valid, so each is sent as an object of any properties."}}
+		row := status.Row{Label: "Tool schemas", Value: strs.Count(len(unfit), "tool") + " sent without argument constraints", Mark: status.Warn,
+			Notes: []string{"These schemas could not be repaired. The model receives an unconstrained object schema for each tool."}}
 		for _, tool := range unfit {
 			row.Rows = append(row.Rows, status.Row{Label: tool.Def.Label(), Value: tool.Why})
 		}
@@ -97,7 +97,7 @@ func (r report) toolsets(cfg *config.Config) status.Row {
 		if set.Own {
 			own++
 		}
-		item := status.Row{Label: set.Name, Value: "Made of " + strings.Join(set.Members, ", ") + ", " + strs.Count(len(set.Tools), "tool")}
+		item := status.Row{Label: set.Name, Value: "Includes " + strings.Join(set.Members, ", ") + ", " + strs.Count(len(set.Tools), "tool")}
 		if set.Own {
 			item.Value += ", yours"
 		}
@@ -166,7 +166,7 @@ func (r report) held(cfg *config.Config) (status.Row, bool) {
 	if len(held) > 1 {
 		verb, them = " run", "them"
 	}
-	row := status.Row{Label: "Tools that run code", Value: "Held back, as " + why.Said(), Mark: status.Off,
+	row := status.Row{Label: "Code execution tools", Value: "Unavailable: " + why.Said(), Mark: status.Off,
 		Notes: []string{strs.And(titles) + verb + " code the agent writes, which is running commands by another name, so no session is offered " +
 			them + " until a tool that runs commands is."}}
 	if why.Lacks != "" {
@@ -195,7 +195,7 @@ func (r report) searching(cfg *config.Config) status.Row {
 	default:
 		row.Value = "Automatic, not on"
 	}
-	row.Rows = []status.Row{{Label: "Listing", Value: strs.Capital(s.Listing)}, {Label: "Results of a search",
+	row.Rows = []status.Row{{Label: "Listing", Value: strs.Capital(s.Listing)}, {Label: "Search results",
 		Value: strs.Number(float64(s.Default)) + ", at most " + strs.Number(float64(s.Most))}}
 	return row
 }

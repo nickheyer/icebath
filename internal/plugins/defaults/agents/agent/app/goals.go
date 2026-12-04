@@ -158,7 +158,7 @@ func (b *goalBoard) open() tea.Cmd {
 		title: "Goals",
 		key:   goalScreen,
 		intro: func() []string {
-			return []string{"Goals set with /goal. After each reply a judge model checks whether the goal is done, and the agent goes on until it is."}
+			return []string{"Set a goal with /goal. A judge checks progress after each reply; the agent continues until the goal is complete."}
 		},
 		rows: func() []pageRow {
 			var rows []pageRow
@@ -166,9 +166,9 @@ func (b *goalBoard) open() tea.Cmd {
 				rows = append(rows, b.row(goal))
 			}
 			if b.loaded {
-				shown, about := "Hidden", "List the goals that were reached or cleared too."
+				shown, about := "Hidden", "Include completed and cleared goals."
 				if b.all {
-					shown, about = "Shown", "List only the goals still worked on."
+					shown, about = "Shown", "Show active goals only."
 				}
 				rows = append(rows, pageRow{group: "Options", cells: []string{"Past goals", "", shown}, detail: []string{about}, words: about,
 					hints: []wm.Hint{{Action: "hub.use", Label: "switch"}},
@@ -416,7 +416,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						}))
 				}
 			case agentconfig.GoalPaused:
-				rows = append(rows, action("Resume", "resume", "Go on toward the goal, with all its turns again.", func(*cards.List) tea.Cmd {
+				rows = append(rows, action("Resume", "resume", "Resume the goal with a fresh turn budget.", func(*cards.List) tea.Cmd {
 					return change(func() (goalChange, error) {
 						response, err := agents.ResumeGoal(ctx, &agentv1.ResumeGoalRequest{SessionId: id, Profile: on})
 						return goalChange{response.GetSaid(), response.GetGoal()}, err
@@ -427,7 +427,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				return rows
 			}
 			rows = append(rows,
-				action("Change", "change", "Set the goal anew, its turns counted again from the start, its contract, subgoals and gates kept.",
+				action("Change", "change", "Reset the goal and turn count. Keep its contract, subgoals and quality gates.",
 					func(*cards.List) tea.Cmd {
 						return ask("Goal", "Goal", goal.GetText(), "Its completion contract, subgoals and quality gates stay as they are.",
 							func(text string) func() (goalChange, error) {
@@ -437,7 +437,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 								}
 							})
 					}),
-				action("Draft", "draft", "Have the model for Goal checks write the goal's completion contract, its turns counted again from the start.",
+				action("Draft", "draft", "Generate a completion contract and reset the turn count.",
 					func(*cards.List) tea.Cmd {
 						return change(func() (goalChange, error) {
 							response, err := agents.SetGoal(ctx, &agentv1.SetGoalRequest{SessionId: id, Text: goal.GetText(), Draft: true, Profile: on,
@@ -463,7 +463,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						})
 				}))
 			if len(goal.GetSubgoals()) > 1 {
-				rows = append(rows, action("Subgoals", "clear", "Take every subgoal out.", func(l *cards.List) tea.Cmd {
+				rows = append(rows, action("Subgoals", "clear", "Remove all subgoals.", func(l *cards.List) tea.Cmd {
 					l.Confirm(cards.Question{Text: "Remove every subgoal?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 						return change(func() (goalChange, error) {
 							response, err := agents.ClearSubgoals(ctx, &agentv1.ClearSubgoalsRequest{SessionId: id, Profile: on})
@@ -474,7 +474,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				}))
 			}
 			if len(goal.GetGates()) > 1 {
-				rows = append(rows, action("Gates", "clear", "Take every quality gate out.", func(l *cards.List) tea.Cmd {
+				rows = append(rows, action("Gates", "clear", "Remove all quality gates.", func(l *cards.List) tea.Cmd {
 					l.Confirm(cards.Question{Text: "Remove every gate?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 						return change(func() (goalChange, error) {
 							response, err := agents.ClearGates(ctx, &agentv1.ClearGatesRequest{SessionId: id, Profile: on})
@@ -484,7 +484,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					return nil
 				}))
 			}
-			return append(rows, action("Clear", "clear", "Stop working toward the goal for good.", func(l *cards.List) tea.Cmd {
+			return append(rows, action("Clear", "clear", "Stop pursuing this goal permanently.", func(l *cards.List) tea.Cmd {
 				l.Confirm(cards.Question{Text: "Clear the goal? The agent stops working toward it.", Verb: "Clear", Deletes: true}, func() tea.Cmd {
 					return tea.Batch(change(func() (goalChange, error) {
 						response, err := agents.ClearGoal(ctx, &agentv1.ClearGoalRequest{SessionId: id, Profile: on})

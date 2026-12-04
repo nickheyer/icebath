@@ -119,7 +119,7 @@ const nearEnough = 50
 func AnySticker() Sticker { return stickers[rand.IntN(len(stickers))] }
 
 // What divides the words of a sticker's name, which a search looks past
-var divides = regexp.MustCompile(`[\s\v\x{85}\p{Z}\-_·.,，。!！?？"“”'‘’、/\\]+`)
+var divides = regexp.MustCompile(`[\s\v\x{85}\p{Z}\-_·.,，。!！?？"“”'‘'、/\\]+`)
 
 // Text as a search compares it: in one form of each letter and in small letters
 func folded(text string) string {

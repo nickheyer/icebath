@@ -10,54 +10,51 @@ import (
 )
 
 // What of access LINE has: groups, names people call the account by, and ids LINE gives each person per account
-var Shape = access.Shape{Env: "LINE", Groups: true, Mentions: true, ID: "a user id that starts with U, which LINE gives each person"}
+var Shape = access.Shape{Env: "LINE", Groups: true, Mentions: true, ID: "a LINE user ID starting with U"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: AccessToken, Title: "Access token", About: "The channel access token of your official account.",
-			Help: "Issue a long-lived one on the Messaging API tab of your channel in the LINE Developers console.", Default: "",
+		{Key: AccessToken, Title: "Access token", About: "Channel access token for your official account.",
+			Help: "Create a long-lived token under Messaging API in the LINE Developers console.", Default: "",
 			Secret: true, Env: []string{"LINE_CHANNEL_ACCESS_TOKEN"}},
-		{Key: Secret, Title: "Channel secret", About: "The channel secret, which proves that a post comes from LINE.",
-			Help: "It is on the Basic settings tab of your channel.", Default: "", Secret: true, Env: []string{"LINE_CHANNEL_SECRET"}},
-		{Key: PublicURL, Title: "Public address", About: "The public address that LINE reaches this computer at.",
-			Help: "Type it with the webhook path after it into Webhook URL in the console. Files of a reply are served under it for " +
-				"LINE to fetch.", Default: "", Empty: true, Starts: []string{"https://"},
+		{Key: Secret, Title: "Channel secret", About: "Channel secret for verifying LINE webhook signatures.",
+			Help: "Find it in your channel's Basic settings.", Default: "", Secret: true, Env: []string{"LINE_CHANNEL_SECRET"}},
+		{Key: PublicURL, Title: "Public address", About: "Public HTTPS URL where LINE can reach icebath.",
+			Help: "Append the webhook path and enter the result as Webhook URL in the console. LINE also uses this URL to download reply attachments.", Default: "", Empty: true, Starts: []string{"https://"},
 			Env: []string{"LINE_PUBLIC_URL"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "LINE", gatewayconfig.Has{})...)
 	settings = append(settings,
-		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes LINE's posts.",
-			Help: "LINE reaches only public addresses over https, so a tunnel or a proxy forwards to this one. With none, the API takes " +
-				"the posts at /api/platforms/line/events.",
+		config.Setting{Key: WebhookListen, Title: "Webhook listener", About: "Local address and port for LINE webhook requests.",
+			Help:    "Forward requests from a public HTTPS URL through a tunnel or proxy. Leave empty to use /api/platforms/line/events on the built-in API.",
 			Default: "127.0.0.1:8648", Empty: true, Env: []string{"LINE_WEBHOOK_LISTEN"}, Advanced: true},
-		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that LINE posts to.",
+		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "Path for incoming LINE webhook requests.",
 			Default: "/line/webhook", Starts: []string{"/"}, Env: []string{"LINE_WEBHOOK_PATH"}, Advanced: true},
-		config.Setting{Key: BaseURL, Title: "Address", About: "The address of LINE's API.", Default: DefaultBaseURL,
+		config.Setting{Key: BaseURL, Title: "Address", About: "LINE API base URL.", Default: DefaultBaseURL,
 			Starts: []string{"http://", "https://"}, Env: []string{"LINE_BASE_URL"}, Advanced: true},
-		config.Setting{Key: DataURL, Title: "File address", About: "The address that the files people send are read from.",
+		config.Setting{Key: DataURL, Title: "File address", About: "API URL for downloading incoming attachments.",
 			Default: DefaultDataURL, Starts: []string{"http://", "https://"}, Env: []string{"LINE_DATA_URL"}, Advanced: true},
-		config.Setting{Key: SlowReply, Title: "Slow reply wait", About: "How long a reply may take before a button to fetch it is sent.",
-			Help: "LINE answers for free within a minute of a message. A slower reply then waits behind the button, which answers for free " +
-				"again once pressed, rather than being pushed at a cost.", Default: 45 * time.Second, Empty: true,
+		config.Setting{Key: SlowReply, Title: "Reply wait", About: "Send a retrieval button if a reply takes longer than this.",
+			Help: "LINE allows free replies for one minute after a message. Tapping the button opens a new reply window to deliver a delayed answer without a paid push.", Default: 45 * time.Second, Empty: true,
 			Min: config.Bound(time.Second), Max: config.Bound(50 * time.Second), Env: []string{"LINE_SLOW_RESPONSE_THRESHOLD"}, Advanced: true},
-		config.Setting{Key: PendingText, Title: "Slow reply text", About: "The message sent with the button when a reply is slow.",
-			Default: "🤔 Still thinking. Tap below to fetch the answer when it's ready.", Env: []string{"LINE_PENDING_TEXT"}, Advanced: true},
-		config.Setting{Key: ButtonLabel, Title: "Fetch button", About: "The label of the button that fetches a slow reply.",
-			Help: "LINE shows at most 20 characters of it.", Default: "Get answer", Env: []string{"LINE_BUTTON_LABEL"}, Advanced: true},
-		config.Setting{Key: DeliveredText, Title: "Already sent text", About: "The answer to a press of the button once the reply was given.",
-			Default: "Already replied ✅", Env: []string{"LINE_DELIVERED_TEXT"}, Advanced: true},
-		config.Setting{Key: InterruptedText, Title: "Stopped reply text",
-			About:   "The answer to a press of the button once the reply stopped without an answer.",
-			Default: "The reply stopped before it was finished.", Env: []string{"LINE_INTERRUPTED_TEXT"}, Advanced: true},
-		config.Setting{Key: ExpiredText, Title: "Lost reply text",
-			About:   "The answer to a press of the button once the reply is no longer kept.",
+		config.Setting{Key: PendingText, Title: "Pending message", About: "Message shown with the retrieval button.",
+			Default: "Still working. Tap below when you're ready to check.", Env: []string{"LINE_PENDING_TEXT"}, Advanced: true},
+		config.Setting{Key: ButtonLabel, Title: "Button label", About: "Label for the reply retrieval button.",
+			Help: "Maximum 20 characters.", Default: "View", Env: []string{"LINE_BUTTON_LABEL"}, Advanced: true},
+		config.Setting{Key: DeliveredText, Title: "Delivered message", About: "Message shown if the reply was already delivered.",
+			Default: "Already sent.", Env: []string{"LINE_DELIVERED_TEXT"}, Advanced: true},
+		config.Setting{Key: InterruptedText, Title: "Interrupted message",
+			About:   "Message shown if the reply was interrupted.",
+			Default: "The reply was interrupted.", Env: []string{"LINE_INTERRUPTED_TEXT"}, Advanced: true},
+		config.Setting{Key: ExpiredText, Title: "Expired message",
+			About:   "Message shown if the reply has expired.",
 			Default: "That request has expired. Send your message again.", Env: []string{"LINE_EXPIRED_TEXT"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "LINE",
-		About:    "An official account of yours on LINE",
+		About:    "Your LINE official account",
 		Order:    120,
 		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
 	}})

@@ -51,7 +51,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Group: tui.GroupApp,
 		Order: 62,
 		Title: "Updates",
-		Short: "Update icebath, and pick the channel new versions come from",
+		Short: "Update icebath and choose a release channel",
 		Slash: []string{"update"},
 		Usage: "[check|plan|channel|channels|history|show|settle|id ...]",
 		Area:  updatesconfig.Key,
@@ -127,11 +127,11 @@ func (p *page) open(words string) tea.Cmd {
 		Group: func(i int) string {
 			switch r := p.rows[i]; {
 			case r.receipt != nil:
-				return "Updates kept"
+				return "Update history"
 			case r.setting != nil:
 				return "Settings"
 			}
-			return "This icebath"
+			return "Installed version"
 		},
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(p.rows) {
@@ -147,7 +147,7 @@ func (p *page) open(words string) tea.Cmd {
 			case rowChannel:
 				return []wm.Hint{{Action: "hub.use", Label: "pick"}}
 			case rowNewest:
-				return []wm.Hint{{Action: "hub.use", Label: "look now"}}
+				return []wm.Hint{{Action: "hub.use", Label: "check"}}
 			case rowUpdate:
 				return []wm.Hint{{Action: "hub.use", Label: "update"}}
 			case rowOwed:
@@ -283,16 +283,16 @@ func (p *page) cells(r row) []string {
 		o := st.GetOffer()
 		switch {
 		case o == nil:
-			return []string{"Newest", "", render.Dim("Not looked yet", t)}
+			return []string{"Newest", "", render.Dim("Not checked", t)}
 		case o.GetFailure() != "":
-			return []string{"Newest", "", render.Warm("The last look failed", t)}
+			return []string{"Newest", "", render.Warm("Last check failed", t)}
 		case o.GetNewer():
 			return []string{"Newest", "", render.Good(o.GetVersion()+" is out", t)}
 		}
 		return []string{"Newest", "", render.Dim(cmp.Or(o.GetVersion(), st.GetBuild().GetShown())+", this one", t)}
 	case rowUpdate:
 		if p.updating {
-			return []string{"Update", "", render.Cool("Going on", t)}
+			return []string{"Update", "", render.Cool("In progress", t)}
 		}
 		return []string{"Update", "", ""}
 	case rowOwed:
@@ -350,12 +350,12 @@ func (p *page) detail(r row, cut bool) []string {
 		}
 		return lines
 	case rowChannel:
-		about := "Stable takes each release, main every build of the main branch, and a named channel what it publishes."
+		about := "Stable follows releases; main follows main-branch builds. Other channels follow their published builds."
 		return []string{"This icebath follows " + st.GetChannel() + chosen(st.GetFrom()) + ".", render.Dim(about, t)}
 	case rowNewest:
 		o := st.GetOffer()
 		if o == nil {
-			return []string{"icebath has not looked for a newer version yet.", render.Dim("Enter looks now.", t)}
+			return []string{"Updates have not been checked yet.", render.Dim("Press Enter to check.", t)}
 		}
 		lines := []string{o.GetSaid()}
 		if o.GetPage() != "" {
@@ -366,8 +366,8 @@ func (p *page) detail(r row, cut bool) []string {
 		if len(p.lines) > 0 {
 			return p.lines
 		}
-		return []string{"Update icebath to the newest build of " + st.GetChannel() + ".", render.Dim("The plan is shown first, and "+
-			"nothing changes until you agree.", t)}
+		return []string{"Update icebath to the newest build of " + st.GetChannel() + ".", render.Dim("Review the plan before approving. "+
+			"Changes start only after approval.", t)}
 	case rowOwed:
 		lines := []string{}
 		if interrupted := st.GetInterrupted(); interrupted != "" {
@@ -376,7 +376,7 @@ func (p *page) detail(r row, cut bool) []string {
 		for _, step := range st.GetOwed() {
 			lines = append(lines, "Owed: "+cmp.Or(st.GetFailures()[step], step))
 		}
-		return append(lines, render.Dim("Enter settles it now.", t))
+		return append(lines, render.Dim("Press Enter to complete these steps.", t))
 	case rowUpdates:
 		return receiptLines(r.receipt, t)
 	}
@@ -444,7 +444,7 @@ func (p *page) pickChannel() tea.Cmd {
 			intro = append(intro, problem)
 		}
 		return p.kit.PickFrom(p.hub, "Channel", intro, "Follow", choices, current, func(choice tui.Choice) tea.Cmd {
-			p.hub.Busy("Keeping the channel...")
+			p.hub.Busy("Saving the channel...")
 			return tui.Call(p.hub, func() (*updatev1.ChannelResponse, error) {
 				return p.service.Channel(p.kit.Env.Ctx, &updatev1.ChannelRequest{Name: choice.ID})
 			}, func(set *updatev1.ChannelResponse) tea.Cmd {
@@ -473,7 +473,7 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	if p.updating {
 		return nil
 	}
-	p.hub.Busy("Looking at what an update would do...")
+	p.hub.Busy("Preparing the update plan...")
 	return tui.Call(p.hub, func() (*updatev1.PlanResponse, error) {
 		return p.service.Plan(p.kit.Env.Ctx, &updatev1.PlanRequest{})
 	}, func(planned *updatev1.PlanResponse) tea.Cmd {
@@ -485,7 +485,7 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 		}
 		verb, text := "Update", "Update icebath to "+planned.GetVersion()+"?"
 		if planned.GetBack() {
-			verb, text = "Move back", "Move icebath back to "+planned.GetVersion()+", older than this build?"
+			verb, text = "Downgrade", "Downgrade icebath to "+planned.GetVersion()+"?"
 		}
 		l.Confirm(cards.Question{Text: text, Verb: verb}, func() tea.Cmd { return p.apply(l, planned.GetBack() || yes) })
 		return nil
@@ -531,12 +531,12 @@ func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 			p.hub.Quiet()
 			switch {
 			case question != "":
-				l.Confirm(cards.Question{Text: question, Verb: "Go ahead"}, func() tea.Cmd { return p.apply(l, true) })
+				l.Confirm(cards.Question{Text: question, Verb: "Continue"}, func() tea.Cmd { return p.apply(l, true) })
 				return p.reload()
 			case err != nil && !isEnd(err):
 				return tea.Batch(p.hub.Fail(tui.Reason(err)), p.reload())
 			case done != nil:
-				return tea.Batch(p.hub.Done(cmp.Or(done.GetReason(), "The update is over: "+done.GetOutcome()+".")), p.reload())
+				return tea.Batch(p.hub.Done(cmp.Or(done.GetReason(), "Update complete: "+done.GetOutcome()+".")), p.reload())
 			}
 			return p.reload()
 		}
@@ -545,7 +545,7 @@ func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 
 // Settles what an update left part way or still owes
 func (p *page) settle() tea.Cmd {
-	p.hub.Busy("Settling what the update owes...")
+	p.hub.Busy("Completing remaining update steps...")
 	return tui.Call(p.hub, func() (*updatev1.SettleResponse, error) {
 		return p.service.Settle(p.kit.Env.Ctx, &updatev1.SettleRequest{})
 	}, func(settled *updatev1.SettleResponse) tea.Cmd {

@@ -186,10 +186,10 @@ func (s *servers) order() ([]row, []string) {
 	}
 	rows = append(rows, row{add: true}, row{values: true})
 	if len(s.rows) > 0 {
-		rows = append(rows, row{act: &step{"Reconnect", "Every server connects again, so open sessions get your changes.", "reconnect", s.reload}})
+		rows = append(rows, row{act: &step{"Reconnect", "Reconnect all servers to apply changes to open sessions.", "reconnect", s.reload}})
 	}
 	if names := s.oauth(); len(names) > 1 {
-		rows = append(rows, row{act: &step{"Sign in to all", "Signs in again to each server that takes a sign-in, one after another.",
+		rows = append(rows, row{act: &step{"Sign in to all", "Sign in again to each server that supports it.",
 			"sign in", func(*cards.List) tea.Cmd { return s.signinAll(names) }}})
 	}
 	everyday, _ := s.options.Section(mcpconfig.Key)
@@ -274,7 +274,7 @@ func (s *servers) explain(r row, cut bool) []string {
 	case r.setting != nil:
 		return s.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings that few people change."}
+	return nil
 }
 
 // Lines of a server's detail: what went wrong, where it runs, the tools it offers and those the agent may use, the values it lacks, how it
@@ -334,9 +334,9 @@ func (s *servers) hints(i int) []wm.Hint {
 	}
 	switch r := s.shown[i]; {
 	case r.server != nil:
-		toggle := "turn on"
+		toggle := "enable"
 		if r.server.GetEnabled() {
-			toggle = "turn off"
+			toggle = "disable"
 		}
 		hints := []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "mcp.toggle", Label: toggle}, {Action: "mcp.test", Label: "test"}}
 		if r.server.GetExtension() == "" {
@@ -614,7 +614,7 @@ func (s *servers) signedIn(name string, event *mcpv1.LoginEvent) tea.Cmd {
 	case event.GetError() != "":
 		return s.hub.Fail("Couldn't sign in to " + name + ". " + strs.Full(event.GetError()))
 	case event.GetNoToken():
-		return s.hub.Fail("The sign-in to " + name + " ended without letting icebath in. Try again.")
+		return s.hub.Fail("The sign-in to " + name + " did not complete. Try again.")
 	}
 	return s.hub.Done("Signed in to " + name + ". It offers " + strs.Count(int(event.GetTools()), "tool") + ".")
 }

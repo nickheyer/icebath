@@ -69,11 +69,11 @@ const standingJS = `
 (() => {
   const text = (document.body && document.body.innerText) || '';
   if (/No one responded to your request to join/i.test(text)) return 'expired';
-  if (/You can['’]t join this video call/i.test(text)) return 'refused';
-  if (/denied your request|Your request to join was denied|You were denied|weren['’]t allowed to join|not allowed to join|Ask to join again|Meeting not found|Invalid meeting|Meeting link expired|Can['’]t join the meeting/i.test(text)) return 'denied';
-  if (/You['’]ve been removed from the meeting|You were removed from the meeting|removed you from the (?:meeting|call)/i.test(text)) return 'removed';
+  if (/You can['']t join this video call/i.test(text)) return 'refused';
+  if (/denied your request|Your request to join was denied|You were denied|weren['']t allowed to join|not allowed to join|Ask to join again|Meeting not found|Invalid meeting|Meeting link expired|Can['']t join the meeting/i.test(text)) return 'denied';
+  if (/You['']ve been removed from the meeting|You were removed from the meeting|removed you from the (?:meeting|call)/i.test(text)) return 'removed';
   if (/This meeting has ended|Meeting has ended|Meeting ended|Call ended/i.test(text)) return 'ended';
-  if (/Asking to be let in|You['’]ll join the call when someone lets you in|Please wait until a meeting host brings you into the call|Waiting for the host to let you in|You['’]re in the waiting room/i.test(text) ||
+  if (/Asking to be let in|You['']ll join the call when someone lets you in|Please wait until a meeting host brings you into the call|Waiting for the host to let you in|You['']re in the waiting room/i.test(text) ||
       document.querySelector('[aria-label*="waiting room" i], [aria-label*="Asking to be let in" i]')) return 'lobby';
   if (document.querySelector('[data-participant-id], [data-self-name], button[aria-label*="Share screen" i], button[aria-label*="Present now" i]')) return 'in';
   if (window.__icebathMeetInstalled && document.querySelector('[role="region"][aria-label*="aption" i], div[jsname="YSxPC"], div[jsname="tgaKEf"]')) return 'in';

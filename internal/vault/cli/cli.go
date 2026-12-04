@@ -26,18 +26,18 @@ func Register(host *cli.CLI) {
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	v := vaultCLI{service: vaultv1connect.NewVaultServiceClient(conn)}
-	root := &cobra.Command{Use: "vault", GroupID: cli.GroupSecrets, Short: "Manage the accounts and cards the agent may fill in",
+	root := &cobra.Command{Use: "vault", GroupID: cli.GroupSecrets, Short: "Manage accounts and cards for agent autofill",
 		Long: "The autofill vault keeps accounts, cards and addresses that the agent may fill into web pages for you. The vault is encrypted " +
 			"on this computer, and the agent never sees a password. The vault can also read accounts from 1Password or Bitwarden. With no " +
 			"subcommand, vault lists what it holds.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return v.list(cmd) }}
-	key := &cobra.Command{Use: "key", Short: "Show where the key of the vault is kept",
-		Long: "Shows whether the key that unlocks the vault is in the vault.key file or in the keychain of your system.", Args: cobra.NoArgs,
+	key := &cobra.Command{Use: "key", Short: "Show vault key storage",
+		Long: "Shows whether the vault key is stored in vault.key or the system keychain.", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return v.key(cmd) }}
 	key.AddCommand(v.move())
-	root.AddCommand(v.add(), &cobra.Command{Use: "list", Short: "List what the vault holds",
-		Long: "Lists every item of the vault with its handle, kind and website, but never a password or card number.", Args: cobra.NoArgs,
+	root.AddCommand(v.add(), &cobra.Command{Use: "list", Short: "List vault items",
+		Long: "Lists item handles, types, and websites. Passwords and card numbers are hidden.", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return v.list(cmd) }}, v.change(), v.remove(), v.managers(), v.turn(true), v.turn(false),
 		v.unlock(), v.lock(), key)
 	return []*cobra.Command{root}
@@ -100,7 +100,7 @@ func (v vaultCLI) insist(c *cli.Console, prompt string, hidden bool) (string, er
 
 func (v vaultCLI) add() *cobra.Command {
 	var kind string
-	command := &cobra.Command{Use: "add", Short: "Save an account, card or address ahead of time",
+	command := &cobra.Command{Use: "add", Short: "Save an account, card or address",
 		Long: "Asks for an account, card or address and saves it in the vault. You do not have to, because the agent asks you on the page when it " +
 			"needs one. The password is encrypted and the agent never sees it.",
 		Example: "  icebath vault add --kind login",
@@ -400,16 +400,14 @@ func (v vaultCLI) title(cmd *cobra.Command, name string) string {
 }
 
 func (v vaultCLI) lock() *cobra.Command {
-	return &cobra.Command{Use: "lock [manager]", Short: "Lock a password manager, or every one",
-		Long: "Forgets the unlock of the password manager, or of every one when none is named, on the server that icebath connect set, so the " +
-			"agent asks you again when it needs to sign in. An icebath that runs its own server is locked in the app, with /vault.",
+	return &cobra.Command{Use: "lock [manager]", Short: "Lock one or all password managers",
+		Long: "Locks the selected password manager on the connected server, or all managers if none is named. Future sign-ins require unlocking again. For a local app server, use /vault in the app.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			// A command on its own holds no unlock: each icebath keeps its own in memory
 			if cli.OwnServer(cmd.Context()) {
-				return c.Fail("✗ This command runs on its own and holds no unlock to forget. Lock a password manager in the app with /vault, or " +
-					"reach your server with icebath connect first.")
+				return c.Fail("✗ No connected server to lock. Use /vault in the app, or connect to a server with icebath connect first.")
 			}
 			name := ""
 			if len(args) > 0 {
@@ -453,7 +451,7 @@ func (v vaultCLI) key(cmd *cobra.Command) error {
 
 func (v vaultCLI) move() *cobra.Command {
 	var to string
-	command := &cobra.Command{Use: "move", Aliases: []string{"migrate"}, Short: "Move the key of the vault to the keychain or a file",
+	command := &cobra.Command{Use: "move", Aliases: []string{"migrate"}, Short: "Move the vault key to the keychain or a file",
 		Long: "Moves the key that unlocks the vault into the keychain of your system, or back into the vault.key file. The old copy is " +
 			"removed only once the new one unlocks the vault. Before there is a key, this says where the first one is made.",
 		Example: "  icebath vault key move --to keychain",

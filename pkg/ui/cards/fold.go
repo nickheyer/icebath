@@ -355,8 +355,8 @@ func (c *Composer) foldAt(content string, before composerSnap) tea.Cmd {
 	c.tracked(before)
 	c.follow()
 	lines := strings.Count(text, "\n") + 1
-	said := lang.N(lines, "Folded %s pasted line into a chip. It goes whole with the message.",
-		"Folded %s pasted lines into a chip. It goes whole with the message.", lang.Window().Number(lines))
+	said := lang.N(lines, "Collapsed %s pasted line. The full text will be sent.",
+		"Collapsed %s pasted lines. The full text will be sent.", lang.Window().Number(lines))
 	if key := c.foldKey(); key != "" {
 		said += " " + lang.T("%s unfolds it.", key)
 	}
@@ -481,8 +481,8 @@ func (c *Composer) TogglePaste() (tea.Cmd, bool) {
 	if lines := strings.Count(now.value, "\n") + strings.Count(text, "\n") + 1; lines > maxUnfolded {
 		pasted := strings.Count(text, "\n") + 1
 		return wm.Notify(lang.N(pasted,
-			"The paste has %s line, more than the message box holds, so it stays folded. It still goes whole with the message.",
-			"The paste has %s lines, more than the message box holds, so it stays folded. It still goes whole with the message.",
+			"The %s pasted line exceeds the editor limit and stays collapsed. The full text will be sent.",
+			"The %s pasted lines exceed the editor limit and stay collapsed. The full text will be sent.",
 			lang.Window().Number(pasted)), wm.Info), true
 	}
 	end := span.start + utf8.RuneCountInString(text)
@@ -505,7 +505,7 @@ func (c *Composer) refold() tea.Cmd {
 	}
 	for _, label := range c.labelSpans(now.value) {
 		if label.start < span.end && label.end > span.start {
-			return wm.Notify(lang.T("The text holds a label, so it stays unfolded."), wm.Info)
+			return wm.Notify(lang.T("Text containing a label cannot be collapsed."), wm.Info)
 		}
 	}
 	label := c.chip(string(runes[span.start:span.end]))

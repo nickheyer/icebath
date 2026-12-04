@@ -44,7 +44,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		server.Mark, server.Notes = status.Warn, []string{o.Unready}
 	}
 	for _, l := range o.Loaded {
-		row := status.Row{Label: l.ID, Value: fmt.Sprintf("%s, a window of %dK", engine.Size(l.Memory), max(l.Granted, l.Window)/1024)}
+		row := status.Row{Label: l.ID, Value: fmt.Sprintf("%s, %dK context window", engine.Size(l.Memory), max(l.Granted, l.Window)/1024)}
 		if l.Status == "loading" {
 			row.Value = strings.TrimSuffix(l.Progress.Line(l.ID), ".")
 		}
@@ -54,10 +54,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Models, Rows: []status.Row{server}}}
 	}
 	rows := []status.Row{server}
-	engineRow := status.Row{Label: "Engine of local models", Value: "None installed", Mark: status.Warn,
-		Notes: []string{"Install the one for this computer in /local."}}
+	engineRow := status.Row{Label: "Local model engine", Value: "None installed", Mark: status.Warn,
+		Notes: []string{"Install a compatible engine in /local."}}
 	if o.Picked {
-		engineRow = status.Row{Label: "Engine of local models", Value: fmt.Sprintf("%s, build %s", o.Pick.Backend.Title, o.Pick.Version),
+		engineRow = status.Row{Label: "Local model engine", Value: fmt.Sprintf("%s, build %s", o.Pick.Backend.Title, o.Pick.Version),
 			Mark: status.Good}
 	}
 	if o.Running {
@@ -87,9 +87,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	rows = append(rows, models, status.Row{Label: "Models folder", Value: fmt.Sprintf("%s, %s free", o.Folder, engine.Size(o.Free))})
 	if len(o.GPUs) > 0 {
 		g := o.GPUs[0]
-		rows = append(rows, status.Row{Label: "Graphics for models", Value: g.Title()})
+		rows = append(rows, status.Row{Label: "GPU", Value: g.Title()})
 	} else {
-		rows = append(rows, status.Row{Label: "Graphics for models", Value: "None, the models run on the processor", Mark: status.Off})
+		rows = append(rows, status.Row{Label: "GPU", Value: "None; models use the CPU", Mark: status.Off})
 	}
 	return []status.Section{{Name: status.Models, Rows: rows}}
 }

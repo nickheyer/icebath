@@ -29,17 +29,17 @@ type From struct {
 }
 
 // What /trajectory help answers
-const guide = "**/trajectory**: sessions kept as the trajectories training tools read, and their compression to a token budget.\n" +
+const guide = "**/trajectory** — export session trajectories for training and compress them to a token budget.\n" +
 	"\n" +
-	"  `list`                      The files of trajectories of the profile\n" +
-	"  `save on|off`               Save every session's trajectory as each reply ends, or stop\n" +
-	"  `upload <file> [--public]`  Send a file to your Hugging Face dataset of trajectories\n" +
-	"  `compress <file or folder>` Shrink trajectories to the token budget\n" +
-	"  `jobs`                      The compressions and how each stands\n" +
-	"  `show <id>`                 A compression with its metrics\n" +
-	"  `stop <id>`, `continue <id>`, `remove <id>`\n" +
+	"  `list`                     List this profile's trajectory files\n" +
+	"  `save on|off`              Enable or disable saving after every reply\n" +
+	"  `upload <file> [--public]` Upload to your Hugging Face trajectory dataset\n" +
+	"  `compress <file or folder>` Compress trajectories to the token budget\n" +
+	"  `jobs`                     List compression jobs and their status\n" +
+	"  `show <id>`                Show a job's details and metrics\n" +
+	"  `stop <id>`, `continue <id>`, `remove <id>`  Manage a compression job\n" +
 	"\n" +
-	"`/trajectory help <verb>` shows what a verb takes. The Trajectories screen does all of it too, and /save trajectory saves this session."
+	"Use /trajectory help <command> for syntax, or manage trajectories on the Trajectories screen. /save trajectory exports the current session."
 
 type verb struct {
 	name, usage, help string

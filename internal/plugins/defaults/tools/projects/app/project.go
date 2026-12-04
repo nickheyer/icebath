@@ -295,7 +295,7 @@ func (p *page) create() tea.Cmd {
 	fields = append(fields,
 		cards.Field{ID: "icon", Label: "Mark", More: true, Help: "A short mark shown before its name"},
 		cards.Field{ID: "slug", Label: "Slug", More: true, Help: "Short name commands and branches use"},
-		cards.Field{ID: "use", Label: "Work in it", Kind: cards.FieldBool, Value: "true", Help: p.moves(nil)})
+		cards.Field{ID: "use", Label: "Use project", Kind: cards.FieldBool, Value: "true", Help: p.moves(nil)})
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "New project",
 		Intro:  []string{"A project is a named group of folders. A session working in one of its folders is in the project."},

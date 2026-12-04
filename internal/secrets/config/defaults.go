@@ -12,13 +12,13 @@ func Register(cfg *config.Config) {
 		Group: config.GroupSecrets,
 		Order: 10,
 		Settings: []config.Setting{
-			{Key: Sources, Title: "Order", About: "The order the stores are asked in.",
-				Help: "The first store to give a variable wins it. Stores not named follow in their own order.", Default: []string{}, Empty: true,
+			{Key: Sources, Title: "Order", About: "Priority order for secret stores.",
+				Help: "The first store with a value takes precedence. Unlisted stores are tried afterward in their default order.", Default: []string{}, Empty: true,
 				Ordered: true, Custom: true},
-			{Key: Preserve, Title: "Protected", About: "Variables no store may replace once your shell or keys file sets them.",
+			{Key: Preserve, Title: "Protected variables", About: "Variables secret stores cannot override when already set in the shell or keys file.",
 				Default: []string{}, Entry: &config.Entry{Noun: "variable"}},
-			{Key: ProfileAlias, Title: "Aliases", About: "Set a secret named for the profile in use under its plain name too.",
-				Help: "In profile work, OPENAI_API_KEY_WORK also sets OPENAI_API_KEY when nothing else does.", Default: true},
+			{Key: ProfileAlias, Title: "Aliases", About: "Use profile-specific secrets as aliases for their base names.",
+				Help: "For profile work, OPENAI_API_KEY_WORK supplies OPENAI_API_KEY if it is not otherwise set.", Default: true},
 		},
 	}})
 }

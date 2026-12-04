@@ -51,12 +51,12 @@ func (p *picker) affirm(row *offer, values map[string]string, response *provider
 	intro := strings.Split(response.GetText(), "\n\n")
 	var choices []tui.Choice
 	if p.ask.Key != "" {
-		choices = append(choices, tui.Choice{ID: useAlways, Title: "Use it",
-			Detail: "Kept for this setting, and icebath stops asking about it, as it is used where nobody may be asked"})
+		choices = append(choices, tui.Choice{ID: useAlways, Title: "Use",
+			Detail: "Save this choice for unattended use without asking again"})
 	} else {
-		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use once", Detail: "Asked again the next time it is picked"})
+		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use once", Detail: "Ask again next time"})
 		if response.GetLasting() {
-			choices = append(choices, tui.Choice{ID: useAlways, Title: "Always use", Detail: "Models not asked about keeps it"})
+			choices = append(choices, tui.Choice{ID: useAlways, Title: "Always use", Detail: "Allow this model without asking again"})
 		}
 	}
 	choices = append(choices, tui.Choice{ID: useOther, Title: "Choose another", Detail: "Back to the models"})

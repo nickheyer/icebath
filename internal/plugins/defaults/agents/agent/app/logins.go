@@ -229,7 +229,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	}})
 	if event.GetRotation() {
 		q.acts = append(q.acts,
-			loginAction{"Take turns for this session", "move this session to the next of your accounts that take turns", "take turns", func() tea.Cmd {
+			loginAction{"Take turns for this session", "move this session to the next of your accounts that take turns", "rotate", func() tea.Cmd {
 				return setAccount(&agentv1.SetAccountRequest{SessionId: id, Provider: at, OnExhausted: providerconfig.Rotate, Retry: true, Profile: on},
 					"Your last message is sent again.")
 			}},

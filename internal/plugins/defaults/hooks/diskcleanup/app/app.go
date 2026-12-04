@@ -34,7 +34,7 @@ const Screen = "diskcleanup"
 const cleanupContext = "diskcleanup"
 
 var cleanupKeys = []keys.Action{
-	{ID: "diskcleanup.run", Context: cleanupContext, Label: "run now", Doc: "Delete what is due now, after a look at what that is",
+	{ID: "diskcleanup.run", Context: cleanupContext, Label: "run", Doc: "Delete what is due now, after a look at what that is",
 		Default: []string{"x"}},
 }
 
@@ -52,7 +52,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupApp,
 		Order:   72,
 		Title:   "Disk cleanup",
-		Short:   "Tidy away the throwaway files the agent made",
+		Short:   "Clean up temporary agent files",
 		Slash:   []string{"disk-cleanup"},
 		Usage:   "[@profile] [status|dry-run|run|deep|delete|track|forget ...]",
 		Actions: cleanupKeys,
@@ -267,7 +267,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.setting != nil:
 		return p.options.Detail(r.setting, cut)
 	}
-	return []string{"Settings of disk cleanup that few people change."}
+	return nil
 }
 
 func (p *page) hints(_ *cards.List, i int) []wm.Hint {

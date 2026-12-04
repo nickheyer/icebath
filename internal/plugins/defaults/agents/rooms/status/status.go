@@ -27,7 +27,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 
 // A row that says what could not be read
 func unread(label string, err error) status.Row {
-	return status.Row{Label: label, Value: "Can't be read", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
+	return status.Row{Label: label, Value: "Could not load", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
 }
 
 // The live rooms this installation hosts: how many, how many seat members of other icebaths and how many of those are not reached; in
@@ -114,19 +114,19 @@ func (r report) rooms(ctx context.Context, ask status.Ask) status.Row {
 func (r report) shared(ctx context.Context, ask status.Ask) []status.Row {
 	shares, err := r.store.Shares(ctx, "")
 	if err != nil {
-		return []status.Row{unread("Rooms shared with peers", err)}
+		return []status.Row{unread("Shared rooms", err)}
 	}
 	replicas, err := r.store.Replicas(ctx, false)
 	if err != nil {
-		return []status.Row{unread("Rooms of other icebaths", err)}
+		return []status.Row{unread("Remote rooms", err)}
 	}
 	guests, err := r.store.Guests(ctx)
 	if err != nil {
-		return []status.Row{unread("Seats in rooms elsewhere", err)}
+		return []status.Row{unread("Remote memberships", err)}
 	}
-	shared := status.Row{Label: "Rooms shared with peers", Value: strs.Count(len(shares), "share"), Mark: status.Good}
-	kept := status.Row{Label: "Rooms of other icebaths", Value: strs.Count(len(replicas), "room") + " kept here", Mark: status.Good}
-	seated := status.Row{Label: "Seats in rooms elsewhere", Value: strs.Count(len(guests), "seat"), Mark: status.Good}
+	shared := status.Row{Label: "Shared rooms", Value: strs.Count(len(shares), "share"), Mark: status.Good}
+	kept := status.Row{Label: "Remote rooms", Value: strs.Count(len(replicas), "room") + " replicated locally", Mark: status.Good}
+	seated := status.Row{Label: "Remote memberships", Value: strs.Count(len(guests), "seat"), Mark: status.Good}
 	for _, each := range []struct {
 		row   *status.Row
 		count int

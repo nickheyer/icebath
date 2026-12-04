@@ -40,12 +40,12 @@ func perSource() []config.Setting {
 		switch {
 		case source.KeyAt != "":
 			out = append(out, config.Setting{Key: SourceKey(source.Name), Title: source.Title + " key", Secret: true, Default: "",
-				About: "Your key of " + source.Title + ", which gives the ticker prices of stocks.", Empty: true,
+				About: "Your API key for " + source.Title + ", used for stock prices.", Empty: true,
 				Help: "Free at " + source.KeyAt + ". The terms say " + `"` + source.Terms.Quoted + `".`,
 				Env:  []string{keyVariables[source.Name]}})
 		case !source.Terms.Allowed:
 			out = append(out, config.Setting{Key: SourceOn(source.Name), Title: source.Title, Default: false, Advanced: true,
-				About: "Ask " + source.Title + " too, whose terms forbid programs collecting the data.",
+				About: "Query " + source.Title + ", whose terms prohibit automated data collection.",
 				Help:  `The terms say: "` + source.Terms.Quoted + `".`,
 				Consent: source.Title + `'s terms forbid this: "` + source.Terms.Quoted + `", at ` + source.Terms.At + ". Ask " +
 					source.Title + " all the same, in your name?"})
@@ -56,40 +56,38 @@ func perSource() []config.Setting {
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: WeatherOn, Title: "Weather", About: "Let the weather widget ask Open-Meteo for the weather of a place.",
-			Help: "Open-Meteo learns the place you name. The free service is for non-commercial use only, a key of a paid plan covers " +
-				"the rest. Show the widget with /weather.", Default: false},
-		{Key: Place, Title: "Weather place", About: "The place the weather widget shows when /weather names none.", Default: "",
+		{Key: WeatherOn, Title: "Weather", About: "Fetch weather from Open-Meteo for the weather widget.",
+			Help: "Sends the location to Open-Meteo. Free access is for non-commercial use; other uses require a paid key. Open the widget with /weather.", Default: false},
+		{Key: Place, Title: "Weather location", About: "Default location for /weather.", Default: "",
 			Empty: true},
-		{Key: Locate, Title: "Locate by address", About: "Ask ipwho.is where this computer is when no place is named.",
-			Help: "ipwho.is learns the address this computer reaches it from.", Default: false, Advanced: true},
-		{Key: Units, Title: "Weather units", About: "Whether the weather is told in Celsius or in Fahrenheit.", Default: Metric,
+		{Key: Locate, Title: "IP location", About: "Use ipwho.is to estimate your location when none is set.",
+			Help: "Shares your public IP address with ipwho.is.", Default: false, Advanced: true},
+		{Key: Units, Title: "Weather units", About: "Temperature and wind speed units.", Default: Metric,
 			Options: config.Options(
-				config.Option{Value: Metric, Title: "Metric", About: "Degrees Celsius and kilometres an hour"},
-				config.Option{Value: Imperial, Title: "Imperial", About: "Degrees Fahrenheit and miles an hour"},
+				config.Option{Value: Metric, Title: "Metric", About: "Celsius and kilometers per hour"},
+				config.Option{Value: Imperial, Title: "Imperial", About: "Fahrenheit and miles per hour"},
 			)},
-		{Key: WeatherEvery, Title: "Weather refresh", About: "How often the weather is asked for again while the widget shows.",
-			Help:    "At least 5 minutes, which keeps far under the 10,000 questions a day Open-Meteo's free service takes.",
+		{Key: WeatherEvery, Title: "Weather refresh", About: "How often to refresh the visible weather widget.",
+			Help:    "Minimum 5 minutes to stay within the free service's request allowance.",
 			Default: 15 * time.Minute, Unit: time.Minute, Min: config.Bound(WeatherFloor), Advanced: true},
-		{Key: WeatherKey, Title: "Open-Meteo key", About: "Your key of a paid plan of Open-Meteo, for use beyond the free service.",
-			Help:  "Plans at https://open-meteo.com/en/pricing. With a key set the weather is asked at customer-api.open-meteo.com.",
+		{Key: WeatherKey, Title: "Open-Meteo key", About: "Paid Open-Meteo API key.",
+			Help:  "Plans: https://open-meteo.com/en/pricing. With a key, requests use customer-api.open-meteo.com.",
 			Empty: true, Default: "", Secret: true, Env: []string{"OPEN_METEO_API_KEY"}, Advanced: true},
-		{Key: TickerOn, Title: "Ticker", About: "Let the ticker widget ask services for the prices of the symbols you name.",
-			Help: "Coinbase gives crypto pairs with no key. Prices of stocks need a free key of Twelve Data, Finnhub or " +
-				"Alpha Vantage, set below. Show the widget with /ticker.", Default: false},
-		{Key: Symbols, Title: "Ticker symbols", About: "The symbols the ticker shows when /ticker names none.",
+		{Key: TickerOn, Title: "Ticker", About: "Fetch prices for the ticker widget.",
+			Help: "Crypto pairs use Coinbase without a key. Stocks require a free Twelve Data, Finnhub, or Alpha Vantage key. Open the widget with /ticker.", Default: false},
+		{Key: Symbols, Title: "Ticker symbols", About: "Default symbols for /ticker.",
 			Default: []string{}, Empty: true},
-		{Key: Sources, Title: "Ticker sources", About: "The services asked for prices, in turn, until one has the symbol.",
-			Help:    "One with no key set, or whose terms forbid programs and that is not switched on below, is passed over.",
+		{Key: Sources, Title: "Ticker sources", About: "Price sources in priority order.",
+			Help:    "Skips sources missing a required key and sources that prohibit automation unless explicitly enabled below.",
 			Default: sourceNames(), Ordered: true, Options: sources},
-		{Key: TickerEvery, Title: "Ticker refresh", About: "How often the prices are asked for again while the widget shows.",
-			Help:    "A source with a free allowance is asked less often where the symbols would spend it, as long as the allowance needs.",
+		{Key: TickerEvery, Title: "Ticker refresh", About: "How often to refresh the visible ticker.",
+			Help:    "Refreshes less often when needed to stay within a source's free allowance.",
 			Default: time.Minute, Min: config.Bound(15 * time.Second), Advanced: true},
 	}
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Title:    "Widgets",
-		About:    "The weather and the ticker beside the window",
+		About:    "Weather and price widgets beside the window",
 		Group:    config.GroupApp,
 		Order:    32,
 		Settings: append(settings, perSource()...),

@@ -121,7 +121,7 @@ func (s *settings) change(setting *configv1.Setting) tea.Cmd {
 			if !ok {
 				return s.fail(consent + " It is turned on from /settings.")
 			}
-			asker.Confirm(cards.Question{Text: consent, Verb: "Turn on"}, flip)
+			asker.Confirm(cards.Question{Text: consent, Verb: "Enable"}, flip)
 			return nil
 		}
 		return flip()
@@ -740,9 +740,9 @@ func (s *settings) keep(setting *configv1.Setting, values map[string]string, fro
 			}
 			switch now.GetSource() {
 			case configv1.Source_SOURCE_ENVIRONMENT:
-				told += " The environment variable " + now.GetVariable() + " still wins over it."
+				told += " The environment variable " + now.GetVariable() + " overrides this setting."
 			case configv1.Source_SOURCE_MANAGED:
-				told += " Your administrator's value still wins over it."
+				told += " Your administrator's value overrides this setting."
 			}
 			var cmds []tea.Cmd
 			// Screens follow the settings of the profile in use, so a change to another profile's is theirs to hear only when every profile shares it

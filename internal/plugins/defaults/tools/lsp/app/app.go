@@ -195,7 +195,7 @@ func (p *page) intro() []string {
 	lines := []string{"Programs that check the code the agent writes for errors."}
 	switch {
 	case p.status.GetExcludeRootsInvalid():
-		lines = append(lines, render.Warm("Skipped is not a list of folders, so no code is checked. Set it again below.", t))
+		lines = append(lines, render.Warm("Skipped folders must be a list. Fix it below to resume code checks.", t))
 	case len(p.status.GetWarnings()) > 0:
 		lines = append(lines, render.Warm(p.status.GetWarnings()[0], t))
 	}
@@ -346,10 +346,10 @@ func (p *page) group(r row) string {
 // What is done to the servers: installing all of them, stopping those that run while some do, and trusting the folders some were kept out of
 // while there are any
 func (p *page) acts() []*act {
-	out := []*act{{"Install all", "Installs each server that is not installed and that icebath can install, and says what the others need.",
+	out := []*act{{"Install all", "Install supported servers and show setup instructions for the rest.",
 		"install", p.installAll}}
 	if p.running {
-		out = append(out, &act{"Stop", "Stops the servers that run. The next edit of a file starts them again.", "stop", p.stop})
+		out = append(out, &act{"Stop", "Stop running servers. They restart on the next file edit.", "stop", p.stop})
 	}
 	if skipped := p.status.GetSkipped(); len(skipped) > 0 {
 		out = append(out, &act{"Trust", "Lets servers run the project's own programs in the folders they skipped: " + strings.Join(skipped, ", ") + ".",
@@ -404,11 +404,11 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.server != nil:
 		return p.facts(r.server)
 	case r.add:
-		return []string{"A language server icebath does not know, by the command that starts it."}
+		return []string{"Add a custom language server command."}
 	case r.act != nil:
 		return []string{r.act.about}
 	}
-	return []string{"Settings that few people change."}
+	return nil
 }
 
 // Facts of a server: what it is, the files it checks, where it runs from or how it gets installed, where it runs, failed or was kept out,
@@ -452,7 +452,7 @@ func retry(srv *lspv1.Server) string {
 	if after := srv.GetRetry(); after != "" {
 		return "It is tried again after " + after + "."
 	}
-	return "It is not tried again until icebath restarts."
+	return "Will retry after icebath restarts."
 }
 
 // Buttons for the row in hand: what enter does, remove on a server you added or reset on a changed option, then add

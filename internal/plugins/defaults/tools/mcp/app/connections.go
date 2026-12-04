@@ -32,7 +32,7 @@ var targetWords = map[string]string{"pending": "Waiting for you", "initiated": "
 	"failed": "Failed", "not_connected": "Not connected"}
 
 // Words on the button that answers a target, by what the agent asked
-var verbs = map[string]string{"install": "Add", "enable": "Turn on", "authorize": "Sign in to"}
+var verbs = map[string]string{"install": "Add", "enable": "Enable", "authorize": "Sign in to"}
 
 // What a connection card is, said above its servers
 const asked = "The agent asked to connect these MCP servers, which give it more tools."
@@ -164,7 +164,7 @@ func (c *connections) update(profile string, op *mcpv1.Operation) tea.Cmd {
 				return nil
 			}
 			card.hidden = true
-			return c.kit.WM.Toast("The agent waits until you finish connecting. Type /connections to see what it waits on.", wm.Info, wm.DefaultToastTTL)
+			return c.kit.WM.Toast("The agent is waiting for connections. Open /connections to finish setup.", wm.Info, wm.DefaultToastTTL)
 		})
 		return c.kit.WM.ShowOverlay(card.hub)
 	}
@@ -190,7 +190,7 @@ func (c *connections) reopen() tea.Cmd {
 		}
 	}
 	if len(cmds) == 0 {
-		return c.kit.WM.Toast("No connection is waiting for you.", wm.Info, wm.DefaultToastTTL)
+		return c.kit.WM.Toast("No pending connections.", wm.Info, wm.DefaultToastTTL)
 	}
 	return tea.Batch(cmds...)
 }

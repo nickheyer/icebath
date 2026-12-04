@@ -14,25 +14,24 @@ var Shape = access.Shape{Env: "BLUEBUBBLES", Groups: true, Mentions: true,
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
-		{Key: ServerURL, Title: "Server", About: "The address of the BlueBubbles server on your Mac.",
-			Help: "The BlueBubbles server app shows it.", Default: "",
+		{Key: ServerURL, Title: "Server", About: "BlueBubbles server URL on your Mac.",
+			Help: "Find it in the BlueBubbles server app.", Default: "",
 			Starts: []string{"http://", "https://"}, Env: []string{"BLUEBUBBLES_SERVER_URL"}},
-		{Key: Password, Title: "Password", About: "The password of the BlueBubbles server.", Default: "", Secret: true,
+		{Key: Password, Title: "Password", About: "BlueBubbles server password.", Default: "", Secret: true,
 			Env: []string{"BLUEBUBBLES_PASSWORD"}},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "iMessage", gatewayconfig.Has{Reactions: true, Tier: gatewayconfig.TierLow})...)
 	settings = append(settings,
-		config.Setting{Key: WebhookListen, Title: "Webhook port", About: "The address and port of this computer that takes the server's posts.",
-			Help: "The Mac must reach it, so name an address of your network when the server runs on another computer. With none, the " +
-				"API takes the posts at the address Webhook names.",
+		config.Setting{Key: WebhookListen, Title: "Webhook listener", About: "Local address and port for BlueBubbles webhook requests.",
+			Help:    "Use a network address your Mac can reach. Leave empty to receive requests through the built-in API at the configured Webhook URL.",
 			Default: "127.0.0.1:8645", Empty: true, Env: []string{"BLUEBUBBLES_WEBHOOK_LISTEN"}},
-		config.Setting{Key: WebhookURL, Title: "Webhook", About: "The address that the server posts to, when it is not this computer's own.",
-			Help: "Set it when a tunnel or a proxy stands between the Mac and icebath.", Default: "", Empty: true,
+		config.Setting{Key: WebhookURL, Title: "Webhook", About: "External URL for BlueBubbles webhook requests.",
+			Help: "Set when using a tunnel or proxy between your Mac and icebath.", Default: "", Empty: true,
 			Starts: []string{"http://", "https://"}, Env: []string{"BLUEBUBBLES_WEBHOOK_URL"}, Advanced: true},
-		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "The path of the address that the server posts to.",
+		config.Setting{Key: WebhookPath, Title: "Webhook path", About: "Path for incoming webhook requests.",
 			Default: "/bluebubbles-webhook", Starts: []string{"/"}, Env: []string{"BLUEBUBBLES_WEBHOOK_PATH"}, Advanced: true},
-		config.Setting{Key: ReadReceipts, Title: "Read receipts", About: "Mark the messages that arrive as read on your Mac.",
-			Help:    "Only a BlueBubbles server with its Private API turned on can, and people then see that their message was read.",
+		config.Setting{Key: ReadReceipts, Title: "Read receipts", About: "Mark incoming messages as read on your Mac.",
+			Help:    "Requires the BlueBubbles Private API. Senders can see when their messages are read.",
 			Default: true, Env: []string{"BLUEBUBBLES_SEND_READ_RECEIPTS"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{

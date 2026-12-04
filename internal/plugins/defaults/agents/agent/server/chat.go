@@ -421,7 +421,7 @@ func (a *Agent) Chat(ctx context.Context, id, profile string) (*agentv1.ChatResp
 		out.Account = held
 		out.AccountTitle = accountTitle(instance, held)
 		if held == providerconfig.Rotation {
-			out.AccountTitle = "Take turns"
+			out.AccountTitle = "Rotation"
 		}
 		return out, nil
 	}

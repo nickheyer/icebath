@@ -69,7 +69,7 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("The change was not saved. The error was: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("Could not save the change: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 			}
 			if now != nil {
 				return tea.Batch(kit.Changed(key, now.GetValue()), kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))

@@ -107,7 +107,7 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 		row.Rows = append(row.Rows, accountRow(ask.Config, account, instance, look))
 	}
 	if message.GetOutsideSource() != "" {
-		outside := status.Row{Label: "Outside its accounts", Value: "From " + message.GetOutsideSource()}
+		outside := status.Row{Label: "External credentials", Value: "From " + message.GetOutsideSource()}
 		if message.GetOutsideOrigin() == providerv1.Origin_ORIGIN_ENVIRONMENT {
 			outside.Value, outside.Notes = kept(ask.Config, message.GetOutsideSource())
 		}
@@ -120,7 +120,7 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 		row.Rows = append(row.Rows, outside)
 	}
 	if message.GetHidden() {
-		row.Rows = append(row.Rows, status.Row{Label: "Model list", Value: "Left out of the model list", Mark: status.Off})
+		row.Rows = append(row.Rows, status.Row{Label: "Model list", Value: "Hidden", Mark: status.Off})
 	}
 	checked, err := r.service.Status(r.asking(ctx, ask), &providerv1.StatusRequest{Provider: message.GetName(), Profile: ask.Config.Profile(),
 		Check: ask.Depth == status.Deep})
@@ -158,8 +158,8 @@ func (r report) speeds(cfg *config.Config, instance provider.Instance, model str
 	if len(said) == 0 {
 		return status.Row{}, false
 	}
-	row := status.Row{Label: "Speeds", Value: strs.Capital(strings.Join(said, ", ")), Mark: mark}
-	row.Notes = []string{"Prices of a million tokens, as a request the tier serves is billed."}
+	row := status.Row{Label: "Speed tiers", Value: strs.Capital(strings.Join(said, ", ")), Mark: mark}
+	row.Notes = []string{"Prices per million tokens at each speed tier."}
 	return row, true
 }
 
@@ -222,10 +222,10 @@ func accountRow(cfg *config.Config, account *providerv1.Account, instance provid
 	}
 	if variable := account.GetKeyEnv(); variable != "" {
 		from, notes := kept(cfg, variable)
-		row.Rows = append(row.Rows, status.Row{Label: "Key from", Value: from, Notes: notes})
+		row.Rows = append(row.Rows, status.Row{Label: "Key source", Value: from, Notes: notes})
 	}
 	if expires := account.GetExpires(); expires != nil {
-		row.Rows = append(row.Rows, status.Row{Label: "Sign-in ends", Value: expires.AsTime().Local().Format(time.DateTime)})
+		row.Rows = append(row.Rows, status.Row{Label: "Sign-in expiry", Value: expires.AsTime().Local().Format(time.DateTime)})
 	}
 	return row
 }
@@ -234,17 +234,17 @@ func accountRow(cfg *config.Config, account *providerv1.Account, instance provid
 func (r report) answers(ctx context.Context, ask status.Ask, instance provider.Instance) status.Row {
 	viewed, err := r.credentials.View(instance, "", "", nil)
 	if err != nil {
-		return status.Row{Label: "Answers", Value: "No", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
+		return status.Row{Label: "Connectivity", Value: "No", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
 	}
 	catalog := r.models.Catalog(ctx, ask.Config, viewed.Route, true)
 	switch unlisted := catalog.Unlisted; {
 	case len(catalog.IDs) > 0 && !catalog.Fallback:
-		return status.Row{Label: "Answers", Value: "Yes, it lists " + strs.Count(len(catalog.IDs), "model"), Mark: status.Good}
+		return status.Row{Label: "Connectivity", Value: "Connected; lists " + strs.Count(len(catalog.IDs), "model"), Mark: status.Good}
 	case unlisted != nil && unlisted.Status != 0:
-		return status.Row{Label: "Answers", Value: fmt.Sprintf("It refused the listing of its models with HTTP %d", unlisted.Status),
+		return status.Row{Label: "Connectivity", Value: fmt.Sprintf("Model listing failed: HTTP %d", unlisted.Status),
 			Mark: status.Bad}
 	case unlisted != nil && unlisted.Err != nil:
-		return status.Row{Label: "Answers", Value: "It could not be reached", Mark: status.Bad, Notes: []string{strs.Full(unlisted.Err.Error())}}
+		return status.Row{Label: "Connectivity", Value: "Unreachable", Mark: status.Bad, Notes: []string{strs.Full(unlisted.Err.Error())}}
 	}
-	return status.Row{Label: "Answers", Value: "It lists no models of its own", Mark: status.Plain}
+	return status.Row{Label: "Connectivity", Value: "No model catalog available", Mark: status.Plain}
 }

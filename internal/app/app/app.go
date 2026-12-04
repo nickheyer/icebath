@@ -43,7 +43,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		},
 		{
 			ID:    keys.SuspendID,
-			Short: "Suspend icebath to the shell, where fg brings it back",
+			Short: "Suspend icebath, use fg to resume",
 			Slash: []string{"suspend"},
 			Open:  func(kit *tui.Kit, _ string) tea.Cmd { return kit.WM.Run(keys.SuspendID) },
 		},
@@ -57,7 +57,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupApp,
 			Order: 70,
 			Title: "Style",
-			Short: "Change the colors and borders the app draws with",
+			Short: "Change colors and borders",
 			Slash: []string{"style"},
 			Usage: "[name]",
 			Open: func(kit *tui.Kit, name string) tea.Cmd {
@@ -77,7 +77,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				for _, name := range kit.Env.Styles.Names() {
 					about := "a style"
 					if name == kit.Env.Theme.Name {
-						about = "the style worn now"
+						about = "the current style"
 					}
 					out = append(out, cards.Offer{Text: name, Meta: about})
 				}
@@ -94,7 +94,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group:   tui.GroupApp,
 			Order:   60,
 			Title:   "Shortcuts",
-			Short:   "Change the keys that run each action, here or as a file",
+			Short:   "Edit, import or export keyboard shortcuts",
 			Slash:   []string{"keys"},
 			Aliases: []string{"keybindings"},
 			Usage:   "[words to search | edit | export [file] | import <file> | reload | reset | option on|off]",
@@ -116,7 +116,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupApp,
 			Order: 80,
 			Title: "Redraw",
-			Short: "Draw the whole screen again",
+			Short: "Redraw the screen",
 			Slash: []string{"redraw"},
 			Open: func(kit *tui.Kit, _ string) tea.Cmd {
 				kit.WM.Repaint()
@@ -278,7 +278,7 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 		return func() tea.Cmd {
 			if err != nil {
 				why := strings.TrimSuffix(tui.Reason(err), ".")
-				return kit.WM.Toast("The change was not saved. The error was: "+why+".", wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("Could not save the change: "+why+".", wm.Error, wm.DefaultToastTTL)
 			}
 			told := now.GetTitle() + " is now " + now.GetShown() + "."
 			return tea.Batch(kit.Changed(key, now.GetValue()), kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))
@@ -336,7 +336,7 @@ func pickStyle(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			if len(ask.Intro) > 0 {
 				return ask.Intro
 			}
-			return []string{"The colors and borders the app draws with."}
+			return []string{"Colors and borders."}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1, Whole: true}},
 		Rows: func() [][]string {

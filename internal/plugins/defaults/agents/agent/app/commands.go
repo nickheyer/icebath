@@ -49,34 +49,34 @@ const (
 
 func locals() []command {
 	return []command{
-		{name: "new", aliases: []string{"clear", "reset"}, usage: "[@profile] [title]", help: "Start a new session in this window, on this profile or another",
+		{name: "new", aliases: []string{"clear", "reset"}, usage: "[@profile] [title]", help: "Start a new session with this or another profile",
 			run: (*chat).fresh},
 		{name: "resume", usage: "[@profile] [title|id]", help: "Open a past session in this window", run: (*chat).resume},
-		{name: "branch", aliases: []string{"fork"}, usage: "[title]", help: "Clone this session and go on in the clone", run: (*chat).branch},
+		{name: "branch", aliases: []string{"fork"}, usage: "[title]", help: "Clone this session and continue there", run: (*chat).branch},
 		{name: "save", usage: saveUsageLine, help: "Save this session to a file", run: (*chat).saveTo},
 		{name: "rewind", usage: rewindUsage, help: "Go back to an earlier message to change it", run: (*chat).rewind},
-		{name: "model", usage: agentslash.ModelUsage, help: "Choose the model of this session", run: (*chat).model},
-		{name: "reasoning", usage: "[level|reset|show|hide|full] [--model]", help: "Set how hard the model thinks, or how reasoning shows, in this session",
+		{name: "model", usage: agentslash.ModelUsage, help: "Choose this session's model", run: (*chat).model},
+		{name: "reasoning", usage: "[level|reset|show|hide|full] [--model]", help: "Set reasoning effort or display",
 			run: (*chat).reasoning},
-		{name: "busy", usage: agentslash.BusyUsage, help: "Choose what enter does in this session while the agent replies",
+		{name: "busy", usage: agentslash.BusyUsage, help: "Choose what Enter does during a reply",
 			run: jobOf(agentScreen, jobBusy)},
-		{name: "fast", usage: agentslash.FastUsage, help: "Ask the model to answer faster, at a higher price, in this session",
+		{name: "fast", usage: agentslash.FastUsage, help: "Use faster replies at a higher price",
 			run: jobOf(agentScreen, jobSpeed)},
-		{name: "personality", usage: "[name|none]", help: "Choose the personality the agent speaks with", run: jobOf(agentScreen, jobPersonality)},
+		{name: "personality", usage: "[name|none]", help: "Choose the agent's personality", run: jobOf(agentScreen, jobPersonality)},
 		{name: "delegation", usage: "[name]", help: "Choose where subagents run", run: jobOf(subagentScreen, jobMethod)},
 		{name: "queue", aliases: []string{"q"}, usage: agentslash.QueueUsage,
-			help: "Queue a message for after the current reply, or change the waiting ones", run: (*chat).queue},
+			help: "Queue a message or edit the queue", run: (*chat).queue},
 		{name: "moa", usage: agentslash.MoaUsage, help: "Send a message through a mixture of agents", run: (*chat).moa},
-		{name: "history", usage: "[characters]", help: "Show the messages of this session, shortened", run: (*chat).history},
+		{name: "history", usage: "[characters]", help: "Show a shortened session history", run: (*chat).history},
 		{name: "prompt", usage: "[text]", help: "Write your next message in your editor, then send it", run: (*chat).compose},
-		{name: "copy", usage: copyUsage, help: "Copy what the mouse swept, else the last reply, or the one n back",
+		{name: "copy", usage: copyUsage, help: "Copy selected text or a previous reply",
 			run: (*chat).copy},
 		{name: "paste", help: "Attach the image on the clipboard to the message", run: (*chat).paste},
 		{name: "image", usage: imageUsage, help: "Attach an image, or the pages of a PDF, to the message", run: (*chat).attachImage},
-		{name: "stash", usage: stashUsage, help: "Bring back a message you put aside, or list them", run: (*chat).stash},
+		{name: "stash", usage: stashUsage, help: "Restore or list saved drafts", run: (*chat).stash},
 		{name: "help", aliases: []string{"commands"}, usage: "[skills|words]", help: "List the commands, or only the matching ones", run: (*chat).help},
 		{name: "quit", aliases: []string{"exit"}, usage: "[--delete]", help: "Quit icebath, and with --delete delete this session", run: (*chat).quit},
-		{name: "agents", aliases: []string{"subagents"}, usage: "[pause|resume|status]", help: "Show the subagents of this session, or hold new ones back",
+		{name: "agents", aliases: []string{"subagents"}, usage: "[pause|resume|status]", help: "Show subagents or pause new launches",
 			run: (*chat).agents},
 		{name: "replay", usage: replayUsage, help: "Show the subagents of a reply that ended", run: (*chat).replayTree},
 		{name: "replay-diff", usage: replayDiffUsage, help: "Compare the subagents of two replies", run: (*chat).replayDiff},
@@ -313,7 +313,7 @@ func (c *chat) history(argument string) (tea.Cmd, bool) {
 		case calls > 0:
 			body = "*Used " + strs.Count(calls, "tool") + ".*"
 		default:
-			body = "*Nothing was said.*"
+			body = "*No messages.*"
 		}
 		ellipsis := c.kit.Env.Theme.Glyphs.Ellipsis
 		body = strs.Fit(body, limit+utf8.RuneCountInString(ellipsis), ellipsis)
@@ -441,7 +441,7 @@ func (c *chat) help(filter string) (tea.Cmd, bool) {
 	case out.Len() > 0:
 		c.say(echo, out.String())
 	case only:
-		c.say(echo, "No skills are installed. /skills installs one.")
+		c.say(echo, "No skills installed. Open /skills to add one.")
 	default:
 		c.say(echo, "No command matches “"+filter+"”. /help lists them all.")
 	}
@@ -456,7 +456,7 @@ func (c *chat) quit(argument string) (tea.Cmd, bool) {
 		return c.kit.WM.Run(keys.QuitID), true
 	}
 	on := c.on()
-	return c.confirm("quit --delete", "This deletes the session and all its messages for good, then quits icebath.", func() tea.Cmd {
+	return c.confirm("quit --delete", "Permanently delete this session and its messages, then quit icebath.", func() tea.Cmd {
 		deleting := c.await("Deleting the session...")
 		return tui.Async(func() func() tea.Cmd {
 			_, err := c.desk.sessions.Delete(c.kit.Env.Ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on})

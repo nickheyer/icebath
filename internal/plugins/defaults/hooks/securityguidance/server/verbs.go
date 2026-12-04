@@ -34,21 +34,21 @@ type From struct {
 	Cwd     string
 }
 
-const guide = "/security-guidance — warn the agent of dangerous code it writes\n" +
+const guide = "/security-guidance — flag dangerous code as the agent writes it\n" +
 	"\n" +
-	"  status                  Whether it is on, and what it does on a dangerous write\n" +
-	"  on, off                 Turn it on or off for this profile\n" +
-	"  mode <warn|first|block> Warn, refuse the first such write of a file, or refuse every one\n" +
-	"  rules                   Every pattern, whether it warns, and how often it matched\n" +
-	"  rule <name> <on|off>    Turn one pattern on or off\n" +
-	"  scan <path>             Which patterns a file of this computer holds\n" +
+	"  status                  Show status and the response to dangerous code\n" +
+	"  on, off                 Enable or disable for this profile\n" +
+	"  mode <warn|first|block>  Warn, block the first matching write per file, or block every matching write\n" +
+	"  rules                   List patterns, enabled status and match counts\n" +
+	"  rule <name> <on|off>     Enable or disable a pattern\n" +
+	"  scan <path>             Scan a local file for matching patterns\n" +
 	"\n" +
-	"Pattern matches can be false positives; the agent is told to document why a construct is safe, or fix it."
+	"Matches can be false positives. The agent must fix the code or explain why it is safe."
 
 // Words of each mode, as status says them
-var modes = map[string]string{guidance.Warn: "warns the agent and lets the write through",
-	guidance.First: "refuses the first such write of each file in a session, then lets the same write through",
-	guidance.Block: "refuses every write that brings a dangerous pattern in"}
+var modes = map[string]string{guidance.Warn: "warns the agent and allows the write",
+	guidance.First: "blocks the first matching write per file in a session, then allows retries",
+	guidance.Block: "blocks every write that introduces a dangerous pattern"}
 
 // Runs the line for who typed it, status when it is empty; what it answered, or an error the person reads
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
@@ -73,7 +73,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 		return "", errors.New("You may only read here: /security-guidance " + verb + " changes the settings of this profile or reads its files, " +
 			"which its owner does.")
 	}
-	usage := func(text string) error { return slash.Wrong(Command, text, "Give what it takes after it.") }
+	usage := func(text string) error { return slash.Wrong(Command, text, "Provide the required arguments.") }
 	switch {
 	case slash.Helping(verb):
 		return guide, nil
@@ -116,11 +116,11 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 			return "", err
 		}
 		if len(findings) == 0 {
-			return "No pattern of dangerous code matches " + path + ".", nil
+			return "No dangerous patterns found in " + path + ".", nil
 		}
 		return strings.TrimSpace(guidance.Text(findings)), nil
 	}
-	return "", fmt.Errorf("/security-guidance has no verb %s. /security-guidance help lists them.", strs.Typed(words[0].Text))
+	return "", fmt.Errorf("Unknown command: %s. Use /security-guidance help to list commands.", strs.Typed(words[0].Text))
 }
 
 // What the variables of the environment change of what was just set, a sentence, empty when nothing
@@ -134,19 +134,19 @@ func (v *Verbs) overridden(cfg *config.Config) string {
 // Whether security guidance is on, what it does, the patterns left out and the variables that override the settings
 func (v *Verbs) status(cfg *config.Config) string {
 	if !guidance.On(cfg) {
-		return "Security guidance is off for this profile, so nothing warns of dangerous code the agent writes. /security-guidance on turns it on." +
+		return "Security guidance is off for this profile. Use /security-guidance on to enable warnings about dangerous code." +
 			v.overridden(cfg)
 	}
 	mode := guidance.Mode(cfg)
-	once := " Each pattern is said once per file in a session."
+	once := " Each pattern triggers once per file per session."
 	if cfg.GetBool(securityguidanceconfig.Repeat) {
-		once = " Each pattern is said every time it is written."
+		once = " Each matching write triggers a warning."
 	}
 	off := cfg.GetStringSlice(securityguidanceconfig.RulesOff)
-	said := fmt.Sprintf("Security guidance is on: on a dangerous write it %s.%s %d of %s warn.", modes[mode], once,
+	said := fmt.Sprintf("Security guidance is on: it %s.%s Enabled: %d of %s.", modes[mode], once,
 		len(guidance.Rules)-len(off)-len(v.guidance.Broken()), strs.Count(len(guidance.Rules), "pattern"))
 	if len(off) > 0 {
-		said += " Left out: " + strings.Join(off, ", ") + "."
+		said += " Disabled: " + strings.Join(off, ", ") + "."
 	}
 	return said + v.overridden(cfg)
 }

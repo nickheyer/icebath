@@ -73,7 +73,7 @@ const ackLongest = 1200
 
 var (
 	// A promise in the future tense
-	future = regexp2.MustCompile(`\b(i['’]ll|i will|let me|i can do that|i can help with that)\b`)
+	future = regexp2.MustCompile(`\b(i['']ll|i will|let me|i can do that|i can help with that)\b`)
 	// Words of the action a promise names
 	actions = []string{"look into", "look at", "inspect", "scan", "check", "analyz", "review", "explore", "read", "open", "run", "test", "fix",
 		"debug", "search", "find", "walkthrough", "report back", "summarize"}
@@ -94,9 +94,9 @@ var (
 	// A number that tells how a process stands rather than an item of a list, such as "Exit code 1." or "Step 2."
 	statusNumber = regexp2.MustCompile(`\b(?<label>exit\s+code|attempt|step|retry)\s+(?<number>\d+)[.)](?=\s)`)
 	// A question mark that ends a sentence
-	question = regexp2.MustCompile(`\?(?=\s|$|["'’”)\\])`)
+	question = regexp2.MustCompile(`\?(?=\s|$|["''”)\\])`)
 	// The end of a sentence
-	boundary = regexp2.MustCompile(`(?:[.!…](?=\s|$)|\?(?=\s|$|["'’”)\\])|\n+)`)
+	boundary = regexp2.MustCompile(`(?:[.!…](?=\s|$)|\?(?=\s|$|["''”)\\])|\n+)`)
 	// A sentence that may follow an announced action without making it a report
 	allowedTrailing = whole(`\s*(?:will\s+report\s+back|` +
 		`then\s+(?:launching|relaunching|starting|restarting|creating)\s+` +
@@ -263,13 +263,13 @@ const (
 
 var (
 	// A next step announced at the very end of a reply
-	trailing = regexp2.MustCompile(`(?:\blet me now\b|\bi(?:['’])?ll now\b|\bi will now\b`+
-		`|\bnow i(?:['’]ll| will)\b|\bnext[,:] i\b)`+
+	trailing = regexp2.MustCompile(`(?:\blet me now\b|\bi(?:[''])?ll now\b|\bi will now\b`+
+		`|\bnow i(?:['']ll| will)\b|\bnext[,:] i\b)`+
 		`[^.!?\n]{0,100}[.:…]?\s*$`, regexp2.IgnoreCase)
 	// A first person plan to act at the end of reasoning, in English and in Thai
 	plan = regexp2.MustCompile(`(?:^|[.!?:。！？—–\n]\s*|…\s*)`+
-		`(?:let(?:['’]s| me)\b|i(?:['’]ll| will| need to| should| am going to|['’]m going to)\b`+
-		`|next[,:]? i\b|now i(?:['’]ll| will| need to)\b|first[,:]? i(?:['’]ll| will| need to)\b`+
+		`(?:let(?:['']s| me)\b|i(?:['']ll| will| need to| should| am going to|['']m going to)\b`+
+		`|next[,:]? i\b|now i(?:['']ll| will| need to)\b|first[,:]? i(?:['']ll| will| need to)\b`+
 		`|จะให้ผม|ผมจะ`+
 		`|ต่อไป(?:จะ|ผมจะ)`+
 		`|ขอ(?:เริ่ม|ลอง|ตรวจ|แก้|ส่ง|ทำ|ดู)`+

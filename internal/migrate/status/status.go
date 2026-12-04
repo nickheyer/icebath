@@ -30,7 +30,7 @@ const (
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	record, err := migrate.Read(ask.Config)
 	if err != nil {
-		return []status.Section{{Name: section, Title: title, Order: order, Rows: []status.Row{{Label: "Record", Value: "Can't be read",
+		return []status.Section{{Name: section, Title: title, Order: order, Rows: []status.Row{{Label: "Record", Value: "Could not load",
 			Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	places := record.Places()
@@ -52,7 +52,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			last = each
 		}
 		row := status.Row{Label: last.Title, Mark: status.Good}
-		from := "a reply pasted"
+		from := "a pasted export"
 		if last.Place != "" {
 			from = fsx.Tilde(last.Place)
 		}
@@ -77,16 +77,16 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 					left++
 				}
 			}
-			row.Rows = append(row.Rows, status.Row{Label: "Came in", Value: strs.Count(landed, "thing")},
-				status.Row{Label: "Left", Value: strs.Count(left, "thing")})
+			row.Rows = append(row.Rows, status.Row{Label: "Imported", Value: strs.Count(landed, "item")},
+				status.Row{Label: "Skipped", Value: strs.Count(left, "item")})
 			if failed > 0 {
-				row.Rows = append(row.Rows, status.Row{Label: "Failed", Value: strs.Count(failed, "thing"), Mark: status.Warn})
+				row.Rows = append(row.Rows, status.Row{Label: "Failed", Value: strs.Count(failed, "item"), Mark: status.Warn})
 			}
 			if last.Keys {
-				row.Rows = append(row.Rows, status.Row{Label: "Keys", Value: "Brought into the profile's .env"})
+				row.Rows = append(row.Rows, status.Row{Label: "Keys", Value: "Imported into the profile's .env"})
 			}
 			if last.Snapshot != "" {
-				row.Rows = append(row.Rows, status.Row{Label: "Snapshot before it", Value: last.Snapshot})
+				row.Rows = append(row.Rows, status.Row{Label: "Backup snapshot", Value: last.Snapshot})
 			}
 		}
 		if standing, ok := moved[last.ID]; ok {
@@ -101,7 +101,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, row)
 	}
 	for _, aside := range record.Cleaned {
-		rows = append(rows, status.Row{Label: "Put aside", Value: fsx.Tilde(aside.From) + " renamed to " + fsx.Tilde(aside.To) + ", " +
+		rows = append(rows, status.Row{Label: "Renamed source", Value: fsx.Tilde(aside.From) + " renamed to " + fsx.Tilde(aside.To) + ", " +
 			ago(aside.At)})
 	}
 	return []status.Section{{Name: section, Title: title, Order: order, Rows: rows}}

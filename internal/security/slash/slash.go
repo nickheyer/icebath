@@ -61,8 +61,7 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) && (named == "" || named == cfg.Profile()) {
 		return cfg, nil
 	}
-	return nil, errors.New("Only an approver may see the security audit from a chat app, in a chat of their own with the bot, since it " +
-		"tells where icebath is weak. Open icebath on your computer and type /security.")
+	return nil, errors.New("Security audits contain sensitive details. In chat apps, only approvers can view them in a direct chat with the bot. You can also use /security in the terminal app.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -73,8 +72,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		verb, rest = strings.ToLower(words[0]), words[1:]
 	}
 	if slash.Helping(verb) {
-		return "Usage: " + usage + "\nWith nothing after it, /security shows the last audit, auditing first when there is none. run audits " +
-			"again, fix puts right what icebath can, dismiss keeps a finding you accept out of the count and restore counts it again.", nil
+		return "Usage: " + usage + "\n" +
+			"/security shows the latest audit, running one if needed. Use run to audit again, fix to repair supported findings, dismiss to exclude accepted findings from the count, or restore to count them again.", nil
 	}
 	cfg, err := c.allowed(ctx, call, named)
 	if err != nil {
@@ -103,7 +102,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return Said(report), nil
 	case "fix", "repair":
 		if len(rest) == 0 {
-			return "", errors.New("Name the findings to put right by their numbers or ids, or all, such as /security fix 2.\nUsage: " + usage)
+			return "", errors.New("Specify finding numbers, IDs or all; for example, /security fix 2.\n" +
+				"Usage: " + usage)
 		}
 		var ids []string
 		if !(len(rest) == 1 && strings.EqualFold(rest[0], "all")) {
@@ -118,7 +118,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return Repaired(repaired) + "\n\n" + Said(report), nil
 	case "dismiss", "restore":
 		if len(rest) == 0 {
-			return "", errors.New("Name the findings by their numbers or ids, such as /security " + verb + " 3.\nUsage: " + usage)
+			return "", errors.New("Specify finding numbers or IDs; for example, /security " + verb + " 3.\nUsage: " + usage)
 		}
 		ids, err := c.named(cfg, rest)
 		if err != nil {
@@ -128,28 +128,29 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		done := "Dismissed " + strs.Count(len(ids), "finding") + ". It is still listed, and counts for nothing until you restore it."
+		done := "Dismissed " + strs.Count(len(ids), "finding") + ". It remains listed but is excluded from the count until restored."
 		if len(ids) > 1 {
-			done = "Dismissed " + strs.Count(len(ids), "finding") + ". They are still listed, and count for nothing until you restore them."
+			done = "Dismissed " + strs.Count(len(ids), "finding") + ". They remain listed but are excluded from the count until restored."
 		}
 		if verb == "restore" {
 			done = "Counting " + strs.Count(len(ids), "finding") + " again."
 		}
 		return done + "\n\n" + Said(report), nil
 	}
-	return "", errors.New("/security does not know " + verb + ".\nUsage: " + usage)
+	return "", errors.New("Unknown /security command: " + verb + ".\nUsage: " + usage)
 }
 
 // Usage error of a verb given words it takes none of
 func wrong(verb string) error {
-	return errors.New("/security " + verb + " takes nothing after it.\nUsage: " + usage)
+	return errors.New("/security " + verb + " takes no arguments.\n" +
+		"Usage: " + usage)
 }
 
 // Ids of the findings the words name, each a number of the last report, an id or the start of one
 func (c commands) named(cfg *config.Config, words []string) ([]string, error) {
 	report, ok := c.security.Last(cfg)
 	if !ok {
-		return nil, errors.New("The profile was never audited, so no finding has a number yet. Type /security run first.")
+		return nil, errors.New("No audit exists for this profile. Run /security run first.")
 	}
 	var ids []string
 	for _, word := range words {
@@ -165,7 +166,7 @@ func (c commands) named(cfg *config.Config, words []string) ([]string, error) {
 // What the repairs came to, one line each
 func Repaired(repaired []security.Repaired) string {
 	if len(repaired) == 0 {
-		return "Nothing that stands is something icebath can put right itself."
+		return "No findings can be fixed automatically."
 	}
 	var lines []string
 	for _, done := range repaired {
@@ -174,10 +175,10 @@ func Repaired(repaired []security.Repaired) string {
 			title = done.ID
 		}
 		if done.Failure != "" {
-			lines = append(lines, fmt.Sprintf("Not put right: %s. %s", title, done.Failure))
+			lines = append(lines, fmt.Sprintf("Could not fix: %s. %s", title, done.Failure))
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("Put right: %s. %s", title, done.Said))
+		lines = append(lines, fmt.Sprintf("Fixed: %s. %s", title, done.Said))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -195,7 +196,7 @@ func Said(report security.Report) string {
 	}
 	fmt.Fprintf(&b, "Security audit of %s, %s: ", report.Profile, render.Relative(report.At))
 	if len(tally) == 0 {
-		b.WriteString("nothing unsafe found.")
+		b.WriteString("no issues found.")
 	} else {
 		b.WriteString(strings.Join(tally, ", ") + ".")
 	}

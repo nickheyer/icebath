@@ -46,16 +46,16 @@ func RegisterHubKeys(km *keys.Map) {
 		keys.Leading("row", "hub.edit", "edit", "Edit the selected row", "ctrl+e"),
 		keys.Leading("row", "hub.rename", "rename", "Rename the selected row", "ctrl+r"),
 		keys.Leading("row", "hub.remove", "remove", "Remove the selected row", "D"),
-		{ID: "hub.up", Context: HubContext, Label: "move up", Doc: "Move the selected row up a list whose order matters", Default: []string{"shift+up"},
+		{ID: "hub.up", Context: HubContext, Label: "move up", Doc: "Move the selected row up", Default: []string{"shift+up"},
 			Quiet: true},
-		{ID: "hub.down", Context: HubContext, Label: "move down", Doc: "Move the selected row down a list whose order matters",
+		{ID: "hub.down", Context: HubContext, Label: "move down", Doc: "Move the selected row down",
 			Default: []string{"shift+down"}, Quiet: true},
 		{ID: "hub.back", Context: HubViewContext, Label: "back", Doc: "Go back, or close the dialog", Default: []string{"esc"}, Quiet: true},
 		{ID: "hub.refresh", Context: HubViewContext, Label: "refresh", Doc: "Reload the rows", Default: []string{"ctrl+r"}, Quiet: true},
 		// The same key as the form's empty key, which clears what was typed
 		{ID: "hub.empty", Context: HubEmptyContext, Label: "empty", Doc: "Leave the choice unset", Default: []string{"ctrl+l"}, Quiet: true},
-		{ID: "menu.in", Context: MenuAreasContext, Label: "open", Doc: "Give the keys to the page of the area", Default: []string{"right"}, Quiet: true},
-		{ID: "menu.out", Context: MenuPageContext, Label: "back", Doc: "Give the keys back to the areas", Default: []string{"left"}, Quiet: true},
+		{ID: "menu.in", Context: MenuAreasContext, Label: "open", Doc: "Focus the settings page", Default: []string{"right"}, Quiet: true},
+		{ID: "menu.out", Context: MenuPageContext, Label: "back", Doc: "Focus the settings sections", Default: []string{"left"}, Quiet: true},
 	} {
 		km.Register(a)
 	}

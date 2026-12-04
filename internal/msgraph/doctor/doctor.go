@@ -31,7 +31,7 @@ func Register(host *doctor.Doctor, graph *msgraph.Graph) {
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "msgraph.subscriptions", Title: "Microsoft Graph", Area: doctor.AreaAutomation, Order: 25, Run: c.subscriptions},
-		{Name: "msgraph.reach", Title: "Microsoft Graph from outside", Area: doctor.AreaAutomation, Order: 26, Reach: doctor.Online,
+		{Name: "msgraph.reach", Title: "Microsoft Graph connectivity", Area: doctor.AreaAutomation, Order: 26, Reach: doctor.Online,
 			Limit: reachLimit, Run: c.reach},
 	}
 }
@@ -43,7 +43,7 @@ func (c checks) keep(cfg *config.Config) func(ctx context.Context) (string, erro
 		if err != nil {
 			return "", err
 		}
-		said := "Made " + strs.Count(len(upkept.Made), "subscription") + " and renewed " + strs.Count(len(upkept.Renewed), "subscription") + "."
+		said := "Created " + strs.Count(len(upkept.Made), "subscription") + " and renewed " + strs.Count(len(upkept.Renewed), "subscription") + "."
 		if len(upkept.Problems) > 0 {
 			said += " " + strings.Join(upkept.Problems, " ")
 		}
@@ -59,41 +59,41 @@ func (c checks) subscriptions(_ context.Context, cfg *config.Config) ([]doctor.F
 	}
 	var out []doctor.Finding
 	if _, missing := c.graph.Credentials(cfg); missing != "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft Graph has no app to sign in with", Detail: missing,
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft Graph app credentials are missing", Detail: missing,
 			Fix: missing, Key: "app"})
 	}
 	if problem := c.graph.Unaddressed(cfg); problem != "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft has no https address to post notifications to",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft Graph has no HTTPS notification URL",
 			Detail: problem, Fix: problem, Key: "address"})
 	}
 	if !cfg.GetBool(apiconfig.Enabled) {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The HTTP API of the profile is off, so the receiver of Microsoft Graph answers nothing",
-			Fix: "Turn on Answer programs in /settings api: the receiver is a route of the API that takes no key.", Key: "api",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft Graph notifications cannot arrive while the profile's HTTP API is disabled",
+			Fix: "Enable the HTTP API in /settings api. The notification endpoint does not require an API key.", Key: "api",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(apiconfig.Enabled, true); err != nil {
 					return "", err
 				}
-				return "The HTTP API of the profile answers programs, the receiver of Microsoft Graph among them.", nil
+				return "The HTTP API and Microsoft Graph notification endpoint are now enabled.", nil
 			}})
 	}
 	if closed := c.graph.Closed(cfg); closed != "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Notifications of Microsoft Graph are refused whoever sends them",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "All Microsoft Graph notifications are blocked",
 			Detail: closed, Fix: closed, Key: "sources"})
 	}
 	if _, wrong := msgraph.Sources(cfg); len(wrong) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Allowed sources of Microsoft Graph names what is no network",
-			Detail: strings.Join(wrong, ", "), Fix: "Write each as an address or a network, such as 52.159.0.0/16.", Key: "wrong"})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Microsoft Graph has invalid allowed source addresses",
+			Detail: strings.Join(wrong, ", "), Fix: "Use IP addresses or networks, such as 52.159.0.0/16.", Key: "wrong"})
 	}
 	refusals, problems := c.graph.Refusals(cfg, "")
 	for _, refusal := range refusals {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft Graph refused the subscription of " + refusal.Title,
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Microsoft Graph rejected the subscription for " + refusal.Title,
 			Detail: refusal.Resource + ": " + refusal.Problem, Fix: strs.Full(refusal.Problem), Key: "refused:" + refusal.Owner,
 			Repair: c.keep(cfg)})
 	}
 	if len(refusals) == 0 {
 		for _, problem := range problems {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last look at the subscriptions of Microsoft Graph went wrong",
-				Detail: problem, Fix: "Repair looks again now.", Key: "problem", Repair: c.keep(cfg)})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The last Microsoft Graph subscription check failed",
+				Detail: problem, Fix: "Select Repair to check again.", Key: "problem", Repair: c.keep(cfg)})
 		}
 	}
 	live := 0

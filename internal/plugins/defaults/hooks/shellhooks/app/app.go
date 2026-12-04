@@ -37,9 +37,9 @@ const Screen = "hooks"
 const hooksContext = "hooks"
 
 var actions = []keys.Action{
-	{ID: "hooks.allow", Context: hooksContext, Label: "allow", Doc: "Allow the hook in hand, or stop allowing it", Default: []string{"t"}},
-	{ID: "hooks.test", Context: hooksContext, Label: "test", Doc: "Run the hook in hand once on a sample of its event", Default: []string{"r"}},
-	{ID: "hooks.check", Context: hooksContext, Label: "check", Doc: "Check that the hook in hand can run, is allowed, is unchanged and answers well",
+	{ID: "hooks.allow", Context: hooksContext, Label: "allow", Doc: "Allow or revoke the selected hook", Default: []string{"t"}},
+	{ID: "hooks.test", Context: hooksContext, Label: "test", Doc: "Test the selected hook with a sample event", Default: []string{"r"}},
+	{ID: "hooks.check", Context: hooksContext, Label: "check", Doc: "Check the selected hook's permissions, integrity and response",
 		Default: []string{"c"}},
 }
 
@@ -75,7 +75,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAbilities,
 		Order:   100,
 		Title:   "Hooks",
-		Short:   "Run your own commands when the agent acts",
+		Short:   "Run custom commands on agent events",
 		Slash:   []string{"hooks"},
 		Usage:   "[@profile] [add|add-webhook|test|check]",
 		Area:    hooksconfig.Key,
@@ -503,7 +503,7 @@ func (p *page) detail(r row, cut bool) []string {
 	case r.section != "":
 		return []string{strs.Full(p.options.Info(r.section).GetDescription())}
 	}
-	return []string{render.Dim("Settings that few people change.", t)}
+	return nil
 }
 
 // What the list says of a hook under the rows: what its event is, and what its state means for it

@@ -475,7 +475,7 @@ func wrapped(lines []string) func(width int) []string {
 
 // Pushes the page of what a prune would do over the list, the prune itself on its key there
 func (w *worktree) preview(lines []string) tea.Cmd {
-	title := "What a prune would do"
+	title := "Prune preview"
 	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{
 		Title:   title,
 		Key:     "worktree:" + w.session + ":" + title,
@@ -514,9 +514,9 @@ func (w *worktree) ask() tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(w.kit.Env, cards.FormSpec{
 		Title: "Add a worktree",
-		Intro: []string{"Make a worktree of " + w.audit.GetRepo() + " on a branch of its own, and move this session into it."},
+		Intro: []string{"Create a worktree for " + w.audit.GetRepo() + " on a new branch and move this session into it."},
 		Fields: []cards.Field{{ID: "name", Label: "Name",
-			Help: "The name of the worktree and of its branch."}},
+			Help: "Name for the worktree and its branch."}},
 		Submit: "Add",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
 			return tea.Batch(w.hub.Close(form), w.create(strings.TrimSpace(values["name"])))
@@ -647,7 +647,7 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 			}
 			title := "Prune"
 			if dryRun {
-				title = "What a prune would do"
+				title = "Prune preview"
 			}
 			return tea.Batch(w.page(title, lines), w.load(nil, nil))
 		}

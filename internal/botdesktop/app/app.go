@@ -323,7 +323,7 @@ func (v *view) detail(act string) []string {
 		}
 		return lines
 	case actRelease:
-		return []string{"Hand the desktop back to the agent, which goes on with what it waited to do."}
+		return []string{"Return control to the agent so it can resume."}
 	case actShot:
 		return []string{"Save a picture of the desktop as it is now to the image cache."}
 	case actInstall:
@@ -542,7 +542,7 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 				case reply.GetSuppressed() != "":
 					return v.hub.Say("A person holds the agent desktop, so no screenshot is taken until it is handed back.", cards.NoteInfo)
 				case reply.GetPath() == "":
-					return v.hub.Say("The agent desktop is not running, so there is nothing to take a screenshot of.", cards.NoteInfo)
+					return v.hub.Say("Start the agent desktop before taking a screenshot.", cards.NoteInfo)
 				}
 				done := v.hub.Done("Saved a screenshot of the agent desktop to " + reply.GetPath() + ".")
 				if len(reply.GetData()) == 0 || v.kit.Env.Graphics == nil {
@@ -623,7 +623,7 @@ func (v *view) install() tea.Cmd {
 			}
 		})
 		if outcome.Err == nil && done == nil {
-			outcome.Err = errors.New("The install stopped without saying whether it worked.")
+			outcome.Err = errors.New("Installation ended without a result.")
 		}
 		return outcome
 	}, func() tea.Cmd {

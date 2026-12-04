@@ -10,13 +10,13 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Parent: webconfig.Key,
 		Title:  "Tavily",
-		About:  "Search and page reading built for agents, free with limits",
+		About:  "Search and page retrieval for agents, with free access limits",
 		Order:  30,
 		Settings: []config.Setting{
 			{Key: APIKey, Title: "API key", About: "Your Tavily API key.",
-				Help: "Tavily works without a key once you choose it, and a key raises the limits. Get one at app.tavily.com.", Default: "",
+				Help: "Select Tavily to use it without a key. Get a key at app.tavily.com for higher limits.", Default: "",
 				Env: []string{"TAVILY_API_KEY"}, Secret: true},
-			{Key: BaseURL, Title: "Address", About: "The address of the Tavily API.", Help: "Change the address only to go through a proxy.", Default: DefaultBaseURL,
+			{Key: BaseURL, Title: "Address", About: "Tavily API base URL.", Help: "Override only when using a proxy.", Default: DefaultBaseURL,
 				Env: []string{"TAVILY_BASE_URL"}, Advanced: true},
 		},
 	}})

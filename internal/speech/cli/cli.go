@@ -33,22 +33,21 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "voice",
 		GroupID: cli.GroupAbilities,
-		Short:   "List the microphones the wake word can listen with",
+		Short:   "List microphones for wake word detection",
 		Long: "The wake word listens with the microphone its Microphone setting names. microphones lists the microphones of this computer by " +
 			"the names that setting takes, with the one in use marked.",
 		Example: "  icebath voice microphones\n  icebath config set " + speechconfig.WakeInput + " \"USB Microphone\"",
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to act for, instead of the one in use")
+	root.PersistentFlags().StringVar(&profile, "profile", "", "Profile to use instead of the active profile")
 	root.AddCommand(&cobra.Command{
 		Use:     "microphones",
 		Aliases: []string{"mics"},
-		Short:   "List the microphones of this computer",
-		Long: "Lists the microphones of the computer the icebath server runs on, with the one the wake word listens with marked. The name of " +
-			"each is what the Microphone setting takes: icebath config set " + speechconfig.WakeInput + " <name>.",
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return microphones(cmd, service, settings, profile) },
+		Short:   "List server microphones",
+		Long:    "Lists microphones on the icebath server and marks the wake-word input. Select one with: icebath config set " + speechconfig.WakeInput + " <name>.",
+		Args:    cobra.NoArgs,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return microphones(cmd, service, settings, profile) },
 	})
 	return []*cobra.Command{root}
 }

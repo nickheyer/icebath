@@ -42,8 +42,8 @@ const Screen = "webhooks"
 const hooksContext = "webhooks"
 
 var hookKeys = []keys.Action{
-	{ID: "webhooks.test", Context: hooksContext, Label: "test", Doc: "Send the webhook in hand a test event", Default: []string{"t"}},
-	{ID: "webhooks.events", Context: hooksContext, Label: "events", Doc: "Show the events the webhook in hand received", Default: []string{"e"}},
+	{ID: "webhooks.test", Context: hooksContext, Label: "test", Doc: "Send the selected webhook a test event", Default: []string{"t"}},
+	{ID: "webhooks.events", Context: hooksContext, Label: "events", Doc: "Show the events the selected webhook received", Default: []string{"e"}},
 }
 
 // What the argument of the screen opens over the list
@@ -66,7 +66,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Group:   tui.GroupAutomation,
 		Order:   57,
 		Title:   "Webhooks",
-		Short:   "Addresses other services post events to, each one a run of the agent",
+		Short:   "Run the agent when a webhook receives an event",
 		Slash:   []string{"webhooks"},
 		Usage:   "[@profile] [add|events]",
 		Actions: hookKeys,
@@ -347,7 +347,7 @@ func takes(hook *webhooksv1.Hook) string {
 func state(hook *webhooksv1.Hook, t theme.Theme) string {
 	switch {
 	case hook.GetProblem() != "":
-		return render.Bad("Does not read", t)
+		return render.Bad("Unreadable", t)
 	case !hook.GetEnabled():
 		return render.Dim("Off", t)
 	case hook.GetUnsigned():
@@ -491,7 +491,7 @@ func (p *page) scheme(name string) *webhooksv1.Scheme {
 			return scheme
 		}
 	}
-	return &webhooksv1.Scheme{Name: "auto", Title: "Any of them", About: "Whatever scheme the event comes signed in"}
+	return &webhooksv1.Scheme{Name: "auto", Title: "Any", About: "Whatever scheme the event comes signed in"}
 }
 
 // The schemes a webhook's form offers, any first, each with what signs that way
@@ -501,7 +501,7 @@ func (p *page) schemeChoices() []cards.Choice {
 		choices = append(choices, cards.Choice{Value: scheme.GetName(), Label: scheme.GetTitle() + " · " + scheme.GetAbout()})
 	}
 	if len(choices) == 0 {
-		choices = []cards.Choice{{Value: "auto", Label: "Any of them"}}
+		choices = []cards.Choice{{Value: "auto", Label: "Any"}}
 	}
 	return choices
 }
@@ -526,14 +526,14 @@ func (p *page) sender(hook *webhooksv1.Hook) tea.Cmd {
 
 // What can be done with a webhook, picked from a list
 func (p *page) menu(hook *webhooksv1.Hook) tea.Cmd {
-	toggle := tui.Choice{ID: "toggle", Title: "Disable", Detail: "Refuse its events until it is enabled"}
+	toggle := tui.Choice{ID: "toggle", Title: "Disable", Detail: "Reject events until re-enabled"}
 	if !hook.GetEnabled() {
-		toggle = tui.Choice{ID: "toggle", Title: "Enable", Detail: "Take its events again"}
+		toggle = tui.Choice{ID: "toggle", Title: "Enable", Detail: "Accept events again"}
 	}
 	choices := []tui.Choice{
-		{ID: "edit", Title: "Edit", Detail: "What it takes, what it does and where it delivers"},
-		{ID: "test", Title: "Test", Detail: "Send it a signed test event, as a service would"},
-		{ID: "events", Title: "Events", Detail: "What it received lately and what became of each"},
+		{ID: "edit", Title: "Edit", Detail: "Change event filters, actions and delivery"},
+		{ID: "test", Title: "Test", Detail: "Send a signed test event"},
+		{ID: "events", Title: "Events", Detail: "View recent events and results"},
 		toggle,
 	}
 	lines := []string{hook.GetUrl()}
@@ -542,7 +542,7 @@ func (p *page) menu(hook *webhooksv1.Hook) tea.Cmd {
 		choices = choices[1:3]
 		lines = append(lines, "Declared in the settings at "+hook.GetSetting()+".")
 		if hook.GetManaged() == "" {
-			choices = append([]tui.Choice{{ID: "settings", Title: "Edit in Settings", Detail: "Its fields, whether it is on, its secret"}},
+			choices = append([]tui.Choice{{ID: "settings", Title: "Edit in Settings", Detail: "View configuration, status and secret"}},
 				choices...)
 		} else {
 			lines = append(lines, hook.GetManaged())
@@ -550,15 +550,15 @@ func (p *page) menu(hook *webhooksv1.Hook) tea.Cmd {
 	}
 	switch {
 	case !p.kind(hook.GetKind()).GetPosted():
-		choices = append(choices, tui.Choice{ID: "renew", Title: "Renew", Detail: "Make and renew what it subscribes to now"})
+		choices = append(choices, tui.Choice{ID: "renew", Title: "Renew", Detail: "Create or renew subscriptions"})
 	case !hook.GetUnsigned() && hook.GetDeclared():
-		choices = append(choices, tui.Choice{ID: "sender", Title: "How to sign", Detail: "The headers a sender sets, for a sender you write"})
+		choices = append(choices, tui.Choice{ID: "sender", Title: "How to sign", Detail: "Headers for custom senders"})
 	case !hook.GetUnsigned():
-		choices = append(choices, tui.Choice{ID: "sender", Title: "How to sign", Detail: "The headers a sender sets, for a sender you write"},
-			tui.Choice{ID: "rotate", Title: "Rotate", Detail: "Give it a new secret, shown once, the old one taken for a while"})
+		choices = append(choices, tui.Choice{ID: "sender", Title: "How to sign", Detail: "Headers for custom senders"},
+			tui.Choice{ID: "rotate", Title: "Rotate", Detail: "Generate a secret shown once; the old secret remains valid temporarily"})
 	}
 	if !hook.GetDeclared() {
-		choices = append(choices, tui.Choice{ID: "remove", Title: "Remove", Detail: "The webhook and the events it received", Group: "Danger"})
+		choices = append(choices, tui.Choice{ID: "remove", Title: "Remove", Detail: "Delete the webhook and its event history", Group: "Danger"})
 	}
 	return p.kit.PickFrom(p.hub, hook.GetName(), lines, "Open", choices, "", func(choice tui.Choice) tea.Cmd {
 		switch choice.ID {
